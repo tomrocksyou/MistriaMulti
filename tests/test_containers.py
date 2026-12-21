@@ -812,6 +812,36 @@ def test_item_drop_and_claim():
     print("PASS: world items: published after 2 s, mirrored to every player, claimed by exactly one, private pickups need no traffic")
 
 
+def test_items_a_scene_drops_stay_with_each_viewer():
+    # Every player watches a story scene in their own game (the tree scene leaves an axe on the ground). Real game 1.0.9:
+    # each game published its axe, so the world had one axe per viewer. A scene's items stay the viewer's own.
+    world = make_world(91, jitter=30, loss=0.05)
+    settle(world, 4000)
+    host, g1 = (world.games[i].node for i in (0, 1))
+    for node in (host, g1):
+        node.scene = True
+        node.interp.builtins["MIST"] = gml.GStruct(is_running=lambda node=node: node.scene)
+    world.run(600)
+    host.drop("sword", 1, 120, 120)
+    g1.drop("sword", 1, 120, 120)
+    world.run(600)
+    for node in (host, g1):
+        node.scene = False
+    late = g1.drop("sword", 1, 130, 120)          # dropped by the scene's clean-up, just after it ended
+    world.run(4000)
+    assert table_units(world, "sword") == 0, "a scene's item was shared"
+    assert len(host.instances) == 1 and len(g1.instances) == 2, (len(host.instances), len(g1.instances))
+    assert len(world.games[2].node.instances) == 0, "a player who did not watch got a copy"
+    # The viewer picks its own copy up with no traffic, and a normal drop later is shared again.
+    g1.chase(late)
+    world.run(300)
+    assert g1.player.total("sword") == 1
+    g1.drop("potion", 2, 100, 100)
+    world.run(3500)
+    assert table_units(world, "potion") == 2
+    print("PASS: world items: what a cutscene drops stays with each viewer (no copy per viewer in the world), later drops are shared")
+
+
 def test_claim_races_under_faults():
     for seed in (91, 92, 93, 94, 95):
         world = make_world(seed, jitter=60, loss=0.12, dup=0.12)
@@ -1100,6 +1130,7 @@ def main():
     test_host_restart()
     test_snapshot_on_join_and_open()
     test_item_drop_and_claim()
+    test_items_a_scene_drops_stay_with_each_viewer()
     test_claim_races_under_faults()
     test_day_change_and_lost_items()
     test_leaving_and_entering_a_room_keeps_one_copy()

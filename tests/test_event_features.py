@@ -230,6 +230,7 @@ def test_player_records():
 HOUR = 3600
 DAWN, LAST = 6 * HOUR, 26 * HOUR
 EOD_MENU = 7
+PLAYER_DUMMY = 9
 BED = {"object_id": 1, "prototype": {"bed_kind": 0}, "top_left_x": 4, "top_left_y": 4}
 
 
@@ -282,6 +283,7 @@ class ClockNode(GmlNode):
         self.popups, self.actions, self.new_days, self.notes, self.scenes, self.jumps = [], [], [], [], [], []
         self.saves, self.passouts, self.now, self.next_day_delay = 0, 0, 0, 400
         self.eod, self.ending, self.mist = None, False, False
+        self.player_state = 0                # obj_ari's state: PLAYER_DUMMY while the game moves the player (waking up)
         self.hud = FakeAnchor(extras=dict(popup_is_open=lambda: bool(self.popups),
                                           get_menu=lambda kind: self.eod if kind == EOD_MENU else None))
         self.history = []                    # (day, time) after every frame
@@ -295,7 +297,9 @@ class ClockNode(GmlNode):
             "ARI": self.ari, "CLOCK": self.clock, "WEATHER": self.weather, "Weather": gml.GStruct(LEN=4),
             "CALENDAR": gml.GStruct(day=lambda: self.day % 28), "total_days": lambda: self.day + 1,
             "MINUTES_PER_DAY": self.minutes,
-            "game_paused": self.paused, "instance_exists": lambda o: True, "obj_ari": "obj_ari",
+            "game_paused": self.paused, "instance_exists": lambda o: True,
+            "obj_ari": gml.GStruct(fsm=gml.GStruct(current_state_id=lambda: self.player_state)),
+            "PlayerState": gml.GStruct(Default=0, Dummy=PLAYER_DUMMY),
             "par_NPC": "par_NPC", "instance_number": lambda o: 0, "instance_find": no, "npc_id_to_string": str,
             "MIST": gml.GStruct(is_running=lambda: self.mist, request_scene=self.request_scene,
                                 blackboard=gml.GStruct(insert=no)),
@@ -642,6 +646,11 @@ def test_sleep_disconnect_and_late_join():
     world.run(4000)
     assert away.new_days == [], "ended the day inside a menu"
     away.menu_open = False
+    # Still waking up (the game holds the player in its Dummy state): ending the day now crashed the real game.
+    away.player_state = PLAYER_DUMMY
+    world.run(4000)
+    assert away.new_days == [] and not away.ending, "ended the day while the game was waking the player"
+    away.player_state = 0
     run_until(world, lambda: away.new_days == [2] and away.eod is None, 20000, "catch up")
     # Plain words through wrap_for_local: a bare key such as "mistrimulti/day_ended" shows MISSING in the game.
     assert any("ended the day" in note for note in away.notes), away.notes

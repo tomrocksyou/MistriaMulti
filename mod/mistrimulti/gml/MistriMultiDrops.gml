@@ -39,7 +39,7 @@ function __mistrimulti_dr() {
     var dr = r[$ "dr"];
     if (!is_struct(dr) || dr.stream != r.ev.stream) {
         dr = { stream: r.ev.stream, table: {}, ids: [], next: 1, recs: {}, bound: {}, rids: {}, claims: {}, gives: {}, pending: 0,
-            snaps: array_create(8, undefined), room: -1, seed: 0, reseed: 0, respawn: 0, day: false };
+            snaps: array_create(8, undefined), room: -1, seed: 0, reseed: 0, respawn: 0, day: false, scene_until: -1 };
         if (r.mode == "host") dr.seed = irandom_range(1, 2147483000);
         r.dr = dr;
     }
@@ -268,17 +268,27 @@ function __mistrimulti_dr_publish(dr, rec) {
     dr.pending++;
 }
 
+// A cutscene is playing in this game. Every player watches the story scenes themselves (docs/SYNC-STORY.md), so an item a
+// scene leaves on the ground (the axe of the tree scene) is made in each viewer's game: sharing it would give the world one
+// copy per viewer. Items that appear during a scene, or within a second after it (scenes drop at their clean-up), stay this
+// player's own, like the scene's other rewards.
+function __mistrimulti_dr_scene() {
+    try { return MIST.is_running() == true; } catch (e) { return false; }
+}
+
 function __mistrimulti_dr_scan(dr) {
     var r = __mistrimulti_runtime();
     var room = __mistrimulti_dr_room();
     var list = __mistrimulti_dr_instances();
     var alive = {};
+    if (__mistrimulti_dr_scene()) dr.scene_until = r.ticks + 60;
+    var scene_drop = r.ticks <= dr.scene_until;
     for (var i = 0; i < array_length(list); i++) {
         var inst = list[i];
         var key = string(inst);
         alive[$ key] = true;
         var rec = dr.recs[$ key];
-        if (rec == undefined) rec = __mistrimulti_dr_track(dr, inst, __mistrimulti_dr_shared(room) ? "new" : "local");
+        if (rec == undefined) rec = __mistrimulti_dr_track(dr, inst, __mistrimulti_dr_shared(room) && !scene_drop ? "new" : "local");
         if (rec.state == "new" && __mistrimulti_dr_shared(room) && r.mask != 0 && r.ticks - rec.born >= MISTRIMULTI_DR_PUBLISH_TICKS
             && dr.pending < MISTRIMULTI_DR_PENDING && inst.kill_timer == -1 && inst.mist_id == undefined) {
             __mistrimulti_dr_publish(dr, rec);

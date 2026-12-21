@@ -83,7 +83,14 @@ function mistrimulti_clock_day_done(day) {
 // Free to start an end of day or a clock jump: no menu, cutscene, end of day or wake-up in progress.
 function mistrimulti_clock_free() {
     return !game_paused() && !MIST.is_running() && !CLOCK.time_stopped && instance_exists(obj_ari)
-        && ARI.end_of_day_sequence != true && ANCHOR.get_menu(Menu.Eod) == undefined;
+        && !mistrimulti_clock_ari_busy() && ARI.end_of_day_sequence != true && ANCHOR.get_menu(Menu.Eod) == undefined;
+}
+
+// The game is moving the player itself (waking up in bed, a scripted walk): it holds the player in PlayerState.Dummy.
+// Ending the day then pulls the room away from the game's wake-up chain, which crashes on the missing player ("property
+// access on object without an instance", AriUtils): seen on a guest that joined while the host was at its end of day.
+function mistrimulti_clock_ari_busy() {
+    try { return obj_ari.fsm.current_state_id() == PlayerState.Dummy; } catch (e) { return false; }
 }
 
 // The world time this game steers to, or undefined (another day, no host time yet, ending the day).
