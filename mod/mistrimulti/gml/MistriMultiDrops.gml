@@ -46,11 +46,29 @@ function __mistrimulti_dr() {
     return dr;
 }
 
-// The location this game is in, or -1 when items are not shared here (no world, an interior, or the mines, whose floors differ per player).
+// The place this game is in, or -1 when items are not shared here (no world, or the mines, whose floors differ per player).
+// A place is a LocationId, or the name of a building's inside ("b72_52", MistriMultiBuildings.gml): the insides of barns,
+// coops and greenhouses are numbered by each game itself. Found in the game: products dropped in a barn and anything a player
+// put down there stayed on that player's screen only, because insides were not shared at all.
 function __mistrimulti_dr_room() {
-    if (!instance_exists(obj_ari) || GRID == undefined || ARI == undefined || GRID.dyn_index != undefined
-        || CURRENT_LOCATION_ID == LocationId.Dungeon) return -1;
-    return CURRENT_LOCATION_ID;
+    if (!instance_exists(obj_ari) || GRID == undefined || ARI == undefined || CURRENT_LOCATION_ID == LocationId.Dungeon) return -1;
+    if (GRID.dyn_index == undefined) return CURRENT_LOCATION_ID;
+    var ref = mistrimulti_grid_ref(GRID);
+    return is_string(ref) ? ref : -1;
+}
+
+function __mistrimulti_dr_shared(loc) {
+    return is_string(loc) || (is_real(loc) && loc >= 0);
+}
+
+function __mistrimulti_dr_same(a, b) {
+    return is_string(a) == is_string(b) && a == b;
+}
+
+// The game's grid of a place, or undefined.
+function __mistrimulti_dr_grid(loc) {
+    if (is_string(loc)) return mistrimulti_grid_by_ref(loc);
+    return is_real(loc) && loc >= 0 && loc < LocationId.LEN ? GRIDS[loc] : undefined;
 }
 
 // Every obj_item instance of this room.
@@ -80,8 +98,8 @@ function __mistrimulti_dr_untrack(dr, rec) {
 }
 
 function __mistrimulti_dr_unlost(rec) {
-    if (rec.loc < 0 || rec.items == undefined) return;
-    var grid = GRIDS[rec.loc];
+    if (!__mistrimulti_dr_shared(rec.loc) || rec.items == undefined) return;
+    var grid = __mistrimulti_dr_grid(rec.loc);
     if (grid == undefined) return;
     var lost = grid.lost_items;
     for (var i = lost.count() - 1; i >= 0; i--) {
@@ -98,7 +116,10 @@ function __mistrimulti_dr_unlost(rec) {
 // An entry from the network (or built from a local instance) -> the normalised entry, or undefined when anything is wrong.
 function __mistrimulti_dr_entry(e) {
     if (!is_struct(e) || !is_real(e[$ "id"]) || e.id != floor(e.id) || e.id < 1) return undefined;
-    if (!is_real(e[$ "loc"]) || e.loc != floor(e.loc) || e.loc < 0 || e.loc > 255) return undefined;
+    var loc = e[$ "loc"];
+    if (is_string(loc)) {
+        if (string_length(loc) < 4 || string_length(loc) > 16 || string_char_at(loc, 1) != "b") return undefined;
+    } else if (!is_real(loc) || loc != floor(loc) || loc < 0 || loc > 255) return undefined;
     if (!is_real(e[$ "x"]) || !is_real(e[$ "y"]) || abs(e.x) > 100000 || abs(e.y) > 100000) return undefined;
     var g = e[$ "g"];
     if (!is_array(g) || array_length(g) < 1 || array_length(g) > MISTRIMULTI_DR_GROUPS) return undefined;
@@ -181,7 +202,7 @@ function __mistrimulti_dr_remove(dr, id) {
 
 // A puppet instance of an entry, when this game is in its room and has none yet.
 function __mistrimulti_dr_spawn(dr, e) {
-    if (__mistrimulti_dr_room() != e.loc) return;
+    if (!__mistrimulti_dr_same(__mistrimulti_dr_room(), e.loc)) return;
     var known = dr.bound[$ string(e.id)];
     if (known != undefined && instance_exists(known)) return;
     var units = __mistrimulti_dr_units(e);
@@ -238,7 +259,7 @@ function __mistrimulti_dr_publish(dr, rec) {
         rec.state = "local";
         return;
     }
-    var data = { loc: CURRENT_LOCATION_ID, x: round(inst.x), y: round(inst.y), g: groups, f: "", inv: inst.thrown_by_ari == true };
+    var data = { loc: rec.loc, x: round(inst.x), y: round(inst.y), g: groups, f: "", inv: inst.thrown_by_ari == true };
     var rid = mistrimulti_event_request("item_drop", data);
     if (rid == undefined) return;
     rec.state = "pub";
@@ -257,8 +278,8 @@ function __mistrimulti_dr_scan(dr) {
         var key = string(inst);
         alive[$ key] = true;
         var rec = dr.recs[$ key];
-        if (rec == undefined) rec = __mistrimulti_dr_track(dr, inst, room >= 0 ? "new" : "local");
-        if (rec.state == "new" && room >= 0 && r.mask != 0 && r.ticks - rec.born >= MISTRIMULTI_DR_PUBLISH_TICKS
+        if (rec == undefined) rec = __mistrimulti_dr_track(dr, inst, __mistrimulti_dr_shared(room) ? "new" : "local");
+        if (rec.state == "new" && __mistrimulti_dr_shared(room) && r.mask != 0 && r.ticks - rec.born >= MISTRIMULTI_DR_PUBLISH_TICKS
             && dr.pending < MISTRIMULTI_DR_PENDING && inst.kill_timer == -1 && inst.mist_id == undefined) {
             __mistrimulti_dr_publish(dr, rec);
         }
@@ -273,9 +294,9 @@ function __mistrimulti_dr_scan(dr) {
 // Entering a room: puppets for every shared entry of it.
 function __mistrimulti_dr_enter(dr) {
     var room = __mistrimulti_dr_room();
-    if (room == dr.room) return;
+    if (__mistrimulti_dr_same(room, dr.room)) return;
     dr.room = room;
-    if (room < 0) return;
+    if (!__mistrimulti_dr_shared(room)) return;
     for (var i = 0; i < array_length(dr.ids); i++) {
         var e = dr.table[$ dr.ids[i]];
         if (e != undefined) __mistrimulti_dr_spawn(dr, e);
@@ -334,6 +355,10 @@ function __mistrimulti_dr_grant(groups) {
 
 function __mistrimulti_dr_location_ok(peer, loc) {
     var room = peer[$ "room"];
+    if (is_string(loc)) {
+        var b = mistrimulti_building_by_ref(loc);
+        return b != undefined && is_string(room) && room == mistrimulti_room_of_building(b);
+    }
     var prefix = location_id_to_string(loc) + ":";
     return is_string(room) && string_copy(room, 1, string_length(prefix)) == prefix;
 }
@@ -517,7 +542,7 @@ function mistrimulti_drops_give(target) {
     var dr = __mistrimulti_dr();
     var room = __mistrimulti_dr_room();
     var peer = is_real(target) && target >= 0 && target < 8 && target != r.id ? r.peers[target] : undefined;
-    if (!r.enabled || room < 0 || !is_struct(peer) || peer[$ "active"] != true || !is_string(peer[$ "uid"]) || !__mistrimulti_dr_location_ok(peer, room)) return false;
+    if (!r.enabled || !__mistrimulti_dr_shared(room) || !is_struct(peer) || peer[$ "active"] != true || !is_string(peer[$ "uid"]) || !__mistrimulti_dr_location_ok(peer, room)) return false;
     var slot = ARI.inventory.slot(ARI.held_item_index);
     if (slot.item == undefined || slot.count < 1 || slot.count > MISTRIMULTI_DR_COUNT) return false;
     var it = __mistrimulti_ct_norm(slot.item.serialize());
@@ -626,7 +651,7 @@ function mistrimulti_drops_new_day(ctx) {
         var dr = __mistrimulti_dr();
         for (var i = 0; i < array_length(dr.ids); i++) {
             var e = dr.table[$ dr.ids[i]];
-            var grid = e == undefined ? undefined : GRIDS[e.loc];
+            var grid = e == undefined ? undefined : __mistrimulti_dr_grid(e.loc);
             if (grid != undefined) grid.lost_items.push({ x: e.x, y: e.y, items: ListFromArray(__mistrimulti_dr_units(e)) });
         }
         __mistrimulti_dr_clear(dr, false);
@@ -651,6 +676,42 @@ function mistrimulti_drops_day_event(player, data, ctx) {
         mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "The day change for world items failed: " + string(e));
     }
     return true;
+}
+
+// save.game_loaded (guest): the world a guest loads is the host's download, with the host's lost items in it (the items left
+// on the ground at the last day change or save). The host makes them shared entries when it comes into their room; the guest
+// made them again as its own drops when it came there, so every one of them existed twice (found in the game: the farm had
+// two of everything the host had left there). On a guest those copies are taken out; the guest's own leftovers are added later.
+// The grids are not made yet when the save is read: the drops tick does it once they are.
+function mistrimulti_drops_game_loaded(ctx) {
+    var r = __mistrimulti_runtime();
+    if (r.mode == "join") r.dr_forget_lost = true;
+}
+
+function __mistrimulti_dr_forget_lost() {
+    var r = __mistrimulti_runtime();
+    if (r[$ "dr_forget_lost"] != true || !is_array(GRIDS)) return;
+    r.dr_forget_lost = false;
+    try {
+        var grids = [];
+        for (var i = 0; i < array_length(GRIDS); i++) {
+            if (i != LocationId.Dungeon && GRIDS[i] != undefined) array_push(grids, GRIDS[i]);
+        }
+        var all = mistrimulti_buildings();
+        for (var j = 0; j < array_length(all); j++) array_push(grids, DYNAMIC_GRIDS.get(all[j].dyn_index));
+        var n = 0;
+        for (var k = 0; k < array_length(grids); k++) {
+            var lost = grids[k][$ "lost_items"];
+            if (lost == undefined) continue;
+            for (var m = lost.count() - 1; m >= 0; m--) {
+                lost.remove(m);
+                n++;
+            }
+        }
+        if (n > 0) mistrimulti_trace("item", "the host's " + string(n) + " lost item(s) in the downloaded world are the host's to share", 10);
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "The host's lost items could not be cleared: " + string(e));
+    }
 }
 
 // game.save_guard (host): the game is about to store the loose items of this room as lost items. Ours are in the table;
@@ -717,6 +778,7 @@ function mistrimulti_drops_tick() {
             dr.room = -2;
         }
         if (dr.day && mistrimulti_event_emit("item_day", { seed: dr.seed })) dr.day = false;
+        if (r.mode == "join") __mistrimulti_dr_forget_lost();
         __mistrimulti_dr_scan(dr);
         __mistrimulti_dr_enter(dr);
         if (r.mode == "host") __mistrimulti_dr_stream(dr);

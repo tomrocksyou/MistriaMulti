@@ -103,7 +103,7 @@ function mistrimulti_initialize() {
         mmapi_debug_register_fn("mistrimulti.trust", mistrimulti_trust_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.unlock_mines", mistrimulti_devtools_unlock_mines, { mod_name: "mistrimulti" });
     }
-    mmapi_log_info("mistrimulti", "MistriaMulti 0.4.11 loaded: " + r.mode);
+    mmapi_log_info("mistrimulti", "MistriaMulti 0.4.12 loaded: " + r.mode);
     mmapi_log_flush("mistrimulti");
 }
 
@@ -456,6 +456,7 @@ function mistrimulti_register() {
     mmapi_on("game.room_changed", mistrimulti_room_changed);
     mmapi_on("save.game_saving", mistrimulti_progress_game_saving);
     mmapi_on("save.game_loaded", mistrimulti_progress_game_loaded);
+    mmapi_on("save.game_loaded", mistrimulti_drops_game_loaded);
     mmapi_on("save.game_saving", mistrimulti_wallet_game_saving);
     mmapi_on("save.game_loaded", mistrimulti_wallet_game_loaded);
     mmapi_filter("player.gold_delta", mistrimulti_wallet_gold_delta);
@@ -483,5 +484,5 @@ function mistrimulti_register() {
     mistrimulti_dungeon_register_hooks();
 }
 
-mmapi_mod_declare("mistrimulti", "0.4.11");
+mmapi_mod_declare("mistrimulti", "0.4.12");
 mistrimulti_register();

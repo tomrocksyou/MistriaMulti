@@ -139,6 +139,12 @@ it. Every `obj_item` instance is a puppet of an entry, or a private item that no
 8. **Back-pressure/limits**: 256 entries, 6 groups of one item id per entry, 999 units, 8 unconfirmed publications per game.
    A refused publication leaves the item private.
 9. **Join**: the host streams the table (`item_snap`, 2 entries per event, 2 events per tick) with a `reset` flag first.
+   The guest's world is the host's download, which holds the host's lost items: `save.game_loaded` on a guest takes them out
+   of every grid, because the host makes them shared entries when it comes into their room (found in the game: both games
+   made them again and published them, two of everything). A room the host has not visited that day shows them only after it does.
+10. **Places**: a static location by its LocationId, and the inside of a barn, coop or greenhouse by its building's name
+   (`b<x>_<y>`, MistriMultiBuildings.gml), since the games number insides differently. Found in the game: insides were not
+   shared at all, so products and anything put down in a barn stayed on one screen.
 
 ### Gifts (F9)
 

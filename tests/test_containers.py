@@ -917,6 +917,91 @@ def test_leaving_and_entering_a_room_keeps_one_copy():
     print("PASS: leaving and entering a room (the game stores and restores loose items): one copy of every shared item")
 
 
+def test_items_inside_a_building_are_shared():
+    # Found in the game: products dropped in a barn and anything put down there stayed on that player's screen only, because
+    # the insides of barns, coops and greenhouses were not shared at all. They are, under the building's name (the games
+    # number the inside differently).
+    world = make_world(102, jitter=20, loss=0.05)
+    host, g1, g2 = (world.games[i].node for i in (0, 1, 2))
+    barns = {}
+    for node in (host, g1, g2):
+        dyn = 5 if node.slot == 1 else 0
+        inside = node.add_building(64, 52, dyn)
+        kept = []
+        inside["lost_items"] = gml.GStruct(push=lambda e, kept=kept: kept.append(e), count=lambda kept=kept: len(kept),
+                                           get=lambda i, kept=kept: kept[int(i)], remove=lambda i, kept=kept: kept.pop(int(i)))
+        barns[node.slot] = dyn
+    settle(world, 4000)
+
+    def walk_in(slot):
+        world.games[slot].node.grid["dyn_index"] = barns[slot]
+        world.games[slot].feature.room = IN_ROOM
+    walk_in(0)
+    walk_in(1)
+    settle(world, 2000)
+    g1.drop("apple", 3, 100, 100)
+    settle(world, 4000)
+    table = host.rt["dr"]["table"]
+    assert [e["loc"] for e in table.values()] == ["b64_52"], [e["loc"] for e in table.values()]
+    assert table_units(world, "apple") == 3
+    assert len(host.instances) == 1 and len(g2.instances) == 0, (len(host.instances), len(g2.instances))
+    # The host picks it up in the barn: one player gets it, once.
+    host.chase(next(iter(host.instances.values())))
+    settle(world, 3000)
+    assert host.player.total("apple") == 3 and table_units(world, "apple") == 0
+    assert [len(game.node.instances) for game in world.games.values()] == [0, 0, 0]
+    conserved(world, "apple", 3, "barn")
+    # Guest 2 is outside: it does not see what lies in the barn, and it cannot take it; walking in, it does.
+    host.drop("bread", 2, 120, 100)
+    settle(world, 4000)
+    assert len(g1.instances) == 1 and len(g2.instances) == 0
+    walk_in(2)
+    settle(world, 3000)
+    assert len(g2.instances) == 1
+    g2.chase(next(iter(g2.instances.values())))
+    settle(world, 3000)
+    assert g2.player.total("bread") == 2 and table_units(world, "bread") == 0
+    conserved(world, "bread", 2, "barn")
+    clean(world, "barn")
+    print("PASS: items on the ground inside a barn are shared with the players in it, under the building's name")
+
+
+def test_the_hosts_lost_items_are_not_made_again_by_a_guest():
+    # Found in the game: a guest's world is the host's download, with the host's lost items in it. Both games made those items
+    # again when they came into the room, and both published them: the farm had two of everything the host had left there.
+    world = make_world(103, jitter=20, loss=0.05)
+    host, g1, g2 = (world.games[i].node for i in (0, 1, 2))
+    settle(world, 4000)
+    left = lambda: gml.GStruct(x=150, y=90, items=host.interp.builtins["ListFromArray"]([make_item("bread") for _ in range(4)]))
+    for node in (host, g1, g2):
+        node.leave_room()
+        node.lost.append(left())          # the saved world, and the same in each guest's download
+    world.run(300)
+    # The grids are made after the save is read (found in the game): the guest forgets the lost items on its next tick.
+    grids = [game.node.interp.builtins["GRIDS"] for game in world.games.values()]
+    for game in world.games.values():
+        game.node.interp.builtins["GRIDS"] = None
+        game.node.interp.call("mistrimulti_drops_game_loaded", gml.GStruct(save_path="C:/saves/world"))
+    world.run(300)
+    assert len(g1.lost) == 1
+    for game, g in zip(world.games.values(), grids):
+        game.node.interp.builtins["GRIDS"] = g
+    world.run(300)
+    assert len(g1.lost) == 0 and len(g2.lost) == 0
+    assert len(host.lost) == 1                  # the host keeps its own
+    for node in (g1, g2, host):
+        node.enter_room()
+    settle(world, 5000)
+    assert table_units(world, "bread") == 4, table_units(world, "bread")
+    assert [len(game.node.instances) for game in world.games.values()] == [1, 1, 1]
+    g2.chase(next(iter(g2.instances.values())))
+    settle(world, 3000)
+    assert g2.player.total("bread") == 4 and table_units(world, "bread") == 0
+    conserved(world, "bread", 4, "download")
+    clean(world, "download")
+    print("PASS: the host's lost items in a guest's downloaded world are made once, by the host")
+
+
 def test_gift():
     world = make_world(110, jitter=20, loss=0.05)
     settle(world, 4000)
@@ -1018,6 +1103,8 @@ def main():
     test_claim_races_under_faults()
     test_day_change_and_lost_items()
     test_leaving_and_entering_a_room_keeps_one_copy()
+    test_items_inside_a_building_are_shared()
+    test_the_hosts_lost_items_are_not_made_again_by_a_guest()
     test_gift()
     test_shipping_bins_are_shared()
     test_loot_seed()
