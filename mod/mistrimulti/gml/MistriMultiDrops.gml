@@ -164,6 +164,9 @@ function __mistrimulti_dr_spawn(dr, e) {
     if (known != undefined && instance_exists(known)) return;
     var units = __mistrimulti_dr_units(e);
     if (array_length(units) == 0) return;
+    // 1.0.9 asserts that an obj_item holds at most one stack (its own drops are split); a bigger entry can only come from an
+    // older game or a forged peer, and is not shown rather than stop the game.
+    if (array_length(units) > units[0].prototype.max_stack) return;
     mistrimulti_trace("item", "spawn shared item " + string(e.id) + " at " + string(e.x) + "," + string(e.y) + " loc " + string(e.loc), 200);
     var inst = instance_create_layer(e.x, e.y, "Instances", obj_item);
     inst.setup(ListFromArray(units));

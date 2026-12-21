@@ -11,7 +11,7 @@
 // multiplayer worlds (as an ANCHOR text node, see MistriMultiHudText.gml), and it logs every change of its text with the reason, so a missing or wrong badge can be diagnosed
 // from the game's log (mod_data/mistrimulti log) instead of guessed.
 // Add a version here only after testing the mod against it.
-function mistrimulti_supported_versions() { return ["1.0.6", "1.0.8"]; }
+function mistrimulti_supported_versions() { return ["1.0.6", "1.0.8", "1.0.9"]; }
 
 function mistrimulti_game_version_text() {
     try { return version_to_string(GAME_VERSION); } catch (e) { return ""; }

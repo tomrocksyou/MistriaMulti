@@ -230,7 +230,7 @@ function mistrimulti_tick() {
         frame.z = round(ari.z * 10) / 10;
         frame.c = ari.cardinal;
         frame.ba = ari.par.base_animation() ?? AnimationName.Idle;
-        frame.att = ari.par.attachment == undefined ? -1 : ari.par.attachment.name;
+        frame.att = mistrimulti_attachment_name(ari.par.attachment);
         frame.ma = -1;
         for (var i = 0; i < array_length(ari.par.slots); i++) {
             var ma = ari.par.slots[i].modifier.animation_name;
