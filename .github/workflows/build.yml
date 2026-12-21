@@ -62,7 +62,7 @@ jobs:
             LICENSE
             CONTACT.md
   updater:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Wine jobs: ubuntu-26.04 (ubuntu-latest since Dec 2026) has no /usr/lib/wine/wine64
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y nasm lld llvm wine64 xvfb xauth
@@ -80,7 +80,7 @@ jobs:
           name: mistrimulti-manager
           path: build/MistriMulti.exe
   launcher:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Wine jobs: ubuntu-26.04 (ubuntu-latest since Dec 2026) has no /usr/lib/wine/wine64
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y nasm lld llvm wine64 xvfb xauth
