@@ -141,6 +141,62 @@ function mistrimulti_ranch_register_hooks() {
     mmapi_override("object.interact", mistrimulti_ranch_object_interact);
     mmapi_on("ui.menu_opened", mistrimulti_ranch_menu_opened);
     mmapi_on("game.new_day", mistrimulti_ranch_new_day);
+    mmapi_guard("input.take_press", mistrimulti_guest_world_press);
+    mmapi_on("ui.menu_opened", mistrimulti_guest_world_menu_opened);
+}
+
+// ---- guest refusals (0.4.15) ------------------------------------------------------------------------------------------
+// Four things change the world only in the guest's own copy and are never sent to the host: museum donations, seal tablet
+// offerings, the daycare and baiting a fish trap. Until a host request exists a guest is refused before anything is
+// consumed. The host and single player never reach these functions' refusals (the mode must be "join").
+
+function __mistrimulti_guest_obj(subject, asset) {
+    try { return is_struct(subject) || is_numeric(subject) ? subject.object_index == asset : false; }
+    catch (e) { return false; }
+}
+
+// input.take_press: the press on the museum ledger, a seal tablet's offering or a fish trap's bait is dropped (false).
+function mistrimulti_guest_world_press(ctx) {
+    if (!__mistrimulti_ranch_on("join")) return undefined;
+    try {
+        var key = ctx.local_key;
+        var subject = ctx.subject;
+        if (key == "misc_local/interact" && __mistrimulti_guest_obj(subject, obj_museum)) {
+            __mistrimulti_ranch_say("In multiplayer only the host can donate to the museum.");
+            return false;
+        }
+        if (key == "misc_local/interact" && __mistrimulti_guest_obj(subject, obj_seal_tablet)) {
+            __mistrimulti_ranch_say("In multiplayer only the host can offer items to the seal tablets.");
+            return false;
+        }
+        if (key == "misc_local/add_bait" && __mistrimulti_guest_obj(subject, obj_fish_trap)) {
+            __mistrimulti_ranch_say("In multiplayer only the host can bait the fish trap.");
+            return false;
+        }
+    } catch (e) {
+        __mistrimulti_ranch_warn("A guest refusal failed: " + string(e));
+    }
+    return undefined;
+}
+
+// ui.menu_opened: the daycare is reached through a choice in Hayden's shop, not an interaction, so the menu itself is
+// closed (from the tick, once the shop has finished opening it).
+function mistrimulti_guest_world_menu_opened(ctx) {
+    if (!__mistrimulti_ranch_on("join") || ctx.kind != Menu.Daycare) return;
+    __mistrimulti_runtime().guest_daycare_menu = ctx.menu;
+}
+
+function mistrimulti_guest_world_tick() {
+    var r = __mistrimulti_runtime();
+    var menu = r[$ "guest_daycare_menu"];
+    if (menu == undefined) return;
+    r.guest_daycare_menu = undefined;
+    try {
+        if (!menu.close_requested) menu.close();
+        __mistrimulti_ranch_say("In multiplayer only the host can use the daycare.");
+    } catch (e) {
+        __mistrimulti_ranch_warn("The daycare could not be closed: " + string(e));
+    }
 }
 
 // ---- helpers -----------------------------------------------------------------------------------------
@@ -1885,6 +1941,7 @@ function mistrimulti_ranch_tick() {
     if (rc.busy != "" && rc.n > rc.busy_until) rc.busy = "";
     // A failure here must never reach the game's frame: it is logged and tried again on the next tick.
     try {
+        if (r.mode == "join") mistrimulti_guest_world_tick();
         if (r.mode == "host") {
             __mistrimulti_ranch_host_tick(r, rc);
         } else if (r.mode == "join") {
