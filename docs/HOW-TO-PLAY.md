@@ -94,6 +94,8 @@ appears. The check never delays the game and stays silent when you are offline.
   moved. Do the Steam setup step again.
 - A friend cannot find or reach the host: check that both are logged in to Tailscale and on the same Tailscale network, and
   type the host's `100.` address by hand. Windows may ask whether `mistrimulti-helper.exe` may use the network: allow it.
+- You pressed Cancel on that Windows box, so friends cannot reach you: open **Windows Security > Firewall & network protection >
+  Allow an app through firewall**, tick `mistrimulti-helper` for Private networks, and host again.
 - "That player slot is already in use": press **Try again**.
 - You pressed Cancel in a Host or Join screen: just press **Multiplayer** (or **New Game**) again.
 - The character editor did not appear after joining: send the log (below); it says why.
