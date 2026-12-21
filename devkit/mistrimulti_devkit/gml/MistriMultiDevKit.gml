@@ -116,7 +116,15 @@ function mmdev_state() {
     return out;
 }
 
-function mmdev_goto(name) { return mmdev_bugger("goto " + string(name)); }
+// Leaving a room while one of the game's scenes plays crashed the game (the scene went on animating actors that were gone).
+function __mmdev_scene_playing() {
+    try { return MIST.is_running(); } catch (e) { return false; }
+}
+
+function mmdev_goto(name) {
+    if (__mmdev_scene_playing()) return __mmdev_say("goto: a scene is playing; try again when it ends");
+    return mmdev_bugger("goto " + string(name));
+}
 
 // ---- driving a player for two-game tests: go into a building, stand next to an animal, pet, save --------------------------
 
@@ -134,6 +142,7 @@ function __mmdev_building_at(tx, ty) {
 function mmdev_enter(tx, ty) {
     if (!__mmdev_in_world()) return __mmdev_say("enter: load a world first");
     var bd = __mmdev_building_at(tx, ty);
+    if (__mmdev_scene_playing()) return __mmdev_say("enter: a scene is playing; try again when it ends");
     if (bd == undefined || bd[$ "dyn_index"] == undefined) return __mmdev_say("enter: no building with a room at " + string(tx) + "," + string(ty));
     goto_dynamic_location(bd.dyn_index, true);
     return __mmdev_say("enter: going into " + object_id_to_string(bd.object_id));
@@ -180,6 +189,28 @@ function mmdev_pet(name) {
     return __mmdev_say("pet: no animal " + string(name));
 }
 
+// Drops n of an item on the ground next to the player, the way the game drops things (drop_item).
+function mmdev_drop(item_name, count = 1) {
+    if (!__mmdev_in_world()) return __mmdev_say("drop: load a world first");
+    var id = try_string_to_item_id(string(item_name));
+    if (id == undefined) return __mmdev_say("drop: no item " + string(item_name));
+    var n = is_real(count) ? clamp(floor(count), 1, 20) : 1;
+    var list = [];
+    for (var i = 0; i < n; i++) array_push(list, new LiveItem(id));
+    drop_item(list, obj_ari.x, obj_ari.y + 16);
+    return __mmdev_say("drop: " + string(n) + " " + string(item_name));
+}
+
+// Loose items here and the items this room keeps for later (the game's lost items of the room).
+function mmdev_items() {
+    if (!__mmdev_in_world()) return { in_world: false };
+    var here = [];
+    with (obj_item) array_push(here, item_id_to_string(self.item_id) + "x" + string(self.items.count()) + "@" + string(round(x)) + "," + string(round(y)));
+    var kept = 0;
+    try { kept = GRID.lost_items.count(); } catch (e) {}
+    return { loc: location_id_to_string(CURRENT_LOCATION_ID), here: here, kept: kept };
+}
+
 // Host / single player: saves the world where the player stands (the journal's save), so a guest can download it.
 function mmdev_save() {
     if (!__mmdev_in_world()) return __mmdev_say("save: load a world first");
@@ -217,6 +248,8 @@ function mmdev_register() {
         mmapi_debug_register_fn("mmdev.near", mmdev_near, { mod_name: "mistrimulti_devkit", args: ["animal"] });
         mmapi_debug_register_fn("mmdev.pet", mmdev_pet, { mod_name: "mistrimulti_devkit", args: ["animal"] });
         mmapi_debug_register_fn("mmdev.save", mmdev_save, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.drop", mmdev_drop, { mod_name: "mistrimulti_devkit", args: ["item", "count"] });
+        mmapi_debug_register_fn("mmdev.items", mmdev_items, { mod_name: "mistrimulti_devkit" });
     } catch (e) {}
 }
 

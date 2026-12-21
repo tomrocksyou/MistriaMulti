@@ -454,6 +454,44 @@ def test_join_flow():
     print("PASS: menu: Join a game scans, lists the hosts found, joins the picked one and enters the world after the download")
 
 
+def test_a_second_join_reads_the_new_slot():
+    """Found in the game: a guest joined (slot 4), the host restarted before the guest entered the world, and the guest joined
+    again from the title (the launcher gave slot 7). The mod kept slot 4 and waited on a helper that was gone."""
+    env = make()
+    env.launcher.hosts = hosts(("192.168.1.30", "PC", 0))
+    env.launcher.script["scan"] = [("idle", 0, "none")]
+    env.launcher.script["join"] = [("joining", 0, "join"), ("ready", 0, "join")]
+    for round_ in range(2):
+        env.rt["initialized"] = True                     # the mod read control.json for the session before
+        env.rt["enabled"] = True
+        env.begin("load", None)
+        env.tap("Join a game")
+        env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+        env.tap("PC")
+        env.frames(14)
+        assert env.launcher.cmds[-1]["cmd"] == "join"
+        assert env.rt["initialized"] is False and env.rt["enabled"] is False, (round_, env.rt)
+        env.until(lambda: not env.open_screens() and env.entered)
+        env.entered.clear()
+        env.interp.call("mistrimulti_menu_title_entered")
+        env.frames(5)
+    rt = env.rt
+    rt["initialized"] = True
+    rt["enabled"] = True
+    env.interp.call("mistrimulti_menu_send", "join", GStruct(host="10.0.0.2", port="7777"))
+    assert rt["initialized"] is False and rt["enabled"] is False
+    rt["initialized"] = True
+    rt["enabled"] = True
+    env.interp.call("mistrimulti_menu_send", "host", GStruct(name="x"))
+    assert rt["initialized"] is False and rt["enabled"] is False
+    rt["initialized"] = True
+    rt["enabled"] = True
+    env.interp.call("mistrimulti_menu_send", "stop", None)
+    env.interp.call("mistrimulti_menu_send", "scan", None)
+    assert rt["initialized"] is True and rt["enabled"] is True     # stopping or scanning never touches a running world
+    print("PASS: menu: a new host or join makes the mod read its new player slot, so a second join from the title works")
+
+
 def test_join_password_and_room():
     env = make()
     env.launcher.hosts = hosts(("192.168.1.30", "PC", 2 | 1))
@@ -1674,7 +1712,7 @@ def e2e_world(launcher, helper, fake):
         shutil.rmtree(guest_root, ignore_errors=True)
 
 
-ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_join_password_and_room,
+ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
        test_typed_address_and_errors, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
        test_title_entered_stops_sessions, test_texts_and_keys, test_failure_never_reaches_the_game, test_badge,
        test_badge_in_world, test_badge_on_screen_is_robust, test_every_cancel_path_resets_and_can_restart, test_stuck_flags_heal_themselves,

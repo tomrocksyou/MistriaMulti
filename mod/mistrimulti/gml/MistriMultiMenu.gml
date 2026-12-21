@@ -128,6 +128,14 @@ function mistrimulti_menu_poll() {
 // so a "stop" right after a "join" cannot replace it (and a rename onto an existing file is never needed).
 function mistrimulti_menu_send(cmd, fields) {
     var m = __mistrimulti_menu();
+    // A new host or join gets a new player slot and bridge from the launcher (control.json). The mod read the last one when that
+    // session began, and only the title screen's entry forgets it: a second join from the title (the host restarted, or the
+    // player backed out of the save list) kept the old slot and talked to a helper that was gone. Read it again at the next tick.
+    if (cmd == "host" || cmd == "join") {
+        var rt = __mistrimulti_runtime();
+        rt.enabled = false;
+        rt.initialized = false;
+    }
     // The first number is spread by the clock, so a command can never look like one the launcher already answered.
     if (m.seq == 0) m.seq = floor(get_timer() / 1000000) mod 90000 + 1;
     m.seq++;
