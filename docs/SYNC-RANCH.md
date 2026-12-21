@@ -68,6 +68,7 @@ work inside closures), so they happen locally and the guest's tick notices the d
 | Host agrees | nothing more (a sale whose real value differs from the guest's is corrected by the difference) |
 | Host refuses (already sold, expecting, already bought) | the sale's gold is taken back, or the purchase (gold and items) is given back, **once**, from the cost the game's data defines |
 | Answer lost because the host restarted | a sale waits for the first snapshot of the new host: if the animal is still there the sale did not happen and the gold is taken back; if it is gone, it stands |
+| Never decided: the connection was cut, the answer was lost, or the host had counted the player out for a moment (`not_in_world`) | the action is asked again (up to 30 times, a second apart) until the host decides; meanwhile host records keep this player's pet and typed name. Found in the game: a pet made during a 15 s outage was lost on both sides |
 | Host state arrives before the guest's tick noticed | the changes are reported first (`watch` runs before every barn and world message is applied), and an animal in a pending sale is not recreated |
 
 ## Replication

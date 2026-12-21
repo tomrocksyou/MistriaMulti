@@ -60,15 +60,37 @@ function __mistrimulti_dr_instances() {
     return list;
 }
 
+// items: the instance's own list, which the game stores by reference when it keeps the item as a lost item of the room
+// (see __mistrimulti_dr_unlost); loc: the shared location it lies in, or -1.
 function __mistrimulti_dr_track(dr, inst, state) {
-    var rec = { inst: inst, state: state, wid: 0, born: __mistrimulti_runtime().ticks, rid: "", claim: "", retry: 0, origin: true };
+    var rec = { inst: inst, state: state, wid: 0, born: __mistrimulti_runtime().ticks, rid: "", claim: "", retry: 0, origin: true,
+        items: inst.items, loc: __mistrimulti_dr_room(), gone: false };
     dr.recs[$ string(inst)] = rec;
     return rec;
 }
 
+// The instance is gone without a pickup: the player left the room, and the game kept it as a lost item of that room, which
+// it would create again as a new item when someone comes back. A shared item lives in the table (it comes back as a puppet),
+// so that stored copy is taken out again. Private items keep the game's own behaviour.
 function __mistrimulti_dr_untrack(dr, rec) {
     if (rec.wid != 0 && dr.bound[$ string(rec.wid)] == rec.inst) struct_remove(dr.bound, string(rec.wid));
     struct_remove(dr.recs, string(rec.inst));
+    if (rec.wid != 0) __mistrimulti_dr_unlost(rec);
+    else if (rec.state == "pub") rec.gone = true;      // its entry is on the way: decided when the host answers
+}
+
+function __mistrimulti_dr_unlost(rec) {
+    if (rec.loc < 0 || rec.items == undefined) return;
+    var grid = GRIDS[rec.loc];
+    if (grid == undefined) return;
+    var lost = grid.lost_items;
+    for (var i = lost.count() - 1; i >= 0; i--) {
+        var e = lost.get(i);
+        if (is_struct(e) && e[$ "items"] == rec.items) {
+            mistrimulti_trace("item", "shared item " + string(rec.wid) + " left with the room: not kept as a lost item", 200);
+            lost.remove(i);
+        }
+    }
 }
 
 // ---- entries ----------------------------------------------------------------------------------------------
@@ -195,6 +217,7 @@ function __mistrimulti_dr_clear(dr, keep) {
             rec.born = __mistrimulti_runtime().ticks;
         } else {
             if (instance_exists(rec.inst)) instance_destroy(rec.inst);
+            else __mistrimulti_dr_unlost(rec);      // gone with a room this game left: not a lost item of this game's
             struct_remove(dr.recs, names[i]);
         }
     }
@@ -433,6 +456,11 @@ function __mistrimulti_dr_created(dr, result, ctx) {
         return;
     }
     __mistrimulti_dr_put(dr, e);
+    if (rec != undefined && rec.gone) {
+        // The dropper left the room before the answer: the entry is now the item, not the copy the game kept.
+        rec.wid = e.id;
+        __mistrimulti_dr_unlost(rec);
+    }
     if (rec != undefined && dr.recs[$ string(rec.inst)] == rec && instance_exists(rec.inst)) {
         rec.state = e.f != "" && e.f != __mistrimulti_runtime().uid ? "locked" : "shared";
         rec.wid = e.id;

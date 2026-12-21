@@ -61,6 +61,7 @@ function __mistrimulti_ranch_reset(rc) {
     rc.busy_until = 0;
     rc.pending = {};          // request id -> what to do with the answer
     rc.inflight = {};         // duplicate guard for reported actions
+    rc.redo = {};             // guest: reported actions the host never decided (connection cut), asked again
     rc.unresolved = [];       // guest: sales whose answer was lost (decided by the next snapshot)
     rc.deferred = {};         // guest: building records for buildings that do not exist yet
     rc.retry = [];            // guest: structures that could not be placed yet
@@ -344,7 +345,8 @@ function __mistrimulti_ranch_upsert(rc, b, rec) {
         }
         var typed = a.name;
         __mistrimulti_ranch_set_fields(a, rec);
-        if (struct_exists(rc.inflight, "rename:" + string(a.idx))) a.name = typed;     // the host has not seen the new name yet
+        if (__mistrimulti_ranch_asking(rc, "rename:" + string(a.idx))) a.name = typed;     // the host has not seen the new name yet
+        if (__mistrimulti_ranch_asking(rc, "pet:" + string(a.idx))) a.has_been_pat = true;  // nor this player's pet
     }
     __mistrimulti_ranch_note(rc, a, __mistrimulti_ranch_bid(b));
 }
@@ -473,6 +475,7 @@ function __mistrimulti_ranch_session(rc) {
     rc.got = {};
     rc.pool = {};
     rc.inflight = {};
+    rc.redo = {};
     rc.busy = "";
     rc.deferred = {};
     rc.world_known = undefined;
@@ -820,6 +823,7 @@ function __mistrimulti_ranch_ask(rc, key, data, extra) {
     if (rid == undefined) return undefined;
     extra.a = data.a;
     extra.key = key;
+    extra.d = data;
     rc.pending[$ rid] = extra;
     if (key != "") rc.inflight[$ key] = rid;
     return rid;
@@ -896,6 +900,12 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     struct_remove(rc.pending, ctx.id);
     if (p.key != "") struct_remove(rc.inflight, p.key);
     if (rc.busy == ctx.id) rc.busy = "";
+    var reported = p.a == "pet" || p.a == "rename" || p.a == "move";
+    if (reported && p.key != "" && (ctx.lost || ctx.expired || !is_struct(result) || result[$ "why"] == "not_in_world")) {
+        // Never decided (the connection was cut, or the host had counted this player out meanwhile): the game already did
+        // it here, so ask again. The host answers "already" if it did apply it.
+        rc.redo[$ p.key] = { d: p.d, tries: p[$ "tries"] ?? 0 };
+    }
     if (ctx.lost || ctx.expired || !is_struct(result)) {
         // The host restarted or forgot the answer: nothing was charged. A sale is decided by the next snapshot.
         if (p.a == "sell") array_push(rc.unresolved, { i: p.i, g: p.g });
@@ -1818,10 +1828,34 @@ function mistrimulti_ranch_tick() {
             if (rc.n mod 20 == 3) __mistrimulti_ranch_watch_world(rc);
             if (rc.n mod 20 == 7) __mistrimulti_ranch_retry_tick(rc);
             if (rc.n mod 20 == 11) __mistrimulti_ranch_deferred_tick(rc);
+            if (rc.n mod 20 == 15 && rc.synced) __mistrimulti_ranch_redo_tick(rc);
         }
         if (rc.synced || r.mode == "host") __mistrimulti_ranch_collect_tick(rc);
     } catch (e) {
         __mistrimulti_ranch_warn("The ranch sync tick failed: " + string(e));
+    }
+}
+
+// A reported action of this player that the host has not decided yet (in flight, or to be asked again).
+function __mistrimulti_ranch_asking(rc, key) {
+    return struct_exists(rc.inflight, key) || struct_exists(rc.redo, key);
+}
+
+#macro MISTRIMULTI_RANCH_REDO_TRIES 30
+
+function __mistrimulti_ranch_redo_tick(rc) {
+    var keys = struct_get_names(rc.redo);
+    for (var i = 0; i < array_length(keys); i++) {
+        var key = keys[i];
+        if (struct_exists(rc.inflight, key)) continue;
+        var e = rc.redo[$ key];
+        e.tries++;
+        var rid = __mistrimulti_ranch_ask(rc, key, e.d, { tries: e.tries });
+        if (is_string(rid) && rid != "") struct_remove(rc.redo, key);
+        else if (e.tries > MISTRIMULTI_RANCH_REDO_TRIES) {
+            struct_remove(rc.redo, key);
+            __mistrimulti_ranch_warn("A ranch action could not reach the host: " + key);
+        }
     }
 }
 

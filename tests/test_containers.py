@@ -131,7 +131,12 @@ class ContainerNode(FeatureNode):
         self.used = []
         self.ari = Inst(uid=0, x=80, y=80)
         self.rng = random.Random(self.slot_seed())
-        grid = gml.GStruct(dyn_index=None, lost_items=gml.GStruct(push=lambda e: self.lost.append(e)))
+        lost = self.lost
+
+        def lost_remove(i):
+            del lost[int(i)]
+        grid = gml.GStruct(dyn_index=None, lost_items=gml.GStruct(push=lambda e: lost.append(e), count=lambda: len(lost),
+                                                                   get=lambda i: lost[int(i)], remove=lost_remove))
         self.grid = grid
 
         def give_item(item, count=1, *flags):
@@ -213,6 +218,23 @@ class ContainerNode(FeatureNode):
         inst["setup"](self.interp.builtins["ListFromArray"]([make_item(name) for _ in range(n)]))
         inst["thrown_by_ari"] = thrown
         return inst
+
+    def leave_room(self):
+        """The player walks out (Game's room end): the game stores every loose item of the room as a lost item of its
+        grid (store_loose_items_as_lost: x, y and the instance's own items list) and the instances go with the room."""
+        for inst in list(self.instances.values()):
+            self.grid["lost_items"]["push"](gml.GStruct(x=inst["x"], y=inst["y"], items=inst["items"]))
+        self.instances.clear()
+        self.grid["dyn_index"] = 9          # standing in a building: items are not shared there
+
+    def enter_room(self):
+        """The player walks back in: the grid restores its lost items as new resting instances (restore_lost_items)."""
+        self.grid["dyn_index"] = None
+        for e in list(self.lost):
+            inst = self.interp.builtins["instance_create_layer"](e["x"], e["y"], "Instances", "obj_item")
+            inst["setup"](e["items"])
+            inst["v_counter"] = 60
+        self.lost.clear()
 
     def chase(self, inst):
         """The player's magnet reaches the item: the game starts picking it up."""
@@ -838,6 +860,63 @@ def test_day_change_and_lost_items():
     print("PASS: day change: shared items move to the host's lost items, every puppet is removed")
 
 
+def lost_units(world, name):
+    """Items waiting in the grids' lost items (they come back when their player walks into the room again)."""
+    total = 0
+    for game in world.games.values():
+        for e in game.node.lost:
+            items = e["items"]
+            total += sum(1 for i in range(items["count"]()) if items["get"](i)["name"] == name)
+    return total
+
+
+def test_leaving_and_entering_a_room_keeps_one_copy():
+    # The game stores every loose item when a player leaves a room and creates them again when the player comes back.
+    # Shared items (puppets and the dropper's own) must come back as the same entry, never as a new drop.
+    world = make_world(101, jitter=20, loss=0.05)
+    settle(world, 4000)
+    host, g1, g2 = (world.games[i].node for i in (0, 1, 2))
+    g1.drop("apple", 3, 100, 100)
+    host.drop("bread", 2, 120, 100)
+    settle(world, 4000)
+    assert table_units(world, "apple") == 3 and table_units(world, "bread") == 2
+    for rounds in range(3):
+        for node in (g1, host, g2):
+            node.leave_room()
+            world.run(600)
+            node.enter_room()
+            settle(world, 3000)
+            assert table_units(world, "apple") == 3 and table_units(world, "bread") == 2, (
+                rounds, node.slot, table_units(world, "apple"), table_units(world, "bread"))
+            counts = [len(game.node.instances) for game in world.games.values()]
+            assert counts == [2, 2, 2], (rounds, node.slot, counts)
+            assert lost_units(world, "apple") == 0 and lost_units(world, "bread") == 0
+    conserved(world, "apple", 3, "rooms")
+    conserved(world, "bread", 2, "rooms")
+    # Picked up while a player was away: it does not come back when that player returns.
+    g2.leave_room()
+    world.run(500)
+    host.chase(next(i for i in host.instances.values() if i["items"]["first"]()["name"] == "apple"))
+    settle(world, 3000)
+    g2.enter_room()
+    settle(world, 4000)
+    assert table_units(world, "apple") == 0 and host.player.total("apple") == 3
+    assert [len(game.node.instances) for game in world.games.values()] == [1, 1, 1]
+    conserved(world, "apple", 3, "away")
+    # A day passes while a guest is out of the room: the host keeps the items (its lost items), the guest no copy.
+    g1.leave_room()
+    world.run(300)
+    host.interp.call("mistrimulti_drops_new_day", gml.GStruct(total_days=2))
+    settle(world, 3000)
+    g1.enter_room()
+    settle(world, 4000)
+    assert table_units(world, "bread") == 0 and len(g1.lost) == 0 and len(g1.instances) == 0, (
+        table_units(world, "bread"), len(g1.lost), len(g1.instances))
+    assert sum(e["items"]["count"]() for e in host.lost) == 2
+    clean(world, "rooms")
+    print("PASS: leaving and entering a room (the game stores and restores loose items): one copy of every shared item")
+
+
 def test_gift():
     world = make_world(110, jitter=20, loss=0.05)
     settle(world, 4000)
@@ -938,6 +1017,7 @@ def main():
     test_item_drop_and_claim()
     test_claim_races_under_faults()
     test_day_change_and_lost_items()
+    test_leaving_and_entering_a_room_keeps_one_copy()
     test_gift()
     test_shipping_bins_are_shared()
     test_loot_seed()

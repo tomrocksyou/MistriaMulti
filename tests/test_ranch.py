@@ -892,6 +892,56 @@ def test_guest_away_and_back():
     print("PASS: a guest that was away comes back to the host's current state")
 
 
+def test_pet_during_an_outage():
+    # Found in the game: a guest petted an animal while its connection was cut for 15 s. The request reached the host only
+    # after the host had counted the guest out (or never), the host's barn record then put "not petted" back, and the pet
+    # was lost on both sides. A reported action is retried until the host has decided it.
+    for seed in (31, 32, 33):
+        world = make_world(seed, loss=0.05, jitter=30)
+        host, g1, g2 = fakes(world)
+        settle(world, 4000)
+        world.net.partition(0, 1)
+        settle(world, 1000)
+        a = g1.find_animal(1002)
+        a.has_been_pat = True
+        a.heart_points += 4
+        settle(world, 14000)
+        world.net.partition(0, 1, False)
+        settle(world, 15000)
+        assert host.find_animal(1002).has_been_pat is True and host.find_animal(1002).heart_points == 4, (
+            seed, host.find_animal(1002).has_been_pat, host.find_animal(1002).heart_points)
+        assert_same_animals(world, "pet during an outage")
+        assert_clean(world)
+    # The same when the host refuses it because it has counted the guest out for a moment (as the real host did).
+    world = make_world(34, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    hnode = world.games[0].node
+    real = hnode.interp.functions["__mistrimulti_ranch_do_pet"]
+    refused = []
+
+    def counted_out(rc, d):
+        if len(refused) < 3:
+            refused.append(d)
+            return gml.GStruct(ok=False, why="not_in_world")
+        return real(rc, d)
+    hnode.interp.functions["__mistrimulti_ranch_do_pet"] = counted_out
+    world.net.partition(0, 1)
+    settle(world, 1000)
+    a = g1.find_animal(2001)
+    a.has_been_pat = True
+    a.heart_points += 4
+    settle(world, 14000)
+    world.net.partition(0, 1, False)        # the host's barn records arrive while the request is still undecided
+    settle(world, 15000)
+    assert len(refused) == 3, refused
+    assert host.find_animal(2001).has_been_pat is True and host.find_animal(2001).heart_points == 4
+    assert g1.find_animal(2001).has_been_pat is True
+    assert_same_animals(world, "pet refused while counted out")
+    assert_clean(world)
+    print("PASS: a pet made while the connection was cut (or refused while the host counted the guest out) reaches the host")
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     only = sys.argv[1:]
