@@ -6,7 +6,7 @@ Supported game versions: 1.0.6 and 1.0.8 (on any other version the badge says th
 ## What you need
 
 - Fields of Mistria on Steam.
-- **MOMI** (Mods of Mistria Installer): https://github.com/Garethp/Mods-of-Mistria-Installer/releases
+- **MOMI** (Mods of Mistria Installer): https://github.com/Garethp/Mods-of-Mistria-Installer/releases (game 1.0.9 needs MOMI 0.19 or later)
 - **Tailscale** (free), so your computers can reach each other over the Internet: https://tailscale.com/download
   Install it on every computer, log in, and invite your friends to your Tailscale network (or share your computer with them
   from the Tailscale admin page). Players on the same home network can skip Tailscale.
@@ -34,14 +34,14 @@ Supported game versions: 1.0.6 and 1.0.8 (on any other version the badge says th
 
 Start the game from Steam as usual.
 
-- **Host:** New Game (or Load Game) > **Multiplayer** > **Host a game** > **Start hosting** (you can set a password first).
+- **Host:** **Multiplayer** on the title screen (or New Game / Load Game > **Multiplayer**) > **Host a game** > **Start hosting** (you can set a password first).
   The game shows your addresses: give your friends the one that starts with `100.` (Tailscale). Press **Start playing**.
   A **new** world saves itself as soon as you can move at home ("your new world is saved. Friends can join now"). For an older
   world, friends get your world as of your last save, so sleep once first. If a friend sees "The host has started a new world but has
   not saved it yet", just sleep or save once and have them press **Join again**.
   When you start a **new** world you also choose how hearts with villagers work: each player's own (recommended) or shared.
   Dating and marriage are always per player, and two players can't date or marry the same villager.
-- **Join:** New Game > **Multiplayer** > **Join a game**. Pick the host from the list, or choose **Type an address** and type
+- **Join:** **Multiplayer** on the title screen (or New Game > **Multiplayer**) > **Join a game**. Pick the host from the list, or choose **Type an address** and type
   the host's `100.` address. Type the password if asked. The host's world downloads and opens.
   **A character per world:** on **New Game** you make a new character for that world in the game's character editor (your solo
   characters are never used or changed). If you already have a character in that world you are asked **Keep mine** or **New
@@ -95,7 +95,7 @@ appears. The check never delays the game and stays silent when you are offline.
 - A friend cannot find or reach the host: check that both are logged in to Tailscale and on the same Tailscale network, and
   type the host's `100.` address by hand. Windows may ask whether `mistrimulti-helper.exe` may use the network: allow it.
 - "That player slot is already in use": press **Try again**.
-- You pressed Cancel in a Host or Join screen: just press **New Game** again.
+- You pressed Cancel in a Host or Join screen: just press **Multiplayer** (or **New Game**) again.
 - The character editor did not appear after joining: send the log (below); it says why.
 - Reporting a bug: on Windows press **Collect Logs** in `MistriMulti.exe` right after the problem happens (before you restart the
   game, the logs are rewritten at every start). It copies the logs into one folder, `Documents\MistriMulti Backups\Logs-<time>`, and

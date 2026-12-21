@@ -1,8 +1,20 @@
-# Plan: game 1.0.9 against MistriaMulti 0.4.8
+# Game 1.0.9 against MistriaMulti
 
-Status: **desk check only, 2026-12-21.** The 1.0.9 scripts have not been dumped or audited yet, and nothing was run in the
-real game. This page lists what 1.0.9 changed (from the public notes), what that means for the mod, and the steps to repeat
-the [1.0.8 audit](AUDIT-1.0.8.md) for it. No mod code was changed.
+Status: **audited and running, 2026-12-21.** The 1.0.9 scripts were dumped with MOMI 0.19.0 installed, the audit below was
+run, the mod was fixed (0.4.9) and played on 1.0.9 on two Windows PCs. The plan this page started as is kept below the results.
+
+## Results
+
+| Check | Result |
+|---|---|
+| MOMI | 0.19.0 installs MistriaMulti 0.4.9 on 1.0.9 (0.18 cannot). `minInstallerVersion` stays 0.16.5 so players still on 1.0.8 with an older MOMI are not blocked; the README says 1.0.9 needs MOMI 0.19. |
+| Hook sites | All 191 seam and engine-fix anchors the mod uses match the same way on 1.0.8 and 1.0.9. |
+| Identifiers | `scripts/audit-gml-ids.py --game <1.0.8> --game <1.0.9>`: one finding, `PLAYER_ANIMATION_DATABASE.player_attachments` (removed in 1.0.9). 38 definitions changed (FPS, `SHADOW_DICTIONARY` became `shadow_get`, the new saved `TALLIES`, `record_income`, ...); none other is used by the mod. 95 script files differ, among them `Animal`, `Stable`, `SellAnimalsMenu`, `AdoptionMenu`, `par_manger`, `SaveGame`, `LoadGame`, `drop_item` and `obj_item`. |
+| Held tool | `par.attachment` is now the tool name (it was `{name, sprites}`), so the old `.name` read threw every frame a tool was held. Fixed: `mistrimulti_attachment_name` / `mistrimulti_attachment_known` read both shapes (`tests/test_compat109.py`). |
+| Item pickup (row 4) | `obj_item.setup` now asserts `count <= max_stack` and the game splits drops with `split_item_stacks`. A shared drop of more than one stack is no longer spawned as one item (`MistriMultiDrops.gml`, tested). The fields the mod uses to cancel a pickup are unchanged. |
+| Version gate | 1.0.9 added to `mistrimulti_supported_versions()`; 1.0.6 and 1.0.8 kept. |
+| Real game | Title, version text, badge, Host (LAN addresses), Join (LAN discovery found the host), new multiplayer world, early save, sleep and save, guest character creation: all work on 1.0.9. Found and fixed on the way: the title badge said "helper stopped" while hosting, the hosting pop-up buttons overlapped, the badge covered the game's bottom-right buttons. |
+| Still to play | Language switch (row 5), CJK title text (row 7), loading a 1.0.8 multiplayer save on 1.0.9, the ranch and building checklists with two players. |
 
 ## What shipped since 1.0.8
 
