@@ -202,10 +202,13 @@ def MenuList(items):
 
 def test_badge_hides_over_full_screen_menus():
     """Character customization, the end of day summary and other full-screen menus own the bottom right corner."""
-    menu = S(Title=1, Popup=2, Toolbar=3, Customization=4, Eod=5)
+    names = ["Title", "Popup", "Toolbar", "Customization", "Eod", "ItemToasts", "ScreenFader", "Textbox", "Load", "Settings",
+             "Credits", "Player", "Journal", "Storage", "Store", "Crafting", "Map", "Museum", "Adoption", "SellAnimals", "Animal"]
+    menu = S(**{n: i + 1 for i, n in enumerate(names)})
     hud = {3}
-    for open_types, covered in [([1], False), ([1, 2], False), ([3], False), ([3, 4], True), ([5], True),
-                                ([4], True), ([], False)]:
+    # the title screen and a world keep overlay menus open all the time (toasts, the fader): those never hide the badge
+    for open_types, covered in [([1], False), ([1, 2], False), ([3], False), ([1, 6, 7], False), ([3, 6, 7, 4], True),
+                                ([5], True), ([4], True), ([8], True), ([], False)]:
         items = [S(type=t, free_requested=False) for t in open_types]
         it = gml.Interpreter({"ANCHOR": S(open_menus=MenuList(items)), "Menu": menu, "menu_is_hud": lambda t: t in hud})
         it.load((GML / "MistriMultiStatus.gml").read_text(encoding="utf-8"), "MistriMultiStatus.gml")

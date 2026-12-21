@@ -123,18 +123,22 @@ function mistrimulti_draw_status(resize) {
     __mistrimulti_netstatus().draws++;
 }
 
-// True while a full-screen game menu is open (character customization, the end of day summary, the inventory, ...). Those put
-// their own buttons in the bottom right corner (Start Game, Continue, Next Day), and the badge sat on top of them. The title menu,
-// popups and the HUD (toolbar, clock) leave the corner free, so the badge stays with them.
+// True while a full-screen game menu or the dialogue box is open (character customization, the end of day summary, the inventory,
+// a shop, ...). Those put their own buttons or text in the bottom right corner (Start Game, Continue, Next Day), and the badge sat
+// on top of them. The game keeps overlay menus open all the time (toasts, the screen fader, the HUD), so only these count.
 function mistrimulti_badge_covered() {
     try {
         var menus = ANCHOR.open_menus;
         var n = menus.count();
         for (var i = 0; i < n; i++) {
             var m = menus.get(i);
-            if (m.type == Menu.Title || m.type == Menu.Popup || menu_is_hud(m.type)) continue;
             if (m[$ "free_requested"] == true) continue;
-            return true;
+            switch (m.type) {
+                case Menu.Customization: case Menu.Eod: case Menu.Textbox: case Menu.Load: case Menu.Settings: case Menu.Credits:
+                case Menu.Player: case Menu.Journal: case Menu.Storage: case Menu.Store: case Menu.Crafting: case Menu.Map:
+                case Menu.Museum: case Menu.Adoption: case Menu.SellAnimals: case Menu.Animal:
+                    return true;
+            }
         }
     } catch (e) {}
     return false;
