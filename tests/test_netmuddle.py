@@ -120,6 +120,35 @@ def test_bandwidth_cap_queues_then_cuts():
     assert 0 < m.up.counts["out"] < 10, m.up.counts
 
 
+def test_tcp_world_download_passes_through_unchanged():
+    # The world download (TCP 7775) goes to the same address the guest typed; the proxy passes it through untouched.
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+
+    def serve():
+        conn, _ = srv.accept()
+        data = b""
+        while not data.endswith(b"\n"):
+            data += conn.recv(4096)
+        conn.sendall(data.upper() * 1000)
+        conn.close()
+    threading.Thread(target=serve, daemon=True).start()
+    netmuddle.tcp_forward("127.0.0.2", "127.0.0.1", port)
+    c = socket.create_connection(("127.0.0.2", port), timeout=5)
+    c.sendall(b"world please\n")
+    got = b""
+    while True:
+        part = c.recv(65536)
+        if not part:
+            break
+        got += part
+    assert got == b"WORLD PLEASE\n" * 1000, len(got)
+    assert parse(["--to", "1.2.3.4:7777"]).tcp is None
+    assert parse(["--to", "1.2.3.4:7777", "--tcp", "0"]).tcp == [0]
+
+
 def main():
     names = sys.argv[1:] or [n for n in globals() if n.startswith("test_")]
     for n in names:

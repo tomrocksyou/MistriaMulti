@@ -14,6 +14,7 @@ public static class MMIn {
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
     [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
+    [DllImport("user32.dll")] public static extern short VkKeyScan(char ch);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
@@ -25,6 +26,20 @@ public static class MMIn {
         byte scan = (byte)MapVirtualKey(vk, 0);
         uint ext = (vk >= 0x21 && vk <= 0x2E) ? 1u : 0u;
         keybd_event(vk, scan, (down ? 0u : 2u) | ext, UIntPtr.Zero);
+    }
+    // One character with this keyboard's layout (on AZERTY the digits need Shift), so text fields get what was asked.
+    public static void Char(char ch) {
+        short r = VkKeyScan(ch);
+        if (r == -1) return;
+        byte vk = (byte)(r & 0xFF);
+        int mods = (r >> 8) & 0xFF;
+        if ((mods & 1) != 0) Key(0x10, true);
+        if ((mods & 2) != 0) Key(0x11, true);
+        if ((mods & 4) != 0) Key(0x12, true);
+        Key(vk, true); Key(vk, false);
+        if ((mods & 4) != 0) Key(0x12, false);
+        if ((mods & 2) != 0) Key(0x11, false);
+        if ((mods & 1) != 0) Key(0x10, false);
     }
     public static Rectangle Client(IntPtr h) {
         RECT r; GetClientRect(h, out r); POINT p = new POINT(); ClientToScreen(h, ref p);
@@ -80,7 +95,7 @@ try {
             }
             'down' { [MMIn]::Key((Get-VK $rest), $true) }
             'up' { [MMIn]::Key((Get-VK $rest), $false) }
-            'type' { foreach ($ch in $rest.ToCharArray()) { $v = Get-VK ([string]$ch); [MMIn]::Key($v, $true); [MMIn]::Key($v, $false); Start-Sleep -Milliseconds 30 } }
+            'type' { foreach ($ch in $rest.ToCharArray()) { [MMIn]::Char($ch); Start-Sleep -Milliseconds 30 } }
             'wait' { Start-Sleep -Milliseconds ([int]$rest) }
             'shot' { [MMIn]::Shot([MMIn]::Client($h), $(if ($rest) { $rest } else { "$dir\shot.png" })) }
             default { throw "unknown op $op" }

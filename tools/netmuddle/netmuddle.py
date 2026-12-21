@@ -17,6 +17,9 @@ Conditions (each direction separately with --up-* / --down-*; up = guest to host
   --outage S:L    no traffic at all from second S for L seconds (repeatable), e.g. --outage 30:12
   --flap S:L      every S seconds, drop everything for L seconds
 
+The world download is TCP (port 7775 on the same address): it is passed through unchanged (--tcp, repeatable; --tcp 0 for
+none), so a guest can join through the proxy at all. Only the game traffic (UDP) is made bad.
+
 Live changes: while running, the proxy re-reads --control FILE (JSON, the same names with _ for -, e.g.
 {"loss": 0.3, "delay": 400, "down_loss": 0.5, "blackout": true}) whenever it changes; "blackout" cuts everything until set false.
 Every --report seconds it prints one line of counts. Ctrl+C stops it.
@@ -29,6 +32,7 @@ import random
 import select
 import socket
 import sys
+import threading
 import time
 
 FIELDS = ("loss", "dup", "delay", "jitter", "kbps")
@@ -180,6 +184,50 @@ class Muddle:
                                                   self.down.counts, " (dark)" if self.dark(now) else ""), flush=True)
 
 
+def tcp_pipe(src, dst):
+    try:
+        while True:
+            data = src.recv(65536)
+            if not data:
+                break
+            dst.sendall(data)
+    except OSError:
+        pass
+    for s in (src, dst):
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        s.close()
+
+
+def tcp_forward(listen_ip, host_ip, port, ready=None):
+    """Pass TCP connections on listen_ip:port to host_ip:port unchanged (the world download), in background threads."""
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind((listen_ip, port))
+    server.listen(8)
+
+    def accept():
+        while True:
+            try:
+                client, _ = server.accept()
+                up = socket.create_connection((host_ip, port), timeout=10)
+                up.settimeout(None)
+            except OSError as e:
+                print("tcp %d: %s" % (port, e), flush=True)
+                try:
+                    client.close()
+                except (OSError, UnboundLocalError):
+                    pass
+                continue
+            print("tcp %d: connection passed to %s" % (port, host_ip), flush=True)
+            threading.Thread(target=tcp_pipe, args=(client, up), daemon=True).start()
+            threading.Thread(target=tcp_pipe, args=(up, client), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    return server
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--listen", default="127.0.0.2:7777")
@@ -194,11 +242,16 @@ def parser():
     p.add_argument("--control", help="JSON file re-read when it changes")
     p.add_argument("--report", type=float, default=5.0)
     p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--tcp", type=int, action="append", help="TCP port passed through unchanged (default 7775; 0 for none)")
     return p
 
 
 def main(argv):
-    Muddle(parser().parse_args(argv)).run()
+    args = parser().parse_args(argv)
+    for port in (args.tcp if args.tcp is not None else [7775]):
+        if port:
+            tcp_forward(addr(args.listen)[0], addr(args.to)[0], port)
+    Muddle(args).run()
 
 
 if __name__ == "__main__":

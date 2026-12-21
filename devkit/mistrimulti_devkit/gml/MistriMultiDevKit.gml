@@ -11,7 +11,7 @@
 
 function __mmdev_say(text) {
     try { mmapi_log_info("mistrimulti_devkit", "devkit: " + string(text)); mmapi_log_flush("mistrimulti_devkit"); } catch (e) {}
-    try { create_notification(string(text)); } catch (e) {}
+    try { create_notification(ANCHOR.wrap_for_local(string(text))); } catch (e) {}
     return text;
 }
 
@@ -118,6 +118,81 @@ function mmdev_state() {
 
 function mmdev_goto(name) { return mmdev_bugger("goto " + string(name)); }
 
+// ---- driving a player for two-game tests: go into a building, stand next to an animal, pet, save --------------------------
+
+// The building whose top-left tile is (x, y) on the farm, or undefined.
+function __mmdev_building_at(tx, ty) {
+    var list = get_buildings();
+    for (var b = 0; b < list.count(); b++) {
+        var bd = list.get(b);
+        if (bd.top_left_x == tx && bd.top_left_y == ty) return bd;
+    }
+    return undefined;
+}
+
+// Walks in (the game's own taxi, instantly) to the inside of the building at farm tile (x, y): 72 52 barn, 100 52 coop, ...
+function mmdev_enter(tx, ty) {
+    if (!__mmdev_in_world()) return __mmdev_say("enter: load a world first");
+    var bd = __mmdev_building_at(tx, ty);
+    if (bd == undefined || bd[$ "dyn_index"] == undefined) return __mmdev_say("enter: no building with a room at " + string(tx) + "," + string(ty));
+    goto_dynamic_location(bd.dyn_index, true);
+    return __mmdev_say("enter: going into " + object_id_to_string(bd.object_id));
+}
+
+// The animal of this name in this room (an obj_player_animal), or undefined.
+function __mmdev_animal_inst(name) {
+    var found = undefined;
+    with (obj_player_animal) {
+        if (found == undefined && is_struct(self[$ "me"]) && self.me.name == name) found = id;
+    }
+    return found;
+}
+
+// Puts the player just right of the animal, facing it, so a press of the interact key pets or feeds it as a player would.
+function mmdev_near(name) {
+    if (!__mmdev_in_world()) return __mmdev_say("near: load a world first");
+    var inst = __mmdev_animal_inst(string(name));
+    if (inst == undefined) return __mmdev_say("near: no animal " + string(name) + " in this room");
+    obj_ari.x = inst.x + 14;
+    obj_ari.y = inst.y;
+    obj_ari.cardinal = Cardinal.West;
+    obj_ari.par.set_cardinal(Cardinal.West);
+    return __mmdev_say("near: next to " + string(name) + " at " + string(inst.x) + "," + string(inst.y));
+}
+
+// Pets the named animal the way the game does on a press (the animal's own pet()), wherever it is. MistriaMulti treats it as
+// the player's action (on a guest it is reported to the host).
+function mmdev_pet(name) {
+    if (!__mmdev_in_world()) return __mmdev_say("pet: load a world first");
+    var list = get_buildings();
+    for (var b = 0; b < list.count(); b++) {
+        var bd = list.get(b);
+        if (bd.prototype.player_building_kind != PlayerBuildingKind.Stable) continue;
+        var animals = bd.stable.animals();
+        for (var a = 0; a < animals.count(); a++) {
+            var an = animals.get(a);
+            if (an.name != name) continue;
+            if (!an.can_pet()) return __mmdev_say("pet: " + string(name) + " was already petted today");
+            an.pet();
+            return __mmdev_say("pet: petted " + string(name) + ", hearts " + string(an.heart_points));
+        }
+    }
+    return __mmdev_say("pet: no animal " + string(name));
+}
+
+// Host / single player: saves the world where the player stands (the journal's save), so a guest can download it.
+function mmdev_save() {
+    if (!__mmdev_in_world()) return __mmdev_say("save: load a world first");
+    if (__mmdev_mode() == "join") return __mmdev_say("save: only the host saves the world");
+    try {
+        ARI.save_position = new LocationPosition(CURRENT_LOCATION_ID, Vec2(obj_ari.x, obj_ari.y));
+        save_game(exact_save_path(Game.unique_identifier, false));
+        return __mmdev_say("save: saved");
+    } catch (e) {
+        return __mmdev_say("save failed: " + string(e));
+    }
+}
+
 function __mmdev_hotkey_full_start() { mmdev_full_start(); }
 function __mmdev_hotkey_kit() { mmdev_ranch_kit(); }
 
@@ -138,6 +213,10 @@ function mmdev_register() {
         mmapi_debug_register_fn("mmdev.kit", mmdev_ranch_kit, { mod_name: "mistrimulti_devkit" });
         mmapi_debug_register_fn("mmdev.state", mmdev_state, { mod_name: "mistrimulti_devkit" });
         mmapi_debug_register_fn("mmdev.goto", mmdev_goto, { mod_name: "mistrimulti_devkit", args: ["place"] });
+        mmapi_debug_register_fn("mmdev.enter", mmdev_enter, { mod_name: "mistrimulti_devkit", args: ["x", "y"] });
+        mmapi_debug_register_fn("mmdev.near", mmdev_near, { mod_name: "mistrimulti_devkit", args: ["animal"] });
+        mmapi_debug_register_fn("mmdev.pet", mmdev_pet, { mod_name: "mistrimulti_devkit", args: ["animal"] });
+        mmapi_debug_register_fn("mmdev.save", mmdev_save, { mod_name: "mistrimulti_devkit" });
     } catch (e) {}
 }
 
