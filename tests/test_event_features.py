@@ -738,6 +738,79 @@ def test_host_in_menu_until_2am():
     check_days(world, [2], "host menu")
     print("PASS: sleep vote: a host left in a menu cannot hold the day past the 2 am timeout")
 
+def test_clock_stall_scenarios():
+    # 1: the host itself reaches 2 am (and passes out) while the guest sits in a menu with its clock far short of 2 am.
+    world = clock_world(41, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=LAST - 1800)
+    world.run(2000)
+    guest.menu_open = True
+    run_until(world, lambda: host.eod is not None, 40000, "host passes out")
+    run_until(world, lambda: host.new_days == [2], 80000, "2 am timeout with the guest in a menu")
+    # 2: the guest comes back from the menu: it ends its day exactly once.
+    guest.menu_open = False
+    run_until(world, lambda: guest.new_days == [2] and guest.eod is None, 30000, "guest catches up")
+    world.run(3000)
+    check_days(world, [2], "host passes out, guest in menu")
+    # 2b: back from the menu before the timeout: it jumps to world time, passes out and the day ends at once.
+    world = clock_world(42, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=LAST - 1800)
+    world.run(2000)
+    guest.menu_open = True
+    run_until(world, lambda: host.eod is not None, 40000, "host passes out")
+    world.run(8000)
+    assert host.new_days == []
+    guest.menu_open = False
+    run_until(world, lambda: host.new_days == [2] and guest.new_days == [2] and guest.eod is None, 40000, "early return")
+    world.run(3000)
+    check_days(world, [2], "guest back before timeout")
+    # 3: the guest's helper dies right after it passed out at 2 am while the host is still in a menu.
+    world = clock_world(43, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=LAST - 1800)
+    world.run(2000)
+    host.menu_open = True
+    run_until(world, lambda: guest.eod is not None, 40000, "guest passes out")
+    world.run(1000)
+    world.net.helpers[1].alive = False
+    del world.net.helpers[1]
+    del world.games[1]
+    host.menu_open = False
+    run_until(world, lambda: host.new_days == [2] and host.eod is None, 80000, "host ends the day alone")
+    # ... and the guest rejoins its saved day (one day behind the host): it ends that day once and follows.
+    late = join(world, 1, day=0, time=LAST - 1800)
+    late.game_warnings = world.games[1].warnings
+    run_until(world, lambda: late.new_days == [2] and late.eod is None, 60000, "rejoin after the day ended")
+    world.run(4000)
+    assert spread(world) < 150, spread(world)
+    # 4: a stale report from a slot nobody is in must not touch the world time or the vote.
+    w, vote = host.rt["clock"]["w"], dict(host.rt["clock"]["vote"])
+    ctx = {"kind": "x", "seq": 1, "to": -1}
+    host.call("mistrimulti_clock_report", 7, {"run": True, "a": True, "d": 2, "t": 90000}, ctx)
+    world.run(3000)
+    assert host.rt["clock"]["w"] < w + 1000 and host.rt["clock"]["vote"]["m"] == vote["m"], (vote, host.rt["clock"]["vote"], w, host.rt["clock"]["w"])
+    # 5: both players in menus for a long while: world time stands still; one closes it and time runs again.
+    host.menu_open = late.menu_open = True
+    world.run(2000)
+    w = host.rt["clock"]["w"]
+    world.run(30000)
+    assert host.rt["clock"]["w"] == w
+    late.menu_open = False
+    world.run(3000)
+    assert host.rt["clock"]["w"] > w
+    host.menu_open = False
+    world.run(6000)
+    assert spread(world) < 150, spread(world)
+    print("PASS: clock stalls: host passes out with the guest in a menu, guest back before/after the timeout, guest "
+          "gone after passing out and rejoining, stale slot report, both in menus")
+
 
 def test_clock_untrusted_input():
     world = clock_world(35)
@@ -859,6 +932,7 @@ if __name__ == "__main__":
     test_sleep_disconnect_and_late_join()
     test_sleep_timeout_and_host_restart()
     test_host_in_menu_until_2am()
+    test_clock_stall_scenarios()
     test_clock_untrusted_input()
     test_shared_hearts()
     test_own_hearts()
