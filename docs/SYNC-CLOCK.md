@@ -29,6 +29,9 @@ The host keeps W in its clock state (`r.clock.w`, game seconds since midnight, 6
 - **Alone** (no guest has entered the world), W simply follows the host's clock and the mod changes nothing.
 - **With guests**, W advances by one frame of game time on each host frame while *any* player's clock runs:
   the host's own (not paused, not stopped, awake) or a guest's, from its `clock_report`. W stops at 2 am.
+- A player who passed out at 2 am puts W at 2 am, even when W trailed that player's clock by a few game minutes and nobody's
+  clock runs any more (seen in the real game: the host sat in an item popup while the guest played on to 2 am; W stopped
+  194 game seconds short and the 2 am timeout never started).
 - The host sends a sample `clock {d, t, r, m}` (day, W, rate in game seconds per real second, the host's minutes
   per day) when W starts or stops, every 2 s while it runs, on a new day and to every player who joins.
 - A guest extrapolates `t + r * elapsed`. A sample that arrives late (queued behind a loss) never moves the

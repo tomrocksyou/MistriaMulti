@@ -373,6 +373,7 @@ function mistrimulti_clock_host_tick(day) {
         var run = awake && c.local_run;
         var low = awake ? CLOCK.time : MISTRIMULTI_CLOCK_LAST + 1;
         var known = true;
+        var top = CLOCK.time;
         for (var i = 1; i < 8; i++) {
             if (!mistrimulti_clock_member(i)) continue;
             var rep = c.reports[i];
@@ -380,12 +381,19 @@ function mistrimulti_clock_host_tick(day) {
                 known = false;
                 continue;
             }
+            if (!rep.a) top = max(top, rep.t);       // a player awake at 2 am is about to pass out, not past it
             if (rep.a) {
                 run = run || rep.run;
                 low = min(low, rep.t);
             }
         }
         c.run = run;
+        // Someone's own clock reached 2 am (and that player passed out): the world is at 2 am, even if its time trailed
+        // a little behind and nobody's clock runs any more (the host in a menu), so the 2 am timeout can start.
+        if (top >= MISTRIMULTI_CLOCK_LAST && c.w < MISTRIMULTI_CLOCK_LAST) {
+            c.w = MISTRIMULTI_CLOCK_LAST;
+            c.sent_sig = "";
+        }
         if (known && low <= MISTRIMULTI_CLOCK_LAST && low > c.w + 60) {
             c.w = low;
             c.sent_sig = "";

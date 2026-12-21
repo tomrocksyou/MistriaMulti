@@ -717,6 +717,28 @@ def test_sleep_timeout_and_host_restart():
           "a host restart keeps the guests' sleep state, guest clocks never go back")
 
 
+def test_host_in_menu_until_2am():
+    # Seen in the real game: the host left an item popup open for hours of game time while the guest played on. The
+    # guest's clock reached 2 am and it passed out; its reports stopped counting (asleep) before the world time had
+    # caught up, so the world time stopped a few game minutes short of 2 am and the 2 am timeout never started.
+    world = clock_world(35, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=LAST - 3600)
+    world.run(2000)
+    host.menu_open = True
+    run_until(world, lambda: guest.eod is not None, 40000, "guest passes out")
+    # The real host's world time trailed the guest's own clock by 194 game seconds when the guest passed out.
+    host.rt["clock"]["w"] = min(host.rt["clock"]["w"], LAST - 194)
+    run_until(world, lambda: guest.new_days == [2], 80000, "2 am timeout with the host in a menu")
+    host.menu_open = False
+    run_until(world, lambda: host.new_days == [2] and host.eod is None and guest.eod is None, 20000, "host catches up")
+    world.run(3000)
+    check_days(world, [2], "host menu")
+    print("PASS: sleep vote: a host left in a menu cannot hold the day past the 2 am timeout")
+
+
 def test_clock_untrusted_input():
     world = clock_world(35)
     host, guest, _other = nodes(world)
@@ -836,6 +858,7 @@ if __name__ == "__main__":
     test_sleep_vote()
     test_sleep_disconnect_and_late_join()
     test_sleep_timeout_and_host_restart()
+    test_host_in_menu_until_2am()
     test_clock_untrusted_input()
     test_shared_hearts()
     test_own_hearts()
