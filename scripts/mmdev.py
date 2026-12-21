@@ -28,7 +28,7 @@ def agent_dir():
             best, when = d, os.path.getmtime(st)
     if best is None:
         sys.exit("no state.json: is the game running with debug_enabled?")
-    if time.time() - when > 5:
+    if time.time() - when > 5 and os.path.exists(os.path.join(best, "control.json")):
         print("warning: state.json is %.0f s old (game paused, unfocused or closed?)" % (time.time() - when), file=sys.stderr)
     return best
 
@@ -57,7 +57,7 @@ def send(commands, watch=None, timeout=10.0):
     ctl = read_json(ctl_path) if os.path.exists(ctl_path) else {}
     rev = max(int(ctl.get("rev", 0) or 0), int(state.get("applied_rev", 0) or 0)) + 1
     ctl = {"watch_paths": watch if watch is not None else ctl.get("watch_paths", []), "breakpoints": ctl.get("breakpoints", []),
-           "rev": rev, "commands": commands}
+           "emit": True, "rev": rev, "commands": commands}   # MMAPI 0.19 writes state.json only while asked to
     tmp = ctl_path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(ctl, f)

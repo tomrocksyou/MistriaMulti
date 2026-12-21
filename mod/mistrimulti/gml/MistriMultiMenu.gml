@@ -341,6 +341,25 @@ function mistrimulti_menu_address_lines(st) {
     return text;
 }
 
+// The game's popup puts its two buttons 40 px either side of the centre whatever their width, so two long labels overlap
+// ("Stop hosting" / "Start playing"). Space them by their own widths instead, 8 px apart.
+function mistrimulti_menu_space_buttons(popup) {
+    try {
+        var a = popup.buttons.first();
+        var b = popup.buttons.last();
+        if (a == b) return;
+        var gap = 8;
+        var wa = a.get_width();
+        var wb = b.get_width();
+        a.add_x(40 - (wa + gap) / 2);
+        b.add_x((wb + gap) / 2 - 40);
+        var need = wa + wb + gap + 24;
+        if (popup.backplate.get_width() < need) popup.backplate.set_width(need);
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_menu_space", "mistrimulti", "Could not space the popup buttons: " + string(e));
+    }
+}
+
 function mistrimulti_menu_ui_hosting() {
     var m = __mistrimulti_menu();
     var f = m.flow;
@@ -350,6 +369,7 @@ function mistrimulti_menu_ui_hosting() {
     var popup = popup_creator(mistrimulti_menu_t("You are hosting"), mistrimulti_menu_t(body));
     popup.create_button(mistrimulti_menu_t("Stop hosting"), mistrimulti_menu_cancel, []);
     popup.create_button(mistrimulti_menu_t("Start playing"), mistrimulti_menu_play, []);
+    mistrimulti_menu_space_buttons(popup);
     f.popup = popup.spawn();
 }
 
@@ -383,6 +403,7 @@ function mistrimulti_menu_ui_error() {
     var popup = popup_creator(mistrimulti_menu_t("Multiplayer"), mistrimulti_menu_t(mistrimulti_menu_error_text(f.err)));
     popup.create_button(mistrimulti_menu_t("Close"), mistrimulti_menu_cancel, []);
     popup.create_button(mistrimulti_menu_t("Try again"), mistrimulti_menu_retry, []);
+    mistrimulti_menu_space_buttons(popup);
     f.popup = popup.spawn();
 }
 
