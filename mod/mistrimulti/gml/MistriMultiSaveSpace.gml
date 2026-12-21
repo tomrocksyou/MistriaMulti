@@ -249,6 +249,8 @@ function mistrimulti_savespace_later(fn, arg) {
 function mistrimulti_savespace_tick() {
     var s = __mistrimulti_savespace();
     if (s.choosing) mistrimulti_savespace_choosing_live();
+    try { mistrimulti_title_mp_button_tick(); }
+    catch (e) { mmapi_warn_rate_limited("mistrimulti_title_mp", "mistrimulti", "Title Multiplayer button failed: " + string(e)); }
     var l = s[$ "later"];
     if (!is_struct(l)) return;
     l.frames--;
@@ -258,10 +260,93 @@ function mistrimulti_savespace_tick() {
     catch (e) { mmapi_log_error("mistrimulti", "New world popup failed: " + string(e)); s.orig_enter_game(l.arg); }
 }
 
+// ---- The title screen's own Multiplayer button ---------------------------------------------------------------------
+// The game builds its title buttons in one closure, so the button is added once they have all faded in: a copy of the game's
+// button between Load Game (or New Game) and Settings, with the column spaced a little tighter so seven buttons take the
+// room of six. Pressing it runs New Game's own button (so the game's checks and the new character's defaults stay the game's)
+// and then goes straight to Host a game / Join a game, without the Singleplayer or Multiplayer question.
+
+#macro MISTRIMULTI_TITLE_GAP 2
+
+function mistrimulti_title_button_key(node) {
+    var label = node[$ "text_label"];
+    return is_struct(label) && is_string(label[$ "local_key"]) ? label.local_key : "";
+}
+
+// The title's buttons in order, or undefined while the menu is not ready (still fading in, or another screen).
+function mistrimulti_title_buttons(menu) {
+    var root = menu[$ "button_root"];
+    if (!is_struct(root) || !is_array(root[$ "children"])) return undefined;
+    var kids = root.children;
+    var out = [];
+    for (var i = 0; i < array_length(kids); i++) {
+        var k = kids[i];
+        if (mistrimulti_title_button_key(k) == "") continue;
+        if (k[$ "alpha"] != 1 || k[$ "unlocked"] != true && mistrimulti_title_button_key(k) != "misc_local/continue") return undefined;
+        array_push(out, k);
+    }
+    return array_length(out) >= 3 ? out : undefined;
+}
+
+function mistrimulti_title_mp_pressed() {
+    var s = __mistrimulti_savespace();
+    var b = s[$ "title_new_button"];
+    if (!is_struct(b)) return;
+    if (mistrimulti_savespace_choosing_live()) return;
+    var cb = b.event_callbacks.tap;
+    s.direct_mp = true;
+    try { function_execute_alt(cb.func, cb.arg_array); }
+    catch (e) { mmapi_log_error("mistrimulti", "Multiplayer button failed: " + string(e)); }
+    s.direct_mp = false;   // New Game refused (save slots full): it showed its own popup
+}
+
+function mistrimulti_title_mp_button_tick() {
+    var s = __mistrimulti_savespace();
+    var menu = s[$ "title_menu"];
+    if (!is_struct(menu) || menu[$ "mm_mp_button"] != undefined) return;
+    var list = mistrimulti_title_buttons(menu);
+    if (list == undefined) return;
+    var at = -1;
+    var ref = undefined;
+    for (var i = 0; i < array_length(list); i++) {
+        var key = mistrimulti_title_button_key(list[i]);
+        if (key == "misc_local/new_game") { ref = list[i]; if (at < 0) at = i + 1; }
+        if (key == "misc_local/load_game") at = i + 1;
+    }
+    if (ref == undefined || at < 0) { menu.mm_mp_button = false; return; }
+    s.title_new_button = ref;
+    var root = menu.button_root;
+    var h = ref.get_height();
+    var b = ANCHOR.nine_slice(root)
+        .set_size(ref.width, h)
+        .set_align(Align.Center, Align.TopIn)
+        .add_to_pilot(menu.pilot, true)
+        .set_sprites_from_key("spr_ui_main_menu_button")
+        .set_locked_sprite(spr_ui_main_menu_button_main)
+        .set_tap_callback(mistrimulti_title_mp_pressed)
+        .add_text_label("mistrimulti/multiplayer", COMMON_LUT, CommonLutIndex.BlackOnBeige)
+        .add_hover_outline(spr_ui_main_menu_button_hover_outline);
+    b.text_label.add_y(-1);
+    b.set_think_callback(function(b, ref) {
+        if (b.width != ref.width) { b.set_width(ref.width); b.hover_outline.set_size(ref.width + 4, b.height + 4); }
+    }, [b, ref]);
+    b.set_alpha(1);
+    array_insert(list, at, b);
+    for (var i = 0; i < array_length(list); i++) list[i].set_y(i * (h + MISTRIMULTI_TITLE_GAP));
+    root.set_height(array_length(list) * (h + MISTRIMULTI_TITLE_GAP) - MISTRIMULTI_TITLE_GAP);
+    menu.mm_mp_button = b;
+    mmapi_log_info("mistrimulti", "Title: Multiplayer button added");
+}
+
 // Wrapper installed over TitleMenu.enter_game. New Game asks first; Continue / Load keep the current space.
 function mistrimulti_title_enter_game(load_state) {
     var s = __mistrimulti_savespace();
     try {
+        if (load_state.type == LoadStateId.New && s[$ "direct_mp"] == true) {
+            s.direct_mp = false;
+            if (!mistrimulti_savespace_choosing_live()) { s.choosing = false; mistrimulti_savespace_chosen("new", true, load_state); }
+            return;
+        }
         if (load_state.type == LoadStateId.New) { mistrimulti_savespace_choose("new", load_state); return; }
     } catch (e) { mmapi_log_error("mistrimulti", "enter_game wrapper failed: " + string(e)); }
     s.orig_enter_game(load_state);

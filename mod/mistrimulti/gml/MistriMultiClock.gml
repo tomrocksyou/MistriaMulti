@@ -320,7 +320,7 @@ function mistrimulti_clock_sleep_tick(day) {
         c.forced_day = day;
         c.eod_day = day;
         if (ARI.end_of_day_status == undefined) ARI.end_of_day_status = EndOfDayStatus.Normal;
-        create_notification("mistrimulti/day_ended");
+        create_notification(ANCHOR.wrap_for_local("The others ended the day while you were away, so your day ends too."));
         end_day();
         return;
     }

@@ -14,7 +14,7 @@ Works with Fields of Mistria **1.0.6 and 1.0.8**. Everybody in a game needs the 
 
 You need:
 - Fields of Mistria on Steam
-- [MOMI](https://github.com/Garethp/Mods-of-Mistria-Installer/releases) (the mod installer)
+- [MOMI](https://github.com/Garethp/Mods-of-Mistria-Installer/releases) (the mod installer; game 1.0.9 needs MOMI 0.19 or later)
 - [Tailscale](https://tailscale.com/download), or Radmin VPN, or Hamachi so you and your friends can reach each other (not needed on the same home network)
 
 Then grab the latest download from **Releases** (on the right).

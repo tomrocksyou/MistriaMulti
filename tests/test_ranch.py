@@ -892,6 +892,150 @@ def test_guest_away_and_back():
     print("PASS: a guest that was away comes back to the host's current state")
 
 
+def test_pet_during_an_outage():
+    # Found in the game: a guest petted an animal while its connection was cut for 15 s. The request reached the host only
+    # after the host had counted the guest out (or never), the host's barn record then put "not petted" back, and the pet
+    # was lost on both sides. A reported action is retried until the host has decided it.
+    for seed in (31, 32, 33):
+        world = make_world(seed, loss=0.05, jitter=30)
+        host, g1, g2 = fakes(world)
+        settle(world, 4000)
+        world.net.partition(0, 1)
+        settle(world, 1000)
+        a = g1.find_animal(1002)
+        a.has_been_pat = True
+        a.heart_points += 4
+        settle(world, 14000)
+        world.net.partition(0, 1, False)
+        settle(world, 15000)
+        assert host.find_animal(1002).has_been_pat is True and host.find_animal(1002).heart_points == 4, (
+            seed, host.find_animal(1002).has_been_pat, host.find_animal(1002).heart_points)
+        assert_same_animals(world, "pet during an outage")
+        assert_clean(world)
+    # The same when the host refuses it because it has counted the guest out for a moment (as the real host did).
+    world = make_world(34, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    hnode = world.games[0].node
+    real = hnode.interp.functions["__mistrimulti_ranch_do_pet"]
+    refused = []
+
+    def counted_out(rc, d):
+        if len(refused) < 3:
+            refused.append(d)
+            return gml.GStruct(ok=False, why="not_in_world")
+        return real(rc, d)
+    hnode.interp.functions["__mistrimulti_ranch_do_pet"] = counted_out
+    world.net.partition(0, 1)
+    settle(world, 1000)
+    a = g1.find_animal(2001)
+    a.has_been_pat = True
+    a.heart_points += 4
+    settle(world, 14000)
+    world.net.partition(0, 1, False)        # the host's barn records arrive while the request is still undecided
+    settle(world, 15000)
+    assert len(refused) == 3, refused
+    assert host.find_animal(2001).has_been_pat is True and host.find_animal(2001).heart_points == 4
+    assert g1.find_animal(2001).has_been_pat is True
+    assert_same_animals(world, "pet refused while counted out")
+    assert_clean(world)
+    # Found in the game: while the connection was cut the event layer took no request, so the pet was never asked; after the
+    # reconnect the host's barn record came before the watch's next look and put "not petted" back on both sides.
+    world = make_world(35, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    gnode = world.games[1].node
+    real_watch = gnode.interp.functions["__mistrimulti_ranch_watch_animals"]
+    real_upsert = gnode.interp.functions["__mistrimulti_ranch_upsert"]
+    state = {"blind": True, "records": 0}
+
+    def watch(rc):
+        if not state["blind"]:
+            return real_watch(rc)
+
+    def upsert(rc, b, rec):
+        out = real_upsert(rc, b, rec)
+        if state["healed"] and rec["i"] == 1001:
+            state["records"] += 1
+            state["blind"] = False           # the watch looks again only after the host's record was applied
+        return out
+    state["healed"] = False
+    gnode.interp.functions["__mistrimulti_ranch_watch_animals"] = watch
+    gnode.interp.functions["__mistrimulti_ranch_upsert"] = upsert
+    world.net.partition(0, 1)
+    settle(world, 1000)
+    a = g1.find_animal(1001)
+    a.has_been_pat = True
+    a.heart_points += 4
+    settle(world, 14000)
+    state["healed"] = True
+    host_rec_pusher = world.games[0].node.interp.functions.get("__mistrimulti_ranch_want_snapshot")
+    world.net.partition(0, 1, False)
+    if host_rec_pusher:
+        host_rec_pusher(world.games[0].node.interp.call("__mistrimulti_ranch"), 1)
+    settle(world, 15000)
+    assert state["records"] >= 1, state
+    assert g1.find_animal(1001).has_been_pat is True, "the guest's own pet was wiped by the host's record"
+    assert host.find_animal(1001).has_been_pat is True and host.find_animal(1001).heart_points == 4, (
+        host.find_animal(1001).has_been_pat, host.find_animal(1001).heart_points)
+    assert_same_animals(world, "pet never asked during an outage")
+    assert_clean(world)
+    # Found in the game: while the connection was cut the host's frames reached the guest without an event stream, and the guest
+    # took that for a new host session: it started over and forgot the pet (and its request).
+    world = make_world(36, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    gnode = world.games[1].node
+    rt = gnode.rt
+    world.net.partition(0, 1)
+    settle(world, 1000)
+    a = g1.find_animal(1002)
+    a.has_been_pat = True
+    a.heart_points += 4
+    settle(world, 3000)
+    real_peer = rt["peers"][0]
+    bare = gml.GStruct(**{k: v for k, v in real_peer.items() if k != "ev"})
+    rt["peers"][0] = bare                                     # a frame of the host without its event stream
+    rc = gnode.interp.call("__mistrimulti_ranch")
+    before = (rc["synced"], len(rc["known"]), sorted(rc["inflight"].keys()) + sorted(rc["redo"].keys()))
+    assert before[0] is True and before[1] > 0 and "pet:1002" in before[2], before
+    gnode.interp.call("__mistrimulti_ranch_session", rc)
+    after = (rc["synced"], len(rc["known"]), sorted(rc["inflight"].keys()) + sorted(rc["redo"].keys()))
+    assert after == before, ("a host frame without events started the host session over", before, after)
+    rt["peers"][0] = real_peer
+    settle(world, 10000)
+    world.net.partition(0, 1, False)
+    settle(world, 15000)
+    assert host.find_animal(1002).has_been_pat is True and host.find_animal(1002).heart_points == 4, (
+        host.find_animal(1002).has_been_pat, host.find_animal(1002).heart_points)
+    assert g1.find_animal(1002).has_been_pat is True
+    assert_same_animals(world, "pet kept through a host frame without events")
+    assert_clean(world)
+    # Found in the game: after the outage the guest came back as a new session (a new event stream: its queued request was
+    # gone) and started over; the host's records then wiped the pet on both sides.
+    for seed in (37, 38):
+        world = make_world(seed, loss=0.05, jitter=30)
+        host, g1, g2 = fakes(world)
+        settle(world, 4000)
+        gnode = world.games[1].node
+        world.net.partition(0, 1)
+        settle(world, 1000)
+        a = g1.find_animal(1001)
+        a.has_been_pat = True
+        a.heart_points += 4
+        settle(world, 3000)                       # the watch has asked; the request waits in the cut connection
+        gnode.interp.call("mistrimulti_events_reset")      # the guest's session starts over: the queued request is gone
+        settle(world, 10000)
+        world.net.partition(0, 1, False)
+        settle(world, 20000)
+        assert g1.find_animal(1001).has_been_pat is True, (seed, "the guest's own pet was wiped")
+        assert host.find_animal(1001).has_been_pat is True and host.find_animal(1001).heart_points == 4, (
+            seed, host.find_animal(1001).has_been_pat, host.find_animal(1001).heart_points)
+        assert_same_animals(world, "pet kept through a new guest session")
+        assert_clean(world)
+    print("PASS: a pet made while the connection was cut (or refused while the host counted the guest out) reaches the host")
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     only = sys.argv[1:]

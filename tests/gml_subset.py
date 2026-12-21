@@ -1003,6 +1003,12 @@ class Interpreter:
             index = to_int(index, "array_delete")
             del a[index:index + to_int(count, "array_delete")]
 
+        def array_insert(a, index, *values):
+            if not isinstance(a, list):
+                raise GmlError("array_insert: not an array")
+            index = to_int(index, "array_insert")
+            a[index:index] = list(values)
+
         def array_pop(a):
             if not isinstance(a, list):
                 raise GmlError("array_pop: not an array")
@@ -1097,7 +1103,7 @@ class Interpreter:
             return None
 
         return {
-            "array_length": array_length, "array_push": array_push, "array_delete": array_delete,
+            "array_length": array_length, "array_push": array_push, "array_delete": array_delete, "array_insert": array_insert,
             "array_pop": array_pop, "array_create": array_create, "method": method,
             "string": gml_string, "string_copy": string_copy, "string_length": string_length,
             "string_byte_length": string_byte_length, "string_char_at": string_char_at,

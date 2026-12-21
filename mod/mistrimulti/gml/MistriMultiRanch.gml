@@ -33,9 +33,47 @@ function __mistrimulti_ranch() {
     }
     if (rc.stream != r.ev.stream) {
         rc.stream = r.ev.stream;
+        var carry = r.mode == "join" ? __mistrimulti_ranch_carry(rc) : {};
         __mistrimulti_ranch_reset(rc);
+        rc.redo = carry;
     }
     return rc;
+}
+
+// Guest: this player's own pets, renames and moves that the host has not decided, kept when the session starts over. Found in
+// the game: after a 15 s outage the guest came back as a new session (a new event stream, its queued request gone), and the
+// host's records then wiped the pet made meanwhile on both sides. They are asked again once the host's state has arrived.
+function __mistrimulti_ranch_carry(rc) {
+    var carry = {};
+    try {
+        if (is_struct(rc[$ "redo"])) {
+            var keys = struct_get_names(rc.redo);
+            for (var i = 0; i < array_length(keys); i++) carry[$ keys[i]] = { d: rc.redo[$ keys[i]].d, tries: 0 };
+        }
+        if (is_struct(rc[$ "pending"])) {
+            var ids = struct_get_names(rc.pending);
+            for (var i = 0; i < array_length(ids); i++) {
+                var p = rc.pending[$ ids[i]];
+                if ((p.a == "pet" || p.a == "rename" || p.a == "move") && p.key != "" && is_struct(p[$ "d"])) carry[$ p.key] = { d: p.d, tries: 0 };
+            }
+        }
+        if (is_struct(rc[$ "known"])) {
+            var names = struct_get_names(rc.known);
+            for (var i = 0; i < array_length(names); i++) {
+                var k = rc.known[$ names[i]];
+                var a = find_animal(real(names[i]), false);
+                if (a == undefined) continue;
+                // Only a pet is inferred (asking twice is harmless: the host answers "already"). A name that differs is not:
+                // a world session that starts over is repaired from the host's state, not the other way round.
+                if (a.has_been_pat == true && !k.p) carry[$ "pet:" + names[i]] = { d: { a: "pet", i: a.idx }, tries: 0 };
+            }
+        }
+        var n = array_length(struct_get_names(carry));
+        if (n > 0) mistrimulti_trace("ranch", "new session: " + string(n) + " undecided action(s) of this player kept", 100);
+    } catch (e) {
+        __mistrimulti_ranch_warn("Could not keep the undecided ranch actions: " + string(e));
+    }
+    return carry;
 }
 
 function __mistrimulti_ranch_reset(rc) {
@@ -61,6 +99,7 @@ function __mistrimulti_ranch_reset(rc) {
     rc.busy_until = 0;
     rc.pending = {};          // request id -> what to do with the answer
     rc.inflight = {};         // duplicate guard for reported actions
+    rc.redo = {};             // guest: reported actions the host never decided (connection cut), asked again
     rc.unresolved = [];       // guest: sales whose answer was lost (decided by the next snapshot)
     rc.deferred = {};         // guest: building records for buildings that do not exist yet
     rc.retry = [];            // guest: structures that could not be placed yet
@@ -343,8 +382,26 @@ function __mistrimulti_ranch_upsert(rc, b, rec) {
             if (a.is_present() && a.instance == undefined) spawn_animal(a);
         }
         var typed = a.name;
+        var petted = a.has_been_pat == true;
+        // A change this player made that the watch has not reported yet: the last host state it knows differs from the animal.
+        // Found in the game: a pet made while the connection was cut could not be asked (the event layer was down), and the
+        // host's records after the reconnect came before the watch's next look, so they wiped it on both sides.
+        var k = rc.known[$ string(a.idx)];
+        var new_name = is_struct(k) && typed != k.n;
+        var new_pet = is_struct(k) && petted && !k.p;
         __mistrimulti_ranch_set_fields(a, rec);
-        if (struct_exists(rc.inflight, "rename:" + string(a.idx))) a.name = typed;     // the host has not seen the new name yet
+        var host_name = a.name;
+        var host_pet = a.has_been_pat == true;
+        var keep_name = new_name || __mistrimulti_ranch_asking(rc, "rename:" + string(a.idx));
+        var keep_pet = petted && (new_pet || __mistrimulti_ranch_asking(rc, "pet:" + string(a.idx)));
+        if (keep_name) a.name = typed;              // the host has not seen the new name yet
+        if (keep_pet) a.has_been_pat = true;        // nor this player's pet
+        __mistrimulti_ranch_note(rc, a, __mistrimulti_ranch_bid(b));
+        // What is known is the host's state, so the watch still reports what the host has not seen.
+        var kn = rc.known[$ string(a.idx)];
+        if (new_name && host_name != typed) kn.n = host_name;
+        if (new_pet && !host_pet) kn.p = false;
+        return;
     }
     __mistrimulti_ranch_note(rc, a, __mistrimulti_ranch_bid(b));
 }
@@ -464,7 +521,12 @@ function __mistrimulti_ranch_session(rc) {
     var host = __mistrimulti_runtime().peers[0];
     var stream = is_struct(host) && is_struct(host[$ "ev"]) ? host.ev.s : "";
     if (stream == rc.host_stream) return;
-    if (rc.host_stream != "") __mistrimulti_ranch_revert_applied(rc);
+    // While the connection is cut the host's frames carry no event stream. That is not a new host session: found in the game,
+    // starting over here forgot this player's pet made during a 15 s outage (and its request), so the host's records wiped it.
+    if (stream == "") return;
+    mistrimulti_trace("ranch", "host session [" + rc.host_stream + "] -> [" + stream + "]: starting over", 100);
+    var first = rc.host_stream == "";      // the first host session this guest session sees: kept actions stay
+    if (!first) __mistrimulti_ranch_revert_applied(rc);
     rc.host_stream = stream;
     rc.retry = [];
     rc.synced = false;
@@ -473,6 +535,7 @@ function __mistrimulti_ranch_session(rc) {
     rc.got = {};
     rc.pool = {};
     rc.inflight = {};
+    if (!first) rc.redo = {};     // another host session: what the old one never decided is not asked again
     rc.busy = "";
     rc.deferred = {};
     rc.world_known = undefined;
@@ -652,6 +715,7 @@ function __mistrimulti_ranch_do_pet(rc, d) {
     if (!__mistrimulti_ranch_int(d[$ "i"], -1, MISTRIMULTI_RANCH_I32)) return __mistrimulti_ranch_no("bad_request");
     var a = find_animal(d.i, false);
     if (a == undefined) return __mistrimulti_ranch_no("gone");
+    mistrimulti_trace("ranch", "pet asked for " + string(d.i) + " (petted " + string(a.has_been_pat) + ")", 100);
     if (a.has_been_pat == true) return __mistrimulti_ranch_no("already");
     a.has_been_pat = true;
     __mistrimulti_ranch_hearts(a, fiddle_get("ranching/misc/heart_points/pet"));
@@ -820,6 +884,7 @@ function __mistrimulti_ranch_ask(rc, key, data, extra) {
     if (rid == undefined) return undefined;
     extra.a = data.a;
     extra.key = key;
+    extra.d = data;
     rc.pending[$ rid] = extra;
     if (key != "") rc.inflight[$ key] = rid;
     return rid;
@@ -896,6 +961,14 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     struct_remove(rc.pending, ctx.id);
     if (p.key != "") struct_remove(rc.inflight, p.key);
     if (rc.busy == ctx.id) rc.busy = "";
+    var reported = p.a == "pet" || p.a == "rename" || p.a == "move";
+    if (reported) mistrimulti_trace("ranch", "answer " + p.key + ": lost " + string(ctx.lost) + " expired " + string(ctx.expired)
+        + " result " + (is_struct(result) ? json_stringify(result) : string(result)), 100);
+    if (reported && p.key != "" && (ctx.lost || ctx.expired || !is_struct(result) || result[$ "why"] == "not_in_world")) {
+        // Never decided (the connection was cut, or the host had counted this player out meanwhile): the game already did
+        // it here, so ask again. The host answers "already" if it did apply it.
+        rc.redo[$ p.key] = { d: p.d, tries: p[$ "tries"] ?? 0 };
+    }
     if (ctx.lost || ctx.expired || !is_struct(result)) {
         // The host restarted or forgot the answer: nothing was charged. A sale is decided by the next snapshot.
         if (p.a == "sell") array_push(rc.unresolved, { i: p.i, g: p.g });
@@ -966,7 +1039,10 @@ function __mistrimulti_ranch_watch_animals(rc) {
             seen[$ key] = true;
             var k = rc.known[$ key];
             if (!is_struct(k)) continue;
-            if (a.has_been_pat == true && !k.p) __mistrimulti_ranch_ask(rc, "pet:" + key, { a: "pet", i: a.idx }, {});
+            if (a.has_been_pat == true && !k.p) {
+                var asked = __mistrimulti_ranch_ask(rc, "pet:" + key, { a: "pet", i: a.idx }, {});
+                if (asked != "") mistrimulti_trace("ranch", "pet of " + key + " reported: " + string(asked), 100);
+            }
             else if (a.name != k.n && string_length(a.name) >= 1 && string_length(a.name) <= MISTRIMULTI_RANCH_NAME_MAX) __mistrimulti_ranch_ask(rc, "rename:" + key, { a: "rename", i: a.idx, n: a.name }, {});
             else if (bid != k.b) __mistrimulti_ranch_ask(rc, "move:" + key, { a: "move", i: a.idx, b: bid }, {});
         }
@@ -1818,10 +1894,34 @@ function mistrimulti_ranch_tick() {
             if (rc.n mod 20 == 3) __mistrimulti_ranch_watch_world(rc);
             if (rc.n mod 20 == 7) __mistrimulti_ranch_retry_tick(rc);
             if (rc.n mod 20 == 11) __mistrimulti_ranch_deferred_tick(rc);
+            if (rc.n mod 20 == 15 && rc.synced) __mistrimulti_ranch_redo_tick(rc);
         }
         if (rc.synced || r.mode == "host") __mistrimulti_ranch_collect_tick(rc);
     } catch (e) {
         __mistrimulti_ranch_warn("The ranch sync tick failed: " + string(e));
+    }
+}
+
+// A reported action of this player that the host has not decided yet (in flight, or to be asked again).
+function __mistrimulti_ranch_asking(rc, key) {
+    return struct_exists(rc.inflight, key) || struct_exists(rc.redo, key);
+}
+
+#macro MISTRIMULTI_RANCH_REDO_TRIES 30
+
+function __mistrimulti_ranch_redo_tick(rc) {
+    var keys = struct_get_names(rc.redo);
+    for (var i = 0; i < array_length(keys); i++) {
+        var key = keys[i];
+        if (struct_exists(rc.inflight, key)) continue;
+        var e = rc.redo[$ key];
+        e.tries++;
+        var rid = __mistrimulti_ranch_ask(rc, key, e.d, { tries: e.tries });
+        if (is_string(rid) && rid != "") struct_remove(rc.redo, key);
+        else if (e.tries > MISTRIMULTI_RANCH_REDO_TRIES) {
+            struct_remove(rc.redo, key);
+            __mistrimulti_ranch_warn("A ranch action could not reach the host: " + key);
+        }
     }
 }
 
