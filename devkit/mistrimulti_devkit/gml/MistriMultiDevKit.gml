@@ -224,6 +224,38 @@ function mmdev_save() {
     }
 }
 
+// The end-of-day summary waits for a press of "Next day" (the interact key); this presses it, for a game nobody is at.
+function mmdev_eod_next() {
+    var m = undefined;
+    try { m = ANCHOR.get_menu(Menu.Eod); } catch (e) {}
+    if (m == undefined) return __mmdev_say("eod: no end-of-day summary is open");
+    try {
+        var cb = m.next_day_button.event_callbacks.tap;
+        cb.func();
+        return __mmdev_say("eod: pressed Next day");
+    } catch (e) {
+        return __mmdev_say("eod failed: " + string(e));
+    }
+}
+
+// Puts the player at (x, y) in this room (pixels), facing south.
+function mmdev_tp(xx, yy) {
+    if (!__mmdev_in_world()) return __mmdev_say("tp: load a world first");
+    obj_ari.x = xx;
+    obj_ari.y = yy;
+    return { x: obj_ari.x, y: obj_ari.y };
+}
+
+// The monsters in this room: object, position and hit points (compared between games by the test driver).
+function mmdev_monsters() {
+    var out = [];
+    if (!__mmdev_in_world()) return out;
+    with (par_monster) {
+        array_push(out, { obj: object_get_name(object_index), x: round(x), y: round(y), hp: self[$ "hit_points"] });
+    }
+    return out;
+}
+
 function __mmdev_hotkey_full_start() { mmdev_full_start(); }
 function __mmdev_hotkey_kit() { mmdev_ranch_kit(); }
 
@@ -250,8 +282,11 @@ function mmdev_register() {
         mmapi_debug_register_fn("mmdev.save", mmdev_save, { mod_name: "mistrimulti_devkit" });
         mmapi_debug_register_fn("mmdev.drop", mmdev_drop, { mod_name: "mistrimulti_devkit", args: ["item", "count"] });
         mmapi_debug_register_fn("mmdev.items", mmdev_items, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.eod_next", mmdev_eod_next, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.tp", mmdev_tp, { mod_name: "mistrimulti_devkit", args: ["x", "y"] });
+        mmapi_debug_register_fn("mmdev.monsters", mmdev_monsters, { mod_name: "mistrimulti_devkit" });
     } catch (e) {}
 }
 
-mmapi_mod_declare("mistrimulti_devkit", "0.1.0");
+mmapi_mod_declare("mistrimulti_devkit", "0.1.1");
 mmdev_register();
