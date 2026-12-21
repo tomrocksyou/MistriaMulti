@@ -50,7 +50,10 @@ function mistrimulti_netstatus_refresh() {
     n.armed = true;
     if (!was_armed) n.armed_at = get_timer();
     n.mode = is_string(cfg[$ "mode"]) ? cfg.mode : "";
-    var path = cfg.bridge + "/status.json";
+    // The same folder the world runtime reads (MistriMultiBoot.gml): the game's own data path plus the player id, not the
+    // launcher's spelling of it (on 1.0.9 the title badge said "helper stopped" while the helper ran).
+    var id = is_real(cfg[$ "id"]) && cfg.id >= 0 && cfg.id <= 7 ? floor(cfg.id) : 0;
+    var path = mistrimulti_data_dir() + "/bridge_" + string(id) + "/status.json";
     if (!file_exists(path)) { n.why = "the helper has not written " + path; return; }
     var st = try_read_json_file(path);
     if (!is_struct(st) || st[$ "running"] != true || !is_real(st[$ "heartbeat"])) { n.why = "the helper's status is not valid"; return; }
