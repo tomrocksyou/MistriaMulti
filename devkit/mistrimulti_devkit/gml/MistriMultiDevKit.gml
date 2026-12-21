@@ -128,6 +128,9 @@ function mmdev_register() {
     if (b != undefined) mmapi_hotkey_register_binding(b, __mmdev_hotkey_full_start);
     b = mmapi_hotkey_binding_from_name("CONTROL+F4");
     if (b != undefined) mmapi_hotkey_register_binding(b, __mmdev_hotkey_kit);
+    // The dev kit is for testing only, so the debug agent is always on with it. MMAPI reads its own switch once, from the
+    // config folder of the moment, and a multiplayer world has moved that folder (<config>/multiplayer).
+    try { mmapi_debug_set_enabled(true); } catch (e) {}
     try {
         mmapi_debug_register_fn("mmdev.bugger", mmdev_bugger, { mod_name: "mistrimulti_devkit", args: ["command"] });
         mmapi_debug_register_fn("mmdev.full_start", mmdev_full_start, { mod_name: "mistrimulti_devkit" });

@@ -20,15 +20,19 @@ import time
 BASE = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~/.local/share")), "FieldsOfMistria")
 
 
+DIRS = (os.path.join(BASE, "mod_data", "mmapi"), os.path.join(BASE, "multiplayer", "mod_data", "mmapi"))
+
+
 def agent_dir():
+    """The folder whose state.json was written last (for reads that send nothing)."""
     best, when = None, -1
-    for d in (os.path.join(BASE, "mod_data", "mmapi"), os.path.join(BASE, "multiplayer", "mod_data", "mmapi")):
+    for d in DIRS:
         st = os.path.join(d, "state.json")
         if os.path.exists(st) and os.path.getmtime(st) > when:
             best, when = d, os.path.getmtime(st)
     if best is None:
         sys.exit("no state.json: is the game running with debug_enabled?")
-    if time.time() - when > 5 and os.path.exists(os.path.join(best, "control.json")):
+    if time.time() - when > 5:
         print("warning: state.json is %.0f s old (game paused, unfocused or closed?)" % (time.time() - when), file=sys.stderr)
     return best
 
@@ -51,23 +55,33 @@ def arg(v):
 
 
 def send(commands, watch=None, timeout=10.0):
-    d = agent_dir()
-    state = read_json(os.path.join(d, "state.json"))
-    ctl_path = os.path.join(d, "control.json")
-    ctl = read_json(ctl_path) if os.path.exists(ctl_path) else {}
-    rev = max(int(ctl.get("rev", 0) or 0), int(state.get("applied_rev", 0) or 0)) + 1
-    ctl = {"watch_paths": watch if watch is not None else ctl.get("watch_paths", []), "breakpoints": ctl.get("breakpoints", []),
-           "emit": True, "rev": rev, "commands": commands}   # MMAPI 0.19 writes state.json only while asked to
-    tmp = ctl_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(ctl, f)
-    os.replace(tmp, ctl_path)
+    """Writes the same control.json in both config folders (the game reads only the one of the moment, and on a first run in
+    a world no state.json exists yet to tell which), then waits for the state.json that applied it."""
+    rev = 0
+    for d in DIRS:
+        for name in ("state.json", "control.json"):
+            p = os.path.join(d, name)
+            if os.path.exists(p):
+                j = read_json(p)
+                rev = max(rev, int(j.get("applied_rev", 0) or 0), int(j.get("rev", 0) or 0))
+    rev += 1
+    for d in DIRS:
+        if not os.path.isdir(d):
+            continue
+        ctl_path = os.path.join(d, "control.json")
+        old = read_json(ctl_path) if os.path.exists(ctl_path) else {}
+        ctl = {"watch_paths": watch if watch is not None else old.get("watch_paths", []), "breakpoints": old.get("breakpoints", []),
+               "emit": True, "rev": rev, "commands": commands}   # MMAPI 0.19 writes state.json only while asked to
+        with open(ctl_path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(ctl, f)
+        os.replace(ctl_path + ".tmp", ctl_path)
     end = time.time() + timeout
     while time.time() < end:
-        state = read_json(os.path.join(d, "state.json"))
-        if int(state.get("applied_rev", 0) or 0) >= rev:
-            time.sleep(0.25)   # the call result is in the next emit
-            return read_json(os.path.join(d, "state.json"))
+        for d in DIRS:
+            st = os.path.join(d, "state.json")
+            if os.path.exists(st) and int(read_json(st).get("applied_rev", 0) or 0) >= rev:
+                time.sleep(0.25)   # the call result is in the next emit
+                return read_json(st)
         time.sleep(0.1)
     sys.exit("the game did not apply rev %d within %.0f s (paused, unfocused or in a menu?)" % (rev, timeout))
 

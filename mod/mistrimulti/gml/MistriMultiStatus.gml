@@ -123,6 +123,23 @@ function mistrimulti_draw_status(resize) {
     __mistrimulti_netstatus().draws++;
 }
 
+// True while a full-screen game menu is open (character customization, the end of day summary, the inventory, ...). Those put
+// their own buttons in the bottom right corner (Start Game, Continue, Next Day), and the badge sat on top of them. The title menu,
+// popups and the HUD (toolbar, clock) leave the corner free, so the badge stays with them.
+function mistrimulti_badge_covered() {
+    try {
+        var menus = ANCHOR.open_menus;
+        var n = menus.count();
+        for (var i = 0; i < n; i++) {
+            var m = menus.get(i);
+            if (m.type == Menu.Title || m.type == Menu.Popup || menu_is_hud(m.type)) continue;
+            if (m[$ "free_requested"] == true) continue;
+            return true;
+        }
+    } catch (e) {}
+    return false;
+}
+
 // Called every tick (60 Hz): re-reads the status about once a second and puts the badge text on screen, bottom right, in the
 // level's colour (an ANCHOR text node, see MistriMultiHudText.gml). It shows on the title screen and in multiplayer worlds.
 function mistrimulti_badge_tick() {
@@ -132,7 +149,7 @@ function mistrimulti_badge_tick() {
     try { on_title = instance_exists(Setup); } catch (e) {}    // if even this fails, show rather than hide
     var in_world = false;
     try { in_world = __mistrimulti_savespace().active; } catch (e) {}
-    if (!on_title && !in_world) { mistrimulti_hudtext_set("badge", "", 0, "popup", "right", "bottom", 0, 0); return; }
+    if ((!on_title && !in_world) || mistrimulti_badge_covered()) { mistrimulti_hudtext_set("badge", "", 0, "popup", "right", "bottom", 0, 0); return; }
     // On the title screen the game draws its copyright line at the bottom right corner: sit above it. In a world nothing else is
     // in the corner. The Popup layer is the one the game's toolbar and menus use, so the badge is not hidden behind them.
     var title = true;

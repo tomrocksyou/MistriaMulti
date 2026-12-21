@@ -196,6 +196,26 @@ def test_popup_buttons_do_not_overlap():
     assert not log
 
 
+def MenuList(items):
+    return S(count=lambda: len(items), get=lambda i: items[int(i)])
+
+
+def test_badge_hides_over_full_screen_menus():
+    """Character customization, the end of day summary and other full-screen menus own the bottom right corner."""
+    menu = S(Title=1, Popup=2, Toolbar=3, Customization=4, Eod=5)
+    hud = {3}
+    for open_types, covered in [([1], False), ([1, 2], False), ([3], False), ([3, 4], True), ([5], True),
+                                ([4], True), ([], False)]:
+        items = [S(type=t, free_requested=False) for t in open_types]
+        it = gml.Interpreter({"ANCHOR": S(open_menus=MenuList(items)), "Menu": menu, "menu_is_hud": lambda t: t in hud})
+        it.load((GML / "MistriMultiStatus.gml").read_text(encoding="utf-8"), "MistriMultiStatus.gml")
+        assert it.call("mistrimulti_badge_covered") is covered, (open_types, covered)
+    closing = [S(type=5, free_requested=True)]
+    it = gml.Interpreter({"ANCHOR": S(open_menus=MenuList(closing)), "Menu": menu, "menu_is_hud": lambda t: False})
+    it.load((GML / "MistriMultiStatus.gml").read_text(encoding="utf-8"), "MistriMultiStatus.gml")
+    assert it.call("mistrimulti_badge_covered") is False
+
+
 def main():
     names = sys.argv[1:] or [n for n in globals() if n.startswith("test_")]
     for n in names:
