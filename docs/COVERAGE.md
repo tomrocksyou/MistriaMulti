@@ -26,12 +26,12 @@ rank are one shared pool.
 | Town (outside the farm): trees, rocks, forage | Partly: only the farm and building interiors are scanned. Other rooms are not synced | none specific | pending | Not stated in the docs; confirm what the farm package covers outside the farm. Story-scene edits to other rooms are only replayed for a few object removals. |
 | Chests and containers | Yes: host-owned, guests hold replicas; takes and puts are requests applied once | `test_containers.py` | pending | Factories, auto feeders, seal tablets, Lost and Found and the bed and closet menus are not covered. Rare duplicated stack after a refused request with lag (about one in fifty heavy random runs). Crafting from nearby storage on a guest cannot be undone if refused. |
 | Items on the ground | Yes: host table of drops with ids, published 2 s after they appear; gifts between players (F9) | `test_containers.py` | One story-scene drop confirmed single (see December results) | Not shared: drops inside buildings and in the mines. Tree chops and other drops are not seeded. |
-| Shipping bin and gold (shared wallet) | Yes: one gold pool; bins are host-owned and sold once by the host at its end of day | `test_wallet.py`, `mutate_wallet.py`, `test_containers.py` | pending | Overdraw becomes a debt. A guest's end-of-day summary differs from what the host paid. Nothing is sold if the host never ends the day. A guest can claim income (no plausibility check). |
-| Shops, buying and selling | Partly: stock and prices are per player; gold is the shared pool | `test_wallet.py` | pending | Shop stock is not synced by design (it is seeded the same everywhere). Purchases go through the wallet. |
+| Shipping bin and gold (shared wallet) | Yes: one gold pool; bins are host-owned and sold once by the host at its end of day | `test_wallet.py`, `mutate_wallet.py`, `test_containers.py` | Wallet verified (see December results); bin sale pending: an item is in the bin, the host has not ended its day yet | Overdraw becomes a debt. A guest's end-of-day summary differs from what the host paid. Nothing is sold if the host never ends the day. A guest can claim income (no plausibility check). |
+| Shops, buying and selling | Partly: stock and prices are per player; gold is the shared pool | `test_wallet.py` | Buying verified (see December results) | Shop stock is not synced by design (it is seeded the same everywhere). Purchases go through the wallet. |
 | Renown / town rank | Yes: shared pool, requests answered by the host | `test_renown.py`, `mutate_renown.py` | pending | Guest popups and rewards come at its own end of day. Rank rewards are per player, so a late joiner misses earlier levels' items. Host alone uses the game's own renown. |
-| Clock, day, weather | Yes: host sets the world time, date and the season's weather forecast | `test_event_features.py` | The 2 am wrap is partly verified (see December results) | Each game still runs its own `new_day()`; other world state that differs is not reconciled. Players must run the same mod version. |
-| Sleep vote and 2 am pass-out | Yes: all-player sleep vote; pass-outs at 2 am count; 60 s timeout | `test_event_features.py` (`test_clock_sync`, `test_sleep_vote`, `test_host_in_menu_until_2am`) | Bug found and fixed in 0.4.14; join at the 2 am screen verified (see December results) | Festivals and long cutscenes that jump time are personal; the clock waits. A host left in a menu holds the day until its menu closes, except at 2 am (0.4.14). |
-| Story, quests and cutscenes | Partly: story quests, map-changing scenes and gate facts are world state (host merges with max); personal quests and rewards are per player; cutscenes never pause others | `test_story.py`, `mutate_story.py`, `mutate_story_views.py`, `test_starterkit.py`, `mutate_starterkit.py`, `test_progress.py` | pending (a morning scene's drop confirmed single, see December results) | Edits made by a scene's own script stay local to the viewer's room. Scenes started by a dialogue or object are applied silently to the others. No notice when the story moved because of someone else. Starter kit scene list is a guess. |
+| Clock, day, weather | Yes: host sets the world time, date and the season's weather forecast | `test_event_features.py` | 2 am wrap and the 0.4.14 fix verified (see December results) | Each game still runs its own `new_day()`; other world state that differs is not reconciled. Players must run the same mod version. |
+| Sleep vote and 2 am pass-out | Yes: all-player sleep vote; pass-outs at 2 am count; 60 s timeout | `test_event_features.py` (`test_clock_sync`, `test_sleep_vote`, `test_host_in_menu_until_2am`) | Bug found and fixed in 0.4.14 and verified both ways; join at the 2 am screen verified (see December results) | Festivals and long cutscenes that jump time are personal; the clock waits. A host left in a menu holds the day until its menu closes, except at 2 am (0.4.14). |
+| Story, quests and cutscenes | Partly: story quests, map-changing scenes and gate facts are world state (host merges with max); personal quests and rewards are per player; cutscenes never pause others | `test_story.py`, `mutate_story.py`, `mutate_story_views.py`, `test_starterkit.py`, `mutate_starterkit.py`, `test_progress.py` | In part: three scenes played on the guest with no error and no double drop (see December results) | Edits made by a scene's own script stay local to the viewer's room. Scenes started by a dialogue or object are applied silently to the others. No notice when the story moved because of someone else. Starter kit scene list is a guess. |
 | Festivals | Partly: a festival is a function of the shared date, so all games agree | `test_story.py` | pending | Festival cutscenes are personal. No shared start. |
 | Villagers: schedules, hearts, gifts | Partly: the host picks each villager's daily plan; hearts, gifts and talk flags are per player by default, or shared (new-world option) | `test_story.py`, `test_event_features.py` (hearts), `test_progress.py` | pending | Positions agree only at room and activity level. A guest's conversation cannot change the world's villagers. Dialogue and date counters are copied from the host's save. |
 | Dating and marriage | Partly: romance is per player; the spouse of any player lives at the farm in every game | `test_story.py`, `test_progress.py` | pending | With one bed the second spouse starts on their feet. Wedding, children and spouse gifts stay with that player. A hostile record can marry one villager per player. |
@@ -65,7 +65,8 @@ villagers; the plan places them), the almanac, seals, the pet (shared with the r
 
 ## Real-game results (December 2026 test pass)
 
-Setup: PC host and laptop guest, mod 0.4.13 and 0.4.14. Fill in more below as tests are done.
+Setup: PC host and laptop guest on a LAN, mod 0.4.13 and 0.4.14, dev kit 0.1.1. Game time runs at about 100 game seconds per
+real second (a day is about 12 real minutes).
 
 Verified:
 
@@ -84,11 +85,42 @@ Verified:
 * Bug found in the real game and fixed in 0.4.14 (`test_host_in_menu_until_2am` in `tests/test_event_features.py`): a host left in
   an item popup while the guest played on to 2 am. The world time stopped 194 game seconds short of 2 am, so the 2 am timeout never
   started and the passed-out guest would have waited forever. Now a passed-out player at 2 am puts the world time at 2 am.
+  Verified in the real game both ways (0.4.14): the host held in its "I overslept..." message while the guest ran to 2 am (world
+  time went from 93496 to 93600 at once, the day ended 60 s later, and the host ended its own day once when its message closed);
+  and the guest held in a message while the host passed out (same result).
+* Guest leaves: a killed guest game is dropped by the host within about 10 s (its ghost goes, the sleep vote counts one
+  player fewer). After a restart and "Keep mine", an item given 10 s before the kill was still there (the guest checkpoints about
+  every 5 s). "Return to Main Menu" on the guest is clean, and the rejoin keeps the inventory.
+* Shared gold: the guest's -150 and the host's +75 gave the same pool on both games. The guest bought 2 turnip seeds at the general
+  store: the pool fell by 50 on both and the seeds arrived.
+* Story on the guest: Adeline's request-board scene (the host recorded it as a shared story step), Eiland's old-tree scene on the
+  farm and the pet arrival scene all played with no error. No item was dropped twice. The familiar dream at 2 am played on both.
+
+Known behaviour seen in the real game:
+
+* If the host's game closes without saving, the guest loses what it gained since the host's last save (seen: a pickaxe and stones
+  from the mines were gone after a rejoin). This follows from "the host owns the world"; worth a note in HOW-TO-PLAY.
+* The game pauses itself when its window loses focus ("Window has lost focus. Pausing game..."), so a guest window in the background
+  holds its clock; the host's clock waits for it like for a menu.
+* The game's "I overslept..." message counts as a menu: it stops that player's clock until it is closed.
 
 Dev-tool caveat:
+
+* `mmdev.goto` takes the game's location names: `farm`, `town`, `mines_entry`, `player_home`, `general_store_store` (the room
+  name without `rm_`). `general_store` and `store` fail with "Location not found".
+* Real key presses do not reach a game window in the background (and posted window messages do not either). Dev kit 0.1.2 adds
+  `mmdev.input` (writes the key into the game's input state after it read the keyboard), `mmdev.ui` and `mmdev.press`; not yet tried
+  in the game.
 
 * The dev kit's bugger `dungeon` command builds an unshared random floor. To change floor in tests, use `DUNGEON_RUNNER.proceed`
   via `mmdev.py path global.__dungeon_runner.proceed`.
 * `mistrimulti.unlock_mines` reports open, but the mine entry door still looked blocked (uninvestigated).
 
-Still to test in the real game: everything marked "pending" above.
+Still to test in the real game: everything marked "pending" above, in particular
+
+* the shipping bin sale at the host's end of day (an item is in the bin);
+* gifts and hearts, a festival day, villager talk compared on both games;
+* mines monsters (pooled health, one drop set), chests and a guest network cut in the mines;
+* the laptop guest through `tools/netmuddle` with a WAN profile, and a soak of an hour or more with the laptop and bots;
+* one try of each system the mod does not share (fishing, bugs, cooking, crafting, museum, request board, mail, mount, daycare,
+  furniture, shovel, map).
