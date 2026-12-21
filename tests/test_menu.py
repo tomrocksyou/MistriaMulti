@@ -749,6 +749,15 @@ def test_badge():
     env.launcher.publish()
     b = badge(env)
     assert b["text"] == "Multiplayer: Offline - helper stopped" and b["why"], b
+    # a guest (outside a world: character editor, "Disconnected from the host"): Online only while its helper sees the host
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "join", "id": 2, "bridge": MOD + "/bridge_2"})
+    for i, mask in enumerate((0b101, 0b100)):
+        env.files[f"{MOD}/bridge_2/status.json"] = json.dumps({"running": True, "heartbeat": 2000 + i, "mask": mask})
+        env.frames(1)
+        b = badge(env)
+        if mask & 1:
+            assert b["text"] == "Multiplayer: Online (joined)" and b["online"], b
+    assert b["text"] == "Multiplayer: Waiting for the host..." and not b["online"] and b["level"] == "idle", b
     env.files[f"{MOD}/control.json"] = json.dumps({"enabled": False, "mode": "idle", "id": 0, "bridge": ""})
     env.launcher.publish()
     assert badge(env)["level"] == "idle" and badge(env)["text"] == "Multiplayer: Idle - ready"
@@ -812,9 +821,9 @@ def test_badge_in_world():
     env.frames(3)
     main = [n for n in env.anchor.nodes if n["z"] == 900 and not n["freed"]][0]
     back = [n for n in env.anchor.nodes if n["z"] == 901 and not n["freed"]][0]
-    assert main["pos"][1] == -4 and back["pos"] == (main["pos"][0] + 1, main["pos"][1] + 1), (main["pos"], back["pos"])
+    assert main["pos"][1] == -32 and back["pos"] == (main["pos"][0] + 1, main["pos"][1] + 1), (main["pos"], back["pos"])
     print("PASS: menu: in a world the badge reads the event layer's heartbeat and peer mask (Online hosting / joined), is never stale, "
-          "and sits above the title screen's copyright line")
+          "and sits above the title screen's copyright line and, in a world, above the toolbar")
 
 
 def test_badge_on_screen_is_robust():

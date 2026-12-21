@@ -27,7 +27,7 @@ function mistrimulti_game_supported() {
 function __mistrimulti_netstatus() {
     if (global[$ "__mistrimulti_netstatus"] == undefined) {
         global.__mistrimulti_netstatus = {
-            frames: 0, armed: false, armed_at: 0, alive: false, hb: -1, hb_at: 0, warned: false, mode: "", last_text: "", why: "",
+            frames: 0, armed: false, armed_at: 0, alive: false, hb: -1, hb_at: 0, mask: 0, warned: false, mode: "", last_text: "", why: "",
             draws: 0, ticks: 0, drawn: false,
         };
     }
@@ -57,6 +57,7 @@ function mistrimulti_netstatus_refresh() {
     if (!file_exists(path)) { n.why = "the helper has not written " + path; return; }
     var st = try_read_json_file(path);
     if (!is_struct(st) || st[$ "running"] != true || !is_real(st[$ "heartbeat"])) { n.why = "the helper's status is not valid"; return; }
+    n.mask = is_real(st[$ "mask"]) ? st.mask : 0;
     if (st.heartbeat != n.hb) { n.hb = st.heartbeat; n.hb_at = get_timer(); }
     n.alive = get_timer() - n.hb_at < 3000000;
     if (!n.alive) n.why = "the helper's heartbeat stopped";
@@ -90,7 +91,11 @@ function mistrimulti_status_text() {
         if (!w.has_status) return { online: false, level: "idle", why: info + ", no helper status yet", text: "Multiplayer: Connecting..." };
         return { online: false, level: "offline", why: info + ", heartbeat stopped", text: "Multiplayer: Offline - connection lost" };
     }
-    if (n.armed && n.alive) return { online: true, level: "online", why: "helper heartbeat moving", text: "Multiplayer: Online" + tag };
+    if (n.armed && n.alive) {
+        // A guest's helper runs on after the host is gone (the game says "Disconnected from the host"): Online needs the host.
+        if (mode == "join" && ((n[$ "mask"] ?? 0) & 1) == 0) return { online: false, level: "idle", why: "helper alive, host not seen", text: "Multiplayer: Waiting for the host..." };
+        return { online: true, level: "online", why: "helper heartbeat moving", text: "Multiplayer: Online" + tag };
+    }
     var st = m.status;
     if (st == undefined && !n.armed) return { online: false, level: "offline", why: "launcher status missing", text: "Multiplayer: Offline - launcher not running (start the game from Steam)" };
     if (st != undefined && !m.alive) return { online: false, level: "offline", why: "launcher status stale", text: "Multiplayer: Offline - launcher stopped" };
@@ -154,8 +159,8 @@ function mistrimulti_badge_tick() {
     var in_world = false;
     try { in_world = __mistrimulti_savespace().active; } catch (e) {}
     if ((!on_title && !in_world) || mistrimulti_badge_covered()) { mistrimulti_hudtext_set("badge", "", 0, "popup", "right", "bottom", 0, 0); return; }
-    // On the title screen the game draws its copyright line at the bottom right corner: sit above it. In a world nothing else is
-    // in the corner. The Popup layer is the one the game's toolbar and menus use, so the badge is not hidden behind them.
+    // On the title screen the game draws its copyright line at the bottom right corner: sit above it. In a world the toolbar is
+    // there: sit above it and its icons. The Popup layer is the one the game's toolbar and menus use, so the badge is not hidden behind them.
     var title = true;
     try { title = !instance_exists(obj_ari); } catch (e) {}
     var status;
@@ -173,7 +178,7 @@ function mistrimulti_badge_tick() {
     }
     // In a world the badge also names a newer release (on the title screen the Update button next to the version says it).
     var shown_text = title ? status.text : status.text + mistrimulti_update_note();
-    var ok = mistrimulti_hudtext_set("badge", shown_text, mistrimulti_status_color(status.level), "popup", "right", "bottom", -6, title ? -16 : -4);
+    var ok = mistrimulti_hudtext_set("badge", shown_text, mistrimulti_status_color(status.level), "popup", "right", "bottom", -6, title ? -16 : -32);    // in a world: above the toolbar and its icons
     if (ok && !n.drawn) {
         n.drawn = true;
         mmapi_log_info("mistrimulti", "Status badge: on screen for the first time (ANCHOR text node)");
