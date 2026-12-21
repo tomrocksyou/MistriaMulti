@@ -97,9 +97,27 @@ function mistrimulti_update_peer(id) {
         ghost.remote_modifier = modifier;
     }
     var attachment = p[$ "att"];
-    if (attachment != undefined && attachment != -1 && PLAYER_ANIMATION_DATABASE.player_attachments.get(attachment) != undefined) {
+    if (mistrimulti_attachment_known(attachment)) {
         ghost.par.set_attachment(attachment);
     } else { ghost.par.remove_attachment(); }
+}
+
+// A tool name another player sent. Up to 1.0.8 the game keeps a table of tools (`player_attachments`); 1.0.9 removed it and
+// looks a tool up natively when it draws (`tool_get`), skipping names it does not know. So: the table when it exists, else
+// any short name.
+// The tool the local player holds, as sent to the others: up to 1.0.8 `par.attachment` is `{ name, sprites }`, from 1.0.9 it is
+// the name itself. -1 for none.
+function mistrimulti_attachment_name(attachment) {
+    if (is_string(attachment)) return attachment;
+    if (is_struct(attachment) && is_string(attachment[$ "name"])) return attachment.name;
+    return -1;
+}
+
+function mistrimulti_attachment_known(attachment) {
+    if (!is_string(attachment) || attachment == "" || string_length(attachment) > 64) return false;
+    var table = PLAYER_ANIMATION_DATABASE[$ "player_attachments"];
+    if (table == undefined) return true;
+    return table.get(attachment) != undefined;
 }
 
 function mistrimulti_apply_peer_look(ghost, look) {

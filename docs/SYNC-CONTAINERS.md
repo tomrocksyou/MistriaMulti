@@ -126,13 +126,25 @@ it. Every `obj_item` instance is a puppet of an entry, or a private item that no
 4. **Day change** (`game.new_day`, host): every entry is pushed into the host's `GRIDS[loc].lost_items` (the game's own place for
    items left behind, saved with the world), the table is cleared, every game destroys its puppets and the dropper's bound
    instances. A new loot seed is chosen.
-5. **Save**: `game.save_guard` on the host removes the puppets for the moment of the save (the game would store them as lost
+5. **Leaving a room**: the game keeps every loose item of the room as a lost item of its grid (`store_loose_items_as_lost`,
+   holding the instance's own `items` list) and creates them again as new items when a player comes back. For a shared
+   item (bound to an entry, or published and waiting for its answer) that stored copy is taken out again as soon as the
+   instance is seen gone, matched by that list, so it comes back only as the entry's puppet. Without this every exit and
+   return made a new entry of every shared item (found in the game: the table filled up with copies in a few days).
+   Private items keep the game's own behaviour.
+6. **Save**: `game.save_guard` on the host removes the puppets for the moment of the save (the game would store them as lost
    items too) and respawns them half a second later.
-6. **Host restart**: the table is gone with the host. Droppers' instances turn private again and are published again; puppets
+7. **Host restart**: the table is gone with the host. Droppers' instances turn private again and are published again; puppets
    disappear; nothing is duplicated because no instance is ever granted without a claim.
-7. **Back-pressure/limits**: 256 entries, 6 groups of one item id per entry, 999 units, 8 unconfirmed publications per game.
+8. **Back-pressure/limits**: 256 entries, 6 groups of one item id per entry, 999 units, 8 unconfirmed publications per game.
    A refused publication leaves the item private.
-8. **Join**: the host streams the table (`item_snap`, 2 entries per event, 2 events per tick) with a `reset` flag first.
+9. **Join**: the host streams the table (`item_snap`, 2 entries per event, 2 events per tick) with a `reset` flag first.
+   The guest's world is the host's download, which holds the host's lost items: `save.game_loaded` on a guest takes them out
+   of every grid, because the host makes them shared entries when it comes into their room (found in the game: both games
+   made them again and published them, two of everything). A room the host has not visited that day shows them only after it does.
+10. **Places**: a static location by its LocationId, and the inside of a barn, coop or greenhouse by its building's name
+   (`b<x>_<y>`, MistriMultiBuildings.gml), since the games number insides differently. Found in the game: insides were not
+   shared at all, so products and anything put down in a barn stayed on one screen.
 
 ### Gifts (F9)
 

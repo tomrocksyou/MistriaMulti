@@ -643,7 +643,9 @@ def test_sleep_disconnect_and_late_join():
     assert away.new_days == [], "ended the day inside a menu"
     away.menu_open = False
     run_until(world, lambda: away.new_days == [2] and away.eod is None, 20000, "catch up")
-    assert any("day_ended" in note for note in away.notes)
+    # Plain words through wrap_for_local: a bare key such as "mistrimulti/day_ended" shows MISSING in the game.
+    assert any("ended the day" in note for note in away.notes), away.notes
+    assert not any("/" in note for note in away.notes), away.notes
     run_until(world, lambda: spread(world) < 150, 10000, "back on world time")
     # A late joiner during a vote must sleep too; it arrives at 6 am and jumps to world time.
     host.go_to_bed()

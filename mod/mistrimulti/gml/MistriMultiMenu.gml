@@ -128,6 +128,14 @@ function mistrimulti_menu_poll() {
 // so a "stop" right after a "join" cannot replace it (and a rename onto an existing file is never needed).
 function mistrimulti_menu_send(cmd, fields) {
     var m = __mistrimulti_menu();
+    // A new host or join gets a new player slot and bridge from the launcher (control.json). The mod read the last one when that
+    // session began, and only the title screen's entry forgets it: a second join from the title (the host restarted, or the
+    // player backed out of the save list) kept the old slot and talked to a helper that was gone. Read it again at the next tick.
+    if (cmd == "host" || cmd == "join") {
+        var rt = __mistrimulti_runtime();
+        rt.enabled = false;
+        rt.initialized = false;
+    }
     // The first number is spread by the clock, so a command can never look like one the launcher already answered.
     if (m.seq == 0) m.seq = floor(get_timer() / 1000000) mod 90000 + 1;
     m.seq++;
@@ -165,7 +173,7 @@ function mistrimulti_menu_error_text(code) {
         case 1: return "The MistriaMulti network helper program is missing. Run the MistriaMulti installer again.";
         case 2: return "The network helper could not start. Another program (or a second copy of the game) may be using the multiplayer port. Close it and try again. Details: helper.log in the MistriaMulti data folder.";
         case 3: return "That address or setting is not valid. An address looks like 100.101.102.103.";
-        case 4: return "The host did not answer. Check the address, that the host is playing and chose Host a game, and that you are on the same network or on Tailscale. If your host uses a room code, ask for it.";
+        case 4: return "The host did not answer. Check the address, that the host is playing and chose Host a game, and that you are on the same network or on Tailscale. On the host, Windows Firewall must allow mistrimulti-helper. If your host uses a room code, ask for it.";
         case 5: return "That password cannot be used. It must be 1 to 64 letters, digits or punctuation marks, without spaces.";
         case 6: return "MistriaMulti could not write its settings file.";
         case 7: return "Searching for hosts is not available on this computer. Choose Type an address instead.";
@@ -341,6 +349,29 @@ function mistrimulti_menu_address_lines(st) {
     return text;
 }
 
+// The game's popup puts its two buttons 40 px either side of the centre whatever their width, so two long labels overlap
+// ("Stop hosting" / "Start playing"). Space them by their own widths instead, 8 px apart.
+function mistrimulti_menu_space_buttons(popup) {
+    try {
+        var a = popup.buttons.first();
+        var b = popup.buttons.last();
+        if (a == b) return;
+        var gap = 8;
+        var wa = a.get_width();
+        var wb = b.get_width();
+        a.add_x(40 - (wa + gap) / 2);
+        b.add_x((wb + gap) / 2 - 40);
+        var need = wa + wb + gap + 24;
+        if (popup.backplate.get_width() < need) popup.backplate.set_width(need);
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_menu_space", "mistrimulti", "Could not space the popup buttons: " + string(e));
+    }
+}
+
+// The network helper starts while these waits show. The first time, Windows asks whether mistrimulti-helper.exe may use the
+// network, and a player who presses Cancel (or never sees the box behind a full-screen game) cannot host, and may not be found.
+#macro MISTRIMULTI_FIREWALL_HINT "\n\nIf Windows asks whether mistrimulti-helper may use the network, choose Allow."
+
 function mistrimulti_menu_ui_hosting() {
     var m = __mistrimulti_menu();
     var f = m.flow;
@@ -350,6 +381,7 @@ function mistrimulti_menu_ui_hosting() {
     var popup = popup_creator(mistrimulti_menu_t("You are hosting"), mistrimulti_menu_t(body));
     popup.create_button(mistrimulti_menu_t("Stop hosting"), mistrimulti_menu_cancel, []);
     popup.create_button(mistrimulti_menu_t("Start playing"), mistrimulti_menu_play, []);
+    mistrimulti_menu_space_buttons(popup);
     f.popup = popup.spawn();
 }
 
@@ -383,6 +415,7 @@ function mistrimulti_menu_ui_error() {
     var popup = popup_creator(mistrimulti_menu_t("Multiplayer"), mistrimulti_menu_t(mistrimulti_menu_error_text(f.err)));
     popup.create_button(mistrimulti_menu_t("Close"), mistrimulti_menu_cancel, []);
     popup.create_button(mistrimulti_menu_t("Try again"), mistrimulti_menu_retry, []);
+    mistrimulti_menu_space_buttons(popup);
     f.popup = popup.spawn();
 }
 
@@ -471,7 +504,7 @@ function mistrimulti_menu_host_go() {
         var fields = {};
         if (f.pass != "") fields.password = f.pass;
         f.seq = mistrimulti_menu_send("host", fields);
-        mistrimulti_menu_wait("Starting your game for friends...", "wait_host");
+        mistrimulti_menu_wait("Starting your game for friends..." + MISTRIMULTI_FIREWALL_HINT, "wait_host");
     } catch (e) { mmapi_log_error("mistrimulti", "Menu host failed: " + string(e)); mistrimulti_menu_reset(true); }
 }
 
@@ -482,7 +515,7 @@ function mistrimulti_menu_scan() {
         if (f == undefined) return;
         f.scan_before = m.status == undefined ? 0 : m.status.scan;
         f.seq = mistrimulti_menu_send("scan", undefined);
-        mistrimulti_menu_wait("Looking for hosts on your network and on Tailscale...", "wait_scan");
+        mistrimulti_menu_wait("Looking for hosts on your network and on Tailscale..." + MISTRIMULTI_FIREWALL_HINT, "wait_scan");
     } catch (e) { mmapi_log_error("mistrimulti", "Menu scan failed: " + string(e)); mistrimulti_menu_reset(true); }
 }
 
@@ -494,7 +527,7 @@ function mistrimulti_menu_join(ip, port) {
     if (f.pass != "") fields.password = f.pass;
     if (f.room != "") fields.room = f.room;
     f.seq = mistrimulti_menu_send("join", fields);
-    mistrimulti_menu_wait("Connecting to " + ip + "...", "wait_join");
+    mistrimulti_menu_wait("Connecting to " + ip + "..." + MISTRIMULTI_FIREWALL_HINT, "wait_join");
 }
 
 function mistrimulti_menu_pick_host(index) {

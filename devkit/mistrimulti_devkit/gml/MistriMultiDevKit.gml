@@ -1,0 +1,257 @@
+// MistriaMulti dev kit: shortcuts for testing multiplayer in the real game. NOT part of the release (scripts/make-release.sh
+// and Install-Mod.bat ship only mod/mistrimulti). See devkit/README.md.
+//
+// Every command is a debug function (MMAPI debug agent, `debug_enabled` in mmapi.json) so a script can drive two games
+// through their control.json files, and a few are hotkeys:
+//   Ctrl+F5  host / single player: the game's own "full start" farm (crops, fruit trees, a large coop and a large barn with
+//            animals of every kind, a greenhouse, a mini museum)
+//   Ctrl+F4  this player: a ranch kit (hay, feed, treats, seeds, a chest, an auto feeder) and 5000 gold
+//
+// Results go to the MMAPI log as "devkit: ..." and to a notification.
+
+function __mmdev_say(text) {
+    try { mmapi_log_info("mistrimulti_devkit", "devkit: " + string(text)); mmapi_log_flush("mistrimulti_devkit"); } catch (e) {}
+    try { create_notification(ANCHOR.wrap_for_local(string(text))); } catch (e) {}
+    return text;
+}
+
+// "host", "join" or "off", from MistriaMulti's runtime when it is installed.
+function __mmdev_mode() {
+    var r = global[$ "__mistrimulti"];
+    return is_struct(r) && is_string(r[$ "mode"]) ? r.mode : "off";
+}
+
+function __mmdev_in_world() {
+    return instance_exists(obj_ari) && is_array(global[$ "__grids"]);
+}
+
+// The game's own debug console ("Bugger"), created on first use: release builds do not make it.
+function mmdev_bugger(command) {
+    if (!is_string(command) || command == "") return __mmdev_say("bugger: give a command");
+    try {
+        if (global[$ "__bugger"] == undefined) {
+            BUGGER = new Bugger();
+            bugger_initialize();
+        }
+        BUGGER.execute_command(command);
+        return __mmdev_say("bugger: ran " + command);
+    } catch (e) {
+        return __mmdev_say("bugger failed: " + string(e));
+    }
+}
+
+function mmdev_full_start() {
+    if (!__mmdev_in_world()) return __mmdev_say("full start: load a world first");
+    if (__mmdev_mode() == "join") return __mmdev_say("full start: only the host (or single player) can do this");
+    try {
+        full_start_farm_setup(GRIDS[LocationId.Farm]);
+        try { setup_room(); } catch (e2) {}
+        return __mmdev_say("full start: farm, coop, barn, animals, greenhouse and mini museum made. Sleep to save, then guests join.");
+    } catch (e) {
+        return __mmdev_say("full start failed: " + string(e));
+    }
+}
+
+function mmdev_give(item_name, count = 1) {
+    if (!__mmdev_in_world()) return __mmdev_say("give: load a world first");
+    var id = try_string_to_item_id(string(item_name));
+    if (id == undefined) return __mmdev_say("give: no item " + string(item_name));
+    var n = is_real(count) ? clamp(floor(count), 1, 999) : 1;
+    ARI.give_item(id, n, false, false, false);
+    return __mmdev_say("give: " + string(n) + " " + string(item_name));
+}
+
+function mmdev_ranch_kit() {
+    var kit = [["hay", 30], ["quality_hay", 10], ["quality_small_animal_feed", 30], ["heart_shaped_cow_treat", 3],
+        ["heart_shaped_chicken_treat", 3], ["seed_turnip", 20], ["seed_carrot", 20], ["seed_strawberry", 10],
+        ["basic_wood_chest_medium", 2], ["auto_feeder", 1], ["small_animal_seesaw", 1]];
+    var given = 0;
+    for (var i = 0; i < array_length(kit); i++) {
+        var id = try_string_to_item_id(kit[i][0]);
+        if (id == undefined) { __mmdev_say("kit: no item " + kit[i][0]); continue; }
+        ARI.give_item(id, kit[i][1], false, false, false);
+        given++;
+    }
+    try { ARI.modify_gold(5000); } catch (e) {}
+    return __mmdev_say("kit: " + string(given) + " kinds of items and 5000 gold");
+}
+
+// Where this player is and what the ranch looks like here: compared between games by the test driver.
+function mmdev_state() {
+    var out = { mode: __mmdev_mode(), in_world: __mmdev_in_world() };
+    if (!out.in_world) return out;
+    out.loc = location_id_to_string(CURRENT_LOCATION_ID);
+    out.dyn = CURRENT_DYN_INDEX;
+    out.x = obj_ari.x;
+    out.y = obj_ari.y;
+    out.gold = ARI.gold;
+    try { out.time = CLOCK.time; } catch (e) {}
+    var held = ARI.inventory.slots;
+    out.inventory = [];
+    try {
+        for (var i = 0; i < held.count(); i++) {
+            var s = held.get(i);
+            if (s != undefined && s[$ "item"] != undefined && s.count > 0) {
+                array_push(out.inventory, item_id_to_string(s.item.item_id) + "x" + string(s.count));
+            }
+        }
+    } catch (e) { out.inventory = string(e); }
+    out.buildings = [];
+    try {
+        var list = get_buildings();
+        for (var b = 0; b < list.count(); b++) {
+            var bd = list.get(b);
+            var rec = { obj: object_id_to_string(bd.object_id), x: bd.top_left_x, y: bd.top_left_y, dyn: bd[$ "dyn_index"], animals: [] };
+            if (bd.prototype.player_building_kind == PlayerBuildingKind.Stable) {
+                var animals = bd.stable.animals();
+                for (var a = 0; a < animals.count(); a++) {
+                    var an = animals.get(a);
+                    array_push(rec.animals, { name: an.name, kind: animal_kind_to_string(an.kind), hp: an.heart_points,
+                        ate: an.has_eaten, pat: an.has_been_pat, age: an.days_old });
+                }
+            }
+            array_push(out.buildings, rec);
+        }
+    } catch (e) { out.buildings_error = string(e); }
+    return out;
+}
+
+// Leaving a room while one of the game's scenes plays crashed the game (the scene went on animating actors that were gone).
+function __mmdev_scene_playing() {
+    try { return MIST.is_running(); } catch (e) { return false; }
+}
+
+function mmdev_goto(name) {
+    if (__mmdev_scene_playing()) return __mmdev_say("goto: a scene is playing; try again when it ends");
+    return mmdev_bugger("goto " + string(name));
+}
+
+// ---- driving a player for two-game tests: go into a building, stand next to an animal, pet, save --------------------------
+
+// The building whose top-left tile is (x, y) on the farm, or undefined.
+function __mmdev_building_at(tx, ty) {
+    var list = get_buildings();
+    for (var b = 0; b < list.count(); b++) {
+        var bd = list.get(b);
+        if (bd.top_left_x == tx && bd.top_left_y == ty) return bd;
+    }
+    return undefined;
+}
+
+// Walks in (the game's own taxi, instantly) to the inside of the building at farm tile (x, y): 72 52 barn, 100 52 coop, ...
+function mmdev_enter(tx, ty) {
+    if (!__mmdev_in_world()) return __mmdev_say("enter: load a world first");
+    var bd = __mmdev_building_at(tx, ty);
+    if (__mmdev_scene_playing()) return __mmdev_say("enter: a scene is playing; try again when it ends");
+    if (bd == undefined || bd[$ "dyn_index"] == undefined) return __mmdev_say("enter: no building with a room at " + string(tx) + "," + string(ty));
+    goto_dynamic_location(bd.dyn_index, true);
+    return __mmdev_say("enter: going into " + object_id_to_string(bd.object_id));
+}
+
+// The animal of this name in this room (an obj_player_animal), or undefined.
+function __mmdev_animal_inst(name) {
+    var found = undefined;
+    with (obj_player_animal) {
+        if (found == undefined && is_struct(self[$ "me"]) && self.me.name == name) found = id;
+    }
+    return found;
+}
+
+// Puts the player just right of the animal, facing it, so a press of the interact key pets or feeds it as a player would.
+function mmdev_near(name) {
+    if (!__mmdev_in_world()) return __mmdev_say("near: load a world first");
+    var inst = __mmdev_animal_inst(string(name));
+    if (inst == undefined) return __mmdev_say("near: no animal " + string(name) + " in this room");
+    obj_ari.x = inst.x + 14;
+    obj_ari.y = inst.y;
+    obj_ari.cardinal = Cardinal.West;
+    obj_ari.par.set_cardinal(Cardinal.West);
+    return __mmdev_say("near: next to " + string(name) + " at " + string(inst.x) + "," + string(inst.y));
+}
+
+// Pets the named animal the way the game does on a press (the animal's own pet()), wherever it is. MistriaMulti treats it as
+// the player's action (on a guest it is reported to the host).
+function mmdev_pet(name) {
+    if (!__mmdev_in_world()) return __mmdev_say("pet: load a world first");
+    var list = get_buildings();
+    for (var b = 0; b < list.count(); b++) {
+        var bd = list.get(b);
+        if (bd.prototype.player_building_kind != PlayerBuildingKind.Stable) continue;
+        var animals = bd.stable.animals();
+        for (var a = 0; a < animals.count(); a++) {
+            var an = animals.get(a);
+            if (an.name != name) continue;
+            if (!an.can_pet()) return __mmdev_say("pet: " + string(name) + " was already petted today");
+            an.pet();
+            return __mmdev_say("pet: petted " + string(name) + ", hearts " + string(an.heart_points));
+        }
+    }
+    return __mmdev_say("pet: no animal " + string(name));
+}
+
+// Drops n of an item on the ground next to the player, the way the game drops things (drop_item).
+function mmdev_drop(item_name, count = 1) {
+    if (!__mmdev_in_world()) return __mmdev_say("drop: load a world first");
+    var id = try_string_to_item_id(string(item_name));
+    if (id == undefined) return __mmdev_say("drop: no item " + string(item_name));
+    var n = is_real(count) ? clamp(floor(count), 1, 20) : 1;
+    var list = [];
+    for (var i = 0; i < n; i++) array_push(list, new LiveItem(id));
+    drop_item(list, obj_ari.x, obj_ari.y + 16);
+    return __mmdev_say("drop: " + string(n) + " " + string(item_name));
+}
+
+// Loose items here and the items this room keeps for later (the game's lost items of the room).
+function mmdev_items() {
+    if (!__mmdev_in_world()) return { in_world: false };
+    var here = [];
+    with (obj_item) array_push(here, item_id_to_string(self.item_id) + "x" + string(self.items.count()) + "@" + string(round(x)) + "," + string(round(y)));
+    var kept = 0;
+    try { kept = GRID.lost_items.count(); } catch (e) {}
+    return { loc: location_id_to_string(CURRENT_LOCATION_ID), here: here, kept: kept };
+}
+
+// Host / single player: saves the world where the player stands (the journal's save), so a guest can download it.
+function mmdev_save() {
+    if (!__mmdev_in_world()) return __mmdev_say("save: load a world first");
+    if (__mmdev_mode() == "join") return __mmdev_say("save: only the host saves the world");
+    try {
+        ARI.save_position = new LocationPosition(CURRENT_LOCATION_ID, Vec2(obj_ari.x, obj_ari.y));
+        save_game(exact_save_path(Game.unique_identifier, false));
+        return __mmdev_say("save: saved");
+    } catch (e) {
+        return __mmdev_say("save failed: " + string(e));
+    }
+}
+
+function __mmdev_hotkey_full_start() { mmdev_full_start(); }
+function __mmdev_hotkey_kit() { mmdev_ranch_kit(); }
+
+function mmdev_register() {
+    if (global[$ "__mmdev_registered"] == true) return;
+    global.__mmdev_registered = true;
+    var b = mmapi_hotkey_binding_from_name("CONTROL+F5");
+    if (b != undefined) mmapi_hotkey_register_binding(b, __mmdev_hotkey_full_start);
+    b = mmapi_hotkey_binding_from_name("CONTROL+F4");
+    if (b != undefined) mmapi_hotkey_register_binding(b, __mmdev_hotkey_kit);
+    // The dev kit is for testing only, so the debug agent is always on with it. MMAPI reads its own switch once, from the
+    // config folder of the moment, and a multiplayer world has moved that folder (<config>/multiplayer).
+    try { mmapi_debug_set_enabled(true); } catch (e) {}
+    try {
+        mmapi_debug_register_fn("mmdev.bugger", mmdev_bugger, { mod_name: "mistrimulti_devkit", args: ["command"] });
+        mmapi_debug_register_fn("mmdev.full_start", mmdev_full_start, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.give", mmdev_give, { mod_name: "mistrimulti_devkit", args: ["item", "count"] });
+        mmapi_debug_register_fn("mmdev.kit", mmdev_ranch_kit, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.state", mmdev_state, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.goto", mmdev_goto, { mod_name: "mistrimulti_devkit", args: ["place"] });
+        mmapi_debug_register_fn("mmdev.enter", mmdev_enter, { mod_name: "mistrimulti_devkit", args: ["x", "y"] });
+        mmapi_debug_register_fn("mmdev.near", mmdev_near, { mod_name: "mistrimulti_devkit", args: ["animal"] });
+        mmapi_debug_register_fn("mmdev.pet", mmdev_pet, { mod_name: "mistrimulti_devkit", args: ["animal"] });
+        mmapi_debug_register_fn("mmdev.save", mmdev_save, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.drop", mmdev_drop, { mod_name: "mistrimulti_devkit", args: ["item", "count"] });
+        mmapi_debug_register_fn("mmdev.items", mmdev_items, { mod_name: "mistrimulti_devkit" });
+    } catch (e) {}
+}
+
+mmapi_mod_declare("mistrimulti_devkit", "0.1.0");
+mmdev_register();
