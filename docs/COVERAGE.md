@@ -1,0 +1,94 @@
+# Coverage: every game system and what the mod does with it
+
+This is a first draft. It is built from the design docs (`docs/SYNC-*.md`, `docs/EVENT-LAYER.md`, `docs/TESTING.md`) and the file
+lists of `mod/mistrimulti/gml` and `tests/`. Check a row against its SYNC page before relying on it.
+
+How to read the table:
+
+* **Shared by the mod?** Yes means the mod keeps the system the same for all players. Partly means some of it is shared and the
+  rest is per player or per game. No means each game does its own thing, or the mod ignores it.
+* **Automated tests** are the files in `tests/` that exercise the real GML against a stand-in game, or the helper and tools.
+  They show the logic works. They do not show that the real game behaves as the stand-in assumes.
+* **Real game verified** is "pending" unless a doc says it was checked in the real game. The only verified items so far are in
+  [Real-game results](#real-game-results-december-2026-test-pass). Most SYNC pages say plainly that their feature has not run in
+  the real game yet.
+* **Known gaps** are copied from each page's assumptions and limitations sections.
+
+The host owns the world. Each player owns their character (inventory, skills, recipes, mail, personal quests). Gold and town
+rank are one shared pool.
+
+| System | Shared by the mod? | Automated tests | Real game verified | Known gaps / notes |
+| --- | --- | --- | --- | --- |
+| Player movement and ghosts | Yes: one snapshot per player through the helper; remote characters are drawn and interpolated, and only shown in the same room | `test_transport.py`, `test_packet_faults.py`, `test_event_bridge.py`, `test_live_game.py` (opt-in) | pending (ghost in a barn and in the mines: see December results for the mines) | Ghosts of players in another room are not drawn. A host that is gone leaves a frozen ghost until the 10 s expiry. |
+| Farm tiles: soil, watering | Yes: host owns the soil and water; guests ask, the host validates | `test_farm_sync.py`, `test_buildings.py` | pending | Shoveling grass or dirt (terrain) is not synced. `NpcFarm` tiles and the greenhouse's saved watered positions are not special-cased. |
+| Crops | Yes: plant, harvest and edits are requests; a harvest pays exactly once | `test_farm_sync.py`, `test_buildings.py` | pending | A guest's harvest takes one round trip (0.1 to 0.4 s). Tool and seed ownership are not checked by the host. The host's perks decide growth for everyone. |
+| Trees, rocks, forage, weeds, fences, sprinklers (farm, interiors) | Yes: chop, pick, dig and shake are asked of the host | `test_farm_sync.py`, `test_buildings.py` | pending | Two players cutting the same weed or fence both get the item. Bombs, fire, monsters and animals change a game's grid and are only reverted by the next digest. The tree shake's bug and shake item are per game. A sprinkler's essence stone is not drawn on guests. |
+| Town (outside the farm): trees, rocks, forage | Partly: only the farm and building interiors are scanned. Other rooms are not synced | none specific | pending | Not stated in the docs; confirm what the farm package covers outside the farm. Story-scene edits to other rooms are only replayed for a few object removals. |
+| Chests and containers | Yes: host-owned, guests hold replicas; takes and puts are requests applied once | `test_containers.py` | pending | Factories, auto feeders, seal tablets, Lost and Found and the bed and closet menus are not covered. Rare duplicated stack after a refused request with lag (about one in fifty heavy random runs). Crafting from nearby storage on a guest cannot be undone if refused. |
+| Items on the ground | Yes: host table of drops with ids, published 2 s after they appear; gifts between players (F9) | `test_containers.py` | One story-scene drop confirmed single (see December results) | Not shared: drops inside buildings and in the mines. Tree chops and other drops are not seeded. |
+| Shipping bin and gold (shared wallet) | Yes: one gold pool; bins are host-owned and sold once by the host at its end of day | `test_wallet.py`, `mutate_wallet.py`, `test_containers.py` | pending | Overdraw becomes a debt. A guest's end-of-day summary differs from what the host paid. Nothing is sold if the host never ends the day. A guest can claim income (no plausibility check). |
+| Shops, buying and selling | Partly: stock and prices are per player; gold is the shared pool | `test_wallet.py` | pending | Shop stock is not synced by design (it is seeded the same everywhere). Purchases go through the wallet. |
+| Renown / town rank | Yes: shared pool, requests answered by the host | `test_renown.py`, `mutate_renown.py` | pending | Guest popups and rewards come at its own end of day. Rank rewards are per player, so a late joiner misses earlier levels' items. Host alone uses the game's own renown. |
+| Clock, day, weather | Yes: host sets the world time, date and the season's weather forecast | `test_event_features.py` | The 2 am wrap is partly verified (see December results) | Each game still runs its own `new_day()`; other world state that differs is not reconciled. Players must run the same mod version. |
+| Sleep vote and 2 am pass-out | Yes: all-player sleep vote; pass-outs at 2 am count; 60 s timeout | `test_event_features.py` (`test_clock_sync`, `test_sleep_vote`, `test_host_in_menu_until_2am`) | Bug found and fixed in 0.4.14; join at the 2 am screen verified (see December results) | Festivals and long cutscenes that jump time are personal; the clock waits. A host left in a menu holds the day until its menu closes, except at 2 am (0.4.14). |
+| Story, quests and cutscenes | Partly: story quests, map-changing scenes and gate facts are world state (host merges with max); personal quests and rewards are per player; cutscenes never pause others | `test_story.py`, `mutate_story.py`, `mutate_story_views.py`, `test_starterkit.py`, `mutate_starterkit.py`, `test_progress.py` | pending (a morning scene's drop confirmed single, see December results) | Edits made by a scene's own script stay local to the viewer's room. Scenes started by a dialogue or object are applied silently to the others. No notice when the story moved because of someone else. Starter kit scene list is a guess. |
+| Festivals | Partly: a festival is a function of the shared date, so all games agree | `test_story.py` | pending | Festival cutscenes are personal. No shared start. |
+| Villagers: schedules, hearts, gifts | Partly: the host picks each villager's daily plan; hearts, gifts and talk flags are per player by default, or shared (new-world option) | `test_story.py`, `test_event_features.py` (hearts), `test_progress.py` | pending | Positions agree only at room and activity level. A guest's conversation cannot change the world's villagers. Dialogue and date counters are copied from the host's save. |
+| Dating and marriage | Partly: romance is per player; the spouse of any player lives at the farm in every game | `test_story.py`, `test_progress.py` | pending | With one bed the second spouse starts on their feet. Wedding, children and spouse gifts stay with that player. A hostile record can marry one villager per player. |
+| Mines: run, floors, layout | Yes: one run seed and one floor record per floor; floors are kept apart per player | `test_dungeon.py`, `mutate_dungeon.py` | Verified in part: same run and floor 0 layout, floor 1 record founded by the guest (see December results) | Side rooms, seal, priestess and Seridia floors are per player. Fish and bugs in the mines are per player. A window before "live" on each floor where the game plays its own rules. |
+| Mines: rocks, chests, dig sites | Yes: host-owned; one game gets the yield | `test_dungeon.py` | Rock break verified (see December results) | Pots and bombs can be taken by two games in the same instant. Nothing in the mines is gated by perks of another player. |
+| Mines: monsters | Yes: pooled health, one killer and one drop set; the authority's game moves them | `test_dungeon.py` | pending | Monsters chase the authority's player only. Last hit takes the credit. The lethal blow lands one round trip late. Damage taken is local. Projectiles not shared. |
+| Mines: ladder and elevator | Ladder: Yes, one ladder tile. Elevator: No, per player (depth record in each player's record) | `test_dungeon.py` | Ladder verified (see December results) | The mine entry door still looked blocked in one test (uninvestigated; see dev-tool caveat). |
+| Animals, ranch, barns | Yes (except positions): host owns state; feeding, adopting and buying are paid requests; products are pooled | `test_ranch.py`, `mutate_ranch.py` | pending (the ranch "has never run in the real game") | Animal positions and walking are not shared. Picking furniture up on a guest is not intercepted. Babies are named by the host's name. |
+| Buildings and construction | Yes: the host finishes buildings and announces them; interiors (greenhouse, barn, coop, mini museum) share crops, soil, water, furniture and chests | `test_buildings.py`, `test_ranch.py`, `mutate_buildings.py` | pending | A guest cannot finish a building. Building finished or destroyed while a guest is inside is not handled. Different farm saves give different interior names and nothing is exchanged. |
+| Museum | No: the donation collection is not shared; the mini museum building interior is | `test_buildings.py` (interior only) | pending | A guest's museum donation is not saved (the museum is shared and needs a host request). Museum menu is a non-covered storage user. |
+| Request board | No | none | pending | Listed only as "another area" in `SYNC-STORY.md`. |
+| Mail | No (per player): each player has a mailbox in their record | `test_progress.py` | pending | Letters read, items taken and first letters are saved per player. |
+| Fishing | No | none (progress logs only) | pending | Fish caught logs are personal and not carried. Fish traps on the farm are a host save fact. |
+| Bug catching | No | none | pending | Bugs caught logs are personal. Mines bugs are per player. |
+| Cooking | No (personal): recipes are per player; items come from the player's own inventory | `test_progress.py` | pending | Cooked-item logs start from the host's totals. Fridges are chests and are shared. |
+| Crafting | No (personal): recipes per player; nearby-storage crafting reads the chest replica | `test_progress.py`, `test_containers.py` | pending | Crafting from nearby storage on a guest cannot be undone if the take is refused. |
+| Furniture and decoration | Yes: placement is a paid request to the host; ledger and snapshot for joiners | `test_ranch.py`, `test_buildings.py`, `test_containers.py` | pending | Picking furniture up is not intercepted (the host's copy keeps it). Removing a chest on a guest drops its replica contents as private items. |
+| Mounts and horse | No | none | pending | Mount state is personal (kept in the player's record). Not shared. |
+| Daycare | No | none | pending | An animal a guest puts there is put back by the next barn record. |
+| Shovel and dig spots | Yes on the farm and in the mines: a dig is asked of the host and gives one yield | `test_farm_sync.py`, `test_dungeon.py` | pending | Shoveling grass or dirt (terrain) is not synced. |
+| Map | Yes for markers: other players appear live on the map; the hit shake of others is shown | `test_maplive.py`, `test_farm_sync.py` (`test_hit_shake`) | pending | Built against a model of the game's MapMenu. |
+| Player save and character on the host | Yes: each guest's record is mirrored to the host and committed with the host's save; the guest saves and flushes on leaving | `test_progress.py`, `test_player_data.py`, `test_guestsave.py`, `test_guestchar.py`, `test_guest_character.py`, `test_starterkit.py`, `mutate_guestsave.py`, `mutate_guestchar.py` | Rejoin with "Keep mine" verified (see December results) | Alt-F4 and crashes can lose 5 to 10 s of progress. Statistics logs, date photos and some presets are copied from the host's save. |
+| Joining, leaving, rejoining, host crash | Yes: join authentication, world download, goodbye frame, rejoin, "Disconnected from the host" popup | `test_menu.py`, `test_titlemenu.py`, `test_world.py`, `test_world_linux.py`, `test_launcher.py`, `test_launcher_linux.py`, `test_trust.py`, `test_trust_gml.py`, `test_guestsave.py`, `test_event_layer.py` | Verified (see December results) | A guest cannot tell a dead host from its own network loss (about 30 s to the title). A host that reloads its save sends connected guests to the title. |
+| More than two players (bots) | Yes: one host and up to seven guests | `test_botguest.py`, `loadtest_helper.py` | Verified with 7 bots; the 8th refused (see December results) | The bot is read-only testing code, not a real player. |
+| Bad networks | Yes: reliable events, retransmission and replay rejection in the event layer and helper | `test_netmuddle.py`, `test_packet_faults.py`, `test_event_layer.py`, `test_transport.py`, `loadtest_helper.py` | Verified with 3 bots through netmuddle (see December results) | The mod relies on UDP through Tailscale or a LAN. |
+| Updates and install | Not a game system: launcher, updater and installer | `test_updater.py`, `test_updateui.py`, `test_launcher*.py`, `test_install_linux.py`, `test_versions.py`, `test_compat109.py` | pending | See `docs/SYNC-UPDATE.md`. |
+| Dev kit | Not a game system: `mmdev.py` and the bugger | `test_devtools.py`, `mutate_devtools.py` | Used in the December pass | See the dev-tool caveat below. |
+
+Systems the docs do not mention at all (confirm before filling in): the wishing well and the saturday market (vendors are
+villagers; the plan places them), the almanac, seals, the pet (shared with the ranch), and other minigames.
+
+## Real-game results (December 2026 test pass)
+
+Setup: PC host and laptop guest, mod 0.4.13 and 0.4.14. Fill in more below as tests are done.
+
+Verified:
+
+* A guest that joins while the host is on its 2 am end-of-day screen used to crash (AriUtils wake-up chain). Fixed in 0.4.13 and
+  verified.
+* An item a morning story scene drops was published twice (once per viewer). Fixed in 0.4.13 and verified: one axe on the floor.
+* 7 headless bot guests (`tools/botguest`) joined the real host. An 8th was refused (7-guest limit). All read-only requests were
+  answered. Host memory stayed flat. No stalls.
+* 3 bots through `tools/netmuddle` (125 ms latency, 30 ms jitter, 2% loss, two 5 s outages): all requests answered, and the
+  connection recovered after each outage.
+* Host quits or crashes: the guest gets a clear "Disconnected from the host" popup, returns to the title and rejoins with
+  "Keep mine". Inventory intact.
+* Mines: both games got the same run and the same floor 0 layout. A rock the guest broke vanished on the host, and only the guest
+  got the stone. The ladder appeared at the same tile on both. The guest went down first and founded floor 1's record, which the
+  host kept.
+* Bug found in the real game and fixed in 0.4.14 (`test_host_in_menu_until_2am` in `tests/test_event_features.py`): a host left in
+  an item popup while the guest played on to 2 am. The world time stopped 194 game seconds short of 2 am, so the 2 am timeout never
+  started and the passed-out guest would have waited forever. Now a passed-out player at 2 am puts the world time at 2 am.
+
+Dev-tool caveat:
+
+* The dev kit's bugger `dungeon` command builds an unshared random floor. To change floor in tests, use `DUNGEON_RUNNER.proceed`
+  via `mmdev.py path global.__dungeon_runner.proceed`.
+* `mistrimulti.unlock_mines` reports open, but the mine entry door still looked blocked (uninvestigated).
+
+Still to test in the real game: everything marked "pending" above.
