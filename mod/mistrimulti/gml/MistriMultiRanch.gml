@@ -733,7 +733,9 @@ function mistrimulti_ranch_request(from, data, ctx) {
         else if (a == "rename") res = __mistrimulti_ranch_do_rename(rc, data);
         else if (a == "move") res = __mistrimulti_ranch_do_move(rc, data);
         else if (a == "collect") res = __mistrimulti_ranch_do_collect(rc, data, from);
+        else if ((a == "place" || a == "pick") && from != r.id && !mistrimulti_build_allowed(from)) res = { ok: false, why: "host_only" };
         else if (a == "place") res = __mistrimulti_ranch_do_place(rc, data, from);
+        else if (a == "pick") res = __mistrimulti_ranch_do_pick(rc, data, from);
         else if (a == "fgive") res = __mistrimulti_ranch_do_factory(rc, data, from);
         else if (a == "world") res = __mistrimulti_ranch_do_world(rc, data);
     } catch (err) {
@@ -1009,6 +1011,8 @@ function __mistrimulti_ranch_why(why) {
     if (why == "pregnant") return "That animal is expecting.";
     if (why == "hearts") return "That animal needs more hearts first.";
     if (why == "taken") return "Another animal already took a treat.";
+    if (why == "host_only") return "In this world only the host may place, move and pick up furniture and buildings.";
+    if (why == "not_empty") return "Empty it first.";
     return "The host did not accept that.";
 }
 
@@ -1020,6 +1024,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     struct_remove(rc.pending, ctx.id);
     if (p.key != "") struct_remove(rc.inflight, p.key);
     if (rc.busy == ctx.id) rc.busy = "";
+    if (p.a == "pick") return __mistrimulti_ranch_pick_answer(rc, p, result, ctx);
     var reported = p.a == "pet" || p.a == "rename" || p.a == "move";
     if (reported) mistrimulti_trace("ranch", "answer " + p.key + ": lost " + string(ctx.lost) + " expired " + string(ctx.expired)
         + " result " + (is_struct(result) ? json_stringify(result) : string(result)), 100);
@@ -1082,6 +1087,9 @@ function mistrimulti_ranch_result(zero, result, ctx) {
     if (!is_struct(result) || result[$ "ok"] != true) return true;
     var rc = __mistrimulti_ranch();
     if (result[$ "a"] == "place") __mistrimulti_ranch_apply_placement(rc, result[$ "rec"]);
+    if (result[$ "a"] == "pick" && is_array(result[$ "del"]) && __mistrimulti_ranch_on("join")) {
+        for (var i = 0; i < min(array_length(result.del), 8); i++) __mistrimulti_ranch_remove_local(result.del[i]);
+    }
     return true;
 }
 
@@ -1319,6 +1327,10 @@ function __mistrimulti_ranch_use_remote(rc, item, use) {
         __mistrimulti_ranch_say("Waiting for the host.");
         return false;
     }
+    if (!mistrimulti_build_allowed(__mistrimulti_runtime().id) && (use == ItemUse.Blueprint || is_home_location(CURRENT_LOCATION_ID))) {
+        __mistrimulti_ranch_say(__mistrimulti_ranch_why("host_only"));
+        return false;
+    }
     var data = undefined;
     if (use == ItemUse.Blueprint) {
         if (CURRENT_LOCATION_ID != LocationId.Farm) return undefined;
@@ -1350,6 +1362,10 @@ function mistrimulti_ranch_place_guard(ctx) {
                 __mistrimulti_ranch_say(rc.synced ? "Furniture can only be placed in the farm, the house and inside your buildings in multiplayer." : "Waiting for the host.");
                 return false;
             }
+            if (!mistrimulti_build_allowed(r.id)) {
+                __mistrimulti_ranch_say(__mistrimulti_ranch_why("host_only"));
+                return false;
+            }
             var inf = try_infusion_to_string(use.item.infusion) ?? "";
             __mistrimulti_ranch_ask_paid(rc, { a: "place", t: "f", l: place, x: ctx.x, y: ctx.y,
                 o: ctx.proto.object_id, r: ctx.rotation, it: use.item.item_id, inf: inf }, {});
@@ -1376,16 +1392,24 @@ function __mistrimulti_ranch_watch_blueprint(rc, item) {
         bp: item.prototype.blueprint.blueprint, it: item.item_id, until: rc.n + 40 });
 }
 
-// The nearest node of this object next to where it was placed that no ledger entry owns yet.
+// The nearest node of this object next to where it was placed that no ledger entry owns yet: standing on the floor, a
+// rug, or standing on a table (in its child grid).
 function __mistrimulti_ranch_find_new(rc, grid, w) {
-    for (var dx = -4; dx <= 4; dx++) {
-        for (var dy = -4; dy <= 4; dy++) {
-            var ni = grid.try_node_index_for_cell(w.x + dx, w.y + dy);
-            if (ni == undefined || grid.node_object_id[ni] != w.o) continue;
-            var node = grid.node_parent[ni];
-            var known = false;
-            for (var i = 0; i < array_length(rc.led); i++) if (rc.led[i].node == node) known = true;
-            if (!known) return node;
+    // Nearest first (rings of growing distance): several pieces of one kind placed side by side before one check must each
+    // find their own, not the neighbour's.
+    for (var dist = 0; dist <= 8; dist++) {
+        for (var dx = -4; dx <= 4; dx++) {
+            for (var dy = -4; dy <= 4; dy++) {
+                if ((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy) != dist) continue;
+                var here = __mistrimulti_furn_nodes_at(grid, w.x + dx, w.y + dy);
+                for (var h = 0; h < array_length(here); h++) {
+                    var node = here[h].node;
+                    if (node.object_id != w.o) continue;
+                    var known = false;
+                    for (var i = 0; i < array_length(rc.led); i++) if (rc.led[i].node == node) known = true;
+                    if (!known) return node;
+                }
+            }
         }
     }
     return undefined;
@@ -1406,13 +1430,16 @@ function __mistrimulti_ranch_find_site(grid, x, y, bp) {
 }
 
 function __mistrimulti_ranch_ledger_add(rc, grid, rec, node) {
+    if (is_struct(node) && is_struct(node[$ "parent_grid"])) grid = node.parent_grid;      // a piece on a table: its table's grid
     if (array_length(rc.led) >= MISTRIMULTI_RANCH_LEDGER_MAX) array_delete(rc.led, 0, 1);
     array_push(rc.led, { rec: rec, node: node, grid: grid });
 }
 
 // Host: confirm and announce its own placements.
+// Oldest first: a piece put on a table placed just before must be announced after the table.
 function __mistrimulti_ranch_watch_own(rc) {
-    for (var i = array_length(rc.watch) - 1; i >= 0; i--) {
+    var i = 0;
+    while (i < array_length(rc.watch)) {
         var w = rc.watch[i];
         var grid = mistrimulti_grid_by_ref(w.l);
         var done = false;
@@ -1435,12 +1462,15 @@ function __mistrimulti_ranch_watch_own(rc) {
             }
         }
         if (done || rc.n > w.until) array_delete(rc.watch, i, 1);
+        else i++;
     }
 }
 
 function __mistrimulti_ranch_node_alive(e) {
     var ni = e.grid.try_node_index_for_cell(e.node.top_left_x, e.node.top_left_y);
-    return ni != undefined && e.grid.node_parent[ni] == e.node;
+    if (ni == undefined) return false;
+    if (__mistrimulti_furn_is_rug(e.node)) return e.grid.node_rug_parent[ni] == e.node;
+    return e.grid.node_parent[ni] == e.node;
 }
 
 // Host: placements that no longer exist are removed from the ledger and from the guests.
@@ -1451,6 +1481,7 @@ function __mistrimulti_ranch_ledger_check(rc) {
         var rec = rc.led[i].rec;
         var del = { k: rec.k, l: rec.l, x: rec.x, y: rec.y, o: rec[$ "o"] ?? -1, bp: rec[$ "bp"] ?? -1,
             tx: rc.led[i].node.top_left_x, ty: rc.led[i].node.top_left_y };
+        if (rec.k == "f") __mistrimulti_furn_where(del, rc.led[i].node);
         array_push(gone, del);
         __mistrimulti_ranch_gone_add(rc, del);
         array_delete(rc.led, i, 1);
@@ -1467,10 +1498,13 @@ function __mistrimulti_ranch_gone_add(rc, del) {
 
 // tool.targets on the host: furniture or a blueprint site its pickaxe is about to take away. Objects from before the
 // session are in no ledger, so nothing else would tell the guests (or a game that joins later) that they are gone. The
-// cells are only noted; the list is returned unchanged.
+// cells are only noted (with the 2x2 block pick_node looks at, the rugs and what stands on tables); the list is returned
+// unchanged. On a guest the swing is taken over (__mistrimulti_ranch_guest_pick).
 function mistrimulti_ranch_tool_targets(value, ctx) {
     var r = __mistrimulti_runtime();
-    if (!r.enabled || r.mode != "host" || GRID == undefined) return undefined;
+    if (!r.enabled || GRID == undefined) return undefined;
+    if (r.mode == "join") return __mistrimulti_ranch_guest_pick(r, value, ctx);
+    if (r.mode != "host") return undefined;
     var rc = __mistrimulti_ranch();
     if (rc.applying > 0) return undefined;
     try {
@@ -1479,34 +1513,51 @@ function mistrimulti_ranch_tool_targets(value, ctx) {
         if (place == undefined) return undefined;
         for (var i = 0; i < min(value.count(), 64); i++) {
             var cell = value.get(i);
-            var ni = GRID.try_node_index_for_cell(cell.x, cell.y);
-            if (ni == undefined || GRID.node_object_id[ni] == undefined) continue;
-            var node = GRID.node_parent[ni];
-            if (!is_struct(node)) continue;
-            var rec = undefined;
-            if (is_real(node[$ "blueprint_id"])) {
-                rec = { k: "b", l: place, x: node.blueprint_top_left_x, y: node.blueprint_top_left_y, o: -1, bp: node.blueprint_id,
-                    tx: node.blueprint_top_left_x, ty: node.blueprint_top_left_y };
-            } else if (object_id_to_object_category(node.object_id) == ObjectCategory.Furniture
-                && node.prototype[$ "fence"] != true && node.prototype[$ "sprinkler"] == undefined) {    // fences and sprinklers: the farm sync
-                rec = { k: "f", l: place, x: node.top_left_x, y: node.top_left_y, o: node.object_id, bp: -1,
-                    tx: node.top_left_x, ty: node.top_left_y };
-            }
-            if (rec == undefined) continue;
-            var known = false;
-            for (var j = 0; j < array_length(rc.led) && !known; j++) known = rc.led[j].node == node;       // the ledger check reports it
-            for (var k = 0; k < array_length(rc.picks) && !known; k++) {
-                if (rc.picks[k].node == node) {
-                    rc.picks[k].until = rc.n + 60;
-                    known = true;
+            for (var c = 0; c < 4; c++) {
+                var cx = cell.x + (c div 2);
+                var cy = cell.y + (c mod 2);
+                var ni = GRID.try_node_index_for_cell(cx, cy);
+                if (ni == undefined) continue;
+                var site = GRID.node_object_id[ni] == undefined ? undefined : GRID.node_parent[ni];
+                if (is_struct(site) && is_real(site[$ "blueprint_id"])) {
+                    var brec = { k: "b", l: place, x: site.blueprint_top_left_x, y: site.blueprint_top_left_y, o: -1, bp: site.blueprint_id,
+                        tx: site.blueprint_top_left_x, ty: site.blueprint_top_left_y };
+                    __mistrimulti_ranch_note_pick(rc, brec, site, GRID);
+                    continue;
+                }
+                var here = __mistrimulti_furn_nodes_at(GRID, cx, cy);
+                // A swing at a table takes what stands anywhere on it first: note all of it.
+                var found = array_length(here);
+                for (var h = 0; h < found; h++) {
+                    var top = here[h].node;
+                    if (here[h].grid == GRID && !__mistrimulti_furn_is_rug(top) && is_struct(top[$ "child_grid"])) __mistrimulti_furn_collect(top.child_grid, 1, here);
+                }
+                for (var h = 0; h < array_length(here); h++) {
+                    var node = here[h].node;
+                    if (__mistrimulti_furn_farm_owned(node)) continue;     // fences and sprinklers: the farm sync
+                    var rec = { k: "f", l: place, x: node.top_left_x, y: node.top_left_y, o: node.object_id, bp: -1,
+                        tx: node.top_left_x, ty: node.top_left_y };
+                    __mistrimulti_furn_where(rec, node);
+                    __mistrimulti_ranch_note_pick(rc, rec, node, here[h].grid);
                 }
             }
-            if (!known && array_length(rc.picks) < 64) array_push(rc.picks, { rec: rec, node: node, grid: GRID, until: rc.n + 60 });
         }
     } catch (e) {
         __mistrimulti_ranch_warn("A pickaxe swing could not be noted: " + string(e));
     }
     return undefined;
+}
+
+function __mistrimulti_ranch_note_pick(rc, rec, node, grid) {
+    var known = false;
+    for (var j = 0; j < array_length(rc.led) && !known; j++) known = rc.led[j].node == node;       // the ledger check reports it
+    for (var k = 0; k < array_length(rc.picks) && !known; k++) {
+        if (rc.picks[k].node == node) {
+            rc.picks[k].until = rc.n + 60;
+            known = true;
+        }
+    }
+    if (!known && array_length(rc.picks) < 64) array_push(rc.picks, { rec: rec, node: node, grid: grid, until: rc.n + 60 });
 }
 
 // Host: the objects its pickaxe aimed at that are now gone are announced as removed (also while alone: a game that
@@ -1570,12 +1621,12 @@ function __mistrimulti_ranch_place_local(rec) {
             var node = grid.write_node(rec.x, rec.y, rec.o, rec.r);
             if (node != undefined) {
                 node.infusion = rec.inf == "" ? undefined : rec.inf;
-                array_push(rc.applied, { rec: rec, node: node, grid: grid });
+                array_push(rc.applied, { rec: rec, node: node, grid: is_struct(node[$ "parent_grid"]) ? node.parent_grid : grid });
                 ok = true;
             } else {
-                // Already there (a snapshot after a placement we saw) counts as placed.
-                var ni = grid.try_node_index_for_cell(rec.x, rec.y);
-                ok = ni != undefined && grid.node_object_id[ni] == rec.o;
+                // Already there (a snapshot after a placement we saw) counts as placed; a rug or a piece on a table too.
+                var here = __mistrimulti_furn_nodes_at(grid, rec.x, rec.y);
+                for (var h = 0; h < array_length(here) && !ok; h++) ok = here[h].node.object_id == rec.o;
             }
         } else {
             ok = __mistrimulti_ranch_find_site(grid, rec.x, rec.y, rec.bp) != undefined;
@@ -1600,7 +1651,8 @@ function __mistrimulti_ranch_revert_applied(rc) {
         for (var i = array_length(rc.applied) - 1; i >= 0; i--) {
             var e = rc.applied[i];
             if (e.node == undefined || !__mistrimulti_ranch_node_alive(e)) continue;
-            if (e.rec.k == "f") erase_object_node(e.grid, e.grid.try_node_index_for_cell(e.node.top_left_x, e.node.top_left_y));
+            if (e.rec.k == "f" && __mistrimulti_furn_is_rug(e.node)) erase_rug_node(e.grid, e.grid.try_node_index_for_cell(e.node.top_left_x, e.node.top_left_y));
+            else if (e.rec.k == "f") erase_object_node(e.grid, e.grid.try_node_index_for_cell(e.node.top_left_x, e.node.top_left_y));
             else remove_blueprint_from_location(e.grid, e.rec.x, e.rec.y, e.rec.bp);
         }
     } catch (err) {
@@ -1614,12 +1666,18 @@ function __mistrimulti_ranch_remove_local(rec) {
     var rc = __mistrimulti_ranch();
     if (!is_struct(rec) || !__mistrimulti_ranch_place_ok(rec[$ "l"])) return;
     var grid = mistrimulti_grid_by_ref(rec.l);
+    if (grid != undefined && rec[$ "k"] == "f") grid = __mistrimulti_furn_grid(grid, rec[$ "p"]);     // a piece on a table
     if (grid == undefined || !__mistrimulti_ranch_int(rec[$ "tx"], 0, grid.dims.x - 1) || !__mistrimulti_ranch_int(rec[$ "ty"], 0, grid.dims.y - 1)) return;
     rc.applying++;
     try {
         if (rec.k == "f") {
             var ni = grid.try_node_index_for_cell(rec.tx, rec.ty);
-            if (ni != undefined && grid.node_object_id[ni] == rec[$ "o"]) erase_object_node(grid, ni);
+            if (rec[$ "rg"] == 1) {
+                if (ni != undefined && grid.node_rug_id[ni] == rec[$ "o"] && grid.node_rug_parent[ni].top_left_x == rec.tx
+                    && grid.node_rug_parent[ni].top_left_y == rec.ty) erase_rug_node(grid, ni);
+            } else if (ni != undefined && grid.node_object_id[ni] == rec[$ "o"]) {
+                erase_object_node(grid, ni);
+            }
         } else if (rec.k == "b" && __mistrimulti_ranch_int(rec[$ "bp"], 0, Blueprint.LEN - 1)) {
             // Only while the site is still a site: a finished building stands on the same cells.
             if (__mistrimulti_ranch_find_site(grid, rec.x, rec.y, rec.bp) != undefined) remove_blueprint_from_location(grid, rec.x, rec.y, rec.bp);
@@ -1755,6 +1813,310 @@ function __mistrimulti_ranch_placeable(object_id, loc) {
     var proto = NODE_PROTOTYPES[object_id];
     if (array_contains(proto.placeable_locations, loc)) return true;
     return proto.house_stairs != undefined && array_contains(NODE_PROTOTYPES[proto.house_stairs.paired_object].placeable_locations, loc);
+}
+
+// ---- furniture: picking up, rugs, pieces on tables, who may build -------------------------------------------------------
+// docs/SYNC-FURNITURE.md. Picking a piece up (the pickaxe) is a host request on a guest: the swing never touches the guest's
+// own copy, the host takes the piece away exactly as pick_node would (a table with things on it gives the things first, a
+// rug when nothing stands on that cell), tells everybody what went (on_result) and gives the items to the player who asked
+// (on_reply, once). The first request wins; a second one finds nothing ("gone") and gets nothing. Moving furniture is
+// picking it up and placing it again. A piece is named by its room (l), its top-left cell in its own grid (tx, ty), the
+// top-left cells of the tables it stands on (p, from the room down) and whether it is a rug (rg).
+
+// The world option "build" (MistriMultiHearts.gml): "all" (default) or "host". The host is never refused.
+function mistrimulti_build_mode() {
+    return mistrimulti_world_options()[$ "build"] == "host" ? "host" : "all";
+}
+
+function mistrimulti_build_allowed(slot) {
+    return slot == 0 || mistrimulti_build_mode() != "host";
+}
+
+function mistrimulti_build_status_text() {
+    var r = __mistrimulti_runtime();
+    if (!r.enabled || (r.mode != "host" && r.mode != "join")) return "";
+    return mistrimulti_build_mode() == "host" ? "Building: host only" : "Building: everyone";
+}
+
+// Hotkey (SHIFT+F6, MistriMultiBoot.gml): the host switches who may place, move and pick up furniture and buildings.
+function mistrimulti_build_hotkey() {
+    var r = __mistrimulti_runtime();
+    if (!r.enabled || r.mode != "host") {
+        if (r.enabled && r.mode == "join") __mistrimulti_ranch_say("Only the host can change who may build.");
+        return;
+    }
+    var next = mistrimulti_build_mode() == "host" ? "all" : "host";
+    if (!mistrimulti_world_options_set("build", next)) return;
+    __mistrimulti_ranch_say(next == "host" ? "Furniture and buildings: only you, the host, may place, move and pick them up now."
+        : "Furniture and buildings: everyone may place, move and pick them up now.");
+}
+
+// Guest: tell the player when the host changes the option.
+function __mistrimulti_ranch_build_watch(rc) {
+    var mode = mistrimulti_build_mode();
+    if (rc[$ "build_seen"] != undefined && rc.build_seen != mode) {
+        __mistrimulti_ranch_say(mode == "host" ? "The host now keeps furniture and buildings to themselves."
+            : "The host now lets everyone place, move and pick up furniture and buildings.");
+    }
+    rc.build_seen = mode;
+}
+
+function __mistrimulti_furn_is_rug(node) {
+    var proto = is_struct(node) ? node[$ "prototype"] : undefined;
+    return is_struct(proto) && proto[$ "rug"] == true;
+}
+
+// Fences and sprinklers are the farm sync's (docs/SYNC-FARM.md).
+function __mistrimulti_furn_farm_owned(node) {
+    return node.prototype[$ "fence"] == true || node.prototype[$ "sprinkler"] != undefined;
+}
+
+// What stands on cell x,y of a room grid: the rug, the piece on the floor and, cell by cell, what stands on it. [{ node, grid }]
+function __mistrimulti_furn_nodes_at(grid, x, y) {
+    var out = [];
+    var ni = grid.try_node_index_for_cell(x, y);
+    if (ni == undefined) return out;
+    if (grid.node_rug_id[ni] != undefined && is_struct(grid.node_rug_parent[ni])) array_push(out, { node: grid.node_rug_parent[ni], grid: grid });
+    var g = grid;
+    var cx = x;
+    var cy = y;
+    for (var depth = 0; depth < 4; depth++) {
+        var i = g.try_node_index_for_cell(cx, cy);
+        if (i == undefined || g.node_object_id[i] == undefined) break;
+        var node = g.node_parent[i];
+        if (!is_struct(node) || object_id_to_object_category(node.object_id) != ObjectCategory.Furniture) break;
+        array_push(out, { node: node, grid: g });
+        if (!is_struct(node[$ "child_grid"])) break;
+        cx -= node.top_left_x;
+        cy -= node.top_left_y;
+        g = node.child_grid;
+    }
+    return out;
+}
+
+// Adds the tables a piece stands on (p) and the rug flag (rg) to a record that names it.
+function __mistrimulti_furn_where(rec, node) {
+    var path = [];
+    var g = node[$ "parent_grid"];
+    for (var i = 0; i < 4 && is_struct(g) && is_struct(g[$ "parent_node"]); i++) {
+        var pn = g.parent_node;
+        array_insert(path, 0, [pn.top_left_x, pn.top_left_y]);
+        g = pn[$ "parent_grid"];
+    }
+    if (array_length(path) > 0) rec.p = path;
+    if (__mistrimulti_furn_is_rug(node)) rec.rg = 1;
+    return rec;
+}
+
+// The grid a record's piece lives in: the room's, or the child grid of the tables named by p. undefined: not here.
+function __mistrimulti_furn_grid(grid, p) {
+    if (p == undefined) return grid;
+    if (!is_array(p) || array_length(p) > 4) return undefined;
+    var g = grid;
+    for (var i = 0; i < array_length(p); i++) {
+        var c = p[i];
+        if (!is_array(c) || array_length(c) != 2 || !__mistrimulti_ranch_int(c[0], 0, g.dims.x - 1) || !__mistrimulti_ranch_int(c[1], 0, g.dims.y - 1)) return undefined;
+        var ni = g.try_node_index_for_cell(c[0], c[1]);
+        if (ni == undefined || g.node_object_id[ni] == undefined) return undefined;
+        var node = g.node_parent[ni];
+        if (!is_struct(node) || node.top_left_x != c[0] || node.top_left_y != c[1] || !is_struct(node[$ "child_grid"])) return undefined;
+        g = node.child_grid;
+    }
+    return g;
+}
+
+// What pick_node(grid, x, y) would hit (Pick.gml): the first cell of the 2x2 block at x,y that holds an object or a rug.
+function __mistrimulti_furn_pick_target(grid, x, y) {
+    for (var xx = 0; xx < 2; xx++) {
+        for (var yy = 0; yy < 2; yy++) {
+            var ni = grid.try_node_index_for_cell(x + xx, y + yy);
+            if (ni == undefined) continue;
+            if (grid.node_object_id[ni] != undefined) {
+                var node = grid.node_parent[ni];
+                return { furn: is_struct(node) && object_id_to_object_category(grid.node_object_id[ni]) == ObjectCategory.Furniture,
+                    rug: false, node: node, grid: grid, ni: ni };
+            }
+            if (grid.node_rug_id[ni] != undefined) return { furn: is_struct(grid.node_rug_parent[ni]), rug: true, node: grid.node_rug_parent[ni], grid: grid, ni: ni };
+        }
+    }
+    return undefined;
+}
+
+// Everything standing on a table, at any height. [{ node, grid, d }] (d: 1 directly on the table)
+function __mistrimulti_furn_collect(g, depth, out) {
+    if (depth > 4) return;
+    for (var xx = 0; xx < g.dims.x; xx++) {
+        for (var yy = 0; yy < g.dims.y; yy++) {
+            var ni = g.node_index_for_cell(xx, yy);
+            if (g.node_object_id[ni] == undefined) continue;
+            var node = g.node_parent[ni];
+            var seen = false;
+            for (var k = 0; k < array_length(out) && !seen; k++) seen = out[k].node == node;
+            if (seen) continue;
+            if (is_struct(node[$ "child_grid"])) __mistrimulti_furn_collect(node.child_grid, depth + 1, out);
+            array_push(out, { node: node, grid: g, d: depth });
+        }
+    }
+}
+
+// The pieces one swing takes away, as pick_node does: the highest layer of what stands on a table, else the piece itself.
+// undefined: the game would not let it go (not destructable and nothing destructable on it).
+function __mistrimulti_furn_layer(t) {
+    var all = [];
+    if (!t.rug && is_struct(t.node[$ "child_grid"])) __mistrimulti_furn_collect(t.node.child_grid, 1, all);
+    var cannot = t.node[$ "destructable"] == false;
+    for (var k = 0; k < array_length(all) && cannot; k++) if (all[k].node.prototype[$ "destructable"] == true) cannot = false;
+    if (cannot) return undefined;
+    array_push(all, { node: t.node, grid: t.grid, d: 0 });
+    var top = 0;
+    for (var i = 0; i < array_length(all); i++) top = max(top, all[i].d);
+    var out = [];
+    for (var j = 0; j < array_length(all); j++) if (all[j].d == top) array_push(out, all[j]);
+    return out;
+}
+
+// Why the host will not take a piece away for a guest ("" if it will). Machines and chests with something inside, date
+// photos and the Tesserae tree are refused: the host could not hand over exactly what the game would.
+function __mistrimulti_furn_blocked(node) {
+    var proto = node.prototype;
+    if (proto[$ "animal_toy"] != undefined && animals_using_toy(node) > 0) return "refused";
+    if (proto[$ "is_date_photo"] == true || node.object_id == ObjectId.TesseraeTree || node.object_id == ObjectId.BabyCradle) return "refused";
+    if (proto[$ "interaction_chest"] != undefined || proto[$ "factory"] != undefined) {
+        var inv = node[$ "inventory"];
+        if (inv != undefined && inv.total_items() > 0) return "not_empty";
+    }
+    var supply = node[$ "essence_supply"];
+    if (is_real(supply) && supply > 0) return "not_empty";
+    return "";
+}
+
+// The item a piece turns back into (pick_node: find_item_prototype, the stairs' paired object), with its infusion.
+function __mistrimulti_furn_item(node) {
+    var proto = find_item_prototype(node.object_id);
+    if (proto == undefined && node.prototype[$ "house_stairs"] != undefined) proto = find_item_prototype(node.prototype.house_stairs.paired_object);
+    if (proto == undefined) return undefined;
+    return { i: proto.item_id, inf: is_string(node[$ "infusion"]) ? node.infusion : "" };
+}
+
+function __mistrimulti_ranch_forget_node(rc, node) {
+    for (var i = array_length(rc.led) - 1; i >= 0; i--) if (rc.led[i].node == node) array_delete(rc.led, i, 1);
+    for (var k = array_length(rc.picks) - 1; k >= 0; k--) if (rc.picks[k].node == node) array_delete(rc.picks, k, 1);
+}
+
+// tool.targets on a guest: a pickaxe cell that would pick furniture up is taken out of the swing (also while waiting for
+// the host or when the host keeps building to itself) and asked of the host once the swing is final.
+function __mistrimulti_ranch_guest_pick(r, value, ctx) {
+    var rc = __mistrimulti_ranch();
+    if (rc.applying > 0) return undefined;
+    try {
+        if (ctx.item.prototype.tool_type != ToolType.PickAxe) return undefined;
+        var place = mistrimulti_grid_ref(GRID);
+        if (place == undefined) return undefined;     // furniture elsewhere is not shared
+        // This hook runs every frame of a swing; a gap between calls means a new swing, which may ask again.
+        if (r.ticks - (rc[$ "pswing_at"] ?? -100) > 3) rc.pswing = {};
+        rc.pswing_at = r.ticks;
+        var released = quality_to_range_pattern(ctx.item.prototype.quality) == RangePattern.One || !INPUT.check(InputId.UseToolCharged);
+        var keep = List();
+        var taken = false;
+        for (var i = 0; i < value.count(); i++) {
+            var cell = value.get(i);
+            var t = __mistrimulti_furn_pick_target(GRID, cell.x, cell.y);
+            if (t == undefined || !t.furn || __mistrimulti_furn_farm_owned(t.node) || !can_pick_node(GRID, t.ni, ctx.item.prototype.quality)) {
+                keep.push(cell);
+                continue;
+            }
+            taken = true;
+            if (!released || i >= 64) continue;
+            var key = "pick:" + string(place) + ":" + (t.rug ? "r" : "") + string(t.node.top_left_x) + ":" + string(t.node.top_left_y);
+            if (struct_exists(rc.pswing, key)) continue;
+            rc.pswing[$ key] = true;
+            var why = "";
+            if (!rc.synced) why = "Waiting for the host.";
+            else if (!mistrimulti_build_allowed(r.id)) why = __mistrimulti_ranch_why("host_only");
+            else if (!struct_exists(rc.inflight, key)) {
+                var data = { a: "pick", l: place, x: cell.x, y: cell.y, o: t.node.object_id, tx: t.node.top_left_x, ty: t.node.top_left_y, rg: t.rug ? 1 : 0 };
+                if (__mistrimulti_ranch_ask(rc, key, data, {}) == undefined) why = "The host is busy. Try again in a moment.";
+            }
+            if (why != "" && !struct_exists(rc.pswing, "say")) {
+                rc.pswing[$ "say"] = true;
+                __mistrimulti_ranch_say(why);
+            }
+        }
+        return taken ? keep : undefined;
+    } catch (e) {
+        __mistrimulti_ranch_warn("A pickaxe swing could not be shared: " + string(e));
+        return undefined;
+    }
+}
+
+// Host: a guest picks a piece up. The first request wins; the items go to the requester only, through the reply.
+function __mistrimulti_ranch_do_pick(rc, d, from) {
+    var grid = mistrimulti_grid_by_ref(d[$ "l"]);
+    if (grid == undefined) return __mistrimulti_ranch_no("bad_request");
+    if (!__mistrimulti_ranch_int(d[$ "x"], 0, grid.dims.x - 1) || !__mistrimulti_ranch_int(d[$ "y"], 0, grid.dims.y - 1)
+        || !__mistrimulti_ranch_int(d[$ "tx"], 0, grid.dims.x - 1) || !__mistrimulti_ranch_int(d[$ "ty"], 0, grid.dims.y - 1)
+        || !__mistrimulti_ranch_int(d[$ "o"], 0, ObjectId.LEN - 1) || !__mistrimulti_ranch_int(d[$ "rg"], 0, 1)) return __mistrimulti_ranch_no("bad_request");
+    if (!__mistrimulti_ranch_here(from, mistrimulti_room_of_grid(grid))) return __mistrimulti_ranch_no("not_here");
+    var t = __mistrimulti_furn_pick_target(grid, d.x, d.y);
+    if (t == undefined || !t.furn || t.rug != (d.rg == 1) || t.node.object_id != d.o || t.node.top_left_x != d.tx || t.node.top_left_y != d.ty) {
+        return __mistrimulti_ranch_no("gone");
+    }
+    if (__mistrimulti_furn_farm_owned(t.node) || !array_contains(t.node.prototype.placeable_locations, grid.location_id)) return __mistrimulti_ranch_no("refused");
+    var layer = __mistrimulti_furn_layer(t);
+    if (layer == undefined) return __mistrimulti_ranch_no("refused");
+    for (var i = 0; i < array_length(layer); i++) {
+        var why = __mistrimulti_furn_blocked(layer[i].node);
+        if (why != "") return __mistrimulti_ranch_no(why);
+    }
+    var dels = [];
+    var items = [];
+    rc.applying++;
+    try {
+        for (var j = 0; j < array_length(layer); j++) {
+            var node = layer[j].node;
+            var g = layer[j].grid;
+            var rem = { k: "f", l: d.l, x: node.top_left_x, y: node.top_left_y, o: node.object_id, bp: -1, tx: node.top_left_x, ty: node.top_left_y };
+            __mistrimulti_furn_where(rem, node);
+            var item = __mistrimulti_furn_item(node);
+            __mistrimulti_ranch_forget_node(rc, node);
+            var ni = g.try_node_index_for_cell(node.top_left_x, node.top_left_y);
+            if (__mistrimulti_furn_is_rug(node)) erase_rug_node(g, ni);
+            else erase_object_node(g, ni);
+            array_push(dels, rem);
+            __mistrimulti_ranch_gone_add(rc, rem);
+            if (item != undefined) array_push(items, item);
+        }
+    } catch (e) {
+        __mistrimulti_ranch_warn("A shared pick-up failed: " + string(e));
+    }
+    rc.applying--;
+    if (array_length(dels) == 0) return __mistrimulti_ranch_no("error");
+    return { ok: true, del: dels, gv: items };
+}
+
+// Guest: the answer to its own pick-up. The removal itself arrives through on_result (every guest).
+function __mistrimulti_ranch_pick_answer(rc, p, result, ctx) {
+    if (ctx.lost || ctx.expired || !is_struct(result)) {
+        // lost: the host restarted and kept nothing of it. expired: it was applied but the answer is gone (docs).
+        __mistrimulti_ranch_say("The host did not confirm that.");
+        mistrimulti_event_emit("ranch_resync", {}, 0);
+        return true;
+    }
+    if (result[$ "ok"] != true) {
+        var text = __mistrimulti_ranch_why(result[$ "why"]);
+        if (text != "") __mistrimulti_ranch_say(text);
+        return true;
+    }
+    var gv = result[$ "gv"];
+    if (!is_array(gv)) return true;
+    for (var i = 0; i < min(array_length(gv), 16); i++) {
+        var e = gv[i];
+        if (!is_struct(e) || !__mistrimulti_ranch_int(e[$ "i"], 0, ItemId.LEN - 1) || !__mistrimulti_ranch_text(e[$ "inf"], 48)) continue;
+        var item = mistrimulti_ranch_make_item(e.i);
+        if (e.inf != "") item.infusion = try_string_to_infusion(e.inf);
+        ARI.give_item(item, 1);
+    }
+    return true;
 }
 
 // ---- the house: floors and wallpapers ---------------------------------------------------------------------
@@ -2230,6 +2592,7 @@ function mistrimulti_ranch_tick() {
             if (rc.n mod 20 == 7) __mistrimulti_ranch_retry_tick(rc);
             if (rc.n mod 20 == 11) __mistrimulti_ranch_deferred_tick(rc);
             if (rc.n mod 20 == 15 && rc.synced) __mistrimulti_ranch_redo_tick(rc);
+            if (rc.n mod 20 == 17 && rc.synced) __mistrimulti_ranch_build_watch(rc);
         }
         if (rc.synced || r.mode == "host") __mistrimulti_ranch_collect_tick(rc);
     } catch (e) {

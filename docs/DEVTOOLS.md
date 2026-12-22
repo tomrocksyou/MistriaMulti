@@ -12,7 +12,7 @@ renown level 10). This command does that step for you, for **everybody in the wo
 
 | | |
 | --- | --- |
-| Hotkey | **Ctrl+F6**, in a world, as the host. (F6 alone does nothing. The other keys in use are F7, Shift+F7, F8 and F9; the MMAPI debug agent, if enabled, takes F8 to F10.) |
+| Hotkey | **Ctrl+F6**, in a world, as the host. (F6 alone does nothing. The other keys in use are Shift+F6 (who may build, `docs/SYNC-FURNITURE.md`), F7, Shift+F7, F8 and F9; the MMAPI debug agent, if enabled, takes F8 to F10.) |
 | Debug function | `mistrimulti.unlock_mines`, registered only when the MMAPI debug agent is enabled (`debug_enabled` in `mmapi.json`). Returns `{ ok, changed, open, skipped, text }`. |
 | Who | The host only. A guest gets "Only the host can use this developer command." and nothing happens: the check is the host's own mode and player id 0, and the command has no network entry point, so a guest cannot ask the host to run it. |
 | When | In a world, not during a cutscene or the end of the day, and once the story sync holds the world (a second or two after loading). Otherwise it says why it did not run. |

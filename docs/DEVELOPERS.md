@@ -21,6 +21,9 @@ Implemented:
 - Ranch sync (written against the game's scripts, not yet run in the game): animals, the farm pet, barn products, furniture,
   blueprints, new buildings, floors/wallpapers, apiaries and terrariums, farm expansion and house upgrades are host-owned;
   guests pay only when the host agrees (`docs/SYNC-RANCH.md`).
+- Furniture and decorations (`docs/SYNC-FURNITURE.md`, not yet run in the game): picking up is a host request (first player
+  wins, the item to that player once), rugs and things on tables are shared, and a world option lets the host keep placing,
+  moving and picking up furniture and buildings to itself (Shift+F6).
 - The inside of player buildings (greenhouse crops and water, furniture, machines and chests in barns, coops, the greenhouse
   and the mini museum) is shared, with buildings named by their place on the farm instead of by the game's `dyn_index`
   (`docs/SYNC-BUILDINGS.md`, not yet run in the game).

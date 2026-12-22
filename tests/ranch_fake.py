@@ -31,9 +31,12 @@ class G(gml.GStruct):
 FARM, HOME, TOWN, BARN = 0, 1, 2, 3
 LOCATION_NAMES = {FARM: "farm", HOME: "home", TOWN: "town", BARN: "barn"}
 O_BARN, O_TABLE, O_CHAIR, O_LAMP, O_APIARY = 1, 2, 3, 4, 5
+O_RUG, O_DESK, O_VASE, O_CHEST, O_FIXED = 6, 7, 8, 11, 12     # a rug, a desk things stand on, a 1x1 vase, a chest, a fixed piece
+O_TESSERAE, O_CRADLE = 14, 15
 FILLER, O_SITE_BOX = 9, 10
 ITEM_HAY, ITEM_TREAT, ITEM_APPLE, ITEM_EGG, ITEM_CHAIR, ITEM_LAMP, ITEM_BP, ITEM_FLOOR_A, ITEM_FLOOR_B, \
     ITEM_WALL_A, ITEM_WALL_B, ITEM_BEE, ITEM_HONEY, ITEM_PET_TREAT, ITEM_SWORD, ITEM_MILK = range(1, 17)
+ITEM_RUG, ITEM_DESK, ITEM_VASE = 17, 18, 19
 ITEM_COUNT = 20
 USE_NONE, USE_PLACE, USE_BLUEPRINT, USE_FLOORING, USE_WALLPAPER = 0, 1, 2, 3, 4
 SMALL, LARGE = 0, 1
@@ -41,7 +44,7 @@ CHICKEN, COW = 0, 1
 
 ENUMS = {
     "LocationId": G(Farm=FARM, PlayerHome=HOME, Town=TOWN, Barn=BARN, LEN=4),
-    "ObjectId": G(LEN=16, StableCraftingTable=O_TABLE, Apiary=O_APIARY),
+    "ObjectId": G(LEN=16, StableCraftingTable=O_TABLE, Apiary=O_APIARY, TesseraeTree=O_TESSERAE, BabyCradle=O_CRADLE),
     "ObjectCategory": G(Furniture=0, Building=1),
     "ItemId": G(LEN=ITEM_COUNT, Honeycomb=ITEM_HONEY),
     "ItemUse": G(PlaceObject=USE_PLACE, Blueprint=USE_BLUEPRINT, Flooring=USE_FLOORING, Wallpaper=USE_WALLPAPER),
@@ -95,6 +98,9 @@ def item_protos():
     protos[ITEM_WALL_A] = item_proto(ITEM_WALL_A, use=USE_WALLPAPER, wallpaper="stripe", door_mold="mold_a")
     protos[ITEM_WALL_B] = item_proto(ITEM_WALL_B, use=USE_WALLPAPER, wallpaper="dots", door_mold="mold_b")
     protos[ITEM_PET_TREAT] = item_proto(ITEM_PET_TREAT, pet_treat=G(tier=1, pet_kinds=A([True])))
+    protos[ITEM_RUG] = item_proto(ITEM_RUG, use=USE_PLACE, object=O_RUG)
+    protos[ITEM_DESK] = item_proto(ITEM_DESK, use=USE_PLACE, object=O_DESK)
+    protos[ITEM_VASE] = item_proto(ITEM_VASE, use=USE_PLACE, object=O_VASE)
     return protos
 
 
@@ -153,7 +159,8 @@ class Fake:
     def make_grid(self, location, w, h):
         cells = w * h
         grid = G(dims=G(x=w, y=h), location_id=location, dyn_index=None, parent_node=None,
-                 node_object_id=A([None] * cells), node_parent=A([None] * cells))
+                 node_object_id=A([None] * cells), node_parent=A([None] * cells),
+                 node_rug_id=A([None] * cells), node_rug_parent=A([None] * cells))
 
         def index(x, y):
             return int(y) * w + int(x) if 0 <= x < w and 0 <= y < h else None
@@ -176,31 +183,70 @@ class Fake:
                 return False
         return True
 
-    def write_node(self, grid, x, y, o, r):
-        cells = [(x + dx, y + dy) for dx in range(2) for dy in range(2)]
-        if not self.free(grid, cells):
+    def write_node(self, grid, x, y, o, r, stack=0):
+        proto = self.node_protos()[o]
+        if stack >= 3 or (stack > 0 and not proto.can_be_child):
+            return None
+        if not proto.rug:
+            # Like write_furniture_to_location: a cell with a table on it places the piece in the table's child grid.
+            i = grid.try_node_index_for_cell(x, y)
+            if i is None:
+                return None
+            under = grid.node_parent[i]
+            if under is not None and under.get("child_grid") is not None:
+                return self.write_node(under.child_grid, x - under.top_left_x, y - under.top_left_y, o, r, stack + 1)
+        size = proto.size
+        cells = [(x + dx, y + dy) for dx in range(size.x) for dy in range(size.y)]
+        if proto.rug:
+            for cx, cy in cells:
+                i = grid.try_node_index_for_cell(cx, cy)
+                if i is None or grid.node_rug_id[i] is not None:
+                    return None
+        elif not self.free(grid, cells):
             return None
         node = G(object_id=o, top_left_x=x, top_left_y=y, parent_grid=grid, infusion=None, cardinal_index=r,
-                 prototype=self.node_protos()[o], renderer=None)
+                 prototype=proto, renderer=None, destructable=proto.destructable, child_grid=None)
+        if proto.rug:
+            for cx, cy in cells:
+                i = grid.try_node_index_for_cell(cx, cy)
+                grid.node_rug_id[i] = o
+                grid.node_rug_parent[i] = node
+            self.count_placed(o, grid)
+            return node
+        if proto.sub_grid:
+            node.child_grid = self.make_grid(grid.location_id, size.x, size.y)
+            node.child_grid.parent_node = node
+        if proto.interaction_chest is not None:
+            node.inventory = G(total_items=lambda: sum(node.contents.values()))
+            node.contents = {}
         if o == O_APIARY:
             node.update(production_request=None, production_tier=None, day_count=0)
             self.factories.data.append(node)
         self.occupy(grid, node, cells)
         if o == O_BARN:
             node.update(variant=0, name="Barn")
+        self.count_placed(o, grid)
+        return node
+
+    def count_placed(self, o, grid):
         if self.node_protos()[o].category == 0 and grid.location_id in (FARM, HOME, BARN):
             key = str(o)
             self.stats.furniture_placed[key] = self.stats.furniture_placed.get(key, 0) + 1
-        return node
 
     def node_protos(self):
         if not hasattr(self, "_node_protos"):
             protos = []
             for o in range(16):
                 protos.append(G(object_id=o, category=1 if o == O_BARN else 0, placeable_locations=A([FARM, HOME]),
-                                house_stairs=None, size=G(x=2, y=2), factory=None))
+                                house_stairs=None, size=G(x=2, y=2), factory=None, rug=False, sub_grid=False, can_be_child=False,
+                                destructable=True, interaction_chest=None, animal_toy=None, is_date_photo=False))
             protos[O_LAMP].placeable_locations = A([FARM, HOME, BARN])     # a lamp may stand inside a barn, a chair may not
             protos[O_APIARY].factory = G(rewards_map=A([A([ITEM_EGG]) for _ in range(5)]), bounce_sprite="bounce")
+            protos[O_RUG].update(rug=True, size=G(x=4, y=4), placeable_locations=A([HOME, FARM]))
+            protos[O_DESK].update(sub_grid=True)
+            protos[O_VASE].update(can_be_child=True, size=G(x=1, y=1))
+            protos[O_CHEST].update(interaction_chest=G(inventory_size=4))
+            protos[O_FIXED].update(destructable=False)
             self._node_protos = protos
         return self._node_protos
 
@@ -311,7 +357,14 @@ class Fake:
                 animal_cosmetic_unlocks=A([unlock(), unlock()]))
         ari.get_gold = lambda: fake.gold
         ari.modify_gold = lambda n: setattr(fake, "gold", max(int(fake.gold + n), 0))
-        ari.give_item = lambda i, n=1: fake.items.__setitem__(int(i), fake.items.get(int(i), 0) + int(n))
+        fake.given = []
+
+        def give_item(i, n=1):
+            if isinstance(i, dict):
+                fake.given.append((i.item_id, i.get("infusion")))
+                i = i.item_id
+            fake.items[int(i)] = fake.items.get(int(i), 0) + int(n)
+        ari.give_item = give_item
         ari.gain_xp = lambda skill, xp: setattr(fake, "xp", fake.xp + xp)
         ari.held_item = lambda: None if fake.held is None else G(item_id=fake.held, prototype=fake.protos[fake.held], infusion=None)
         return ari
@@ -346,12 +399,50 @@ class Fake:
 
     def erase(self, grid, i):
         node = grid.node_parent[i]
+        if node is None:
+            return False
         for k in range(len(grid.node_parent)):
             if grid.node_parent[k] is node:
                 grid.node_parent[k] = None
                 grid.node_object_id[k] = None
+        child = node.get("child_grid")
+        if child is not None:
+            for k in range(len(child.node_parent)):
+                if child.node_parent[k] is not None:
+                    self.erase(child, k)
+            node.child_grid = None
         if node in self.factories.data:
             self.factories.data.remove(node)
+        return True
+
+    def erase_rug(self, grid, i):
+        node = grid.node_rug_parent[i]
+        if node is None:
+            return False
+        for k in range(len(grid.node_rug_parent)):
+            if grid.node_rug_parent[k] is node:
+                grid.node_rug_parent[k] = None
+                grid.node_rug_id[k] = None
+        return True
+
+    def find_item_prototype(self, o):
+        for proto in self.protos:
+            if proto.object == o:
+                return proto
+        return None
+
+    def can_pick_node(self, grid, ni, quality):
+        """Pick.gml can_pick_node, for furniture and rugs."""
+        if grid.node_object_id[ni] is None:
+            return grid.node_rug_id[ni] is not None
+        node = grid.node_parent[ni]
+        if node.prototype.category != 0:
+            return False
+        if self.node.interp.builtins["CURRENT_LOCATION_ID"] not in node.prototype.placeable_locations:
+            return False
+        if node.destructable is False:
+            child = node.get("child_grid")
+            return child is not None and any(n is not None and n.prototype.destructable for n in child.node_parent)
         return True
 
     def write_blueprint(self, grid, x, y, bp, item):
@@ -427,6 +518,10 @@ class Fake:
             "file_exists": lambda p: p in self.files,
             "try_read_json_file": lambda p: gml.from_json(json.loads(self.files[p])),
             "string_lower": lambda s: s.lower(),
+            "erase_rug_node": self.erase_rug, "find_item_prototype": self.find_item_prototype, "can_pick_node": self.can_pick_node,
+            "animals_using_toy": lambda node: 0, "try_string_to_infusion": lambda s: "inf:" + s,
+            "List": make_list, "quality_to_range_pattern": lambda q: 0, "RangePattern": G(One=0, OneByThree=1),
+            "INPUT": G(check=lambda key: False), "InputId": G(UseToolCharged=5), "ToolType": G(Axe=0, PickAxe=1, Shovel=2),
         }
         interp.builtins.update(builtins)
 

@@ -21,7 +21,7 @@ never run in the real game.** The assumptions that only the game can confirm are
 | Farm expansion, house size, upper floor, house look | host | **reported action** (the carpenter's menu charges at once) |
 
 Not shared: positions and walking of animals (see below), mounts, anything inside a barn that is not an animal,
-a manger or a pool (auto feeder, ocarina statue, toys), pet jobs, picking furniture up, and the contents of machines and
+a manger or a pool (auto feeder, ocarina statue, toys), pet jobs, and the contents of machines and
 turn-in boxes (those are containers; see the chest feature). Furniture and machines placed inside a building are shared
 (`docs/SYNC-BUILDINGS.md`).
 
@@ -128,7 +128,8 @@ timeline. With nobody connected the game's own drops are untouched.
 `rc.led` is the host's ledger of furniture and blueprints placed during the session, whether by a guest's request or by
 the host's own hands (confirmed on the next tick by the game's placement counter). It is replayed to joiners and checked
 every 2 s: an entry whose node is gone is announced as removed. Objects placed before the session are in every game's
-copy of the save and are not tracked; picking up furniture is not synchronised (see below).
+copy of the save and are not tracked. Picking furniture up, rugs, things on tables and the "who may build" world option:
+`docs/SYNC-FURNITURE.md`.
 
 ## Hooks
 
@@ -169,9 +170,8 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
 
 ## Known limitations
 
-* Picking furniture or a blueprint up with the pickaxe on a guest is **not** intercepted: the guest gets the item and its
-  own copy loses the object; the host's copy keeps it. A follow-up could filter `tool.targets` for guests and send a
-  `pickup` request that returns the items through the reply.
+* Picking furniture up with the pickaxe on a guest is a host request (`docs/SYNC-FURNITURE.md`). Blueprint sites are only
+  removed by the host.
 * Placements before the session, and changes the host made and saved before a guest copied the world, are only as
   synchronised as the guest's copy of the save. A guest should re-download the world when the host restarts.
 * Furniture can be placed in the farm, the house rooms and inside the player's buildings (as long as the game lets that
