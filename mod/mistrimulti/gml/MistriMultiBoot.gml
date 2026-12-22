@@ -59,6 +59,7 @@ function mistrimulti_initialize() {
     var bridge = string_replace_all(cfg.bridge, "\\", "/");
     if (string_lower(bridge) != string_lower(root + string(cfg.id))) { __mistrimulti_init_stop("bridge path [" + bridge + "] differs from the expected [" + root + string(cfg.id) + "]"); return; }
     r.boot_stage = "bridge directory";
+    mistrimulti_forget_session_peers();
     r.id = cfg.id;
     r.epoch = cfg.epoch;
     r.mode = cfg.mode;
@@ -109,6 +110,20 @@ function mistrimulti_initialize() {
     }
     mmapi_log_info("mistrimulti", "MistriaMulti 0.4.17 loaded: " + r.mode);
     mmapi_log_flush("mistrimulti");
+}
+
+// The runtime outlives a world session (title screen, then another world in the same game process). What was heard from the
+// helper before must not count now: an old host frame would be taken for the host, and the real one for a restarted host.
+function mistrimulti_forget_session_peers() {
+    var r = __mistrimulti_runtime();
+    mistrimulti_remove_ghosts();
+    r.peers = array_create(8, undefined);
+    r.peer_epoch = array_create(8, "");
+    r.mask = 0;
+    r.last_mask = 0;
+    r.status = undefined;
+    r.status_heartbeat = -1;
+    r.status_seen_at = 0;
 }
 
 // Every synced feature registers its event kinds here (see docs/EVENT-LAYER.md).
@@ -165,17 +180,19 @@ function mistrimulti_tick() {
     if (r.ticks mod 60 == 1) {
         mistrimulti_flush_roster();
         var status_path = r.bridge + "/status.json";
-        if (file_exists(status_path)) {
-            var st = try_read_json_file(status_path);
-            if (is_struct(st) && st[$ "running"] == true && is_real(st[$ "mask"]) && is_real(st[$ "heartbeat"])) {
-                r.status = st;
-                if (st.heartbeat != r.status_heartbeat) {
-                    r.status_heartbeat = st.heartbeat;
-                    r.status_seen_at = get_timer();
-                }
-                r.mask = get_timer() - r.status_seen_at < 3000000 ? clamp(floor(st.mask), 0, 255) : 0;
-            } else { r.mask = 0; }
-        } else { r.mask = 0; }
+        var st = file_exists(status_path) ? try_read_json_file(status_path) : undefined;
+        if (is_struct(st) && st[$ "running"] == true && is_real(st[$ "mask"]) && is_real(st[$ "heartbeat"])) {
+            r.status = st;
+            if (st.heartbeat != r.status_heartbeat) {
+                r.status_heartbeat = st.heartbeat;
+                r.status_seen_at = get_timer();
+            }
+            r.mask = get_timer() - r.status_seen_at < 3000000 ? clamp(floor(st.mask), 0, 255) : 0;
+        } else if (is_struct(st) || get_timer() - r.status_seen_at >= 3000000) {
+            // A stopped helper says so. A file that could not be read this once (the helper replaces it every second) is
+            // not a disconnect: only three seconds of that are, like a heartbeat that stopped.
+            r.mask = 0;
+        }
     }
     if (r.ticks mod 900 == 1) {
         try {
