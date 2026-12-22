@@ -103,6 +103,7 @@ function mistrimulti_initialize() {
         mmapi_debug_register_fn("mistrimulti.dungeon", mistrimulti_dungeon_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.story", mistrimulti_story_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.seals", mistrimulti_seals_debug, { mod_name: "mistrimulti" });
+        mmapi_debug_register_fn("mistrimulti.requests", mistrimulti_requests_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.trust", mistrimulti_trust_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.unlock_mines", mistrimulti_devtools_unlock_mines, { mod_name: "mistrimulti" });
     }
@@ -129,6 +130,7 @@ function mistrimulti_register_events() {
     mistrimulti_renown_register_events();
     mistrimulti_story_register_events();
     mistrimulti_seals_register_events();
+    mistrimulti_requests_register_events();
 }
 
 function mistrimulti_room_key() {
@@ -226,6 +228,7 @@ function mistrimulti_tick() {
         mistrimulti_hearts_tick();
         mistrimulti_story_tick();
         mistrimulti_seals_tick();
+        mistrimulti_requests_tick();
     } else {
         mistrimulti_remove_ghosts();
     }
@@ -494,6 +497,7 @@ function mistrimulti_register() {
     mistrimulti_museum_register_hooks();
     mistrimulti_dungeon_register_hooks();
     mistrimulti_seals_register_hooks();
+    mistrimulti_requests_register_hooks();
 }
 
 mmapi_mod_declare("mistrimulti", "0.4.15");

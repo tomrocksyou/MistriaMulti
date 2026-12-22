@@ -40,7 +40,7 @@ equal. The tables name the game's scripts that were read.
 | Quests of category **Story** (`QuestCategory.Story`) | world, mirrored | their rewards and effects change the shared map: turn-in boxes are placed in the world grid (`initialize_requirements_on_task`), quests start follow-up quests, scenes and world gates read them (`CompletedQuest`). |
 | The quest a festival starts and ends by itself (`FESTIVALS[i].prototype.associated_quest`) | every game, not mirrored | `Festival.new_day` starts it and `Festival.end_day` finishes it in every game on the same date; mirroring it would only fight that. Found at run time from the festival data, not by name. |
 | Crown, Tali, Stillwell, Heart, Fetch quests, `manual_quest_unlocks`, the board's read marks | personal | `docs/SYNC-PROGRESS.md` |
-| `request_board` | world object | not synchronised yet (another area) |
+| `request_board` | world object | one board owned by the host ([SYNC-REQUESTS.md](SYNC-REQUESTS.md)) |
 | Quest rewards and renown | every player, once | the player who hands in is paid by the game; every other game pays the stages it skipped from the mirror ([Rewards](#rewards-of-a-shared-step-for-the-players-who-did-not-do-it)) |
 
 ### Cutscenes (`Mist.gml`, `MistRuntime.gml`, `Std.gml`)
