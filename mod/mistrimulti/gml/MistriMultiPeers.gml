@@ -89,8 +89,11 @@ function mistrimulti_update_peer(id) {
     ghost.target_y = p.y;
     ghost.z = is_real(p[$ "z"]) ? clamp(p.z, -256, 256) : 0;
     if (ghost.par.cardinal != p.c) ghost.par.set_cardinal(p.c);
-    if (ghost.par.base_animation() != p.ba) ghost.par.set_animation(p.ba);
-    var modifier = is_real(p[$ "ma"]) && p.ma >= 0 && p.ma < AnimationName.LEN ? p.ma : -1;
+    // A base animation that is really a modifier (or the reverse) would land on the other slot and be set again, from frame
+    // 0, on every update: only a genuine base animation goes to the base slot and only a genuine modifier to the modifier slot.
+    var modifiers = PLAYER_ANIMATION_DATABASE.modifiers;
+    if (ghost.par.base_animation() != p.ba && modifiers[p.ba] == undefined) ghost.par.set_animation(p.ba);
+    var modifier = is_real(p[$ "ma"]) && p.ma >= 0 && p.ma < AnimationName.LEN && modifiers[p.ma] != undefined ? p.ma : -1;
     if (ghost.remote_modifier != modifier) {
         ghost.par.unset_all_modifiers();
         if (modifier != -1) ghost.par.set_animation(modifier);
