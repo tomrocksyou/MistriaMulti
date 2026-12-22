@@ -155,7 +155,8 @@ function __mistrimulti_guest_obj(subject, asset) {
     catch (e) { return false; }
 }
 
-// input.take_press: the press on the museum ledger, a seal tablet's offering or a fish trap's bait is dropped (false).
+// input.take_press: the press on the museum ledger or a seal tablet's offering is dropped (false). The fish trap is shared
+// (MistriMultiFishTrap.gml).
 function mistrimulti_guest_world_press(ctx) {
     if (!__mistrimulti_ranch_on("join")) return undefined;
     try {
@@ -167,10 +168,6 @@ function mistrimulti_guest_world_press(ctx) {
         }
         if (key == "misc_local/interact" && __mistrimulti_guest_obj(subject, obj_seal_tablet)) {
             __mistrimulti_ranch_say("In multiplayer only the host can offer items to the seal tablets.");
-            return false;
-        }
-        if (key == "misc_local/add_bait" && __mistrimulti_guest_obj(subject, obj_fish_trap)) {
-            __mistrimulti_ranch_say("In multiplayer only the host can bait the fish trap.");
             return false;
         }
     } catch (e) {

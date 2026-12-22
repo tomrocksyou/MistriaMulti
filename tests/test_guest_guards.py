@@ -1,8 +1,8 @@
-"""Guest refusals for four world actions that are not shared yet (MistriMultiRanch.gml, "guest refusals").
+"""Guest refusals for three world actions that are not shared yet (MistriMultiRanch.gml, "guest refusals").
 
     python3 tests/test_guest_guards.py
 
-A guest cannot donate to the museum, offer items to a seal tablet, use the daycare or bait a fish trap: each would change only
+A guest cannot donate to the museum, offer items to a seal tablet or use the daycare: each would change only
 the guest's own copy of the world. The real GML runs in tests/gml_subset.py against stand-ins for the parts of the game it
 touches (the interacting object, the daycare menu, notifications). Checks that a guest's press is dropped (input.take_press
 returns false) with a notification, that the daycare menu is closed, that nothing the guest holds is touched, and that the host,
@@ -46,8 +46,7 @@ def menu_stub():
     return menu
 
 
-CASES = [(MUSEUM, "misc_local/interact", "museum"), (SEAL, "misc_local/interact", "seal tablets"),
-         (TRAP, "misc_local/add_bait", "fish trap")]
+CASES = [(MUSEUM, "misc_local/interact", "museum"), (SEAL, "misc_local/interact", "seal tablets")]
 
 
 def test_guest_is_refused():
@@ -64,7 +63,7 @@ def test_guest_is_refused():
     assert menu["closed"] == 1 and len(notes) == 1 and "daycare" in notes[0], (menu["closed"], notes)
     interp.call("mistrimulti_guest_world_tick")
     assert menu["closed"] == 1 and len(notes) == 1, "closed twice"
-    print("PASS: a guest is refused the museum, seal tablets, the fish trap and the daycare, with a notification each")
+    print("PASS: a guest is refused the museum, seal tablets and the daycare, with a notification each")
 
 
 def test_other_interactions_untouched():
@@ -72,6 +71,8 @@ def test_other_interactions_untouched():
     assert press(interp, MUSEUM, "misc_local/inspect") is None
     assert press(interp, SEAL, "misc_local/inspect") is None
     assert press(interp, TRAP, "misc_local/interact") is None
+    # The fish trap is shared now (MistriMultiFishTrap.gml, tests/test_fishtrap.py): this guard leaves it alone.
+    assert press(interp, TRAP, "misc_local/add_bait") is None and press(interp, TRAP, "misc_local/open") is None
     assert press(interp, OTHER, "misc_local/interact") is None
     assert press(interp, OTHER, "misc_local/add_bait") is None
     menu = menu_stub()
