@@ -1124,6 +1124,7 @@ class Interpreter:
             "is_struct": lambda v: isinstance(v, dict), "is_array": lambda v: isinstance(v, list),
             "is_string": lambda v: isinstance(v, str), "is_real": is_real, "typeof": gml_type,
             "is_int64": lambda v: isinstance(v, Int64), "int64": lambda v: Int64(math.floor(number(v, "int64"))),
+            "real": lambda v: int(v) if isinstance(v, Int64) else number(v, "real"),
             "struct_exists": struct_exists, "struct_remove": struct_remove, "struct_get_names": struct_get_names,
             "floor": lambda v: math.floor(number(v, "floor")), "min": lambda *v: min(number(x, "min") for x in v),
             "max": lambda *v: max(number(x, "max") for x in v),
