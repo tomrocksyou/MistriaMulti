@@ -2,7 +2,7 @@
 
     python3 tests/test_guest_guards.py
 
-A guest cannot donate to the museum, offer items to a seal tablet, use the daycare or bait a fish trap: each would change only
+A guest cannot offer items to a seal tablet, use the daycare or bait a fish trap: each would change only
 the guest's own copy of the world. The real GML runs in tests/gml_subset.py against stand-ins for the parts of the game it
 touches (the interacting object, the daycare menu, notifications). Checks that a guest's press is dropped (input.take_press
 returns false) with a notification, that the daycare menu is closed, that nothing the guest holds is touched, and that the host,
@@ -46,7 +46,7 @@ def menu_stub():
     return menu
 
 
-CASES = [(MUSEUM, "misc_local/interact", "museum"), (SEAL, "misc_local/interact", "seal tablets"),
+CASES = [(SEAL, "misc_local/interact", "seal tablets"),
          (TRAP, "misc_local/add_bait", "fish trap")]
 
 
@@ -64,7 +64,10 @@ def test_guest_is_refused():
     assert menu["closed"] == 1 and len(notes) == 1 and "daycare" in notes[0], (menu["closed"], notes)
     interp.call("mistrimulti_guest_world_tick")
     assert menu["closed"] == 1 and len(notes) == 1, "closed twice"
-    print("PASS: a guest is refused the museum, seal tablets, the fish trap and the daycare, with a notification each")
+    # The museum is shared (MistriMultiMuseum.gml, tests/test_museum.py): this guard leaves its ledger alone.
+    notes.clear()
+    assert press(interp, MUSEUM, "misc_local/interact") is None and notes == []
+    print("PASS: a guest is refused seal tablets, the fish trap and the daycare, with a notification each; the museum is left alone")
 
 
 def test_other_interactions_untouched():

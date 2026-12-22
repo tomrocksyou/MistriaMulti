@@ -146,25 +146,22 @@ function mistrimulti_ranch_register_hooks() {
 }
 
 // ---- guest refusals (0.4.15) ------------------------------------------------------------------------------------------
-// Four things change the world only in the guest's own copy and are never sent to the host: museum donations, seal tablet
-// offerings, the daycare and baiting a fish trap. Until a host request exists a guest is refused before anything is
-// consumed. The host and single player never reach these functions' refusals (the mode must be "join").
+// Three things change the world only in the guest's own copy and are never sent to the host: seal tablet offerings, the
+// daycare and baiting a fish trap. Until a host request exists a guest is refused before anything is consumed. The host and
+// single player never reach these functions' refusals (the mode must be "join"). Museum donations are shared requests
+// (MistriMultiMuseum.gml).
 
 function __mistrimulti_guest_obj(subject, asset) {
     try { return is_struct(subject) || is_numeric(subject) ? subject.object_index == asset : false; }
     catch (e) { return false; }
 }
 
-// input.take_press: the press on the museum ledger, a seal tablet's offering or a fish trap's bait is dropped (false).
+// input.take_press: a seal tablet's offering or a fish trap's bait is dropped (false).
 function mistrimulti_guest_world_press(ctx) {
     if (!__mistrimulti_ranch_on("join")) return undefined;
     try {
         var key = ctx.local_key;
         var subject = ctx.subject;
-        if (key == "misc_local/interact" && __mistrimulti_guest_obj(subject, obj_museum)) {
-            __mistrimulti_ranch_say("In multiplayer only the host can donate to the museum.");
-            return false;
-        }
         if (key == "misc_local/interact" && __mistrimulti_guest_obj(subject, obj_seal_tablet)) {
             __mistrimulti_ranch_say("In multiplayer only the host can offer items to the seal tablets.");
             return false;

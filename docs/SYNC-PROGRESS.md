@@ -75,7 +75,7 @@ carried yet is, for the guest, a copy of the host's value** (see [Known gaps](#k
 | random_seed, dir, playtime, date, clock, weather, day_time_speed, pending_day_time_speed_change | world | host save | the shared clock and weather |
 | all_unlocks, story_enabled | world | host save | game-mode switches |
 | dynamic_grid_count, lost_items, props, farm_expanded, seals, pet, daycare, saturday_market_vendors, fish_trap_* | world | host save | objects, animals and containers of the farm |
-| **museum_progress** | **world** | host save | **Decision: the museum is shared.** There is one building; its displays and set rewards belong to the farm. A guest's donation must become a host request (the `museum.donate_item` hook exists); the donor's renown stays personal (`pending_renown_entries`). Until that feature exists a guest's local donation is not saved |
+| **museum_progress** | **world** | host save | **Decision: the museum is shared.** There is one building; its displays and set rewards belong to the farm. A guest's donation is a host request (`docs/SYNC-MUSEUM.md`): the host takes each item once, every guest shows the host's collection, a set's reward goes once per world to the player whose donation completed it, and the donor's renown stays personal (`pending_renown_entries`) |
 | t2_world_facts, t2_expirator | mixed | see [World facts](#world-facts-t2) | |
 | scene_history | personal | progress `seen.scenes` | includes romance scenes |
 | scenes_played_today | personal, daily | progress `daily.scenes` | |
@@ -315,7 +315,6 @@ These are personal in nature and still **copied from the host's save** into a ne
 - Date photos.
 - Personal quests that need a world object (a turn-in box) are restored without that object: a guest's copy of the world does
   not get the box, so such a quest cannot be handed in until the quest feature exists.
-- A museum donation by a guest is not saved (the museum is shared and needs a host request).
 - Records of players seen only by a version without this feature are not part of the commit until they rejoin once (the host cannot
   list the folder).
 - Loading a save made before this feature has no commit: the working records are used as they are, once.
