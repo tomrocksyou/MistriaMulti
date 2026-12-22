@@ -51,7 +51,7 @@ ENUMS = {
     "HomeUpgrade": G(Small=0, Large=1, LargeWest=2, LargeWestEast=3, LEN=4),
     "HomeVariant": G(LEN=13),
     "FactoryTier": G(LEN=5),
-    "Menu": G(Adoption=7, Title=0),
+    "Menu": G(Adoption=7, Title=0, Daycare=8),
     "Skill": G(Ranching=3),
 }
 
@@ -64,7 +64,8 @@ def make_list(items=None):
     lst = G()
     lst.update(count=lambda: len(data), get=lambda i: data[int(i)], push=lambda v: data.append(v),
                clear=lambda: data.clear(), remove=lambda i: data.pop(int(i)),
-               set=lambda i, v: data.__setitem__(int(i), v), contains=lambda v: v in data)
+               set=lambda i, v: data.__setitem__(int(i), v), contains=lambda v: v in data,
+               find_lazy=lambda v: next((i for i, x in enumerate(data) if x is v), None))
     lst.data = data
     return lst
 
@@ -128,7 +129,8 @@ class Fake:
         self.protos = item_protos()
         self.animal_protos = [animal_proto(CHICKEN), animal_proto(COW)]
         self.buildings = []
-        self.daycare = []
+        self.daycare_list = make_list()       # the game's DAYCARE: animals at Hayden's, out of every barn
+        self.daycare = self.daycare_list.data
         self.pet_state = G(name="Mochi", heart_points=0, has_eaten=False, has_been_pat=False, is_pet=True, idx=-1)
         self.pet_state.update(unlocked=lambda: True, pet_kind=lambda: 0)
         self.factories = make_list()
@@ -139,6 +141,8 @@ class Fake:
             self.add_building(*spec)
         for spec in plan.get("animals", []):
             self.add_animal(*spec)
+        for spec in plan.get("daycare", []):
+            self.add_daycare(*spec)
         for spec in plan.get("factories", []):
             self.add_factory(*spec)
         self.ari = self.make_ari()
@@ -240,7 +244,17 @@ class Fake:
         return building
 
     def add_animal(self, idx, kind, variant, sex, name, dyn, **fields):
+        a = self.new_animal(idx, kind, variant, sex, name, **fields)
         building = next(b for b in self.buildings if b.dyn_index == dyn + self.shift)
+        building.stable.register(a)
+        return a
+
+    def add_daycare(self, idx, kind, variant, sex, name, **fields):
+        a = self.new_animal(idx, kind, variant, sex, name, **fields)
+        self.daycare.append(a)
+        return a
+
+    def new_animal(self, idx, kind, variant, sex, name, **fields):
         a = G(idx=idx, kind=kind, variant=variant, sex=sex, name=name, heart_points=0, days_old=10, unhappy_days=0,
               has_eaten=False, has_been_pat=False, has_been_outside=False, production_days=0, ate_breeding_treat=False,
               breeding_with=None, is_incubating=False, cosmetic=None, birthday=5, stable=None, instance=None, is_pet=False)
@@ -250,7 +264,6 @@ class Fake:
         a.can_pet = lambda: not a.has_been_pat
         a.is_present = lambda: False
         a.sell_value = lambda: 100 + int(a.heart_points) // 10
-        building.stable.register(a)
         return a
 
     def add_factory(self, x, y):
@@ -389,7 +402,7 @@ class Fake:
                       "misc/home_variant_cost": 300}
         builtins = {
             "get_buildings": get_buildings, "DYNAMIC_GRIDS": G(get=lambda i: self.dynamic.get(int(i)),
-                                                              count=lambda: max(self.dynamic, default=-1) + 1), "find_animal": self.find_animal, "ANIMAL_PROTOTYPES": A(self.animal_protos),
+                                                              count=lambda: max(self.dynamic, default=-1) + 1), "find_animal": self.find_animal, "DAYCARE": self.daycare_list, "ANIMAL_PROTOTYPES": A(self.animal_protos),
             "ITEM_PROTOTYPES": A(self.protos), "NODE_PROTOTYPES": A(self.node_protos()),
             "BLUEPRINT_PROTOTYPES": A([G(size=G(x=4, y=4)), G(size=G(x=4, y=4))]), "GRIDS": self.grids, "GRID": G(dyn_index=None),
             "DECOR": self.decor, "ARI": self.ari, "PET": self.pet_state, "PET_ID": -1, "FACTORIES": self.factories,

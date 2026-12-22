@@ -2,10 +2,11 @@
 
     python3 tests/test_guest_guards.py
 
-A guest cannot donate to the museum, offer items to a seal tablet, use the daycare or bait a fish trap: each would change only
-the guest's own copy of the world. The real GML runs in tests/gml_subset.py against stand-ins for the parts of the game it
+A guest cannot donate to the museum, offer items to a seal tablet or bait a fish trap: each would change only the guest's own
+copy of the world. The daycare is shared (tests/test_daycare.py); its menu is closed on a guest only until the host's state has
+arrived. The real GML runs in tests/gml_subset.py against stand-ins for the parts of the game it
 touches (the interacting object, the daycare menu, notifications). Checks that a guest's press is dropped (input.take_press
-returns false) with a notification, that the daycare menu is closed, that nothing the guest holds is touched, and that the host,
+returns false) with a notification, that the daycare menu is closed before the host's state arrived, that nothing the guest holds is touched, and that the host,
 single player and every other interaction are left to the game (undefined).
 """
 import pathlib
@@ -22,7 +23,7 @@ MUSEUM, SEAL, TRAP, OTHER = "obj_museum", "obj_seal_tablet", "obj_fish_trap", "o
 
 def make(mode, enabled=True):
     notes = []
-    runtime = GStruct(enabled=enabled, mode=mode, ranch=GStruct(stream=""))
+    runtime = GStruct(enabled=enabled, mode=mode, ranch=GStruct(stream="", synced=False), ev=GStruct(stream=""))
     interp = gml.Interpreter({
         "__mistrimulti_runtime": lambda: runtime, "Menu": MENU, "obj_museum": MUSEUM, "obj_seal_tablet": SEAL,
         "obj_fish_trap": TRAP, "create_notification": lambda t: notes.append(t), "ANCHOR": GStruct(wrap_for_local=lambda t: t),
@@ -61,10 +62,16 @@ def test_guest_is_refused():
     assert menu["closed"] == 0, "closed inside the opening event (the shop is still setting the menu up)"
     notes.clear()
     interp.call("mistrimulti_guest_world_tick")
-    assert menu["closed"] == 1 and len(notes) == 1 and "daycare" in notes[0], (menu["closed"], notes)
+    assert menu["closed"] == 1 and len(notes) == 1 and "Waiting" in notes[0], (menu["closed"], notes)
     interp.call("mistrimulti_guest_world_tick")
     assert menu["closed"] == 1 and len(notes) == 1, "closed twice"
-    print("PASS: a guest is refused the museum, seal tablets, the fish trap and the daycare, with a notification each")
+    # Once the host's state has arrived the daycare is shared: the menu stays open.
+    interp.call("__mistrimulti_ranch")["synced"] = True
+    menu = menu_stub()
+    interp.call("mistrimulti_guest_world_menu_opened", GStruct(kind=MENU["Daycare"], menu=menu))
+    interp.call("mistrimulti_guest_world_tick")
+    assert menu["closed"] == 0 and len(notes) == 1, (menu["closed"], notes)
+    print("PASS: a guest is refused the museum, seal tablets and the fish trap, and the daycare until synced, with a notification each")
 
 
 def test_other_interactions_untouched():
