@@ -58,7 +58,7 @@ NODE_PROTOS = gml.GArray()
 for _i, (_name, _cat, _f) in enumerate(OBJECTS):
     NODE_PROTOS.append(S(object_id=_i, category_id=CAT[_cat], minimum_quality=_f.get("minimum_quality", 0), hp=_f.get("hp", 0),
                          chest=S(open_sprite="open") if _f.get("chest") else None, size=vec(2, 2)))
-MONSTERS = [("mite", 3), ("bat", 4), ("clod", 6)]
+MONSTERS = [("mite", 3), ("bat", 4), ("clod", 6), ("sap", 5), ("sapling", 2)]   # the generator only rolls the first three
 MON_ID = {name: i for i, (name, _hp) in enumerate(MONSTERS)}
 ITEMS = ["pickaxe", "pickaxe_gold", "shovel", "sword"]
 ITEM_ID = {name: i for i, name in enumerate(ITEMS)}
@@ -90,6 +90,8 @@ class Mine:
         self.in_mines = False
         self.aggro_radius, self.wander, self.struck = 48, False, 0
         self.raw = None
+        self.shots, self.ghosts = [], []   # this game's monster projectiles; the other games' drawn as ghosts
+        self.split = {}                    # monster key -> children born where it dies (obj_monster_sap.gml Splitting)
         self.room_name = "none"
         self.room_override = None
         self.fresh_grid()
@@ -325,10 +327,41 @@ class Mine:
                 self.die(mon)
 
     def die(self, mon):
-        """The Dying state and its poof: drops, essence and xp for this game's player, then the instance goes."""
+        """The Dying state and its poof: drops, essence and xp for this game's player, then the instance goes. A sap
+        splits instead (only the killer's copy reaches this state): children at its place, made with skip_destroy_logic."""
         self.drops.append(MONSTERS[mon.monster_id][0])
         self.xp += 10
+        children = 0 if mon.monster_id == MON_ID["sapling"] else self.split.get((mon.original_spawn_pos.x, mon.original_spawn_pos.y), 0)
         self.destroy(mon)
+        for _ in range(children):
+            child = self.spawn_monster(mon.x, mon.y, MON_ID["sapling"])
+            child["skip_destroy_logic"] = True
+
+    # -- monster projectiles (objects/Combat/*_projectile.gml): fired by this game's copies -------------------------------
+    def fire(self, x, y, vx, vy, life=60, sprite="spr_monster_flame_spirit_projectile_main"):
+        self.uid += 1
+        shot = S(uid=self.uid, x=x, y=y, vx=vx, vy=vy, life=life, sprite_index=sprite, image_angle=0, alive=True)
+        self.shots.append(shot)
+        return shot
+
+    def move_shots(self, ticks=3):
+        for shot in list(self.shots):
+            shot["x"] += shot.vx * ticks
+            shot["y"] += shot.vy * ticks
+            shot["life"] -= ticks
+            if shot.life <= 0:
+                shot["alive"] = False
+                self.shots.remove(shot)
+
+    def ghost_new(self, x, y, sprite):
+        g = S(x=x, y=y, sprite_index=sprite, image_angle=0, depth=0, alive=True)
+        self.ghosts.append(g)
+        return g
+
+    def ghost_free(self, g):
+        g["alive"] = False
+        if g in self.ghosts:
+            self.ghosts.remove(g)
 
     def destroy(self, mon):
         mon["alive"] = False
@@ -447,6 +480,8 @@ class Mine:
             "clamp": lambda v, lo, hi: max(lo, min(hi, v)),
             "mmapi_filter": lambda *a: None, "mmapi_override": lambda *a: None, "mmapi_on": lambda *a: None,
             "mmapi_guard": lambda *a: None,
+            "try_string_to_asset": lambda name: name if isinstance(name, str) and name.endswith("_main") else None,
+            "get_instance_depth": lambda y: -y,
             # each game lists its candidate rooms in its own order; the mod sorts them (test_dungeon_itinerary.py)
             "DUNGEON": S(level_ranges=[["rm_b", "rm_a"], ["rm_c", "rm_a", "rm_b"]]),
         }
@@ -466,6 +501,9 @@ class DungeonNode(GmlNode):
         self.interp.functions["mistrimulti_dg_node_list"] = lambda: gml.GArray(self.mine.nodes_)
         self.interp.functions["mistrimulti_dg_monster_list"] = lambda: gml.GArray(m for m in self.mine.monsters if m.alive)
         self.interp.functions["mistrimulti_dg_new_doppel"] = lambda: S(resolve=lambda: None)
+        self.interp.functions["mistrimulti_dg_projectile_list"] = lambda: gml.GArray(s for s in self.mine.shots if s.alive)
+        self.interp.functions["mistrimulti_dg_ghost_new"] = self.mine.ghost_new
+        self.interp.functions["mistrimulti_dg_ghost_free"] = self.mine.ghost_free
 
 
 class Driver:
@@ -483,6 +521,8 @@ class Driver:
     def tick(self, now):
         self.node.call("mistrimulti_dungeon_tick")
         self.node.mine.frame()
+        self.node.mine.move_shots()
+        self.node.call("mistrimulti_dungeon_step")          # Boot calls it every game frame
 
 
 def make_world(seed, guests=2, perks=(), **faults):
@@ -1501,12 +1541,257 @@ def test_special_room_after_host_restart():
     print("PASS: a guest in a special room re-announces itself to a restarted host, which adopts its run")
 
 
+# ---- monster projectiles and monsters born on the floor ---------------------------------------------------------------------------
+
+def ghosts_of(game, sprite=None):
+    return [g for g in game.node.mine.ghosts if g.alive and (sprite is None or g.sprite_index == sprite)]
+
+
+def near(ghost, shot, tol):
+    return abs(ghost.x - shot.x) + abs(ghost.y - shot.y) <= tol
+
+
+FIRE = "spr_monster_flame_spirit_projectile_main"
+SONIC = "spr_fx_monster_essence_bat_sonic_attack_main"
+
+
+def test_projectiles_are_seen_by_everybody():
+    world = make_world(51, guests=2, loss=0.05, dup=0.03, jitter=30)
+    host, g1, g2 = nodes(world)
+    far(world)
+    floor_with(world, (0, 1, 2))
+    world.run(1000)
+    assert dg(host)["au"] == dg(g1)["au"] == 0
+    # The authority's copy fires at its player, and a follower's copy (awake for the follower) fires at the follower: each
+    # shot is real only where it was fired, and every other game on the floor draws it.
+    a = host.mine.fire(100, 100, 1, 0.5, life=300)
+    b = g1.mine.fire(200, 60, -1, 1, life=300, sprite=SONIC)
+    worst = 0
+    for _ in range(12):
+        world.run(100)
+        for slot, shot, sprite in ((1, a, FIRE), (2, a, FIRE), (0, b, SONIC), (2, b, SONIC)):
+            gs = ghosts_of(world.games[slot], sprite)
+            if len(gs) == 1:
+                worst = max(worst, abs(gs[0].x - shot.x) + abs(gs[0].y - shot.y))
+    for slot, shot, sprite in ((1, a, FIRE), (2, a, FIRE), (0, b, SONIC), (2, b, SONIC)):
+        gs = ghosts_of(world.games[slot], sprite)
+        assert len(gs) == 1, (slot, sprite, [(g.x, g.y, g.sprite_index) for g in world.games[slot].node.mine.ghosts])
+    assert worst <= 30, "the ghosts stay on the projectiles' track, about 0.1 s behind like the monsters (%d px at worst)" % worst
+    assert not ghosts_of(world.games[0], FIRE) and not ghosts_of(world.games[1], SONIC), "nobody draws a ghost of its own shot"
+    assert len(ghosts_of(world.games[1])) == 1
+    # A projectile that ends (hit, burnt out) disappears everywhere within a few samples.
+    a["life"] = 0
+    world.run(250)
+    assert not ghosts_of(world.games[1], FIRE) and not ghosts_of(world.games[2], FIRE)
+    assert len(ghosts_of(world.games[0], SONIC)) == 1, "the other shot flies on"
+    # A follower that leaves the floor takes its projectiles with it; a sprite that is not a monster's is never sent.
+    g1.mine.fire(220, 220, 0, 0, life=900, sprite="spr_player_sword_main")
+    world.run(400)
+    assert not [g for g in world.games[0].node.mine.ghosts if g.sprite_index == "spr_player_sword_main"]
+    g1.mine.leave_mines()
+    world.run(800)
+    assert not ghosts_of(world.games[0]) and not ghosts_of(world.games[2]), "the ghosts of a game that left are gone"
+    # A volley larger than a frame: at most 16 a frame, inside the frame limit, and never more ghosts than that per game.
+    for i in range(30):
+        host.mine.fire(50 + i, 150, 0.5, 0, life=300)
+    world.run(600)
+    assert len(g2.rt["peers"][0]["dm"]["p"]) <= 16
+    assert 0 < len(ghosts_of(world.games[2])) <= 16
+    assert max(g.max_frame for g in world.games.values()) < 16384
+    clean(world, "projectiles")
+    print("PASS: monster projectiles are drawn by every game on the floor and follow their track; only the firing game's are real")
+
+
+def test_hostile_projectile_streams():
+    world = make_world(52, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    far(world)
+    floor_with(world, (0, 1))
+    world.run(800)
+    key = dg(g1)["key"]
+    host_frame = g1.rt["peers"][0]
+    good = [5, 100, 100, 0, 0]
+    names = ["spr_monster_spirit_main"]
+
+    def forge(dm):
+        g1.rt["peers"][0] = g1.data({"v": 2, "id": 0, "active": True, "room": "x", "dm": dm})
+        dg(g1)["pseen"][0] = -1
+        g1.call("mistrimulti_dg_shots_read", g1.rt, dg(g1))
+
+    bad_entries = [None, 5, "x", [], good[:-1], good + [0], [0] + good[1:], [1.5] + good[1:], [5, -1, 100, 0, 0],
+                   [5, 100, 10 ** 9, 0, 0], [5, 100, 100, 360, 0], [5, 100, 100, 0, 1], [5, 100, 100, 0, -1], ["a"] * 5]
+    for entry in bad_entries:
+        forge({"t": 1, "k": key, "q": 7, "p": [entry], "pn": names})
+        assert not g1.mine.ghosts, entry
+    bad_frames = [{"t": 1, "k": key, "q": 7, "p": [good], "pn": ["spr_player_hair_main"]},     # not a monster's sprite
+                  {"t": 1, "k": key, "q": 7, "p": [good], "pn": ["spr_monster_nope"]},         # no such sprite
+                  {"t": 1, "k": key, "q": 7, "p": [good], "pn": [5]},
+                  {"t": 1, "k": key, "q": 7, "p": [good], "pn": ["spr_monster_" + "x" * 80 + "_main"]},
+                  {"t": 1, "k": key, "q": 7, "p": [good] * 17, "pn": names},
+                  {"t": 1, "k": key, "q": 7, "p": [good], "pn": names * 9},
+                  {"t": 1, "k": key, "q": 7, "p": "no", "pn": names},
+                  {"t": 1, "k": key, "q": 7, "p": [good], "pn": "no"},
+                  {"t": 1, "k": key, "p": [good], "pn": names},
+                  {"t": 1, "k": key, "q": 1.5, "p": [good], "pn": names},
+                  {"t": 1, "k": "other", "q": 7, "p": [good], "pn": names}, "x", 5]
+    for dm in bad_frames:
+        forge(dm)
+        assert not g1.mine.ghosts, dm
+    forge({"t": 1, "k": key, "q": 7, "p": [good], "pn": names})
+    assert len(g1.mine.ghosts) == 1, "the same frame, well formed, is drawn"
+    g1.rt["peers"][0] = host_frame
+    world.run(800)
+    assert not g1.mine.ghosts, "a ghost its owner does not list is dropped"
+    clean(world, "hostile projectiles")
+    print("PASS: forged projectile entries, names and frames draw nothing and raise no errors")
+
+
+def test_projectile_failures_stay_contained():
+    world = make_world(55, guests=1, loss=0.05, jitter=20)
+    host, g1 = nodes(world)
+    far(world)
+    floor_with(world, (0, 1))
+    world.run(800)
+    calls = []
+
+    def broken():
+        calls.append(1)
+        raise gml.GmlError("no such object")
+    # The engine call behind the projectiles fails in g1 (an object the game does not have, a sprite with no name...).
+    g1.interp.functions["mistrimulti_dg_projectile_list"] = broken
+    host.mine.fire(100, 100, 1, 0, life=600)
+    world.run(3000)
+    assert dg(g1)["perr"] == 3 and len(calls) == 3, "three failures switch the projectiles off, and only them"
+    assert dg(g1)["errors"] == 0 and dg(g1)["st"] == "live"
+    assert not g1.mine.ghosts, "its ghosts went with them"
+    # The rest of the floor works on: a kill is still once.
+    drops = total(world, "drops")
+    k = key_of(pick_monsters(host.mine)[0])
+    g1.mine.strike(copy_of(world.games[1], k), 99)
+    world.run(2500)
+    assert total(world, "drops") - drops == 1 and copy_of(world.games[0], k) is None and copy_of(world.games[1], k) is None
+    clean(world, "projectile failures")
+    print("PASS: a failing projectile call switches off the projectiles only; kills and the rest of the floor go on")
+
+
+def children(game):
+    return sorted(key_of(m) for m in game.node.mine.monsters if m.alive and m.monster_id == MON_ID["sapling"])
+
+
+def test_monsters_born_on_the_floor_are_shared():
+    world = make_world(53, guests=2, loss=0.08, dup=0.05, jitter=40)
+    host, g1, g2 = nodes(world)
+    far(world)
+    floor_with(world, (0, 1))
+    world.run(800)
+    k = key_of(pick_monsters(host.mine)[0])
+    for n in (host, g1, g2):
+        n.mine.split[k] = 3
+    scores = [n.mine.runner["ladder_score"] for n in (host, g1)]
+    drops = total(world, "drops")
+    # A follower kills a sap: its copy splits (only the killer's copy reaches that state); the children reach every game.
+    g1.mine.strike(copy_of(world.games[1], k), 99)
+    world.run(3000)
+    kids = children(world.games[1])
+    assert len(kids) == 3 and len(set(kids)) == 3, ("three children with keys of their own", kids)
+    assert children(world.games[0]) == kids, (children(world.games[0]), kids)
+    fl = dg(host)["floors"][dg(host)["key"]]
+    assert sorted(len(fl["mons"]["%d,%d" % c]) for c in kids) == [5, 5, 5], "the record holds them as children"
+    assert [n.mine.runner["ladder_score"] for n in (host, g1)] == [scores[0] + MONSTER_POINTS, scores[1] + MONSTER_POINTS]
+    # A game that arrives later gets them from the record; they move with the authority like the others.
+    floor_with(world, (2,))
+    world.run(1000)
+    assert children(world.games[2]) == kids
+    host.mine.wander = True
+    world.run(2500)
+    assert spread(world, 0, 1) < 10 and spread(world, 0, 2) < 10
+    # Each child dies once, to one killer, and (as the game removes them) scores nothing for the ladder anywhere.
+    scores = [n.mine.runner["ladder_score"] for n in (host, g1, g2)]
+    c1, c2, c3 = kids
+    g1.mine.strike(copy_of(world.games[1], c1), 99)
+    g2.mine.strike(copy_of(world.games[2], c1), 99)
+    host.mine.strike(copy_of(world.games[0], c2), 99)
+    g2.mine.strike(copy_of(world.games[2], c3), 99)
+    world.run(3500)
+    for slot in (0, 1, 2):
+        assert children(world.games[slot]) == [], (slot, children(world.games[slot]))
+    assert total(world, "drops") - drops == 1 + 3, "the sap and each child pay once"
+    assert [n.mine.runner["ladder_score"] for n in (host, g1, g2)] == scores
+    synced(world, (0, 1, 2), "after the children")
+    # The host kills a sap (its own request takes the host's local path): the same, for everybody.
+    k2 = key_of(pick_monsters(host.mine)[0])
+    for n in (host, g1, g2):
+        n.mine.split[k2] = 2
+    scores = [n.mine.runner["ladder_score"] for n in (host, g1, g2)]
+    host.mine.strike(copy_of(world.games[0], k2), 99)
+    world.run(3000)
+    kids2 = children(world.games[0])
+    assert len(set(kids2)) == 2 and children(world.games[1]) == kids2 and children(world.games[2]) == kids2, kids2
+    assert [n.mine.runner["ladder_score"] for n in (host, g1, g2)] == [v + MONSTER_POINTS for v in scores]
+    synced(world, (0, 1, 2), "after the host's sap")
+    # Hostile births: unknown species, out of range, fractional, a place already taken.
+    run = dg(host)["run"]
+    taken = "%d,%d" % key_of(pick_monsters(host.mine)[0])
+    tx, ty = (int(v) for v in taken.split(","))
+    for data in ({"o": "add", "run": run, "f": 3, "x": 10, "y": 10, "n": "dragon", "hp": 3},
+                 {"o": "add", "run": run, "f": 3, "x": -1, "y": 10, "n": "sapling", "hp": 3},
+                 {"o": "add", "run": run, "f": 3, "x": 10, "y": 10, "n": "sapling", "hp": 0},
+                 {"o": "add", "run": run, "f": 3, "x": 10.5, "y": 10, "n": "sapling", "hp": 3},
+                 {"o": "add", "run": run, "f": 3, "x": 10, "y": 10, "n": "sapling", "hp": 10 ** 7},
+                 {"o": "add", "run": run, "f": 3, "x": tx, "y": ty, "n": "sapling", "hp": 3},
+                 {"o": "add", "run": run, "f": 3, "x": k[0], "y": k[1], "n": "sapling", "hp": 3},     # the dead sap's place
+                 {"o": "add", "run": run, "f": 3, "x": 10, "y": 10, "n": ["sapling"], "hp": 3}):
+        res = host.call("mistrimulti_dg_request", 1, data, S())
+        assert res["ok"] is False, (data, res)
+    clean(world, "children")
+    print("PASS: monsters born on the floor (the sap's children) reach every game and the record, follow the authority, die once")
+
+
+def test_children_survive_a_host_restart():
+    world = make_world(54, guests=2, jitter=20)
+    host, g1, g2 = nodes(world)
+    far(world)
+    floor_with(world, (1, 2))
+    world.run(800)
+    k = key_of(pick_monsters(g1.mine)[0])
+    for n in (g1, g2):
+        n.mine.split[k] = 2
+    g2.mine.strike(copy_of(world.games[2], k), 99)
+    world.run(2500)
+    kids = children(world.games[1])
+    assert len(kids) == 2 and children(world.games[2]) == kids
+    scores = [n.mine.runner["ladder_score"] for n in (g1, g2)]
+    # The host restarts: a guest re-founds the floor from its room, children included (as children).
+    world.start(0)
+    game = world.games[0]
+    game.feature = Driver(game)
+    game.node.mine.rng = random.Random(4243)
+    world.run(9000)
+    for slot in (1, 2):
+        assert dg(world.games[slot].node)["st"] == "live"
+    assert children(world.games[1]) == kids and children(world.games[2]) == kids
+    go(world, 0, 3, ms=500)
+    wait_live(world, (0,))
+    assert children(world.games[0]) == kids
+    scores.append(world.games[0].node.mine.runner["ladder_score"])
+    g1.mine.strike(copy_of(world.games[1], kids[0]), 99)
+    world.run(2500)
+    for slot in (0, 1, 2):
+        assert children(world.games[slot]) == kids[1:], (slot, children(world.games[slot]))
+    assert [n.mine.runner["ladder_score"] for n in (g1, g2, world.games[0].node)] == scores
+    clean(world, "children after a restart")
+    print("PASS: children are re-founded as children by a restarted host's floor and still die once with no ladder score")
+
+
 TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit, test_nodes, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
          test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_different_rooms_are_not_shared, test_hostile_input,
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,
          test_stream_budget_and_rotation, test_silent_authority_and_hostile_streams, test_kills_while_following,
-         test_arena_floor_is_shared, test_special_rooms_keep_the_run, test_special_room_after_host_restart]
+         test_arena_floor_is_shared, test_special_rooms_keep_the_run, test_special_room_after_host_restart,
+         test_projectiles_are_seen_by_everybody, test_hostile_projectile_streams, test_projectile_failures_stay_contained,
+         test_monsters_born_on_the_floor_are_shared,
+         test_children_survive_a_host_restart]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]

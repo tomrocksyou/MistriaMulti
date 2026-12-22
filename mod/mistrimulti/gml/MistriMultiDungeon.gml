@@ -42,6 +42,14 @@
 #macro MISTRIMULTI_DG_SILENT 240
 #macro MISTRIMULTI_DG_STALE 120
 #macro MISTRIMULTI_DG_SNAP_DIST 96
+// Monster projectiles (peer frame): every live game lists at most this many of its own per frame (10 Hz), with at most
+// MISTRIMULTI_DG_SHOT_NAMES sprite names; other games draw at most MISTRIMULTI_DG_GHOSTS ghosts, dropped when not heard of
+// for MISTRIMULTI_DG_SHOT_STALE ticks.
+#macro MISTRIMULTI_DG_SHOTS 16
+#macro MISTRIMULTI_DG_SHOT_NAMES 8
+#macro MISTRIMULTI_DG_GHOSTS 64
+#macro MISTRIMULTI_DG_SHOT_STALE 24
+#macro MISTRIMULTI_DG_SHOT_ERRORS 3
 // The arena floor (DungeonImpl.Enemy) is shared like the others. Set to false to leave it to each game.
 #macro MISTRIMULTI_DG_ARENA true
 
@@ -76,6 +84,10 @@ function mistrimulti_dg_state() {
     var r = __mistrimulti_runtime();
     var d = r[$ "dg"];
     if (!is_struct(d) || d.stream != r.ev.stream) {
+        // the ghosts of the old session's state are pictures in the room: they go with it
+        if (is_struct(d) && is_struct(d[$ "pg"])) {
+            try { mistrimulti_dg_shots_clear(d); } catch (e) {}
+        }
         d = { stream: r.ev.stream, errors: 0,
             // host: the run, the floors' records, who is where, snapshots on their way
             run: 0, seed: 0, used: false, empty_at: 0, dirty: false, floors: {}, at: array_create(8, undefined), snaps: [],
@@ -87,7 +99,11 @@ function mistrimulti_dg_state() {
             // special rooms (seal, priestess, Seridia): the floor number this game is in, or -1
             sp: -1,
             // monster stream: elected authority (-1 none), the monsters being followed, what this game streams
-            au: -1, fol: {}, fseq: -1, fau: -1, seen: array_create(8, undefined), out: [], out_at: 0, cnt: 0, cur: 0 };
+            au: -1, fol: {}, fseq: -1, fau: -1, seen: array_create(8, undefined), out: [], out_at: 0, cnt: 0, cur: 0,
+            // monsters born on the floor (the sap's children): adds waiting for the host's answer, by request id
+            adds: {}, born: 0, gone: {},
+            // projectiles: this game's own (sent), the other games' (drawn as ghosts)
+            pout: [], pnames: [], pq: 0, pid: 0, pout_at: 0, pg: {}, pn: 0, pseen: array_create(8, -1), perr: 0 };
         r.dg = d;
     }
     return d;
@@ -165,6 +181,41 @@ function mistrimulti_dg_monster_list() {
     return out;
 }
 
+// The monsters' projectiles that live in this room (objects/Combat: the spirit's fireball, the enchantern's ball, the
+// rock clod's stones and bombs, the essence bat's sonic attack). Ghosts are obj_sprite_renderer and never listed.
+function mistrimulti_dg_projectile_list() {
+    var out = [];
+    // a spirit's belt (fireballs still circling it in Windup, obj_monster_spirit.gml lines 194-229) is not listed: a copy
+    // that winds up for this game's player draws its own belt, and two belts round one spirit would look wrong
+    var held = {};
+    with (obj_monster_spirit) {
+        var belt = self[$ "projectiles"];
+        if (is_array(belt)) for (var i = 0; i < array_length(belt); i++) if (belt[i] != undefined) held[$ string(belt[i])] = true;
+    }
+    with (obj_monster_spirit_projectile) if (!struct_exists(held, string(id))) array_push(out, id);
+    with (obj_monster_enchantern_projectile) array_push(out, id);
+    with (obj_monster_clod_projectile) array_push(out, id);
+    with (obj_monster_clod_bomb) array_push(out, id);
+    with (obj_monster_bat_sonic_attack) array_push(out, id);
+    return out;
+}
+
+// A projectile another game's monster fired: a picture only (no tarball, no receiver, no light, no sound).
+function mistrimulti_dg_ghost_new(xx, yy, sprite) {
+    return instance_create_depth(xx, yy, get_instance_depth(yy), obj_sprite_renderer, { sprite_index: sprite });
+}
+
+function mistrimulti_dg_ghost_free(inst) {
+    instance_destroy(inst);
+}
+
+function mistrimulti_dg_ghost_move(inst, xx, yy, ang) {
+    inst.x = xx;
+    inst.y = yy;
+    inst.image_angle = ang;
+    inst.depth = get_instance_depth(yy);
+}
+
 function mistrimulti_dg_monster_key(mon) {
     var p = mon.original_spawn_pos;
     return mistrimulti_dg_cell_key(round(p.x), round(p.y));
@@ -240,6 +291,7 @@ function mistrimulti_dg_rejoin(d, restart) {
     d.st = "build";
     d.build_at = -100;
     d.rejoin = restart;
+    mistrimulti_dg_shots_clear(d);
     d.up = undefined;
     d.rx = undefined;
     d.pend = [];
@@ -367,6 +419,9 @@ function mistrimulti_dg_unsync(d) {
     d.f = -1;
     d.sp = -1;
     d.au = -1;
+    mistrimulti_dg_shots_clear(d);
+    d.adds = {};
+    d.gone = {};
     d.fol = {};
     d.fseq = -1;
     d.out = [];
@@ -523,7 +578,8 @@ function mistrimulti_dg_node_rec(v) {
 }
 
 function mistrimulti_dg_mon_rec(d, v) {
-    if (!is_array(v) || array_length(v) != 4 || !is_string(v[0]) || string_length(v[0]) > 64) return false;
+    if (!is_array(v) || (array_length(v) != 4 && array_length(v) != 5) || !is_string(v[0]) || string_length(v[0]) > 64) return false;
+    if (array_length(v) == 5 && !mistrimulti_dg_int(v[4], 0, 1)) return false;
     if (!mistrimulti_dg_int(v[1], 0, 40000) || !mistrimulti_dg_int(v[2], 0, 40000) || !mistrimulti_dg_int(v[3], 1, 100000)) return false;
     return struct_exists(mistrimulti_dg_monster_names(d), v[0]);
 }
@@ -573,6 +629,7 @@ function mistrimulti_dg_request(from, data, ctx) {
             else if (o == "pick" || o == "dig" || o == "use") res = mistrimulti_dg_op_node(d, from, fl, data);
             else if (o == "gone") res = mistrimulti_dg_op_gone(d, from, fl, data);
             else if (o == "lad") res = mistrimulti_dg_op_lad(d, from, fl, data);
+            else if (o == "add") res = mistrimulti_dg_op_add(d, from, fl, data);
             // The host's own game applies what others did; its own requests are applied by the reply.
             if (from > 0 && res[$ "ok"] == true && o != "man") mistrimulti_dg_apply(d, res);
         }
@@ -626,7 +683,7 @@ function mistrimulti_dg_op_here(r, d, from, data) {
     d.at[from] = { run: d.run, f: f };
     var res = { ok: true, o: "here", run: d.run, f: f };
     if (fl == undefined || (fl.st == "founding" && (fl.founder == from || r.ticks - fl.since > MISTRIMULTI_DG_FOUNDING))) {
-        d.floors[$ key] = { f: f, rm: room_name, st: "founding", founder: from, since: r.ticks, next: 0, count: 0, nodes: {}, mons: {}, need: 0, lad: undefined, rev: 0 };
+        d.floors[$ key] = { f: f, rm: room_name, st: "founding", founder: from, since: r.ticks, next: 0, count: 0, nodes: {}, mons: {}, gone: {}, need: 0, lad: undefined, rev: 0 };
         res.st = "found";
     } else if (fl.st == "founding") {
         res.st = "wait";
@@ -686,6 +743,7 @@ function mistrimulti_dg_op_hit(d, from, fl, data) {
     res.v = fl.rev;
     if (mon[3] <= 0) {
         struct_remove(fl.mons, data.m);
+        fl.gone[$ data.m] = true;
         res.dead = 1;
         res.k = from;
     } else {
@@ -782,10 +840,31 @@ function mistrimulti_dg_op_lad(d, from, fl, data) {
     return res;
 }
 
+// add: a monster born on the floor after it was recorded (the sap's children, obj_monster_sap.gml Splitting). The
+// game whose copy split names it by its birth place (a pixel, made unique by that game); the record keeps it as a child.
+function mistrimulti_dg_op_add(d, from, fl, data) {
+    var res = { ok: false, o: "add", run: d.run, f: fl.f };
+    if (!mistrimulti_dg_int(data[$ "x"], 0, 40000) || !mistrimulti_dg_int(data[$ "y"], 0, 40000) || !mistrimulti_dg_int(data[$ "hp"], 1, 100000)) return res;
+    if (!is_string(data[$ "n"]) || string_length(data.n) > 64 || !struct_exists(mistrimulti_dg_monster_names(d), data.n)) return res;
+    var key = mistrimulti_dg_cell_key(data.x, data.y);
+    res.m = key;
+    if (struct_exists(fl.mons, key) || struct_exists(fl.gone, key) || array_length(struct_get_names(fl.mons)) >= MISTRIMULTI_DG_MONSTERS) return res;
+    fl.mons[$ key] = [data.n, data.x, data.y, data.hp, 1];
+    fl.rev++;
+    res.ok = true;
+    res.v = fl.rev;
+    res.x = data.x;
+    res.y = data.y;
+    res.n = data.n;
+    res.hp = data.hp;
+    res.k = from;
+    return res;
+}
+
 // ---- guests: results and replies --------------------------------------------------------------------------------------------
 
 function mistrimulti_dg_mutation(o) {
-    return o == "hit" || o == "pick" || o == "dig" || o == "use" || o == "gone" || o == "lad";
+    return o == "hit" || o == "pick" || o == "dig" || o == "use" || o == "gone" || o == "lad" || o == "add";
 }
 
 // A result for everybody (the requester gets its reply as well). Mutations of this game's floor are applied;
@@ -825,14 +904,20 @@ function mistrimulti_dg_reply(from, res, ctx) {
             return;
         }
         var o = res[$ "o"];
+        var added = d.adds[$ string(ctx.id)];
+        if (added != undefined) {
+            struct_remove(d.adds, string(ctx.id));
+            if (res[$ "ok"] != true) mistrimulti_dg_untrack(d, added);
+        }
         if (o == "here") mistrimulti_dg_reply_here(r, d, res);
         else if (o == "man") mistrimulti_dg_reply_man(r, d, res);
         else if (res[$ "run"] == d.my_run && res[$ "f"] == d.f && d.st == "live") {
             if (o == "pick" || o == "dig" || o == "use") mistrimulti_dg_perform(d, res);
             else if (mistrimulti_dg_mutation(o) && res[$ "ok"] == true) mistrimulti_dg_apply(d, res);
         }
-        if (res[$ "gone"] == 1 && d.st == "live") {
-            // the host knows nothing of this floor (it restarted or rotated): start over
+        if (res[$ "gone"] == 1 && (d.st == "live" || d.st == "found")) {
+            // the host knows nothing of this floor (it restarted or rotated, or forgot this game when it saw it join after
+            // its "here"; an upload answered so would otherwise wait for ever): start over
             mistrimulti_dg_rejoin(d, false);
         }
     } catch (e) {
@@ -975,7 +1060,9 @@ function mistrimulti_dg_capture(d) {
         d.mons[$ mkey] = m;
         d.ikeys[$ string(m)] = mkey;
         d.hp[$ mkey] = m.hit_points;
-        array_push(mo, [monster_id_to_string(m.monster_id), round(m.original_spawn_pos.x), round(m.original_spawn_pos.y), max(1, ceil(m.hit_points))]);
+        var mr = [monster_id_to_string(m.monster_id), round(m.original_spawn_pos.x), round(m.original_spawn_pos.y), max(1, ceil(m.hit_points))];
+        if (m.skip_destroy_logic == true) array_push(mr, 1);
+        array_push(mo, mr);
     }
     if (array_length(nd) > MISTRIMULTI_DG_NODES || array_length(mo) > MISTRIMULTI_DG_MONSTERS) return undefined;
     var lad = undefined;
@@ -1060,6 +1147,7 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
             if (instance_exists(m)) mistrimulti_dg_silent_kill(d, m);
         } else {
             mistrimulti_dg_track(d, mkey, m, mrec[3]);
+            if (array_length(mrec) > 4 && mrec[4] == 1) mistrimulti_dg_child(m);
         }
     }
     var mk = struct_get_names(mons);
@@ -1067,7 +1155,10 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
         if (struct_exists(d.mons, mk[b])) continue;
         var mr = mons[$ mk[b]];
         var spawned = spawn_monster(mr[1], mr[2], names[$ mr[0]]);
-        if (spawned != undefined) mistrimulti_dg_track(d, mk[b], spawned, mr[3]);
+        if (spawned != undefined) {
+            mistrimulti_dg_track(d, mk[b], spawned, mr[3]);
+            if (array_length(mr) > 4 && mr[4] == 1) mistrimulti_dg_child(spawned);
+        }
     }
     // the ladder: the record's position wins over a natural spawn
     if (d.lad != undefined && !instance_exists(obj_dungeon_ladder_down)) {
@@ -1103,6 +1194,8 @@ function mistrimulti_dg_open_chest(n) {
 // A monster that another game killed (or that the record does not hold): gone without drops, xp or kill count,
 // but its share of the floor's ladder score is counted.
 function mistrimulti_dg_silent_kill(d, mon) {
+    // a monster the game itself would remove silently (the sap's children) scores nothing on the killer's game either
+    var counted = mon.skip_destroy_logic != true;
     var cx = mon.x div 8;
     var cy = mon.y div 8;
     var px = mon.x;
@@ -1111,7 +1204,7 @@ function mistrimulti_dg_silent_kill(d, mon) {
     mon.skip_destroy_logic = true;
     instance_destroy(mon);
     create_animation_effect(px, py, dp - 1, spr_fx_small_monster_death_poof);
-    DUNGEON_RUNNER.on_monster_destroy(cx, cy);
+    if (counted) DUNGEON_RUNNER.on_monster_destroy(cx, cy);
 }
 
 // ---- applying a result to this game's room ----------------------------------------------------------------------------------------
@@ -1122,6 +1215,7 @@ function mistrimulti_dg_apply(d, res) {
     if (o == "hit") mistrimulti_dg_apply_hit(d, res);
     else if (o == "pick" || o == "dig" || o == "use" || o == "gone") mistrimulti_dg_apply_node(d, res);
     else if (o == "lad") mistrimulti_dg_apply_ladder(d, res);
+    else if (o == "add") mistrimulti_dg_apply_add(d, res);
 }
 
 function mistrimulti_dg_apply_hit(d, res) {
@@ -1131,6 +1225,7 @@ function mistrimulti_dg_apply_hit(d, res) {
     var mon = d.mons[$ key];
     if (mon == undefined) return;
     if (res[$ "dead"] == 1) {
+        d.gone[$ key] = true;
         struct_remove(d.mons, key);
         struct_remove(d.ikeys, string(mon));
         struct_remove(d.hp, key);
@@ -1142,6 +1237,66 @@ function mistrimulti_dg_apply_hit(d, res) {
         mon.hit_points = max(1, res.hp);
         d.hp[$ key] = mon.hit_points;
     }
+}
+
+// A child born in another game: this game gets its copy (the requester already has its own).
+function mistrimulti_dg_apply_add(d, res) {
+    var key = res[$ "m"];
+    if (!is_string(key) || struct_exists(d.mons, key)) return;
+    if (!mistrimulti_dg_int(res[$ "x"], 0, 40000) || !mistrimulti_dg_int(res[$ "y"], 0, 40000) || !mistrimulti_dg_int(res[$ "hp"], 1, 100000)) return;
+    if (key != mistrimulti_dg_cell_key(res.x, res.y) || !is_string(res[$ "n"])) return;
+    var mid = mistrimulti_dg_monster_names(d)[$ res.n];
+    if (mid == undefined || array_length(struct_get_names(d.mons)) >= MISTRIMULTI_DG_MONSTERS) return;
+    var mon = spawn_monster(res.x, res.y, mid);
+    if (mon == undefined) return;
+    mistrimulti_dg_child(mon);
+    mistrimulti_dg_track(d, key, mon, res.hp);
+}
+
+// A copy of a monster born on the floor: removed without drops or ladder score, as the game removes the sap's children.
+function mistrimulti_dg_child(mon) {
+    mon.skip_destroy_logic = true;
+    mon.mmdg_b = true;
+}
+
+function mistrimulti_dg_untrack(d, key) {
+    var mon = d.mons[$ key];
+    struct_remove(d.mons, key);
+    struct_remove(d.hp, key);
+    struct_remove(d.want, key);
+    if (mon != undefined) struct_remove(d.ikeys, string(mon));
+}
+
+// monster.step_end, a monster this game does not track: one the game created on a live floor and removes silently (the
+// sap's children are made with skip_destroy_logic, obj_monster_sap.gml line 507) was born here. It gets a key of its own
+// (its children share one birth place) and is announced to the host, which adds it to the record and to every game.
+function mistrimulti_dg_birth(d, mon) {
+    mon.mmdg_b = true;
+    if (mon.hit_points <= 0 || array_length(struct_get_names(d.mons)) >= MISTRIMULTI_DG_MONSTERS) return;
+    var bx = clamp(round(mon.x), 0, 39900);
+    var by = clamp(round(mon.y), 0, 40000);
+    // never the key of a monster that is or was on the floor (the generator spawns on multiples of 8: those are avoided)
+    if (bx mod 8 == 0) bx++;
+    var key = mistrimulti_dg_cell_key(bx, by);
+    var tries = 0;
+    while (struct_exists(d.mons, key) || struct_exists(d.gone, key) || bx mod 8 == 0) {
+        tries++;
+        if (tries > 64) return;
+        bx++;
+        key = mistrimulti_dg_cell_key(bx, by);
+    }
+    var p = mon.original_spawn_pos;
+    p.x = bx;
+    p.y = by;
+    var hp = max(1, ceil(mon.hit_points));
+    mistrimulti_dg_track(d, key, mon, hp);
+    var rid = mistrimulti_event_request("dg_act", { o: "add", run: d.my_run, f: d.f, x: bx, y: by, n: monster_id_to_string(mon.monster_id), hp: hp });
+    if (rid == undefined) {
+        mistrimulti_dg_untrack(d, key);
+        return;
+    }
+    d.adds[$ string(rid)] = key;
+    d.born++;
 }
 
 function mistrimulti_dg_apply_node(d, res) {
@@ -1223,7 +1378,10 @@ function mistrimulti_dg_monster_step(mon) {
     if (!is_struct(d) || d.f < 0 || d.st != "live") return;
     try {
         var key = d.ikeys[$ string(mon)];
-        if (key == undefined) return;
+        if (key == undefined) {
+            if (mon.skip_destroy_logic == true && mon[$ "mmdg_b"] == undefined && !d.reconciling) mistrimulti_dg_birth(d, mon);
+            return;
+        }
         if (d.au >= 0 && d.au != r.id) mistrimulti_dg_follow(r, d, mon, key);
         var wanted = d.want[$ key] ?? 0;
         if (wanted != 0) d.want[$ key] = 0;
@@ -1286,6 +1444,23 @@ function mistrimulti_dg_stream_tick(r, d) {
         }
         if (au >= 0) mistrimulti_dg_follow_read(r, d, au);
     }
+    // projectiles: every game lists its own copies' shots and draws the others'. A picture is not worth the mines: a failure
+    // here switches off the projectiles only (after 3), never the rest of the floor's sync.
+    if (d.perr >= MISTRIMULTI_DG_SHOT_ERRORS) return;
+    try {
+        if (r.ticks - d.pout_at >= MISTRIMULTI_DG_STREAM_TICKS) mistrimulti_dg_shots_build(r, d);
+        mistrimulti_dg_shots_read(r, d);
+    } catch (e) {
+        mistrimulti_dg_shot_fault(d, e);
+    }
+}
+
+function mistrimulti_dg_shot_fault(d, e) {
+    d.perr++;
+    mistrimulti_trace("dgshot", "monster projectiles: " + string(e), 5);
+    if (d.perr >= MISTRIMULTI_DG_SHOT_ERRORS) {
+        try { mistrimulti_dg_shots_clear(d); } catch (e2) {}
+    }
 }
 
 // peer frame: dm = { t: counter, k: floor key, a: 1 and m: monsters when this game is the authority }
@@ -1293,10 +1468,14 @@ function mistrimulti_dungeon_frame(frame) {
     var r = __mistrimulti_runtime();
     var d = r[$ "dg"];
     if (!is_struct(d) || d.f < 0 || d.st != "live" || d.key == "" || !mistrimulti_dg_ok(d)) return;
-    var dm = { t: d.cnt, k: d.key };
+    var dm = { t: d.cnt, k: d.key, q: d.pq };
     if (d.au == r.id) {
         dm.a = 1;
         dm.m = d.out;
+    }
+    if (array_length(d.pout) > 0) {
+        dm.p = d.pout;
+        dm.pn = d.pnames;
     }
     frame.dm = dm;
 }
@@ -1400,6 +1579,169 @@ function mistrimulti_dg_follow(r, d, mon, key) {
     } catch (e) {
         f.ss = true;
         mistrimulti_trace("dgsprite", "a monster's state " + string(f.s) + " has no sprite here: " + string(e), 10);
+    }
+}
+
+// ---- monster projectiles: seen by everybody, hurting only the player they were fired at --------------------------------------------
+//
+// A projectile belongs to the game whose copy fired it: its AI aimed it at that game's player (a spirit's fireball even homes on
+// obj_ari while it flies), and only that player can be hit by it. So every live game puts its own projectiles (position, angle,
+// sprite name) in its peer frame next to dm (p, pn, and q, a counter that moves 10 times a second), and every other game on the
+// floor draws each one as a ghost: a plain obj_sprite_renderer with no tarball and no receiver, moved every frame by dead
+// reckoning from the last two samples. A ghost goes when the owner's newer frame no longer lists it, or after 0.4 s of silence.
+
+// The sprite names a frame may carry: a monster's or a monster effect's sprite, nothing else.
+function mistrimulti_dg_shot_name_ok(name) {
+    if (!is_string(name) || string_length(name) > 64) return false;
+    return string_copy(name, 1, 12) == "spr_monster_" || string_copy(name, 1, 15) == "spr_fx_monster_";
+}
+
+function mistrimulti_dg_shots_build(r, d) {
+    d.pout_at = r.ticks;
+    d.pq = (d.pq + 1) mod 1000000;
+    var list = mistrimulti_dg_projectile_list();
+    var out = [];
+    var names = [];
+    var index = {};
+    for (var i = 0; i < array_length(list) && array_length(out) < MISTRIMULTI_DG_SHOTS; i++) {
+        var s = list[i];
+        if (!instance_exists(s)) continue;
+        var name = "";
+        try { name = asset_to_string(s.sprite_index); } catch (e) { name = ""; }   // a clod bomb starts with no sprite
+        if (!mistrimulti_dg_shot_name_ok(name)) continue;
+        var ni = index[$ name];
+        if (ni == undefined) {
+            if (array_length(names) >= MISTRIMULTI_DG_SHOT_NAMES) continue;
+            ni = array_length(names);
+            array_push(names, name);
+            index[$ name] = ni;
+        }
+        if (s[$ "mmdg_p"] == undefined) {
+            d.pid = (d.pid mod 999999) + 1;
+            s.mmdg_p = d.pid;
+        }
+        array_push(out, [s.mmdg_p, clamp(round(s.x), 0, 40000), clamp(round(s.y), 0, 40000), ((round(s.image_angle) mod 360) + 360) mod 360, ni]);
+    }
+    d.pout = out;
+    d.pnames = names;
+}
+
+function mistrimulti_dg_shot_ok(e, names) {
+    if (!is_array(e) || array_length(e) != 5) return false;
+    return mistrimulti_dg_int(e[0], 1, 1000000) && mistrimulti_dg_int(e[1], 0, 40000) && mistrimulti_dg_int(e[2], 0, 40000)
+        && mistrimulti_dg_int(e[3], 0, 359) && mistrimulti_dg_int(e[4], 0, names - 1);
+}
+
+// The other games' newest frames: each new sample moves or creates a ghost; a ghost its owner no longer lists goes.
+function mistrimulti_dg_shots_read(r, d) {
+    for (var i = 0; i < 8; i++) {
+        if (i == r.id || (r.mask & (1 << i)) == 0) continue;
+        var p = r.peers[i];
+        var dm = is_struct(p) ? p[$ "dm"] : undefined;
+        if (!is_struct(dm) || p[$ "active"] != true || dm[$ "k"] != d.key || !mistrimulti_dg_int(dm[$ "q"], 0, 999999) || dm.q == d.pseen[i]) continue;
+        d.pseen[i] = dm.q;
+        var list = dm[$ "p"] ?? [];
+        var names = dm[$ "pn"] ?? [];
+        var live = {};
+        if (is_array(list) && is_array(names) && array_length(list) <= MISTRIMULTI_DG_SHOTS && array_length(names) <= MISTRIMULTI_DG_SHOT_NAMES) {
+            var sprites = array_create(array_length(names), undefined);
+            for (var j = 0; j < array_length(names); j++) {
+                if (mistrimulti_dg_shot_name_ok(names[j])) sprites[j] = try_string_to_asset(names[j]);
+            }
+            for (var k = 0; k < array_length(list); k++) {
+                var e = list[k];
+                if (!mistrimulti_dg_shot_ok(e, array_length(names)) || sprites[e[4]] == undefined) continue;
+                var key = string(i) + ":" + string(e[0]);
+                live[$ key] = true;
+                mistrimulti_dg_shot_set(r, d, i, key, e, sprites[e[4]]);
+            }
+        }
+        var keys = struct_get_names(d.pg);
+        for (var g = 0; g < array_length(keys); g++) {
+            if (d.pg[$ keys[g]].s == i && !struct_exists(live, keys[g])) mistrimulti_dg_shot_free(d, keys[g]);
+        }
+    }
+    // the owner went silent or left the floor
+    var every = struct_get_names(d.pg);
+    for (var a = 0; a < array_length(every); a++) {
+        if (r.ticks - d.pg[$ every[a]].at > MISTRIMULTI_DG_SHOT_STALE) mistrimulti_dg_shot_free(d, every[a]);
+    }
+}
+
+function mistrimulti_dg_shot_set(r, d, slot, key, e, sprite) {
+    var g = d.pg[$ key];
+    if (g == undefined) {
+        if (d.pn >= MISTRIMULTI_DG_GHOSTS) return;
+        var inst = mistrimulti_dg_ghost_new(e[1], e[2], sprite);
+        if (inst == undefined) return;
+        d.pg[$ key] = { g: inst, s: slot, x0: e[1], y0: e[2], vx: 0, vy: 0, ox: 0, oy: 0, t0: r.ticks, at: r.ticks, ang: e[3] };
+        d.pn++;
+        mistrimulti_dg_ghost_move(inst, e[1], e[2], e[3]);
+        return;
+    }
+    // the velocity from the last two samples; where the ghost is shown now is kept as an offset that fades, so it never jumps
+    var dt = max(3, r.ticks - g.t0);
+    var at = mistrimulti_dg_shot_pos(r, g);
+    g.vx = clamp((e[1] - g.x0) / dt, -16, 16);
+    g.vy = clamp((e[2] - g.y0) / dt, -16, 16);
+    g.ox = at[0] - e[1];
+    g.oy = at[1] - e[2];
+    if (abs(g.ox) + abs(g.oy) > MISTRIMULTI_DG_SNAP_DIST) {
+        g.ox = 0;
+        g.oy = 0;
+    }
+    g.x0 = e[1];
+    g.y0 = e[2];
+    g.t0 = r.ticks;
+    g.at = r.ticks;
+    g.ang = e[3];
+    if (instance_exists(g.g) && g.g.sprite_index != sprite) g.g.sprite_index = sprite;
+}
+
+// Where a ghost is shown: the last sample, carried on at its speed for at most 12 ticks, plus what is left of the offset.
+function mistrimulti_dg_shot_pos(r, g) {
+    var t = r.ticks - g.t0;
+    var ahead = min(t, 12);
+    var fade = max(0, 1 - t / 6);
+    return [g.x0 + g.vx * ahead + g.ox * fade, g.y0 + g.vy * ahead + g.oy * fade];
+}
+
+function mistrimulti_dg_shot_free(d, key) {
+    var g = d.pg[$ key];
+    struct_remove(d.pg, key);
+    d.pn = max(0, d.pn - 1);
+    if (g != undefined && instance_exists(g.g)) mistrimulti_dg_ghost_free(g.g);
+}
+
+function mistrimulti_dg_shots_clear(d) {
+    var keys = struct_get_names(d.pg);
+    for (var i = 0; i < array_length(keys); i++) mistrimulti_dg_shot_free(d, keys[i]);
+    d.pg = {};
+    d.pn = 0;
+    d.pseen = array_create(8, -1);
+    d.pout = [];
+    d.pnames = [];
+}
+
+// Every game frame (Boot calls it before the 20 Hz bridge tick): the ghosts move smoothly between samples.
+function mistrimulti_dungeon_step() {
+    var r = __mistrimulti_runtime();
+    var d = r[$ "dg"];
+    if (!is_struct(d) || d.pn == 0 || d.perr >= MISTRIMULTI_DG_SHOT_ERRORS) return;
+    try {
+        var keys = struct_get_names(d.pg);
+        for (var i = 0; i < array_length(keys); i++) {
+            var g = d.pg[$ keys[i]];
+            if (!instance_exists(g.g)) {
+                struct_remove(d.pg, keys[i]);
+                d.pn = max(0, d.pn - 1);
+                continue;
+            }
+            var at = mistrimulti_dg_shot_pos(r, g);
+            mistrimulti_dg_ghost_move(g.g, at[0], at[1], g.ang);
+        }
+    } catch (e) {
+        mistrimulti_dg_shot_fault(d, e);
     }
 }
 
@@ -1580,5 +1922,6 @@ function mistrimulti_dungeon_debug() {
         floors[$ keys[i]] = { st: fl.st, nodes: array_length(struct_get_names(fl.nodes)), mons: array_length(struct_get_names(fl.mons)), rev: fl.rev };
     }
     return { run: d.run, my_run: d.my_run, f: d.f, sp: d.sp, au: d.au, fol: array_length(struct_get_names(d.fol)), st: d.st, errors: d.errors, hits: d.hits, lost: d.lost,
+        shots: array_length(d.pout), ghosts: d.pn, born: d.born,
         mons: array_length(struct_get_names(d.mons)), nodes: array_length(struct_get_names(d.nodes)), pend: array_length(d.pend), floors: floors };
 }
