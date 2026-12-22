@@ -62,8 +62,8 @@ function mistrimulti_player_data_tick() {
     if (r.mode == "join") {
         var host = r.peers[0];
         if ((r.mask & 1) == 0 || !is_struct(host) || !is_string(host[$ "world"]) || host.world == "") {
+            // Paused, not forgotten: the host session stays remembered, so a brief drop of the same session resumes below.
             r.player_ready = false;
-            r.player_host_epoch = "";
             r.player_error = "Waiting for the hosted world.";
             return;
         }
@@ -74,9 +74,17 @@ function mistrimulti_player_data_tick() {
         var suffix = string_delete(host.world, 1, string_length(expected));
         if (suffix == "" || string_digits(suffix) != suffix) return;
         if (r.world_key != host.world || r.player_host_epoch != host.epoch) {
+            // A new host session of the same world starts over, but a guest whose character is already in this world continues
+            // it: the question of New Game (keep mine / new character) was answered and is never asked again mid-play.
+            var settled = r.world_key == host.world && r.character_phase == "done";
             mistrimulti_player_reset_session();
             r.world_key = host.world;
             r.player_host_epoch = host.epoch;
+            if (settled) r.character_entry = "load";
+        } else if (!r.player_ready && r.progress_core_loaded && r.progress_loaded) {
+            // The same host session came back after a brief drop: everything of this session is still in place.
+            r.player_ready = true;
+            r.player_error = "";
         }
         // Never hand a character to a host whose identity changed since this guest last joined it (F7 accepts).
         var verify = r[$ "trust_host_ok"];
