@@ -992,9 +992,9 @@ def uid(slot):
 def marry(world, owner, name, native=True):
     """The host's registry says `owner` is married to `name` (the guests got it in romance_claims); the owner's own game has the
     status fact the game's relationship code writes."""
-    nodes(world)[0].rt["romance_spouse"][name] = uid(owner)
+    nodes(world)[0].rt["romance_spouse"][name] = gml.GArray([uid(owner)])
     for n in nodes(world)[1:]:
-        n.rt["romance_spouse_view"][name] = uid(owner)
+        n.rt["romance_spouse_view"][name] = gml.GArray([uid(owner)])
     if native:
         world.games[owner].node.fake.facts[name + "_status"] = "spouse"
 
@@ -1076,8 +1076,8 @@ def test_spouse_of_an_absent_guest():
     world = make_world(53, guests=1, loss=0.05, jitter=30)
     wait_ready(world)
     host, g1 = nodes(world)
-    host.rt["romance_spouse"]["juniper"] = uid(5)       # a guest who is not in this session (a stored record says so)
-    g1.rt["romance_spouse_view"]["juniper"] = uid(5)
+    host.rt["romance_spouse"]["juniper"] = gml.GArray([uid(5)])   # a guest who is not in this session (a stored record says so)
+    g1.rt["romance_spouse_view"]["juniper"] = gml.GArray([uid(5)])
     new_day(world, ([ "s/home_day"] * NPC_COUNT,) * 2)
     for n in (host, g1):
         assert n.fake.sched[2] == ROOMMATE and n.fake.spot(2) == "bed" and n.fake.sched[3] == ROOMMATE
@@ -1090,7 +1090,7 @@ def test_spouse_of_an_absent_guest():
     # The host alone (nobody connected) does the same.
     solo = make_world(54, guests=0, loss=0.0)
     solo_host = nodes(solo)[0]
-    solo_host.rt["romance_spouse"]["hayden"] = uid(7)
+    solo_host.rt["romance_spouse"]["hayden"] = gml.GArray([uid(7)])
     new_day(solo, ([ "s/home_day"] * NPC_COUNT,))
     assert solo_host.fake.sched[4] == ROOMMATE and solo_host.fake.sched[5] == ROOMMATE and solo_host.fake.spot(4) == "bed"
     print("PASS: the spouse of a guest who is away lives at the farm all the same (also with nobody else connected)")
@@ -1167,8 +1167,9 @@ def test_bad_registry_changes_nobody():
     wait_ready(world)
     host, g1, g2 = nodes(world)
     own = g2.rt["uid"]
-    g2.rt["romance_spouse_view"].update({"nobody": uid(1), "juniper": 5, "adeline": own, "eiland": None, "hayden": ["x"]})
-    host.rt["romance_spouse"].update({"adeline": host.rt["uid"], "dozy": uid(1)})
+    g2.rt["romance_spouse_view"].update({"nobody": gml.GArray([uid(1)]), "juniper": gml.GArray([5]), "adeline": gml.GArray([own]),
+                                         "eiland": gml.GArray([uid(1)] * 65), "hayden": uid(1)})
+    host.rt["romance_spouse"].update({"adeline": gml.GArray([host.rt["uid"]]), "dozy": gml.GArray([uid(1)])})
     new_day(world, ([ "s/home_day"] * NPC_COUNT,) * 3)
     settle(world, 6000)
     assert g2.fake.sched == ["s/home_day"] * NPC_COUNT and g2.fake.swaps_done == [] and list(g2.debug()["housed"]) == []

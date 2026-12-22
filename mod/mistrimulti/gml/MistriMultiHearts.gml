@@ -7,7 +7,7 @@
 // Shared hearts: one friendship value per villager for the whole world. The host's own villagers hold it. A guest's gain
 // (talking, gifts: the game's npc.heart_points filter) is not applied locally; it is asked of the host ("heart_add"),
 // which adds it once and sends every villager's points to everybody ("hearts"). Dating, engagement and marriage stay per
-// player (MistriMultiProgress.gml keeps one partner per villager). Heart events and romance scenes stay private.
+// player (several players may be with the same villager; MistriMultiProgress.gml). Heart events and romance scenes stay private.
 #macro MISTRIMULTI_HEARTS_MAX_ADD 5000
 
 function mistrimulti_world_options_default() {

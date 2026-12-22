@@ -8,7 +8,7 @@ A player has two records: the **core record** (this page: appearance, inventory,
 skills, friendship) and the **progress record** (recipes, almanac, mail, personal quests,
 romance and family, cosmetics, counters, daily flags). `docs/SYNC-PROGRESS.md` audits every
 field the game saves, says which part is personal and which belongs to the world, and
-describes the progress record, the host save commit and the one-partner-per-villager rule.
+describes the progress record, the host save commit and the romance registry.
 
 Files live in the game's configuration directory:
 
@@ -101,7 +101,7 @@ neither the host's character nor another player's can appear. Code: `MistriMulti
   join menu's list of hosts (4 hosts + 3) in the same popup type, which is the limit assumed to fit. A guest with one character is
   not asked twice. Closing the popup without choosing asks again.
 - **The swap.** Choosing an earlier character sends `keep: 2, gen: N`. The host (`mistrimulti_history_swap`) reads and validates the
-  slot, copies the current records to `<identity>.swap.json`, applies the one-partner rule to the chosen record, stores it as the
+  slot, copies the current records to `<identity>.swap.json`, registers the chosen record's romance (nothing in it is changed), stores it as the
   current core and progress record (the usual `.bak` + temporary file + rename, with the chosen record's revision, so the guest's
   next upload continues it) and writes the former current character into the chosen slot. A failure at any step leaves every
   character in some file (the current files, the `.bak`, a slot, `swap.json`); a failure on the last step tries another slot. The
@@ -142,7 +142,7 @@ own look; the rest (farm name, play time, season and day, gold) stays the save's
   missing, damaged or foreign file leaves the entry as the game made it. Before the guest has ever played the world nothing is
   cached and the list shows the host's character, as before.
 
-Other per-player host state (the shared wallet and renown mirror, the one-partner-per-villager claims) is not rebuilt at the moment
+Other per-player host state (the shared wallet and renown mirror, the romance registry) is not rebuilt at the moment
 of the answer; it follows the new records as they upload. A replaced player's old romance claims therefore stay registered
 until the new progress record's first upload.
 
@@ -240,7 +240,7 @@ Unverified in the real game. A host and a Windows guest; read the guest's log (`
 
 `MistriMultiPlayerData.gml` captures, validates, restores and writes engine data.
 `MistriMultiProgress.gml` does the same for the progress record, commits and restores records with the host's save
-and keeps the claim registry of the one-partner rule.
+and keeps the romance registry (who is with and married to whom).
 `MistriMultiCharPicker.gml` keeps the history of a player's replaced characters on the host, swaps one back, builds the guest's
 question and keeps the guest's per-world cache for the Load Game list.
 `MistriMultiPlayerSync.gml` handles the world handshake, record transfer and save

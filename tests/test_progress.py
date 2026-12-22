@@ -1,4 +1,4 @@
-"""Per-player progress (MistriMultiProgress.gml): records, sync, host save commit, one partner per NPC.
+"""Per-player progress (MistriMultiProgress.gml): records, sync, host save commit, the romance registry.
 
     python3 tests/test_progress.py
 
@@ -1087,77 +1087,22 @@ def test_commit_robustness():
     print("PASS: commit keys are sanitised; guests commit nothing; failing disks, damaged or foreign commits are survived")
 
 
-def claims(host):
-    return json.loads(gml.to_json(host.rt["romance"]))
+def registry(value):
+    """A villager -> players map as a comparable dict of sorted lists."""
+    return {k: sorted(v) for k, v in json.loads(gml.to_json(value)).items()}
 
 
-def test_one_partner_per_npc():
-    world = make_world(22, guests=2)
-    host, alice, bob = nodes(world)
-    world.run(4000)
-    wait_ready(world, alice)
-    wait_ready(world, bob)
-    world.run(6000)
-    # Alice starts dating cara (NPC 2): the host holds the claim, every game learns about it, only alice may romance cara.
-    alice.engine.facts["cara_status"] = "dating"
-    world.run(9000)
-    assert claims(host) == {"cara": ALICE}
-    assert json.loads(gml.to_json(bob.rt["romance_view"])) == {"cara": ALICE}
-
-    def ctx(node, npc):
-        return node.data({"npc_id": npc, "speaker": None, "path": None})
-    assert bob.call("mistrimulti_romance_prompt_guard", ctx(bob, 2)) is False, "bob's romance prompt for cara is locked"
-    assert bob.call("mistrimulti_romance_prompt_guard", ctx(bob, 1)) is None, "other NPCs stay open"
-    assert alice.call("mistrimulti_romance_prompt_guard", ctx(alice, 2)) is None, "the partner is never locked"
-    assert host.call("mistrimulti_romance_prompt_guard", ctx(host, 2)) is False
-    assert bob.call("mistrimulti_romance_prompt_guard", bob.data({"npc_id": None})) is None
-    # Bob gets there first on his side (before the claim reached him): the host keeps alice's claim and downgrades bob.
-    bob.rt["romance_view"] = gml.GStruct()
-    bob.engine.facts["cara_status"] = "dating"
-    bob.engine.facts["dan_status"] = "dating"
-    world.run(9000)
-    assert claims(host) == {"cara": ALICE, "dan": BOB}
-    assert core_file(host, BOB)["data"]["relations"][2]["status"] == "best_friend"
-    assert core_file(host, BOB)["data"]["relations"][3]["status"] == "dating"
-    assert bob.engine.facts["cara_status"] == "best_friend" and ("relationship", 2) in bob.engine.calls
-    assert core_file(host, ALICE)["data"]["relations"][2]["status"] == "dating"
-    # A break-up frees the NPC for someone else.
-    alice.engine.facts["cara_status"] = "best_friend"
-    world.run(9000)
-    assert claims(host) == {"dan": BOB}
-    bob.engine.facts["cara_status"] = "dating"
-    world.run(9000)
-    assert claims(host) == {"dan": BOB, "cara": BOB}
-    # The host's own relationships claim NPCs as well; a guest cannot take the host's partner.
-    host.engine.facts["alice_status"] = "spouse"
-    world.run(3000)
-    assert claims(host)["alice"] == HOST
-    alice.engine.facts["alice_status"] = "dating"
-    world.run(9000)
-    assert alice.engine.facts["alice_status"] == "best_friend"
-    # The registry survives a host restart (rebuilt from the stored records) and reaches a late joiner.
-    host2 = restart(world, 0)
-    host2.engine.facts["alice_status"] = "spouse"
-    world.run(9000)
-    assert claims(host2) == {"dan": BOB, "cara": BOB, "alice": HOST}, claims(host2)
-    bob2, _ = rejoin(world, 2)
-    assert json.loads(gml.to_json(bob2.rt["romance_view"])) == claims(host2)
-    # Engaged and married players keep their NPC too, and the demotion only ever touches "dating".
-    bob2.engine.facts["dan_status"] = "spouse"
-    world.run(9000)
-    assert claims(host2)["dan"] == BOB and core_file(host2, BOB)["data"]["relations"][3]["status"] == "spouse"
-    no_errors(world)
-    print("PASS: one partner per NPC: first claim wins, the later player is downgraded and told, prompts are locked for others, "
-          "break-ups free the NPC, the host's partner is protected, the registry survives restarts")
+def claims(node):
+    return registry(node.rt["romance"] if node.rt["mode"] == "host" else node.rt["romance_view"])
 
 
 def spouses(node):
-    return json.loads(gml.to_json(node.rt["romance_spouse"] if node.rt["mode"] == "host" else node.rt["romance_spouse_view"]))
+    return registry(node.rt["romance_spouse"] if node.rt["mode"] == "host" else node.rt["romance_spouse_view"])
 
 
 def test_spouse_registry():
     """Who is married to whom is derived from the stored records, kept by the host and told to every game (the story sync moves
-    those spouses into the farm house in every game, MistriMultiStory.gml)."""
+    those spouses into the farm house in every game, MistriMultiStory.gml). Several players may marry the same villager."""
     world = make_world(24, guests=2)
     host, alice, bob = nodes(world)
     world.run(4000)
@@ -1168,58 +1113,60 @@ def test_spouse_registry():
     # Dating or engaged is not married.
     alice.engine.facts["cara_status"] = "dating"
     world.run(9000)
-    assert claims(host) == {"cara": ALICE} and spouses(host) == {}
+    assert claims(host) == {"cara": [ALICE]} and spouses(host) == {}
     alice.engine.facts["cara_status"] = "fiance"
     world.run(9000)
     assert spouses(host) == {}
     alice.engine.facts["cara_status"] = "spouse"
     world.run(9000)
-    assert spouses(host) == {"cara": ALICE}, spouses(host)
-    assert spouses(alice) == {"cara": ALICE} and spouses(bob) == {"cara": ALICE}, "every game is told, the player's own too"
-    # One partner per villager: bob cannot marry cara (his record is downgraded first), so she stays alice's.
+    assert spouses(host) == {"cara": [ALICE]}, spouses(host)
+    assert spouses(alice) == {"cara": [ALICE]} and spouses(bob) == {"cara": [ALICE]}, "every game is told, the player's own too"
+    # Bob marries cara too: both are her spouses, nobody is downgraded.
     bob.engine.facts["cara_status"] = "spouse"
     world.run(9000)
-    assert spouses(host) == {"cara": ALICE} and spouses(bob) == {"cara": ALICE}
-    assert core_file(host, BOB)["data"]["relations"][2]["status"] == "best_friend"
+    assert spouses(host) == {"cara": sorted([ALICE, BOB])} and spouses(bob) == spouses(host)
+    assert core_file(host, BOB)["data"]["relations"][2]["status"] == "spouse"
+    assert core_file(host, ALICE)["data"]["relations"][2]["status"] == "spouse"
     # One spouse per player: a second "spouse" in a record is not registered (the game has only one spouse).
     alice.engine.facts["dan_status"] = "spouse"
     world.run(9000)
-    assert spouses(host) == {"cara": ALICE} and claims(host)["dan"] == ALICE
+    assert spouses(host) == {"cara": sorted([ALICE, BOB])} and claims(host)["dan"] == [ALICE]
     # The host's own spouse is registered too (its game moves her in by itself; the guests' games need to know).
     host.engine.facts["bob_status"] = "spouse"
     world.run(4000)
-    assert spouses(host) == {"cara": ALICE, "bob": HOST}, spouses(host)
+    assert spouses(host) == {"cara": sorted([ALICE, BOB]), "bob": [HOST]}, spouses(host)
     assert spouses(alice) == spouses(host) and spouses(bob) == spouses(host)
-    # A marriage that ends frees the villager: the spouse entry goes (and the player's other claim becomes the spouse next time).
+    # A marriage that ends: alice leaves cara (her other claim becomes her spouse); bob is still married to cara.
     alice.engine.facts["cara_status"] = "best_friend"
     world.run(9000)
-    assert spouses(host) == {"bob": HOST, "dan": ALICE}, spouses(host)
+    assert spouses(host) == {"bob": [HOST], "dan": [ALICE], "cara": [BOB]}, spouses(host)
     assert spouses(bob) == spouses(host)
     # The registry survives a host restart, from the stored records, also for a player who is not connected.
-    alice.engine.facts["dan_status"] = "spouse"
-    world.run(6000)
     host2 = restart(world, 0)
     host2.engine.facts["bob_status"] = "spouse"
     world.run(9000)
-    assert spouses(host2) == {"bob": HOST, "dan": ALICE}, spouses(host2)
+    assert spouses(host2) == {"bob": [HOST], "dan": [ALICE], "cara": [BOB]}, spouses(host2)
     world.games.pop(1)                          # alice's game is closed; her records stay on the host
     host3 = restart(world, 0)
     host3.engine.facts["bob_status"] = "spouse"
     world.run(9000)
-    assert spouses(host3) == {"bob": HOST, "dan": ALICE}, "a player's marriage counts while they are away"
+    assert spouses(host3) == {"bob": [HOST], "dan": [ALICE], "cara": [BOB]}, "a player's marriage counts while they are away"
     # A late joiner learns it from the host's first message.
     carol, _ = rejoin(world, 2)
     world.run(6000)
     assert spouses(carol) == spouses(host3), (spouses(carol), spouses(host3))
-    # What a guest accepts from the host: only entries the same player also holds in the claims.
-    view = lambda spouses_, claims_: json.loads(gml.to_json(carol.call("mistrimulti_romance_spouse_view", carol.data(spouses_), carol.data(claims_))))
-    assert view({"cara": ALICE, "dan": BOB, "eve": ALICE}, {"cara": ALICE, "dan": ALICE}) == {"cara": ALICE}
-    assert view("x", {}) == {} and view({"cara": 5}, {"cara": 5}) == {"cara": 5}, "the uid is checked where the claims are"
-    assert view({("n%d" % i): ALICE for i in range(300)}, {("n%d" % i): ALICE for i in range(300)}) == {}, "an oversized list is dropped"
-    assert view({"x" * 97: ALICE}, {"x" * 97: ALICE}) == {}
+    # What a guest accepts from the host: lists of valid identities, a spouse only if the claims name the same player.
+    view = lambda spouses_, claims_: registry(carol.call("mistrimulti_romance_view", carol.data(spouses_), carol.data(claims_)))
+    assert view({"cara": [ALICE, BOB], "dan": [BOB], "eve": [ALICE]}, {"cara": [ALICE], "dan": [ALICE]}) == {"cara": [ALICE]}
+    assert carol.call("mistrimulti_romance_view", "x", None) is None
+    assert view({"cara": [5, "steam:1", ALICE, ALICE]}, {"cara": [ALICE]}) == {"cara": [ALICE]}, "bad identities dropped, each once"
+    assert view({"cara": ALICE}, {"cara": [ALICE]}) == {}, "a single identity is not a list"
+    assert view({"cara": [ALICE] * 65}, {"cara": [ALICE]}) == {}, "an oversized list is dropped"
+    assert carol.call("mistrimulti_romance_view", carol.data({("n%d" % i): [ALICE] for i in range(300)}), None) is None
+    assert view({"x" * 97: [ALICE]}, {"x" * 97: [ALICE]}) == {}
     no_errors(world)
-    print("PASS: spouse registry: only marriages count, one per player and per villager, told to every game, kept through "
-          "break-ups, restarts and absence, and validated on arrival")
+    print("PASS: spouse registry: only marriages count, several players per villager, one spouse per player, told to every "
+          "game, kept through break-ups, restarts and absence, and validated on arrival")
 
 
 def test_big_record():
@@ -1291,7 +1238,6 @@ def main():
     test_flush_on_save()
     test_commit_and_rollback()
     test_commit_robustness()
-    test_one_partner_per_npc()
     test_spouse_registry()
     test_big_record()
     test_restore_failure_is_contained()

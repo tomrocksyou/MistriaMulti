@@ -158,7 +158,7 @@ function mistrimulti_history_swap(uid, slot) {
         if (item == undefined || core == undefined) return false;
         var progress = mistrimulti_progress_load(uid);
         mistrimulti_history_write(mistrimulti_history_base(uid) + ".swap.json", { v: 1, core: core, progress: progress });
-        // The one-partner rule applies to a character that comes back like to any record the host stores.
+        // The romance registry follows a character that comes back like any record the host stores (nothing in it is changed).
         mistrimulti_romance_arbitrate(uid, item.core.data);
         if (!mistrimulti_player_store(uid, item.core.revision, item.core.data)) return false;
         var chosen = item.progress != undefined ? item.progress

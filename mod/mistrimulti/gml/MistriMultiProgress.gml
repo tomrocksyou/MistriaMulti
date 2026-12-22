@@ -1,6 +1,6 @@
 // Per-player progress: the personal parts of the game's save (recipes, almanac, seen flags, cosmetics, romance and family, mail,
 // personal quests, counters, daily flags) that the core character record (MistriMultiPlayerData.gml) does not carry, plus the
-// host's save commit and the one-partner-per-NPC rule. Every field is classified in docs/SYNC-PROGRESS.md.
+// host's save commit and the romance registry (who is with whom; romance is per player). Every field is classified in docs/SYNC-PROGRESS.md.
 //
 // A player's progress is a record of named SECTIONS. A guest uploads only the sections that changed (a blob, like the core record),
 // and the host merges them into its stored copy, so a rarely changing section is not resent with every gold coin. Capture, validate,
@@ -245,8 +245,7 @@ function mistrimulti_progress_defaults_section(name) {
     switch (name) {
         case "recipes": return mistrimulti_progress_defaults_recipes();
         case "almanac": return { acquired: [], sold: {}, killed: {}, legendary: [], bans: [] };
-        // A cutscene the host saw before this player arrived has had its effects on the world: a new player does not replay it.
-        case "seen": return { tutorials: [], scenes: MIST.scene_history.keys() };
+        case "seen": return { tutorials: [], scenes: mistrimulti_progress_new_scenes() };
         case "cosmetics": return mistrimulti_progress_defaults_cosmetics();
         case "romance": return { dates: [], history: [], wedding_date: undefined, proposal_date: undefined, no_break_ups: false,
             no_break_up_letters: false, festival_partner: undefined, pending_child: undefined, children: [], met: [], ex: [] };
@@ -259,6 +258,24 @@ function mistrimulti_progress_defaults_section(name) {
         case "story_rewards": return { init: false, paid: {} };
     }
     return undefined;
+}
+
+// A cutscene the host saw before this player arrived has had its effects on the world: a new player does not replay it. The
+// exception are the host's own romance scenes (heart events, dates, the wedding) that nothing in the world depends on: they are the
+// host's, and the new player watches their own, so that everybody can romance the same villager. The story sync knows the game's
+// cutscene data and lends its filter (MistriMultiStory.gml); without it the host's whole history is kept.
+function mistrimulti_progress_new_scenes() {
+    var scenes = MIST.scene_history.keys();
+    var r = __mistrimulti_runtime();
+    var filter = r[$ "story_new_character_scenes"];
+    if (filter == undefined) return scenes;
+    try {
+        var kept = filter(scenes);
+        if (mistrimulti_progress_names_valid(kept, 8192)) return kept;
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_new_scenes", "mistrimulti", "The romance scenes of the host could not be told apart: " + string(e));
+    }
+    return scenes;
 }
 
 // ---- recipes ------------------------------------------------------------------------------------------------------------------
@@ -1433,7 +1450,7 @@ function mistrimulti_commit_restore(key) {
     return true;
 }
 
-// The host's world session starts: restore the loaded save's commit, then rebuild the one-partner registry from the records.
+// The host's world session starts: restore the loaded save's commit, then rebuild the romance registry from the records.
 function mistrimulti_progress_host_session() {
     var r = __mistrimulti_runtime();
     directory_create(r.world_path + "/commits");
@@ -1458,76 +1475,81 @@ function mistrimulti_progress_host_session() {
     }
 }
 
-// ---- one partner per NPC ------------------------------------------------------------------------------------------------------
-// An NPC can be dating, engaged to or married to one player at a time. The host keeps the claims (NPC -> player), derived from the
-// records; guests lock the romance prompts of an NPC someone else holds. Friendship and "best friend" stay open to everyone.
+// ---- romance registry -----------------------------------------------------------------------------------------------------------
+// Romance is each player's own: several players may date, be engaged to and marry the same villager (docs/SYNC-PROGRESS.md). Every
+// game reads only its own player's relationship status, so the villager is that player's partner in that player's game and an
+// ordinary villager in the others. The host keeps, derived from the records, who is with whom (villager -> players) and who is
+// married to whom (villager -> players, one spouse a player): the story sync houses the spouses of the other players at the farm in
+// every game (MistriMultiStory.gml). Nothing here ever changes a record or a game's own relationship status.
+
+#macro MISTRIMULTI_ROMANCE_MAX_PLAYERS 64
 
 function mistrimulti_romance_romantic(status) {
     return status == "dating" || status == "fiance" || status == "spouse";
+}
+
+function mistrimulti_romance_has(map, name, uid) {
+    var list = map[$ name];
+    if (!is_array(list)) return false;
+    for (var i = 0; i < array_length(list); i++) if (list[i] == uid) return true;
+    return false;
+}
+
+// Adds (on) or removes a player from a villager's list. True when the list changed.
+function mistrimulti_romance_set(map, name, uid, on) {
+    var list = map[$ name];
+    if (!is_array(list)) list = [];
+    var at = -1;
+    for (var i = 0; i < array_length(list); i++) if (list[i] == uid) at = i;
+    if (on && at < 0) {
+        array_push(list, uid);
+        map[$ name] = list;
+        return true;
+    }
+    if (!on && at >= 0) {
+        array_delete(list, at, 1);
+        if (array_length(list) == 0) struct_remove(map, name);
+        return true;
+    }
+    return false;
 }
 
 // A player has one spouse (the game's ARI.spouse() is one villager): the first one a record names keeps it.
 function mistrimulti_romance_spouse_free(uid, name) {
     var r = __mistrimulti_runtime();
     var names = struct_get_names(r.romance_spouse);
-    for (var i = 0; i < array_length(names); i++) if (r.romance_spouse[$ names[i]] == uid && names[i] != name) return false;
+    for (var i = 0; i < array_length(names); i++) if (names[i] != name && mistrimulti_romance_has(r.romance_spouse, names[i], uid)) return false;
     return true;
 }
 
-// Registers the claims in a player's relations and returns the NPC indexes whose claim belongs to another player.
+// Registers a player's relations: the villagers they are romantically with and their spouse. Other players are never affected.
 function mistrimulti_romance_apply(uid, relations) {
     var r = __mistrimulti_runtime();
-    var lost = [];
-    if (!is_array(relations)) return lost;
+    if (!is_array(relations)) return;
     for (var i = 0; i < array_length(relations); i++) {
         var name = npc_id_to_string(i);
-        var holder = r.romance[$ name];
-        if (mistrimulti_romance_romantic(relations[i].status)) {
-            if (holder == undefined) { r.romance[$ name] = uid; r.romance_dirty = true; }
-            else if (holder != uid) array_push(lost, i);
-        } else if (holder == uid) {
-            struct_remove(r.romance, name);
-            r.romance_dirty = true;
-        }
+        var status = relations[i].status;
+        if (mistrimulti_romance_set(r.romance, name, uid, mistrimulti_romance_romantic(status))) r.romance_dirty = true;
         // A married player's spouse lives at the farm in every game (MistriMultiStory.gml), even while that player is away.
-        var married = relations[i].status == "spouse" && r.romance[$ name] == uid && mistrimulti_romance_spouse_free(uid, name);
-        if (married && r.romance_spouse[$ name] != uid) { r.romance_spouse[$ name] = uid; r.romance_dirty = true; }
-        else if (!married && r.romance_spouse[$ name] == uid) { struct_remove(r.romance_spouse, name); r.romance_dirty = true; }
+        var married = status == "spouse" && mistrimulti_romance_spouse_free(uid, name);
+        if (mistrimulti_romance_set(r.romance_spouse, name, uid, married)) r.romance_dirty = true;
     }
-    return lost;
 }
 
-// A stored core record may not claim an NPC another player holds: the later claim is downgraded to "best friend" before it is
-// saved. Returns the NPC names, which the host sends to that player so the game state follows.
+// Called for every core record the host stores (an upload, a character brought back). It registers the record and changes nothing
+// in it: a villager another player is with stays open to this player. Returns the villagers to set back in the player's game:
+// always none (the callers still accept a list).
 function mistrimulti_romance_arbitrate(uid, profile) {
-    var lost = mistrimulti_romance_apply(uid, profile[$ "relations"]);
-    var names = [];
-    for (var i = 0; i < array_length(lost); i++) {
-        profile.relations[lost[i]].status = "best_friend";
-        array_push(names, npc_id_to_string(lost[i]));
-    }
-    return names;
+    mistrimulti_romance_apply(uid, profile[$ "relations"]);
+    return [];
 }
 
-// The host's own relationships claim NPCs too.
+// The host's own relationships are registered too.
 function mistrimulti_romance_scan_host() {
     var r = __mistrimulti_runtime();
     var relations = [];
     for (var i = 0; i < NpcId.LEN; i++) array_push(relations, { status: T2R.read(npc_id_to_string(i) + "_status") ?? "undefined" });
-    var lost = mistrimulti_romance_apply(r.uid, relations);
-    var names = [];
-    for (var i = 0; i < array_length(lost); i++) array_push(names, npc_id_to_string(lost[i]));
-    if (array_length(names) > 0) mistrimulti_romance_revoke(names);
-}
-
-// Sets an NPC back to "best friend" in this game when another player holds them.
-function mistrimulti_romance_revoke(names) {
-    for (var i = 0; i < array_length(names); i++) {
-        var npc = try_string_to_npc_id(names[i]);
-        if (npc == undefined || T2R.read(names[i] + "_status") != "dating") continue;
-        T2R.write(names[i] + "_status", "best_friend");
-        NPCS[npc].report_relationship();
-    }
+    mistrimulti_romance_apply(r.uid, relations);
 }
 
 function mistrimulti_romance_publish() {
@@ -1542,24 +1564,16 @@ function mistrimulti_romance_peer(slot, joined, stream) {
     if (joined && r.mode == "host" && r.player_ready) mistrimulti_event_emit("romance_claims", { claims: r.romance, spouses: r.romance_spouse }, slot);
 }
 
+// romance_claims: the host's registry. romance_revoke (sent by versions with the old one-partner rule) is ignored: no message
+// may change this player's relationship status.
 function mistrimulti_romance_event(player, data, ctx) {
     var r = __mistrimulti_runtime();
-    if (r.mode != "join" || player != 0 || !is_struct(data)) return true;
+    if (r.mode != "join" || player != 0 || !is_struct(data) || ctx.kind != "romance_claims") return true;
     try {
-        if (ctx.kind == "romance_claims") {
-            var claims = data[$ "claims"];
-            if (!is_struct(claims)) return true;
-            var names = struct_get_names(claims);
-            if (array_length(names) > 256) return true;
-            var view = {};
-            for (var i = 0; i < array_length(names); i++) {
-                if (mistrimulti_progress_text_valid(names[i], 96) && mistrimulti_valid_uid(claims[$ names[i]])) view[$ names[i]] = claims[$ names[i]];
-            }
-            r.romance_view = view;
-            r.romance_spouse_view = mistrimulti_romance_spouse_view(data[$ "spouses"], view);
-        } else if (ctx.kind == "romance_revoke" && data[$ "peer_epoch"] == r.epoch && mistrimulti_progress_names_valid(data[$ "npcs"], 64)) {
-            mistrimulti_romance_revoke(data.npcs);
-        }
+        var claims = mistrimulti_romance_view(data[$ "claims"], undefined);
+        if (claims == undefined) return true;
+        r.romance_view = claims;
+        r.romance_spouse_view = mistrimulti_romance_view(data[$ "spouses"], claims) ?? {};
         return true;
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_romance", "mistrimulti", "A relationship update could not be applied: " + string(e));
@@ -1567,27 +1581,28 @@ function mistrimulti_romance_event(player, data, ctx) {
     }
 }
 
-// The married players' spouses as a guest accepts them from the host: only an NPC that the same player also holds in the claims.
-function mistrimulti_romance_spouse_view(spouses, claims) {
+// A villager -> players list as a guest accepts it from the host: at most 256 villagers with valid names, valid identities only,
+// each player once, at most MISTRIMULTI_ROMANCE_MAX_PLAYERS a villager; with `within`, only players that list also names for the
+// villager (a spouse must also be in the claims). Undefined when the whole value is unusable.
+function mistrimulti_romance_view(map, within) {
+    if (!is_struct(map)) return undefined;
+    var names = struct_get_names(map);
+    if (array_length(names) > 256) return undefined;
     var view = {};
-    if (!is_struct(spouses)) return view;
-    var names = struct_get_names(spouses);
-    if (array_length(names) > 256) return view;
     for (var i = 0; i < array_length(names); i++) {
-        if (mistrimulti_progress_text_valid(names[i], 96) && claims[$ names[i]] != undefined && claims[$ names[i]] == spouses[$ names[i]]) {
-            view[$ names[i]] = spouses[$ names[i]];
+        var list = map[$ names[i]];
+        if (!mistrimulti_progress_text_valid(names[i], 96) || !is_array(list) || array_length(list) > MISTRIMULTI_ROMANCE_MAX_PLAYERS) continue;
+        for (var j = 0; j < array_length(list); j++) {
+            if (!mistrimulti_valid_uid(list[j])) continue;
+            if (within != undefined && !mistrimulti_romance_has(within, names[i], list[j])) continue;
+            mistrimulti_romance_set(view, names[i], list[j], true);
         }
     }
     return view;
 }
 
-// dialogue.romance_prompt_guard: grey out the romance prompts of an NPC another player is with.
+// dialogue.romance_prompt_guard: romance is per player, so no prompt is ever greyed out because of another player.
 function mistrimulti_romance_prompt_guard(ctx) {
-    var r = __mistrimulti_runtime();
-    if (!r.enabled || !is_real(ctx[$ "npc_id"])) return undefined;
-    var claims = r.mode == "host" ? r.romance : r.romance_view;
-    var holder = claims[$ npc_id_to_string(ctx.npc_id)];
-    if (holder != undefined && holder != r.uid) return false;
     return undefined;
 }
 
@@ -1598,5 +1613,5 @@ function mistrimulti_debug_progress() {
     for (var i = 0; i < array_length(names); i++) sizes[$ names[i]] = string_byte_length(json_stringify(mistrimulti_progress_capture_section(names[i])));
     return { loaded: r.progress_loaded, revision: r.progress_revision, saved_revision: r.progress_saved_revision,
         locked: struct_get_names(r.progress_locked), sizes: sizes, romance: r.romance, members: struct_get_names(r.progress_members),
-        spouses: r.mode == "host" ? r.romance_spouse : r.romance_spouse_view };
+        spouses: r.mode == "host" ? r.romance_spouse : r.romance_spouse_view, romance_view: r.romance_view };
 }
