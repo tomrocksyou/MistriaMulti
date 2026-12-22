@@ -74,7 +74,7 @@ farm takes about a second. No node gets an added field: the game serialises ever
     also after retransmissions, duplicates and reconnects. Finally the host's state is applied over the result. Every other
     guest simply applies the broadcast result.
   * If the player has left the room before the answer comes, a harvest gives the plain yield (`prototype.harvest` times
-    `prototype.count`, which the answer carries) with `ARI.give_item`; a swing is lost.
+    `prototype.count`, or a fruit tree's fruit, which the answer carries) with `ARI.give_item`; a swing is lost.
 * **A guest's action with no yield** (planting, cutting grass, placing or removing a fence, charging a sprinkler) is
   predicted: it happens locally, the guest's scanner notices it, and it is reported to the host as an `edit` request (up
   to 16 entries): `["a", record]` add, `["c", x, y]` cut, `["r", x, y]` remove, `["s", x, y, supply]` charge. The scanner

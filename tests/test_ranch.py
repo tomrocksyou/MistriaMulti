@@ -290,6 +290,38 @@ def test_treat_and_manger():
     print("PASS: breeding treat and manger: validated by the host, pairing replicated, arrays edited in place, refusals are free")
 
 
+PAIR_PLAN = dict(PLAN, buildings=PLAN["buildings"] + [(130, 52, 13, LARGE, 4)])
+
+
+def _pair_broken_by(how):
+    world = make_world(12, plan=PAIR_PLAN, jitter=20)
+    host, g1, g2 = fakes(world)
+    for f in (host, g1, g2):
+        f.find_animal(1001).update(ate_breeding_treat=True, breeding_with=1002)
+        f.find_animal(1002).update(ate_breeding_treat=True, breeding_with=1001)
+    settle(world, 4000)
+    a = g1.find_animal(1001)          # the game's own menu: deregister, then (a move) register
+    a.stable.deregister(a)
+    a.ate_breeding_treat = False
+    if how == "move":
+        g1.buildings[2].stable.register(a)
+    else:
+        g1.gold += a.sell_value()
+    settle(world, 6000)
+    for f in fakes(world):
+        mate = f.find_animal(1002)
+        # A dangling pair crashes the game's next day change (Stable.on_new_day looks the male up in the barn).
+        assert mate.breeding_with is None, (how, f.node.slot, mate.breeding_with)
+    assert_same_animals(world, how)
+    assert_clean(world)
+
+
+def test_pair_called_off_by_guest_move_or_sale():
+    _pair_broken_by("move")
+    _pair_broken_by("sell")
+    print("PASS: a guest moving or selling one of a breeding pair calls the pairing off on both sides everywhere")
+
+
 def _adopt_and_sell(seed):
     world = make_world(seed, loss=0.1, dup=0.1, jitter=40)
     host, g1, g2 = fakes(world)

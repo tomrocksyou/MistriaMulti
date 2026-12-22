@@ -1139,6 +1139,8 @@ function mistrimulti_farm_op_harvest(f, ls, peer, res) {
         node.day_count = 0;
         mistrimulti_farm_redraw(ls, node);
     } else {
+        // For a requester that has left by the time the answer arrives (mistrimulti_farm_run), as for crops and bushes.
+        if (node.has_fruit) res.yi = [item_id_to_string(proto.fruit_data.harvest), array_length(proto.fruit_data.positions)];
         node.has_fruit = false;
         node.fruiting_days = 0;
         mistrimulti_farm_redraw(ls, node);

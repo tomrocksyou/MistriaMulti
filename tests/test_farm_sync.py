@@ -73,6 +73,7 @@ def make_prototypes():
                      post_harvest_day_to_stage=S(get=lambda i, m=f["max_stage"]: m - 1) if f["regrow"] else None)
         elif cat == "Tree":
             p.update(minimum_quality=f["minimum_quality"], stump_id=OBJ_ID[f["stump_id"]], hp=f["hp"])
+            p.update(fruit_data=S(harvest=ITEM_ID["fruit"], positions=gml.GArray([0, 1])))     # two of them
         elif cat in ("Stump", "Rock"):
             p.update(minimum_quality=f["minimum_quality"], hp=f["hp"])
         elif cat == "Bush":
@@ -676,6 +677,26 @@ def test_guest_harvest():
           "all in the harvester's own inventory; out-of-reach refused")
 
 
+def test_harvest_after_leaving():
+    # The answer can take seconds (a lost connection): a guest who walked off meanwhile still gets the yield.
+    world = setup_world(35)
+    host, g1 = world.games[0].node, world.games[1].node
+    world.run(5000)
+    place(world.games[1], 4, 18)
+    assert g1.engine.interact(g1.engine.at(0, 2, 14)) is True      # the ripe fruit tree
+    for _ in range(500):                                          # the host picks, the answer is still on its way
+        if host.engine.at(0, 2, 14)["has_fruit"] is False:
+            break
+        world.run(10)
+    assert host.engine.at(0, 2, 14)["has_fruit"] is False and g1.engine.inventory == {}
+    g1.engine.enter(1)
+    world.games[1].feature.room = "town:undefined"
+    world.run(5000)
+    assert g1.engine.inventory == {"fruit": 2}, g1.engine.inventory
+    assert_clean(world)
+    print("PASS: a harvest answered after the guest left the room still gives the yield, fruit trees included")
+
+
 def test_guest_tools():
     world = setup_world(34, loss=0.06, dup=0.04, jitter=50)
     host, g1, g2 = (world.games[i].node for i in range(3))
@@ -1018,6 +1039,7 @@ if __name__ == "__main__":
     test_join_snapshot()
     test_host_changes()
     test_guest_harvest()
+    test_harvest_after_leaving()
     test_guest_tools()
     test_hit_shake()
     test_guest_edits()
