@@ -536,11 +536,20 @@ class Function:
         return f"<gml function {self.name}>"
 
 
+class Int64(int):
+    """A GameMaker int64. The game makes them with int64(...) (CALENDAR.time, days(), mana after a load) and its compiled enum
+    literals are int64 (requirements_pass tells Requirement.X from an array with is_int64). is_real is false for one and typeof
+    says "int64", as in GameMaker. Python arithmetic gives a plain int back (an int64 with a real is a real in tests); a test
+    that needs an int64 result makes it with Int64(...)."""
+
+
 def gml_type(value):
     if value is None:
         return "undefined"
     if isinstance(value, bool):
         return "bool"
+    if isinstance(value, Int64):
+        return "int64"
     if isinstance(value, (int, float)):
         return "number"
     if isinstance(value, str):
@@ -1063,7 +1072,7 @@ class Interpreter:
             return GArray(s.keys())
 
         def is_real(v):
-            return isinstance(v, (int, float)) and not isinstance(v, bool)
+            return isinstance(v, (int, float)) and not isinstance(v, (bool, Int64))
 
         def buffer_create(size, kind, alignment):
             return Buffer(to_int(size, "buffer_create"))
@@ -1114,6 +1123,7 @@ class Interpreter:
             "json_stringify": to_json, "json_parse": json_parse,
             "is_struct": lambda v: isinstance(v, dict), "is_array": lambda v: isinstance(v, list),
             "is_string": lambda v: isinstance(v, str), "is_real": is_real, "typeof": gml_type,
+            "is_int64": lambda v: isinstance(v, Int64), "int64": lambda v: Int64(math.floor(number(v, "int64"))),
             "struct_exists": struct_exists, "struct_remove": struct_remove, "struct_get_names": struct_get_names,
             "floor": lambda v: math.floor(number(v, "floor")), "min": lambda *v: min(number(x, "min") for x in v),
             "max": lambda *v: max(number(x, "max") for x in v),

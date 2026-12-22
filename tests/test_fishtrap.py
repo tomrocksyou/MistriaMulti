@@ -52,8 +52,7 @@ FIDDLE[f"artifacts/loot/{ARTIFACT}"] = "common"
 YIELD_ITEMS = set(FISH_ITEMS.values()) | {SEAWEED, CHESTNUT, ARTIFACT} | set(BOX.values()) | set(STONE.values()) | set(PIRATE)
 
 
-class Int64(int):
-    """The game keeps CALENDAR.time as an int64 (`CALENDAR.time = int64(...)` in LoadGame), which is_real does not accept."""
+Int64 = gml.Int64      # the game keeps CALENDAR.time as an int64 (`CALENDAR.time = int64(...)` in LoadGame)
 
 
 def tags_list(tags):
