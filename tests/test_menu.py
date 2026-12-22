@@ -561,7 +561,7 @@ def test_typed_address_and_errors():
     seqs = [c["seq"] for c in env.launcher.cmds]
     assert len(set(seqs)) == len(seqs) and len(seqs) >= 4, seqs
     # every error code has words (and an unknown one still says something)
-    for code in (1, 2, 3, 4, 5, 6, 7, 21, 22, 23, 24, 26, 41, 42, 43, 44, 45, 46, 47, 99):
+    for code in (1, 2, 3, 4, 5, 6, 7, 8, 21, 22, 23, 24, 26, 41, 42, 43, 44, 45, 46, 47, 99):
         text = env.interp.call("mistrimulti_menu_error_text", code)
         assert len(text) > 20 and "None" not in text, (code, text)
     assert "sleep in bed" in env.interp.call("mistrimulti_menu_error_text", 42)
@@ -1714,12 +1714,31 @@ def e2e_world(launcher, helper, fake):
         shutil.rmtree(guest_root, ignore_errors=True)
 
 
+def test_host_silent_launcher_is_not_blamed_on_a_host():
+    # Start hosting, and the launcher never picks the command up (or goes silent): the host must not read "The host did not answer"
+    for silent in ("slow", "dead"):
+        env = make()
+        env.begin()
+        env.tap("Host a game")
+        env.frames(30)
+        if silent == "slow":
+            env.launcher.consume_every = 10 ** 9
+        else:
+            env.launcher.alive = False
+        env.tap("Start hosting")
+        env.until(lambda: env.open_screens() and env.screen_text()[0] == "Multiplayer" and "Starting" not in env.screen_text()[1], 2000)
+        body = env.screen_text()[1]
+        assert "host did not answer" not in body and "launcher" in body.lower(), (silent, body)
+    print("PASS: menu: a launcher that does not answer Start hosting says so, instead of 'The host did not answer'")
+
+
 ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
        test_typed_address_and_errors, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
        test_title_entered_stops_sessions, test_texts_and_keys, test_failure_never_reaches_the_game, test_badge,
        test_badge_in_world, test_badge_on_screen_is_robust, test_every_cancel_path_resets_and_can_restart, test_stuck_flags_heal_themselves,
        test_mutation_probe_cancel, test_world_check_before_entering, test_host_publishes_its_world, test_guest_notices_another_world,
-       test_new_world_is_saved_early, test_only_a_new_world_is_marked, test_title_entered_forgets_the_world_state]
+       test_new_world_is_saved_early, test_only_a_new_world_is_marked, test_title_entered_forgets_the_world_state,
+       test_host_silent_launcher_is_not_blamed_on_a_host]
 
 if __name__ == "__main__":
     only = [n for n in os.environ.get("ONLY", "").split(",") if n]
