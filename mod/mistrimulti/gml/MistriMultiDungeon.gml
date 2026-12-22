@@ -221,7 +221,8 @@ function mistrimulti_dg_peer(slot, joined, stream) {
         if (slot > 0 && slot < 8) {
             d.at[slot] = undefined;
             for (var i = array_length(d.snaps) - 1; i >= 0; i--) if (d.snaps[i].slot == slot) array_delete(d.snaps, i, 1);
-            if (joined && d.run != 0) mistrimulti_event_emit("dg_run", { run: d.run, seed: d.seed }, slot);
+            // A full send queue at the moment of the join must not leave the joiner without the run: it then goes to everyone.
+            if (joined && d.run != 0 && !mistrimulti_event_emit("dg_run", { run: d.run, seed: d.seed }, slot)) d.dirty = true;
         }
     } else if (slot == 0 && joined) {
         // A new host: it knows nothing of this floor. Ask again; it adopts our run if nobody has used its own.
