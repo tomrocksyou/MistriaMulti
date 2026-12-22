@@ -595,7 +595,9 @@ function mistrimulti_drops_peer(slot, joined, stream) {
     var dr = __mistrimulti_dr();
     if (r.mode == "host") {
         dr.snaps[slot] = joined ? { stream: stream, ids: __mistrimulti_dr_copy(dr.ids), pos: 0, first: true } : undefined;
-    } else if (slot == 0 && joined) {
+    } else if (slot == 0 && joined && dr[$ "hs"] != stream) {
+        // A joining game reads the host's frame (and in it the start of the snapshot) before on_peer runs: a table that
+        // already came from this host session is kept, only one of an earlier session is cleared.
         __mistrimulti_dr_clear(dr, true);
     }
 }
@@ -637,7 +639,10 @@ function mistrimulti_drops_snap_event(player, data, ctx) {
     if (r.mode != "join" || player != 0 || !is_struct(data) || !is_array(data[$ "e"]) || array_length(data.e) > 8) return true;
     try {
         var dr = __mistrimulti_dr();
-        if (data[$ "r"] == true) __mistrimulti_dr_clear(dr, true);
+        if (data[$ "r"] == true) {
+            __mistrimulti_dr_clear(dr, true);
+            dr.hs = r.ev.rx[0].s;           // the host session this table belongs to (see mistrimulti_drops_peer)
+        }
         if (is_real(data[$ "seed"])) dr.seed = data.seed;
         for (var i = 0; i < array_length(data.e); i++) {
             var e = __mistrimulti_dr_entry(data.e[i]);

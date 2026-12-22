@@ -20,6 +20,7 @@
 #macro MISTRIMULTI_RANCH_LEDGER_MAX 400
 #macro MISTRIMULTI_RANCH_WAIT_TICKS 200
 #macro MISTRIMULTI_RANCH_I32 2147483647
+#macro MISTRIMULTI_RANCH_GONE_PART 32
 
 // ---- state -------------------------------------------------------------------------------------------
 
@@ -87,6 +88,8 @@ function __mistrimulti_ranch_reset(rc) {
     rc.bnew = [];             // host: buildings finished during this session
     rc.snaps = [];            // host: slots waiting for a full snapshot
     rc.led = [];              // host: placements of this session { rec, node, grid }
+    rc.gone = [];             // host: removals of this session (del records), replayed to a game that joins later
+    rc.picks = [];            // host: furniture and sites its own pickaxe aimed at, watched until gone { rec, node, grid, until }
     rc.watch = [];            // host: own placements waiting for the game to confirm them
     rc.pool = {};             // building id -> [{ i, n }] products waiting to be collected
     rc.pool_loaded = false;
@@ -136,6 +139,7 @@ function mistrimulti_ranch_register_hooks() {
     mmapi_filter("animal.product_drops", mistrimulti_ranch_product_drops);
     mmapi_guard("input.take_press", mistrimulti_ranch_take_press);
     mmapi_guard("furniture.place_guard", mistrimulti_ranch_place_guard);
+    mmapi_filter("tool.targets", mistrimulti_ranch_tool_targets);
     mmapi_guard("items.use_guard", mistrimulti_ranch_use_guard);
     mmapi_guard("game.save_guard", mistrimulti_ranch_save_guard);
     mmapi_override("object.interact", mistrimulti_ranch_object_interact);
@@ -679,9 +683,20 @@ function __mistrimulti_ranch_live_ledger(rc) {
 // then the barns, then the world record that says how many barn messages to expect.
 function __mistrimulti_ranch_snapshot(rc, slot) {
     var all = __mistrimulti_ranch_stables();
-    if (!mistrimulti_event_can_emit(array_length(all) + 4) || mistrimulti_event_backlog() > 24) return false;
+    var parts = (array_length(rc.gone) + MISTRIMULTI_RANCH_GONE_PART - 1) div MISTRIMULTI_RANCH_GONE_PART;
+    if (!mistrimulti_event_can_emit(array_length(all) + parts + 4) || mistrimulti_event_backlog() > 24) return false;
     rc.sid++;
-    var ok = __mistrimulti_ranch_send("ranch_struct", { bld: rc.bnew, add: __mistrimulti_ranch_live_ledger(rc) }, slot);
+    // What was taken away since the morning's save comes first, in messages of its own: the guest applies a message's
+    // additions before its removals, and an object put back on the same tile later must survive.
+    var ok = true;
+    var part = [];
+    for (var g = 0; g < array_length(rc.gone); g++) {
+        array_push(part, rc.gone[g]);
+        if (array_length(part) < MISTRIMULTI_RANCH_GONE_PART && g < array_length(rc.gone) - 1) continue;
+        ok = __mistrimulti_ranch_send("ranch_struct", { del: part }, slot) && ok;
+        part = [];
+    }
+    ok = __mistrimulti_ranch_send("ranch_struct", { bld: rc.bnew, add: __mistrimulti_ranch_live_ledger(rc) }, slot) && ok;
     for (var i = 0; i < array_length(all); i++) ok = __mistrimulti_ranch_publish(rc, all[i], slot, rc.sid) && ok;
     var world = __mistrimulti_ranch_world_record();
     world.fin = true;
@@ -697,6 +712,7 @@ function __mistrimulti_ranch_host_tick(r, rc) {
     if (!rc.binit || rc.n mod 10 == 0) __mistrimulti_ranch_scan_buildings(rc);
     if (rc.n mod 10 == 0) __mistrimulti_ranch_watch_own(rc);
     if (rc.n mod 40 == 15) __mistrimulti_ranch_ledger_check(rc);
+    if (rc.n mod 10 == 5) __mistrimulti_ranch_picks_check(rc);
     if (r.mask == 0) return;
     if (array_length(rc.snaps) > 0 && __mistrimulti_ranch_snapshot(rc, rc.snaps[0])) array_delete(rc.snaps, 0, 1);
     if (rc.n mod 10 == 0) __mistrimulti_ranch_scan(rc);
@@ -1444,11 +1460,83 @@ function __mistrimulti_ranch_ledger_check(rc) {
     for (var i = array_length(rc.led) - 1; i >= 0; i--) {
         if (__mistrimulti_ranch_node_alive(rc.led[i])) continue;
         var rec = rc.led[i].rec;
-        array_push(gone, { k: rec.k, l: rec.l, x: rec.x, y: rec.y, o: rec[$ "o"] ?? -1, bp: rec[$ "bp"] ?? -1,
-            tx: rc.led[i].node.top_left_x, ty: rc.led[i].node.top_left_y });
+        var del = { k: rec.k, l: rec.l, x: rec.x, y: rec.y, o: rec[$ "o"] ?? -1, bp: rec[$ "bp"] ?? -1,
+            tx: rc.led[i].node.top_left_x, ty: rc.led[i].node.top_left_y };
+        array_push(gone, del);
+        __mistrimulti_ranch_gone_add(rc, del);
         array_delete(rc.led, i, 1);
     }
     if (array_length(gone) > 0) __mistrimulti_ranch_send("ranch_struct", { del: gone }, -1);
+}
+
+// Host: a removal of this session. Kept for games that join later: their copy of the world is the last save, which may
+// still hold it (a chair from before the session, or one placed and saved yesterday and picked up today).
+function __mistrimulti_ranch_gone_add(rc, del) {
+    if (array_length(rc.gone) >= MISTRIMULTI_RANCH_LEDGER_MAX) array_delete(rc.gone, 0, 1);
+    array_push(rc.gone, del);
+}
+
+// tool.targets on the host: furniture or a blueprint site its pickaxe is about to take away. Objects from before the
+// session are in no ledger, so nothing else would tell the guests (or a game that joins later) that they are gone. The
+// cells are only noted; the list is returned unchanged.
+function mistrimulti_ranch_tool_targets(value, ctx) {
+    var r = __mistrimulti_runtime();
+    if (!r.enabled || r.mode != "host" || GRID == undefined) return undefined;
+    var rc = __mistrimulti_ranch();
+    if (rc.applying > 0) return undefined;
+    try {
+        if (ctx.item.prototype.tool_type != ToolType.PickAxe) return undefined;
+        var place = mistrimulti_grid_ref(GRID);
+        if (place == undefined) return undefined;
+        for (var i = 0; i < min(value.count(), 64); i++) {
+            var cell = value.get(i);
+            var ni = GRID.try_node_index_for_cell(cell.x, cell.y);
+            if (ni == undefined || GRID.node_object_id[ni] == undefined) continue;
+            var node = GRID.node_parent[ni];
+            if (!is_struct(node)) continue;
+            var rec = undefined;
+            if (is_real(node[$ "blueprint_id"])) {
+                rec = { k: "b", l: place, x: node.blueprint_top_left_x, y: node.blueprint_top_left_y, o: -1, bp: node.blueprint_id,
+                    tx: node.blueprint_top_left_x, ty: node.blueprint_top_left_y };
+            } else if (object_id_to_object_category(node.object_id) == ObjectCategory.Furniture
+                && node.prototype[$ "fence"] != true && node.prototype[$ "sprinkler"] == undefined) {    // fences and sprinklers: the farm sync
+                rec = { k: "f", l: place, x: node.top_left_x, y: node.top_left_y, o: node.object_id, bp: -1,
+                    tx: node.top_left_x, ty: node.top_left_y };
+            }
+            if (rec == undefined) continue;
+            var known = false;
+            for (var j = 0; j < array_length(rc.led) && !known; j++) known = rc.led[j].node == node;       // the ledger check reports it
+            for (var k = 0; k < array_length(rc.picks) && !known; k++) {
+                if (rc.picks[k].node == node) {
+                    rc.picks[k].until = rc.n + 60;
+                    known = true;
+                }
+            }
+            if (!known && array_length(rc.picks) < 64) array_push(rc.picks, { rec: rec, node: node, grid: GRID, until: rc.n + 60 });
+        }
+    } catch (e) {
+        __mistrimulti_ranch_warn("A pickaxe swing could not be noted: " + string(e));
+    }
+    return undefined;
+}
+
+// Host: the objects its pickaxe aimed at that are now gone are announced as removed (also while alone: a game that
+// joins later gets them from the snapshot).
+function __mistrimulti_ranch_picks_check(rc) {
+    var gone = [];
+    for (var i = array_length(rc.picks) - 1; i >= 0; i--) {
+        var p = rc.picks[i];
+        var alive = p.rec.k == "b" ? __mistrimulti_ranch_find_site(p.grid, p.rec.x, p.rec.y, p.rec.bp) != undefined
+            : __mistrimulti_ranch_node_alive(p);
+        if (!alive) {
+            array_push(gone, p.rec);
+            __mistrimulti_ranch_gone_add(rc, p.rec);
+            array_delete(rc.picks, i, 1);
+        } else if (rc.n > p.until) {
+            array_delete(rc.picks, i, 1);
+        }
+    }
+    if (array_length(gone) > 0 && __mistrimulti_runtime().mask != 0) __mistrimulti_ranch_send("ranch_struct", { del: gone }, -1);
 }
 
 function __mistrimulti_ranch_rec_valid(rec) {
