@@ -57,7 +57,7 @@ OBJ_ID = {name: i for i, (name, _c, _f) in enumerate(OBJECTS)}
 NODE_PROTOS = gml.GArray()
 for _i, (_name, _cat, _f) in enumerate(OBJECTS):
     NODE_PROTOS.append(S(object_id=_i, category_id=CAT[_cat], minimum_quality=_f.get("minimum_quality", 0), hp=_f.get("hp", 0),
-                         chest=S(open_sprite="open") if _f.get("chest") else None, size=vec(2, 2)))
+                         chest=S(open_sprite="open", opening_sprite="opening", closed_sprite="closed") if _f.get("chest") else None, size=vec(2, 2)))
 MONSTERS = [("mite", 3), ("bat", 4), ("clod", 6), ("sap", 5), ("sapling", 2)]   # the generator only rolls the first three
 MON_ID = {name: i for i, (name, _hp) in enumerate(MONSTERS)}
 ITEMS = ["pickaxe", "pickaxe_gold", "shovel", "sword"]
@@ -85,6 +85,7 @@ class Mine:
         self.runner = None
         self.ladder = None
         self.ladder_alive = False
+        self.reward_chest = None
         self.ladder_obj = S(x=0, y=0)
         self.player = S(x=40, y=40)
         self.in_mines = False
@@ -116,8 +117,9 @@ class Mine:
         if any(c is None or self.grid["node_object_id"][c] is not None for c in cells):
             return None
         proto = NODE_PROTOS[oid]
-        node = S(object_id=oid, prototype=proto, top_left_x=x, top_left_y=y, renderer=S(image_speed=1, alive=True,
-                 set_sprite=lambda s: None))
+        renderer = S(image_speed=1, alive=True, sprite_index="closed", frames=0)
+        renderer["set_sprite"] = lambda spr: renderer.__setitem__("sprite_index", spr)
+        node = S(object_id=oid, prototype=proto, top_left_x=x, top_left_y=y, renderer=renderer)
         if OBJECTS[oid][1] in ("Rock", "Breakable"):
             node["hitpoints"] = proto.hp
             node["ladder_candidate"] = OBJECTS[oid][0] != "chest"
@@ -317,6 +319,7 @@ class Mine:
         mon["hit_points"] -= amount
 
     def frame(self):
+        self.animate()
         for mon in list(self.monsters):
             if not mon.alive:
                 continue
@@ -416,6 +419,32 @@ class Mine:
             return node.prototype.chest is not None and not node["is_open"]
         return cat == "Crop"
 
+    def open_chest(self, node):
+        """breakable_open_chest: only the animation starts; is_open and the loot wait for its end (animate)."""
+        node["renderer"]["sprite_index"] = node.prototype.chest.opening_sprite
+        node["renderer"]["image_speed"] = 1
+        node["renderer"]["frames"] = 30
+
+    def animate(self):
+        """The chest renderer's animation-end callback (Breakables.gml): loot only if the sprite is still the opening one."""
+        for node in list(self.nodes_):
+            rd = node["renderer"]
+            if rd["frames"] > 0:
+                rd["frames"] -= 1
+                if rd["frames"] == 0 and rd["sprite_index"] == "opening" and not node.get("is_locked"):
+                    node["is_open"] = True
+                    rd["sprite_index"] = "open"
+                    rd["image_speed"] = 0
+                    self.give("loot")
+
+    def slash(self, node):
+        """Slash.gml: a sword or fire on an unlocked closed chest opens it, unless a chest_open_guard says no."""
+        if node.get("is_locked") or node["is_open"]:
+            return
+        if self.node.call("mistrimulti_dg_chest_guard", S(node=node, source="slash")) is False:
+            return
+        self.open_chest(node)
+
     def interact(self, node):
         if not self.can_interact(node):
             return False
@@ -423,8 +452,7 @@ class Mine:
             self.give("herb_item")
             self.erase(self.grid, node)
         else:
-            node["is_open"] = True
-            self.give("loot")
+            self.open_chest(node)
         return True
 
     def item(self, name):
@@ -500,6 +528,7 @@ class DungeonNode(GmlNode):
         self.rt["enabled"] = True
         self.interp.functions["mistrimulti_dg_node_list"] = lambda: gml.GArray(self.mine.nodes_)
         self.interp.functions["mistrimulti_dg_monster_list"] = lambda: gml.GArray(m for m in self.mine.monsters if m.alive)
+        self.interp.functions["mistrimulti_dg_reward_chest"] = lambda: self.mine.reward_chest
         self.interp.functions["mistrimulti_dg_new_doppel"] = lambda: S(resolve=lambda: None)
         self.interp.functions["mistrimulti_dg_projectile_list"] = lambda: gml.GArray(s for s in self.mine.shots if s.alive)
         self.interp.functions["mistrimulti_dg_ghost_new"] = self.mine.ghost_new
@@ -836,6 +865,75 @@ def test_nodes():
     synced(world, (0, 1, 2), "after the nodes")
     clean(world, "nodes")
     print("PASS: rocks, ore, chests, herbs and dig sites: hitpoints pooled by the host, one yield per node, a refusal stays refused")
+
+
+def chest_at(game, x, y):
+    return [c for c in game.node.mine.named("chest") if (c["top_left_x"], c["top_left_y"]) == (x, y)][0]
+
+
+def test_chest_opened_by_one_player_pays_out():
+    world = make_world(15, guests=2, perks=(0,), jitter=30)      # the founder rolls more chests
+    for slot in (0, 1, 2):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1, 2))
+    chests = world.games[0].node.mine.named("chest")
+    assert len(chests) >= 2, "the stub floor needs a chest for a guest and one for the host"
+    for n, (slot, c) in enumerate(zip((1, 0), chests)):
+        x, y = c["top_left_x"], c["top_left_y"]
+        before = sum(g.node.mine.items.get("loot", 0) for g in world.games.values())
+        press(world.games[slot], chest_at(world.games[slot], x, y))
+        world.run(300)
+        press(world.games[slot], chest_at(world.games[slot], x, y))      # pressed again while the lid is going up
+        world.run(4000)
+        got = sum(g.node.mine.items.get("loot", 0) for g in world.games.values()) - before
+        assert got == 1 and world.games[slot].node.mine.items.get("loot", 0) >= 1, (slot, got)
+        assert all(chest_at(g, x, y)["is_open"] for g in world.games.values())
+    clean(world, "chest pays out")
+    print("PASS: the player who opens a shared chest gets its loot (the opening animation is left to finish)")
+
+
+def test_slashed_chest_is_claimed():
+    world = make_world(15, guests=2, jitter=30)
+    for slot in (0, 1, 2):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1, 2))
+    c = world.games[0].node.mine.named("chest")[0]
+    x, y = c["top_left_x"], c["top_left_y"]
+    # two players hit the chest with a sword at the same moment; the swing lasts several frames
+    for _ in range(3):
+        for slot in (1, 2):
+            world.games[slot].node.mine.slash(chest_at(world.games[slot], x, y))
+    world.run(4000)
+    loot = sum(g.node.mine.items.get("loot", 0) for g in world.games.values())
+    assert loot == 1, loot
+    assert all(chest_at(g, x, y)["is_open"] for g in world.games.values())
+    clean(world, "slashed chest")
+    print("PASS: a sword on a shared chest is claimed like a press: one loot")
+
+
+def test_arena_reward_chest_is_left_alone():
+    """DungeonRunner.on_room_start writes the arena's chest with choose(gold, silver) after the generator's seed is
+    given back, and keeps it as the trapdoor's linked_chest: the record must never erase or replace it."""
+    world = make_world(15, guests=1, jitter=30)
+    host, g1 = nodes(world)
+    kept = {}
+    for slot, kind in ((0, "chest"), (1, "pot")):     # the two games rolled different chests in the same place
+        mine = world.games[slot].node.mine
+        go(world, slot, 3, ms=0)
+        for node in [n for n in mine.nodes_ if (n["top_left_x"], n["top_left_y"]) == (0, 0)]:
+            mine.erase(mine.grid, node)
+        chest = mine.write(0, 0, OBJ_ID[kind])
+        chest["ladder_candidate"] = False
+        mine.reward_chest = chest
+        kept[slot] = chest
+        world.run(3000)
+    wait_live(world, (0, 1))
+    world.run(3000)
+    for slot in (0, 1):
+        mine = world.games[slot].node.mine
+        assert kept[slot] in mine.nodes_, (slot, "the reward chest was erased")
+    clean(world, "arena chest")
+    print("PASS: the arena's reward chest stays each game's own")
 
 
 def test_ladder():
@@ -1783,7 +1881,7 @@ def test_children_survive_a_host_restart():
     print("PASS: children are re-founded as children by a restarted host's floor and still die once with no ladder score")
 
 
-TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit, test_nodes, test_ladder,
+TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
          test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_different_rooms_are_not_shared, test_hostile_input,
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,

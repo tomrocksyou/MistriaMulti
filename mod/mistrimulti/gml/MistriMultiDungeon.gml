@@ -75,6 +75,7 @@ function mistrimulti_dungeon_register_hooks() {
     mmapi_on("monster.step_end", mistrimulti_dg_monster_step);
     mmapi_filter("tool.targets", mistrimulti_dg_tool_targets);
     mmapi_override("object.interact", mistrimulti_dg_interact);
+    mmapi_guard("object.chest_open_guard", mistrimulti_dg_chest_guard);
 }
 
 // ---- state --------------------------------------------------------------------------------------------------
@@ -156,6 +157,9 @@ function mistrimulti_dg_room_suffix() {
 // The nodes of this room that can have a state worth sharing (rocks, ore, breakables and chests, forageables, dig sites).
 function mistrimulti_dg_syncable(node) {
     if (node.object_id == ObjectId.DigSiteDestroyed) return false;
+    // the arena's reward chest is each game's own: the game writes it with its own choice of gold or silver, keeps it on
+    // the trapdoor, and its arena_end scene opens it (DungeonRunner.gml, Std.gml __setup_arena)
+    if (node == mistrimulti_dg_reward_chest()) return false;
     return mistrimulti_dg_category_ok(object_id_to_object_category(node.object_id));
 }
 
@@ -164,6 +168,12 @@ function mistrimulti_dg_category_ok(cat) {
 }
 
 // ---- engine adapters (the only places that enumerate instances) -------------------------------------------------------
+
+function mistrimulti_dg_reward_chest() {
+    var chest = undefined;
+    with (obj_dungeon_ladder_down) chest = self[$ "linked_chest"];
+    return chest;
+}
 
 function mistrimulti_dg_node_list() {
     var out = [];
@@ -1183,8 +1193,11 @@ function mistrimulti_dg_node_state(n, hp, open) {
 
 function mistrimulti_dg_open_chest(n) {
     if (n[$ "is_open"] == true || n.prototype[$ "chest"] == undefined) return;
-    n.is_open = true;
     var rd = n[$ "renderer"];
+    // This game is opening it right now: the loot is dropped by the end of that animation, and only if the sprite is still
+    // the opening one (Breakables.gml). Leave it to finish.
+    if (rd != undefined && instance_exists(rd) && rd.sprite_index == n.prototype.chest.opening_sprite && rd.image_speed != 0) return;
+    n.is_open = true;
     if (rd != undefined && instance_exists(rd)) {
         rd.set_sprite(n.prototype.chest.open_sprite);
         rd.image_speed = 0;
@@ -1832,6 +1845,13 @@ function mistrimulti_dg_interact(node) {
         mistrimulti_dg_fail(d, e);
         return undefined;
     }
+}
+
+// object.chest_open_guard: a sword or fire opens a chest without object.interact (Slash.gml), so it is claimed the same way.
+function mistrimulti_dg_chest_guard(ctx) {
+    if (ctx[$ "source"] != "slash") return undefined;
+    if (mistrimulti_dg_interact(ctx.node) == true) return false;
+    return undefined;
 }
 
 function mistrimulti_dg_new_doppel() {
