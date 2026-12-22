@@ -415,6 +415,16 @@ class Fake:
             self.factories.data.remove(node)
         return True
 
+    def erase_by_parent(self, grid, node):
+        """erase_object_node_by_parent for a building: the node, its cells and its interior are gone, nothing drops."""
+        for k in range(len(grid.node_parent)):
+            if grid.node_parent[k] is node:
+                grid.node_parent[k] = None
+                grid.node_object_id[k] = None
+        self.buildings.remove(node)
+        self.dynamic.pop(node.dyn_index, None)
+        return True
+
     def erase_rug(self, grid, i):
         node = grid.node_rug_parent[i]
         if node is None:
@@ -518,7 +528,7 @@ class Fake:
             "file_exists": lambda p: p in self.files,
             "try_read_json_file": lambda p: gml.from_json(json.loads(self.files[p])),
             "string_lower": lambda s: s.lower(),
-            "erase_rug_node": self.erase_rug, "find_item_prototype": self.find_item_prototype, "can_pick_node": self.can_pick_node,
+            "erase_rug_node": self.erase_rug, "erase_object_node_by_parent": self.erase_by_parent, "find_item_prototype": self.find_item_prototype, "can_pick_node": self.can_pick_node,
             "animals_using_toy": lambda node: 0, "try_string_to_infusion": lambda s: "inf:" + s,
             "List": make_list, "quality_to_range_pattern": lambda q: 0, "RangePattern": G(One=0, OneByThree=1),
             "INPUT": G(check=lambda key: False), "InputId": G(UseToolCharged=5), "ToolType": G(Axe=0, PickAxe=1, Shovel=2),

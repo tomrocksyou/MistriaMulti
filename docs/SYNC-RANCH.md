@@ -16,7 +16,7 @@ never run in the real game.** The assumptions that only the game can confirm are
 | Daily animal work (hearts, ageing, production, breeding) | host | guests never produce: `animal.production_gate` is false for them |
 | The farm pet: name, hearts, fed, petted | host | in the world record; feeding is a paid action, petting a reported one |
 | Furniture, blueprints, floors, wallpapers | host | **paid action** |
-| New buildings | host | announced to guests when the host finishes one; guests cannot finish them |
+| New and removed buildings | host | announced to guests when the host finishes or removes one; guests cannot finish, rename or remove them |
 | Apiaries and terrariums: the request and its reward | host | the request is in the world record; handing over the item is a paid action |
 | Farm expansion, house size, upper floor, house look | host | **reported action** (the carpenter's menu charges at once) |
 
