@@ -475,6 +475,118 @@ def test_refusals_and_hostile_requests():
           "rubbish requests and forged removals change nothing")
 
 
+def slotted_bag(fake, items):
+    """An inventory of real slots, like Inventory.gml: remove(id, n) takes the FIRST slots with that item id whatever their
+    infusion or photo, slot_with_item(item) finds the slot holding exactly that item (LiveItem.partial_eq)."""
+    slots = [G(item=item, count=1) for item in items]
+    same = lambda a, b: a.item_id == b.item_id and a.get("infusion") == b.get("infusion") and a.get("date_photo") == b.get("date_photo")
+
+    def take(slot, n=1):
+        slot.count -= n
+        if slot.count <= 0:
+            slot.item, slot.count = None, 0
+
+    for slot in slots:
+        slot.remove = lambda n, slot=slot: take(slot, n)
+
+    def remove(item_id, n=1):
+        for slot in slots:
+            if n > 0 and slot.item is not None and slot.item.item_id == item_id:
+                k = min(slot.count, n)
+                take(slot, k)
+                n -= k
+
+    inv = fake.ari.inventory
+    inv.item_id_quantity = lambda i: sum(s.count for s in slots if s.item is not None and s.item.item_id == i)
+    inv.remove = remove
+    inv.slot_with_item = lambda item: next((s for s in slots if s.item is not None and same(s.item, item)), None)
+    return slots
+
+
+def place_item(node, item, x, y):
+    """test_ranch.use_item with a given LiveItem (its own infusion and photo)."""
+    fake = node.fake
+    proto = fake.protos[item.item_id]
+    item.prototype = proto
+    node.hook("mistrimulti_ranch_use_guard", item)
+    ctx = G(grid=fake.grids[HOME], x=x, y=y, proto=fake.node_protos()[proto.object], stack_count=0, rotation=0)
+    return node.hook("mistrimulti_ranch_place_guard", ctx)
+
+
+def test_placing_takes_the_very_item_placed():
+    world = make_world(201)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    settle(world, 3000)
+    plain, infused = G(item_id=ITEM_CHAIR, infusion=None), G(item_id=ITEM_CHAIR, infusion="glow")
+    slots = slotted_bag(g1, [plain, infused])
+    assert place_item(n1, infused, 10, 10) is False
+    settle(world, 4000)
+    assert obj(host, 10, 10) == O_CHAIR
+    left = [s.item for s in slots if s.item is not None]
+    assert left == [plain], "the infused chair was placed, so the plain one stays: " + str([i.get("infusion") for i in left])
+    assert_clean(world)
+    print("PASS: a guest's placement takes the item that was placed out of the bag, not another of the same kind")
+
+
+def test_date_photo_is_not_lost_by_placing():
+    world = make_world(202)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    settle(world, 3000)
+    photo = G(item_id=ITEM_CHAIR, infusion=None, date_photo=3)
+    slots = slotted_bag(g1, [photo])
+    g1.notes.clear()
+    assert place_item(n1, photo, 10, 10) is False
+    settle(world, 4000)
+    assert obj(host, 10, 10) is None and slots[0].item is photo and g1.notes, "the photo stays in the bag and the player is told"
+    # An empty frame (no photo on the item) is placed as any piece.
+    empty = G(item_id=ITEM_CHAIR, infusion=None)
+    slotted_bag(g1, [empty])
+    assert place_item(n1, empty, 10, 10) is False
+    settle(world, 4000)
+    assert obj(host, 10, 10) == O_CHAIR
+    assert_clean(world)
+    print("PASS: a guest cannot lose a date photo by placing it (the host could not keep the picture)")
+
+
+def test_full_chest_taken_by_the_host_spills_once():
+    world = make_world(203)
+    host, g1, g2 = fakes(world)
+    n0 = world.games[0].node
+    stand(world, HOME)
+    for f in (host, g1, g2):
+        f.grids[HOME].write_node(6, 2, O_CHEST, 0).contents[ITEM_LAMP] = 3      # containers are synced: every copy is full
+    settle(world, 3000)
+    swing(n0, 6, 2)
+    settle(world, 4000)
+    assert [obj(f, 6, 2) for f in (host, g1, g2)] == [None] * 3
+    spilled = [f.spilled.get(ITEM_LAMP, 0) for f in (host, g1, g2)]
+    assert spilled == [3, 0, 0], "only the host's game throws the contents out: " + str(spilled)
+    assert_clean(world)
+    print("PASS: a full chest the host picks up spills its contents once, not once more in every guest's game")
+
+
+def test_no_second_placement_of_the_same_item_while_unanswered():
+    world = make_world(204)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    settle(world, 3000)
+    hold(g1, ITEM_CHAIR, 1)
+    world.net.blocked.add((1, 0))          # the guest hears the host, the host does not hear the guest
+    assert use_item(n1, ITEM_CHAIR, 10, 10, location=HOME) is False
+    settle(world, 10800)                            # longer than the wait the guest allows one paid request
+    assert use_item(n1, ITEM_CHAIR, 14, 4, location=HOME) is False
+    world.net.blocked.discard((1, 0))
+    settle(world, 20000)
+    chairs = sum(1 for x, y in ((10, 10), (14, 4)) if obj(host, x, y) == O_CHAIR)
+    assert chairs + g1.items[ITEM_CHAIR] == 1, "one chair: %d in the world, %d in the bag" % (chairs, g1.items[ITEM_CHAIR])
+    print("PASS: a slow host: one item cannot be placed twice while the first placement is unanswered")
+
+
 def test_single_player_untouched():
     world = make_world(191, guests=1)
     host, g1 = fakes(world)

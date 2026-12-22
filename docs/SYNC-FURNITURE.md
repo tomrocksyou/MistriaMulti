@@ -23,7 +23,7 @@ What the game does, and what the mod did with it. Game files are the decompiled 
 | Blueprints (new buildings) | `use_item.gml:126-139` | paid request; the host finishes buildings | none |
 | Chests | `GridUtils.gml:287-321`: erasing a chest drops its contents | a guest's pick-up dropped its replica contents as private items | refused for guests while not empty (below) |
 | Fences, sprinklers | furniture, but the farm sync owns them (`docs/SYNC-FARM.md`) | a guest's pick-up is a reported edit | **not changed**: two guests picking the same fence can both get it |
-| Date photos | `use_item.gml:122` copies the photo into the node | placement records carry no photo | **not changed** (a guest's copy shows no photo); a guest's pick-up of one is refused |
+| Date photos | `use_item.gml:122` copies the photo into the node | placement records carry no photo | a guest cannot put one up (it would lose the picture); a guest's copy of the host's shows no photo; a guest's pick-up of one is refused |
 | Who may build | | nobody could be stopped | new world option |
 
 ## Picking up
@@ -86,6 +86,14 @@ Unchanged protocol (`docs/SYNC-RANCH.md`, "Placements"); fixed around it:
 
 Moving a piece is picking it up and placing it again: two requests, each applied once.
 
+## What a guest pays, and what is in a chest
+
+* A guest's paid placement takes the very item used out of the bag (same infusion), not the first of its kind.
+* While a paid request is unanswered no second one is made, however slow the connection is.
+* A guest cannot put up a date photo (the picture lives in its own save and the host could not keep it): it stays in the bag.
+* When the host picks a chest up, each guest's copy is emptied before it is removed, so the contents are thrown out once, by
+  the host's game, and not again in every guest's.
+
 ## Who may build (world option)
 
 `build` in `worlds/<world>/options.json`: `"all"` (default; also for worlds made before the option) or `"host"`. It covers placing,
@@ -137,7 +145,7 @@ upgrades and farm expansion, animals, crops or chests.
 
 ```sh
 python3 tests/test_furniture.py           # about 2 minutes
-python3 tests/mutate_furniture.py         # 23 rules broken in turn; each must make a test fail
+python3 tests/mutate_furniture.py         # 27 rules broken in turn; each must make a test fail
 ```
 
 | Test | What it checks |
