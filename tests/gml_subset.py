@@ -1113,7 +1113,7 @@ class Interpreter:
             "string_replace_all": lambda s, a, b: s.replace(a, b),
             "json_stringify": to_json, "json_parse": json_parse,
             "is_struct": lambda v: isinstance(v, dict), "is_array": lambda v: isinstance(v, list),
-            "is_string": lambda v: isinstance(v, str), "is_real": is_real, "typeof": gml_type,
+            "is_string": lambda v: isinstance(v, str), "is_real": is_real, "typeof": gml_type, "real": float,
             "struct_exists": struct_exists, "struct_remove": struct_remove, "struct_get_names": struct_get_names,
             "floor": lambda v: math.floor(number(v, "floor")), "min": lambda *v: min(number(x, "min") for x in v),
             "max": lambda *v: max(number(x, "max") for x in v),

@@ -66,16 +66,17 @@ function mistrimulti_farm_state() {
     return r.farm;
 }
 
-// The farm plus every saved static location that has forageables or dig sites (never the mines, which are
-// generated for each player).
+// The farm plus every saved static location that has forageables or dig sites, or respawns its placed objects every
+// night (the Dragonsworn Glade: flowers and bushes only). Never the mines, which are generated for each player.
 function mistrimulti_farm_location_ids(f) {
     if (f.ids != undefined) return f.ids;
-    var ids = [LocationId.Farm];
+    var ids = [real(LocationId.Farm)]; // an enum constant is int64, which the is_real checks on a ref do not accept
     if (LOCATIONS != undefined) {
         for (var i = 0; i < LocationId.LEN; i++) {
             var loc = LOCATIONS[i];
             if (i == LocationId.Farm || i == LocationId.Dungeon || !is_struct(loc) || loc.serializable != true) continue;
-            if ((is_real(loc.forageables) && loc.forageables > 0) || (is_real(loc.dig_sites) && loc.dig_sites > 0)) array_push(ids, i);
+            if ((is_real(loc.forageables) && loc.forageables > 0) || (is_real(loc.dig_sites) && loc.dig_sites > 0)
+                || loc[$ "reset_every_night"] == true) array_push(ids, i);
         }
     }
     f.ids = ids;
@@ -203,8 +204,10 @@ function mistrimulti_farm_sig_count(cat) {
     return mistrimulti_farm_value_count(cat);
 }
 
+// The game's own values may be int64 (the CropFlag bits a spawned forageable or crop is written with are enum values).
 function mistrimulti_farm_num(v) {
-    return is_real(v) ? clamp(round(v), -1000000, 1000000) : 0;
+    var t = typeof(v);
+    return t == "number" || t == "int64" ? clamp(round(real(v)), -1000000, 1000000) : 0;
 }
 
 // The state of a node as whole numbers; mistrimulti_farm_set_values is the exact inverse.
@@ -1139,8 +1142,11 @@ function mistrimulti_farm_op_harvest(f, ls, peer, res) {
         node.day_count = 0;
         mistrimulti_farm_redraw(ls, node);
     } else {
-        node.has_fruit = false;
-        node.fruiting_days = 0;
+        // As tree_attempt_drop_fruit: only dropping fruit restarts the ripening; a bare tree's shake changes nothing.
+        if (node.has_fruit == true) {
+            node.has_fruit = false;
+            node.fruiting_days = 0;
+        }
         mistrimulti_farm_redraw(ls, node);
     }
     res.ok = true;

@@ -8,7 +8,8 @@ logic and wiring are tested with the engine stubbed (`python3 tests/test_farm_sy
 ## What is synchronised
 
 The farm, plus every other static location whose `LOCATIONS[i].forageables` or `.dig_sites` is above zero
-(forageable and dig-site nodes grow there too), and the inside of every player building (greenhouse, barn, coop, mini
+(forageable and dig-site nodes grow there too) or which respawns its placed objects every night (`reset_every_night`:
+the Dragonsworn Glade), and the inside of every player building (greenhouse, barn, coop, mini
 museum), each named by its building's place on the farm instead of by `dyn_index`; see `docs/SYNC-BUILDINGS.md`.
 
 | Object (category) | Host's own play | A guest's action |
