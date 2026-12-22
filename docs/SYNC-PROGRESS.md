@@ -4,7 +4,7 @@ What a player has earned (recipes, mail, quests, romance, ...) belongs to that p
 audits everything the game saves, decides which side owns each part and why, and describes how the personal part is stored,
 restored, committed with the host's save and kept consistent with the shared world.
 
-Code: `mod/mistrimulti/gml/MistriMultiProgress.gml` (progress records, save commit, one partner per NPC), with small hooks in
+Code: `mod/mistrimulti/gml/MistriMultiProgress.gml` (progress records, save commit, the romance registry), with small hooks in
 `MistriMultiPlayerData.gml` (record schema), `MistriMultiPlayerSync.gml` (handshake and checkpoints) and `MistriMultiBoot.gml`.
 It runs on the event layer (`docs/EVENT-LAYER.md`). The core character record is described in `docs/PLAYER-DATA.md`.
 
@@ -18,7 +18,8 @@ It runs on the event layer (`docs/EVENT-LAYER.md`). The core character record is
 - **A new guest is a new character**, not a copy of the host: the game's new-game values for every personal field (default
   recipes, default cosmetics, starter inventory, an empty inbox with the first letters, no quests, no relationships). The
   only exception is the *seen cutscene history*, which starts as the host's: a story scene the host already played has had its
-  effects on the world, and replaying it for a guest would apply them twice.
+  effects on the world, and replaying it for a guest would apply them twice. The host's private romance scenes are left out of it
+  (see [Same villager](#same-villager-decided)).
 - **Fail soft and never overwrite what cannot be read.** Every network field is validated; a section the game cannot restore
   is not uploaded afterwards; a damaged host record is refused and recovered from its backup instead of being replaced.
 
@@ -138,38 +139,70 @@ has two consequences that are by design:
 - A guest's friendship, status and daily availability (`talk_flag`, `gift_flag`) are the guest's: talking to a villager once a day
   is per player; a villager is not "used up" for everybody.
 
-**Coherence.** The host keeps one **claim registry**: villager → the player who is dating, engaged to or married to them. It is
-derived from the records (the host's own relationships and every stored core record), so the personal data and the world
-fact can only differ for the moment between a change and the next checkpoint.
-
 **Shared hearts (world option, 0.3.1).** When the host starts a new world they choose *Hearts with villagers*: each
 player's own (the default, recommended) or shared by everyone. With shared hearts the host's villagers hold the one value
 per villager; a guest's gain (the game's `npc.heart_points` filter) is sent to the host (`heart_add`), added once and
 broadcast (`hearts`), and a guest's own record no longer restores hearts. Relationship status, dates, marriage and heart
-events stay per player, and the exclusivity below still applies. Options are stored in `worlds/<world>/options.json` on the
-host and sent in the host's frame (`o`). Code: `MistriMultiHearts.gml`; tests: `test_event_features.py`
-(`test_shared_hearts`, `test_own_hearts`). A heart level set directly by a cutscene in a guest's game is not shared.
+events stay per player (several players may still date and marry the same villager). Options are stored in
+`worlds/<world>/options.json` on the host and sent in the host's frame (`o`). Code: `MistriMultiHearts.gml`; tests:
+`test_event_features.py` (`test_shared_hearts`, `test_own_hearts`). A heart level set directly by a cutscene in a guest's game is
+not shared.
 
-**Exclusivity (decided).** A villager can be romantically involved with **one player at a time**; friendship and "best friend"
-stay open to everyone.
+### Same villager (decided)
 
-1. The first claim wins. Claims last as long as the status stays dating, fiancé or spouse, even while the player is offline.
-2. While a villager is claimed by someone else, their *pink* romance prompts are greyed out for every other player
-   (`dialogue.romance_prompt_guard`; the claims are broadcast within a second and sent to every game that joins).
-3. If two players get past the prompt at nearly the same time, the host keeps the first claim, **downgrades the later player's
-   record to "best friend"** before saving it, and tells that player's game, which sets the status back to "best friend"
-   (only "dating" can be revoked this way; engagement needs a "dating" status, so it cannot race).
-4. A break-up (the status leaving the romantic states) releases the claim. Players are never removed from a claim by absence.
-5. The host's own partner is protected the same way: a guest cannot start dating the host's spouse, and the host cannot take a
-   guest's partner (the host's game is set back to "best friend" the same way).
+**Several players may date, get engaged to and marry the same villager**, each in their own game; nobody has to. (Before this change a
+villager could be romantically involved with one player at a time; that rule, its greyed-out prompts and the downgrade of a later
+claim are gone.)
 
-**Spouses (registry).** Next to the claims the host keeps `romance_spouse` (villager -> player), derived from the same records at the
-same moments, for the status "spouse" only: a player has **one** spouse (the first the records name; the game has one
-`ARI.spouse()`), and only a villager the player also holds in the claims. The host's own spouse is included. The `romance_claims`
-event carries it (`{ claims, spouses }`, sent to a game that joins and whenever it changes); a guest keeps only the entries that its
-claims list confirms (`mistrimulti_romance_spouse_view`, at most 256 names). `MistriMultiStory.gml` reads it to move the spouses of
-other players into the farm house in every game. The entry stays while the player is away and ends only when the record says the
-marriage ended. Debug: `mistrimulti.progress` lists `spouses`.
+Why this is safe, from the game's scripts (`gamesrc`): every romance decision reads the game's own relationship fact
+`<npc>_status`, which is personal (core record `relations.status`):
+
+| Game code | What it reads | So, with two players married to the same villager |
+| --- | --- | --- |
+| `Npc.is_spouse/is_fiance/is_dating/is_roommate` (`Npc.gml:614-637`), `Ari.spouse/fiance` (`Ari.gml:971-995`) | `<npc>_status` of this game | each player's game sees its own spouse; the others see a villager |
+| proposal prompt (`par_NPC.gml:1211-1236`): ring, 10 hearts, dating, no fiancé or spouse | this player's status and hearts | each player proposes independently |
+| `process_proposal`, wedding date picker (`AriUtils.gml:570-656`) | `ARI.proposal_date`, `ARI.wedding_date` (personal) | each player has their own wedding day |
+| wedding: requested on waking when `CALENDAR.time == ARI.wedding_date` without an eligibility check (`AriUtils.gml:85-88`), sets `spouse` at its end (`Mist.gml:1012-1016`), ends the day (`Mist.gml:925-941`) | this player's fiancé | the second player's wedding plays in their own game only, like the first's; it ends that player's day (`docs/SYNC-CLOCK.md`: they wait for the host's day to end) |
+| romantic-choice heart events (`romantic_choice_warning`; skipping one sets `best_friend` unless dating, `Mist.gml:557-571`) and every heart event (`check_cutscene_eligible` refuses a seen scene, `Mist.gml:288`) | this game's scene history | dating goes through the villager's heart events, so a new character must not inherit the host's (below) |
+| roommate schedule and bed at a new day (`NpcDatabase.gml:321-345`, `roommate_to_sleep`, `spouse_wake_position`, `NpcUtils.gml:152-195`), bed offsets (`Furniture.gml:1925-1943`), `spouse_slept_in_double_bed_night_before` (`EndDay.gml:83-88`) | this game's spouse and `ARI.last_bed_used` (personal) | the villager sleeps next to *this* player's bed in each spouse's game |
+| sleeping (`Interact.gml:720-731`, `MistriMultiClock.gml`), `held_child`, children (`Children.gml`, `NewDay.gml:184-189`, `Npc.gml:651-671`), spouse lines (`TextboxMenu.gml:214`), relationship page (`RelationshipsMenu.gml:16`) | this game's spouse and `ARI.children` (personal) | children, the spouse in the sleep scene, spouse dialogue and lunch/gifts (data files, keyed on the same facts) belong to each player in their own game |
+
+**Decision.** In each player's own game the villager is that player's spouse, through the game's own code and nothing else. In
+every other game the villager is housed at the farm as "the spouse of another player" (roommate schedule, never the bed when that
+game's player has a spouse of their own; no spouse dialogue, gifts, kiss or children), exactly as a guest's spouse is today. The
+villager's body is one: the host's day plan carries the roommate schedule, which every married player's game gives the villager
+anyway. The wedding and the move-in (the roommate schedule from the next morning) are private to the player who marries.
+
+This is the option that cannot corrupt anyone's data: the mod never writes a relationship status, a record or a host fact because of
+another player (no downgrade, no revoke, no lock), the host's own romance lives only in the host's save, and every player's romance
+lives only in their record. The alternatives were rejected: one shared spouse would need one game to write another player's
+status; hiding the villager from the second player would break the first's game (the villager is one body).
+
+**Prompts.** `dialogue.romance_prompt_guard` stays registered and never greys a prompt out. **`romance_revoke`** stays a known
+event kind (so an older host's message is not an error) and is ignored.
+
+**New characters and the host's romance scenes.** A new character starts with the host's cutscene history (a scene the host played
+has had its effects on the world), but **without the host's private romance scenes**: a cutscene with a romantic choice, a heart
+level change or the marriage-and-children test target, unless the world depends on it (a world gate reads it, it belongs to the main
+or dragon story, removes objects or starts or advances a story quest). Otherwise a guest could never see a heart event the host
+had seen, and could not date a villager the host dated. The story sync owns the classification and lends it to the progress
+records (`story_new_character_scenes` in the runtime); without it (or if it fails) the whole history is kept as before.
+
+### Registry
+
+The host keeps, derived from the records (the host's own relationships and every stored core record), two maps:
+
+- `romance`: villager → **the list of players** dating, engaged to or married to them (information; the guests get it as `claims`).
+- `romance_spouse`: villager → the list of players married to them, for the status "spouse" only. A player has **one** spouse (the
+  first the records name; the game has one `ARI.spouse()`). The host's own spouse is included.
+
+Both are rebuilt at every host session from the records (the order does not matter) and updated whenever a record is stored and
+every second for the host. The `romance_claims` event carries them (`{ claims, spouses }`, sent to a game that joins and whenever
+they change); a guest accepts at most 256 villagers, lists of at most 64 valid identities, and a spouse only if the claims name the
+same player for that villager (`mistrimulti_romance_view`). `MistriMultiStory.gml` reads the spouses to house the spouses of other
+players at the farm in every game. An entry stays while the player is away and ends only when the record says the marriage ended;
+one player's divorce leaves the others' marriages to the same villager in place. Debug: `mistrimulti.progress` lists `romance`,
+`spouses` and, on a guest, `romance_view`.
 
 ## Records
 
@@ -250,7 +283,8 @@ An oversized section is never sent; the guest reports it and stops sending that 
 | `progress_saved` | host → guest | revision n is stored |
 | `progress_error` | host → guest | refused or needs recovery; names the offending section |
 | `progress_flush` | host → guests | send your state now (a day ended, the host is about to save) |
-| `romance_claims`, `romance_revoke` | host → guests | the claim registry; a status to set back to "best friend" |
+| `romance_claims` | host → guests | the romance registry (`claims`, `spouses`: villager → players) |
+| `romance_revoke` | (none) | sent by older versions (the one-partner rule); ignored |
 
 1. The guest's core handshake is unchanged. After the core record (or "start") is applied, the guest sends `progress_request`.
    The host answers only for the identity its core handshake admitted (so duplicates and the host's own identity are refused once).
@@ -310,6 +344,8 @@ Result: reloading a host save, from the same slot or after a crash, brings the w
 These are personal in nature and still **copied from the host's save** into a new guest's game (not carried):
 
 - Villager dialogue counters and date counters that data files write as world facts (`da_<npc>_<date>`, ...).
+- A guest whose character was made before per-player romance keeps the host's romance scenes that were copied into it then (they cannot be
+  told apart from scenes the guest watched); 'New character' gives a clean history.
 - Other saved appearance presets, `last_bed_used`, `save_position`, `active_mist_sight`, transient buffs and `status_effects`.
 - The statistics logs (cooked, caught, harvests, purchases, ...), so log-based achievements start from the host's totals.
 - Date photos.
@@ -328,7 +364,8 @@ being able to run either. Each of these must be confirmed in the game (the check
 
 1. `save.game_saving` and `save.game_loaded` fire as documented for the host's autosave and manual saves, and the loaded save's
    path gives the commit name (`game-<id>-autosave.sav` → `game-<id>-autosave_sav`).
-2. `dialogue.romance_prompt_guard` greys out every pink prompt (dating, confession, proposal) of the NPC in the textbox.
+2. Romance prompts and heart events depend only on this game's own relationship facts and scene history (the scripts say so; the
+   dialogue and schedule data files could not be read): see [Same villager](#same-villager-decided).
 3. `json_stringify` writes a struct member holding `undefined` as `null` and `json_parse` returns `undefined`/`pointer_null` for it
    (the code accepts both and an absent key).
 4. `file_rename` replaces an existing file (the core record already relies on it), and `try_read_json_file` returns `undefined` for a
@@ -355,11 +392,15 @@ identity files over the event layer and its simulated network, with only the gam
 validation of 43 malformed sections and records, migration, readiness gating, a new guest, delta uploads, returning guests in
 other slots and accounts, a core-only record, crash between checkpoints, damaged/foreign/newer records, an interrupted host write,
 refused and oversized sections, protocol abuse and replays, the flush, the save commit and rollback (including restarts, missing,
-damaged and foreign commits, two generations), one partner per NPC (race, break-up, host partner, restart, late joiner), the spouse
-registry (only marriages, one spouse per player and per villager, break-ups, restarts, a player who is away, a late joiner, a hostile
+damaged and foreign commits, two generations), the spouse
+registry (only marriages, several players per villager, one spouse per player, break-ups, restarts, a player who is away, a late joiner, a hostile
 list), the story-rewards ledger section (round trip, 12 malformed variants, empty for a new character, replacing the host's), a 134 KB
 record in multi-chunk blobs, and a section that fails to restore. It also needs `python3 tests/test_event_features.py` and
-`python3 tests/test_event_layer.py` to keep passing. None of this runs the real game.
+`python3 tests/test_event_layer.py` to keep passing. `python3 tests/test_romance.py` covers the same villager: two players date and
+marry them (lossy network), a guest marrying the host's spouse changes no host data and no other record, an old `romance_revoke`
+is ignored, rejoin and host restarts (records in any order), a first spouse leaving while the second is away, a new character
+without the host's romance scenes, and the farm house in `MistriMultiStory.gml`; `python3 tests/mutate_romance.py` breaks those
+rules one at a time. None of this runs the real game.
 
 ## In-game checklist
 
@@ -367,7 +408,7 @@ Use two game installs (or one plus the `tests/test_live_game.py` peer), a host w
 `mistrimulti.player_data` in the MMAPI debug console when it is enabled. Tick each item.
 
 1. Startup: the log shows no error; the manifest hooks `save.game_saving`, `save.game_loaded`, `dialogue.romance_prompt_guard` are
-   accepted by MOMI.
+   accepted by MOMI (the guard never locks anything).
 2. **New guest.** Join; create the character. Check: default recipes only, empty quest log (story quests as the host), a welcome
    letter, tutorials appear, host-only unlocks (cosmetics, recipes) are absent. The guest becomes visible to the host only after the
    record loads.
@@ -380,11 +421,14 @@ Use two game installs (or one plus the `tests/test_live_game.py` peer), a host w
    quest advanced by the host shows as the host's on the guest after rejoining. Look at the quest menu for odd entries.
 7. **Cutscenes.** A cutscene the host saw is not replayed for a new guest; a romance scene the guest plays is saved and not
    replayed after rejoining.
-8. **Romance.** Guest A starts dating a villager; guest B's pink prompts for that villager are greyed within seconds, other villagers
-   stay open. A breaks up: B can start. Try both at once (race): the second is told and set back to "best friend". Check the host's
-   own partner is protected. Check that proposals/weddings for the guest work (children, wedding date). The guest's spouse lives at
-   the farm in the host's game too: `mistrimulti.progress` on the host lists them under `spouses`; the full check is in
-   `docs/SYNC-STORY.md`, checklist 23 to 30. Dating or engaged is not a spouse (`spouses` stays empty).
+8. **Romance.** Guest A and guest B date the same villager: no pink prompt is greyed for either, and both stay "dating" after a
+   rejoin. Both propose and marry (different wedding days): each wedding plays only in its player's game and ends that player's
+   day. The next morning the villager sleeps next to A's bed in A's game and next to B's bed in B's game, and stands in the house in
+   the host's game (or has the bed if the host has no spouse); spouse dialogue, lunch, gifts and the kiss appear only for A and B.
+   `mistrimulti.progress` on the host lists both under `spouses`. A divorces: the villager stays at the farm (B's spouse). A guest
+   marries the host's spouse: the host's game still treats them as its spouse. A new guest of a host who has seen a villager's
+   heart events gets those heart events. The full farm check is in `docs/SYNC-STORY.md`, checklist 23 to 30. Dating or engaged is
+   not a spouse (`spouses` stays empty).
 9. **Children / pending child** of a guest survive a rejoin; `report_children_facts` shows the right facts.
 10. **Host save commit.** Guests play; the host sleeps (autosave). Check `commits/game-<id>-autosave_sav.json` exists and holds the
     guests' records. Let a guest gain items, then kill the host game without saving and load that autosave: the guest returns to the

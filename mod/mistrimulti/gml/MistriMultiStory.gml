@@ -167,6 +167,8 @@ function mistrimulti_story_debug() {
 // ---- registration ----------------------------------------------------------------------------------------------
 
 function mistrimulti_story_register_events() {
+    var r = __mistrimulti_runtime();
+    r.story_new_character_scenes = mistrimulti_story_new_character_scenes;
     mistrimulti_event_register("story_claim", { on_request: mistrimulti_story_claim_request, on_result: mistrimulti_story_claim_result,
         on_reply: mistrimulti_story_claim_reply });
     mistrimulti_event_register("story_delta", { on_event: mistrimulti_story_delta_event });
@@ -1371,8 +1373,8 @@ function __mistrimulti_story_housemates() {
     if (!is_struct(map)) return out;
     for (var i = 0; i < NpcId.LEN; i++) {
         var name = npc_id_to_string(i);
-        var owner = map[$ name];
-        if (!is_string(owner) || owner == r.uid || NPCS[i].is_roommate()) continue;
+        // Several players may be married to the same villager: the villager lives here if any of them is somebody else.
+        if (!__mistrimulti_story_married_elsewhere(map[$ name], r.uid) || NPCS[i].is_roommate()) continue;
         // Only a villager the player can marry (a stored record can say anything; the registry itself keeps one spouse a player).
         var kind = NPCS[i].prototype;
         if (is_struct(kind) && kind[$ "dateable"] == false) continue;
@@ -1381,6 +1383,13 @@ function __mistrimulti_story_housemates() {
         if (pet != undefined && !NPCS[pet].is_roommate()) array_push(out, { i: pet, pet: true });
     }
     return out;
+}
+
+// The registry lists, for a villager, the players married to them (MistriMultiProgress.gml). True when one of them is another player.
+function __mistrimulti_story_married_elsewhere(owners, me) {
+    if (!is_array(owners) || array_length(owners) > 64) return false;
+    for (var i = 0; i < array_length(owners); i++) if (is_string(owners[i]) && owners[i] != me) return true;
+    return false;
 }
 
 // The schedule the game gives its roommates today (NpcDatabase.npcs_on_new_day).
@@ -1472,9 +1481,38 @@ function __mistrimulti_story_house_pass(st, morning) {
     for (var m = 0; m < array_length(homes); m++) {
         if (listed[$ homes[m]] == true) continue;
         struct_remove(st.homes, homes[m]);
+        // This game's player married the villager (or their owner) too: the villager is the game's own roommate now and stays.
+        if (NPCS[real(homes[m])].is_roommate()) continue;
         try { __mistrimulti_story_move_out(st, real(homes[m])); }
         catch (e) { __mistrimulti_story_warn("A villager could not leave the farm house: " + string(e)); }
     }
+}
+
+// ---- a new character's romance scenes --------------------------------------------------------------------------------------------
+// A new character starts with the host's cutscene history (MistriMultiProgress.gml), because a scene the host watched has had its
+// effects on the world. A romance scene of the host (a heart event, a romantic choice, the wedding: personal in the game's data) is
+// the host's alone; a new player keeps it only if the world depends on it (a world gate reads it, or it is part of the main or dragon
+// story, removes objects, or starts or advances a story quest). Otherwise the new player would never get the villager's heart
+// events (the game does not play a seen scene again, Mist.check_cutscene_eligible), and could not date a villager the host dated.
+function __mistrimulti_story_scene_romance(st, name) {
+    if (!is_string(name) || !CUTSCENES.contains_key(name) || st.gate_scenes[$ name] == true) return false;
+    var c = CUTSCENES.get(name);
+    if (c.romantic_choice_warning == undefined && array_length(c.heart_level_changes) == 0
+        && c.test_target != SceneTestTarget.MarriageAndChildren) return false;
+    return c.test_target != SceneTestTarget.MainStory && c.test_target != SceneTestTarget.DragonStory
+        && array_length(c.object_removals) == 0 && c.nuke == undefined && !__mistrimulti_story_quests_in(c.quest_to_start)
+        && !(is_string(c.quest_to_progress) && __mistrimulti_story_quests_in([c.quest_to_progress]));
+}
+
+// The cutscenes a new character starts with, from the host's history `names`: everything but the host's private romance scenes.
+// The whole list when the game's data could not be read.
+function mistrimulti_story_new_character_scenes(names) {
+    var st = __mistrimulti_story();
+    __mistrimulti_story_data(st);
+    if (!st.data_ok || !is_array(names)) return names;
+    var out = [];
+    for (var i = 0; i < array_length(names); i++) if (!__mistrimulti_story_scene_romance(st, names[i])) array_push(out, names[i]);
+    return out;
 }
 
 // game.new_day: every villager has just been put at the start of today's schedule by the game.

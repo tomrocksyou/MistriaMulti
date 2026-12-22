@@ -40,7 +40,8 @@ Start the game from Steam as usual.
   world, friends get your world as of your last save, so sleep once first. If a friend sees "The host has started a new world but has
   not saved it yet", just sleep or save once and have them press **Join again**.
   When you start a **new** world you also choose how hearts with villagers work: each player's own (recommended) or shared.
-  Dating and marriage are always per player, and two players can't date or marry the same villager.
+  Dating and marriage are always per player, and several players may date and marry the same villager if they like: in your
+  game they are your partner, in the others' games they are a friend who lives at the farm.
 - **Join:** **Multiplayer** on the title screen (or New Game > **Multiplayer**) > **Join a game**. Pick the host from the list, or choose **Type an address** and type
   the host's `100.` address. Type the password if asked. The host's world downloads and opens.
   **A character per world:** on **New Game** you make a new character for that world in the game's character editor (your solo

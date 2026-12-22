@@ -334,8 +334,8 @@ a new day `npcs_on_new_day` gives a roommate the schedule `Schedules/roommate_sc
 floor; `perform_schedule_swap` puts a roommate whose schedule is "away/at home" at home with the routine `<npc>_roommate`; and
 `process_t2_action` ignores the schedule's animation, outfit, activity and routine actions for a roommate at the farm.
 
-**The registry.** The host's claim registry (`docs/SYNC-PROGRESS.md`) already derives, from every stored record and from the host's own
-relationships, who is dating, engaged to or married to whom. It now also keeps `romance_spouse` (villager -> player) for the status
+**The registry.** The host's romance registry (`docs/SYNC-PROGRESS.md`) already derives, from every stored record and from the host's own
+relationships, who is dating, engaged to or married to whom. It now also keeps `romance_spouse` (villager -> the players married to them) for the status
 "spouse" only, **one spouse per player** (the first the records name; the game has one `ARI.spouse()`), only for a villager the player
 holds in the claims. It is part of the `romance_claims` event (`spouses`), sent to every game that joins and when it changes; a guest
 accepts an entry only if the same player also holds the villager in the claims, and the list is bounded. Because the registry comes
@@ -343,7 +343,8 @@ from the stored records, **a married guest's spouse stays at the farm while the 
 marriage ends when the record says it ended.
 
 **What each game does** (`__mistrimulti_story_house_pass`, from the `game.new_day` hook and every 3 seconds, not during a cutscene or
-the end of the day). For each villager the registry lists for *another* player (and, for Juniper and Hayden, the pet), that is not a
+the end of the day). For each villager the registry lists for *another* player (several players may be married to the same
+villager: one other is enough) (and, for Juniper and Hayden, the pet), that is not a
 roommate in this game already, and that the game says can be married:
 
 * *At the start of a day* (the hook runs right after the game's `new_day`, so every villager is at the start of the day's schedule):
@@ -368,9 +369,11 @@ roommate in this game already, and that the game says can be married:
 | The guest is offline, or never joins this session | their spouse lives at the farm all the same, as long as the host has their record |
 | The marriage ends or the record is lost | the villager goes back to the village schedule (the next day at the latest) |
 | Dating or engaged | not a spouse: the villager stays in the village (the game's rule) |
-| Two players | cannot be married to the same villager (the one-partner rule is unchanged) |
+| Two players married to the same villager | each of their games treats the villager as its own spouse (the game's own code, the bed next to that player's); every other game houses the villager once; one player's divorce keeps the villager at the farm for the other; a player who marries a villager this game already houses for someone else keeps them at home (the mod no longer moves them out) |
 
-Hearts, dialogue, gifts, "talked today" and the wedding itself stay per player: only the villager's body is shared. The player's own
+Hearts, dialogue, gifts, "talked today" and the wedding itself stay per player: only the villager's body is shared. A villager this
+game housed for another player whom this game's player then marries is the game's own roommate from then on and is never moved out
+by the mod. `tests/test_romance.py` checks two players married to the same villager and that case. The player's own
 game still treats the villager as it always did (the guest's spouse is the guest's `ARI.spouse()`, the others are only housed).
 
 ## Cutscenes: the safe rule
@@ -510,7 +513,7 @@ and each change the game is asked to make is wrapped on its own).
   festivals, and does not touch the clock.
 * **Progress** (`docs/SYNC-PROGRESS.md`): a guest's `seen.scenes` is the player's whole history; world scenes mirrored here enter it
   like any scene and are stored with the player, so a returning guest keeps them. Story quests are excluded from the personal
-  quest section and handled here. The romance claim registry keeps its rules and gains the list of spouses ([Spouses](#spouses-of-other-players-live-at-the-farm));
+  quest section and handled here. The romance registry (several players per villager) gains the list of spouses ([Spouses](#spouses-of-other-players-live-at-the-farm));
   the section `story_rewards` carries the rewards ledger of a guest ([Rewards](#rewards-of-a-shared-step-for-the-players-who-did-not-do-it)).
 * **Farm, ranch, containers**: objects the farm package synchronises (the farm) are theirs; turn-in boxes that quests place in other
   rooms are placed by the game's own function in each game, their contents are not synchronised by this package.
@@ -557,8 +560,8 @@ baths, a second removal that erases another object, `quest_to_start` for a quest
 | held scene: in the scene when the news comes, record replaced, leaving the world | no double effect, nothing paid for a scene that is not in the history, nothing left switched on |
 
 `python3 tests/test_progress.py` adds: the section `story_rewards` (round trip including the waiting scenes, 21 malformed variants, new character's empty ledger,
-the host's ledger replaced by the player's) and the spouse registry (only marriages, one per player and per villager, told to every
-game, break-ups, restarts, a player who is away, a late joiner, a hostile `spouses` list).
+the host's ledger replaced by the player's) and the spouse registry (only marriages, one per player, several players per
+villager, told to every game, break-ups, restarts, a player who is away, a late joiner, a hostile `spouses` list).
 
 `python3 tests/mutate_story.py` breaks the GML in 44 ways and fails if any test still passes: the 20 rules of the story and the
 villagers (personal quests accepted, the story lowered, a stage that does not exist, no broadcast, no completion, boxes left, acting
@@ -800,7 +803,7 @@ applied silently, with the reason) and `stats.shown / viewed / silent`):
   actions (assumption 20), `Interact`, the end-of-day "can talk" flag and the pet placement on loading a save (`par_NPC`, `LoadGame`)
   only know the player's own spouse: after the world is loaded again the housed villager is put where the schedule says (the
   mod's next pass moves them in again), and a housed villager does not wake up "ready to talk" the way the player's own does.
-* **Spouses: a hostile record can marry one villager per player** (and only one who is dateable and unclaimed); the village loses
+* **Spouses: a hostile record can marry one villager per player** (and only one who is dateable); the village loses
   that villager's schedule in every game. The UDP transport does not authenticate players (see the last limitation).
 * **Spouses: the wedding, children and the spouse's gifts and dialogue stay with the player** whose spouse it is: the host's
   game shows a guest's spouse as a friend. Children (`ARI.children`) are per player and are not moved.

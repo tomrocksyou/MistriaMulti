@@ -112,8 +112,10 @@ sections and records, migration (unknown sections, newer or damaged envelopes, a
 readiness gating, delta uploads, returning guests in other slots and accounts, a crash between checkpoints, damaged,
 foreign and newer records, an interrupted host write, refused and oversized sections, forged and replayed messages, the
 flush, the host save commit and rollback (restarts, two generations, missing, damaged and foreign commits), the
-one-partner-per-villager rule (race, break-up, host partner, restart, late joiner), a 134 KB record in blobs and a section
+spouse registry (several players per villager), a 134 KB record in blobs and a section
 that fails to restore. The in-game checklist (what these tests cannot show) is in `docs/SYNC-PROGRESS.md`.
+`tests/test_romance.py` (and `tests/mutate_romance.py`) covers per-player romance: two players dating and marrying the same
+villager, the host's own data untouched, rejoin and restarts, the farm house, and a new character without the host's romance scenes.
 
 ## Guest save checks
 
