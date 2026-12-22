@@ -91,7 +91,8 @@ function __mistrimulti_museum_warn(text) {
 function __mistrimulti_museum_item(name) {
     if (!is_string(name) || string_length(name) == 0 || string_length(name) > MISTRIMULTI_MUSEUM_NAME_MAX) return undefined;
     var id = try_string_to_item_id(name);
-    if (id == undefined || !is_real(id) || id < 0 || id >= ItemId.LEN) return undefined;
+    // try_string_to_item_id is native; its ids look like int64 values in the real game, which is_real does not accept.
+    if (id == undefined || !(is_real(id) || is_int64(id)) || id < 0 || id >= ItemId.LEN) return undefined;
     return MUSEUM_DATA.museum_items[id] ? id : undefined;
 }
 
