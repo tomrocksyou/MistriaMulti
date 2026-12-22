@@ -250,6 +250,17 @@ function __mistrimulti_dr_clear(dr, keep) {
     dr.pending = 0;
 }
 
+// The same host sends its table again (this guest was out of reach): what it shares stays bound as it is. Only the entries
+// that are gone meanwhile (claimed, or a new day) go; making this game's drops private again would publish them twice.
+function __mistrimulti_dr_prune(dr, all) {
+    var keep = {};
+    for (var i = 0; i < array_length(all); i++) keep[$ string(all[i])] = true;
+    var ids = __mistrimulti_dr_copy(dr.ids);
+    for (var j = 0; j < array_length(ids); j++) {
+        if (keep[$ ids[j]] == undefined) __mistrimulti_dr_remove(dr, dr.table[$ ids[j]].id);
+    }
+}
+
 // ---- publishing what this game dropped -------------------------------------------------------------------------
 
 function __mistrimulti_dr_publish(dr, rec) {
@@ -262,6 +273,9 @@ function __mistrimulti_dr_publish(dr, rec) {
     var data = { loc: rec.loc, x: round(inst.x), y: round(inst.y), g: groups, f: "", inv: inst.thrown_by_ari == true };
     var rid = mistrimulti_event_request("item_drop", data);
     if (rid == undefined) return;
+    // A thrown item slides into a chest it touches as soon as that chest has room (obj_item.step): a shared item must not, the
+    // table would still hold it.
+    inst.thrown_by_ari = false;
     rec.state = "pub";
     rec.rid = rid;
     dr.rids[$ rid] = rec;
@@ -497,6 +511,12 @@ function __mistrimulti_dr_created(dr, result, ctx) {
         __mistrimulti_dr_unlost(rec);
     }
     if (rec != undefined && dr.recs[$ string(rec.inst)] == rec && instance_exists(rec.inst)) {
+        // A table sent again before this answer may have made a puppet of the entry already: the dropper's instance is the item.
+        var puppet = dr.bound[$ string(e.id)];
+        if (puppet != undefined && puppet != rec.inst) {
+            struct_remove(dr.recs, string(puppet));
+            if (instance_exists(puppet)) instance_destroy(puppet);
+        }
         rec.state = e.f != "" && e.f != __mistrimulti_runtime().uid ? "locked" : "shared";
         rec.wid = e.id;
         dr.bound[$ string(e.id)] = rec.inst;
@@ -594,7 +614,7 @@ function mistrimulti_drops_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     var dr = __mistrimulti_dr();
     if (r.mode == "host") {
-        dr.snaps[slot] = joined ? { stream: stream, ids: __mistrimulti_dr_copy(dr.ids), pos: 0, first: true } : undefined;
+        dr.snaps[slot] = joined ? { stream: stream, ids: undefined, pos: 0, first: true } : undefined;
     } else if (slot == 0 && joined && dr[$ "hs"] != stream) {
         // A joining game reads the host's frame (and in it the start of the snapshot) before on_peer runs: a table that
         // already came from this host session is kept, only one of an earlier session is cleared.
@@ -613,6 +633,8 @@ function __mistrimulti_dr_stream(dr) {
     for (var slot = 1; slot < 8 && budget > 0; slot++) {
         var s = dr.snaps[slot];
         if (!is_struct(s)) continue;
+        // Taken when the first slice leaves: an entry made later is announced after it.
+        if (s.first) s.ids = __mistrimulti_dr_copy(dr.ids);
         while (budget > 0 && (s.first || s.pos < array_length(s.ids))) {
             if (mistrimulti_event_backlog() >= 16 || !mistrimulti_event_can_emit(2)) return;
             var batch = [];
@@ -622,7 +644,11 @@ function __mistrimulti_dr_stream(dr) {
                 if (e != undefined) array_push(batch, e);
             }
             var data = { e: batch, seed: dr.seed };
-            if (s.first) data.r = true;
+            if (s.first) {
+                data.r = true;
+                data.all = [];
+                for (var a = 0; a < array_length(s.ids); a++) array_push(data.all, real(s.ids[a]));
+            }
             if (!mistrimulti_event_emit("item_snap", data, slot)) {
                 dr.snaps[slot] = undefined;
                 break;
@@ -640,7 +666,8 @@ function mistrimulti_drops_snap_event(player, data, ctx) {
     try {
         var dr = __mistrimulti_dr();
         if (data[$ "r"] == true) {
-            __mistrimulti_dr_clear(dr, true);
+            if (dr[$ "hs"] == r.ev.rx[0].s && is_array(data[$ "all"])) __mistrimulti_dr_prune(dr, data.all);
+            else __mistrimulti_dr_clear(dr, true);
             dr.hs = r.ev.rx[0].s;           // the host session this table belongs to (see mistrimulti_drops_peer)
         }
         if (is_real(data[$ "seed"])) dr.seed = data.seed;
