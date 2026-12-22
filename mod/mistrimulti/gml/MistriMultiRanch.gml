@@ -150,7 +150,7 @@ function mistrimulti_ranch_register_hooks() {
     mmapi_on("ui.menu_opened", mistrimulti_guest_world_menu_opened);
 }
 
-// ---- guest refusals (0.4.15) ------------------------------------------------------------------------------------------
+// ---- guest refusals (daycare) -----------------------------------------------------------------------------------------
 // One thing changes the world only in the guest's own copy and is never sent to the host: the daycare. Until a host
 // request exists a guest is refused before anything is consumed. The host and single player never reach the refusal
 // (the mode must be "join"). The museum, seal tablets and fish trap are shared requests (MistriMultiMuseum.gml,
