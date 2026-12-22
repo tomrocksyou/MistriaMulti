@@ -174,6 +174,7 @@ function mistrimulti_menu_error_text(code) {
         case 2: return "The network helper could not start. Another program (or a second copy of the game) may be using the multiplayer port. Close it and try again. Details: helper.log in the MistriaMulti data folder.";
         case 3: return "That address or setting is not valid. An address looks like 100.101.102.103.";
         case 4: return "The host did not answer. Check the address, that the host is playing and chose Host a game, and that you are on the same network or on Tailscale. On the host, Windows Firewall must allow mistrimulti-helper. If your host uses a room code, ask for it.";
+        case 8: return "The MistriaMulti launcher did not answer, so hosting did not start. Close the game and start it again from Steam, then choose Host a game again. If it keeps happening, Windows Firewall or an antivirus may be blocking mistrimulti-launcher or mistrimulti-helper.";
         case 5: return "That password cannot be used. It must be 1 to 64 letters, digits or punctuation marks, without spaces.";
         case 6: return "MistriaMulti could not write its settings file.";
         case 7: return "Searching for hosts is not available on this computer. Choose Type an address instead.";
@@ -659,11 +660,11 @@ function mistrimulti_menu_tick() {
         if (f.stage != "wait_host" && f.stage != "wait_scan" && f.stage != "wait_join") return;
         var st = m.status;
         if (st == undefined || !m.alive) {
-            if (now - f.since > 6000000) { mistrimulti_menu_log("launcher gone: " + m.why); mistrimulti_menu_fail(4); }
+            if (now - f.since > 6000000) { mistrimulti_menu_log("launcher gone: " + m.why); mistrimulti_menu_fail(f.stage == "wait_host" ? 8 : 4); }
             return;
         }
         if (st.seq != f.seq) {
-            if (now - f.since > 8000000) { mistrimulti_menu_log("launcher did not answer command " + string(f.seq)); mistrimulti_menu_fail(4); }
+            if (now - f.since > 8000000) { mistrimulti_menu_log("launcher did not answer command " + string(f.seq)); mistrimulti_menu_fail(f.stage == "wait_host" ? 8 : 4); }
             return;
         }
         if (f.stage == "wait_host") {
