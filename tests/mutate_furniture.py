@@ -15,6 +15,14 @@ GML = ROOT / "mod/mistrimulti/gml"
 R, H = "MistriMultiRanch.gml", "MistriMultiHearts.gml"
 
 MUTATIONS = [
+    ("placement charged by item id only", R, [('''__mistrimulti_ranch_charge(result.pay, p[$ "item"]))''', '''__mistrimulti_ranch_charge(result.pay))''')],
+     ["test_placing_takes_the_very_item_placed"]),
+    ("guest places a date photo", R, [('''            if (use.item[$ "date_photo"] != undefined) {''', '''            if (false) {''')],
+     ["test_date_photo_is_not_lost_by_placing"]),
+    ("a removed chest is not emptied on guests", R, [('''                __mistrimulti_furn_empty_chests(grid.node_parent[ni]);\n''', "")],
+     ["test_full_chest_taken_by_the_host_spills_once"]),
+    ("paid wait ends while unanswered", R, [(''' && !struct_exists(rc.pending, rc.busy)) rc.busy = "";''', ''') rc.busy = "";''')],
+     ["test_no_second_placement_of_the_same_item_while_unanswered"]),
     ("guest pickaxe not taken over", R, [('''    if (r.mode == "join") return __mistrimulti_ranch_guest_pick(r, value, ctx);''',
                                           '''    if (false) return __mistrimulti_ranch_guest_pick(r, value, ctx);''')], ["test_place_move_pick_up"]),
     ("guest also picks locally (duplicate)", R, [('''        return taken ? keep : undefined;
