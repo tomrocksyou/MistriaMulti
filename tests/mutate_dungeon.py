@@ -13,6 +13,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiDungeon.gml"
 
 MUTATIONS = [
+    ("an int64 monster state is sent as 0", '''            is_real(st) || is_int64(st) ? clamp(floor(real(st)), 0, 63) : 0,''',
+     '''            is_real(st) ? clamp(floor(st), 0, 63) : 0,''', ["test_followers_move_with_the_authority"]),
     ("a copy may die by itself", '''        tarball.damage = max(0, min(amount, mon.hit_points - 1));''', '''        tarball.damage = tarball.damage;''',
      ["test_two_players_one_enemy", "test_loss_matrix"]),
     ("a remote kill is not silent", '''    mon.skip_destroy_logic = true;
