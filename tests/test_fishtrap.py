@@ -52,6 +52,10 @@ FIDDLE[f"artifacts/loot/{ARTIFACT}"] = "common"
 YIELD_ITEMS = set(FISH_ITEMS.values()) | {SEAWEED, CHESTNUT, ARTIFACT} | set(BOX.values()) | set(STONE.values()) | set(PIRATE)
 
 
+class Int64(int):
+    """The game keeps CALENDAR.time as an int64 (`CALENDAR.time = int64(...)` in LoadGame), which is_real does not accept."""
+
+
 def tags_list(tags):
     return GStruct(contains=lambda t: t in tags)
 
@@ -115,6 +119,8 @@ class FishNode(GmlNode):
             "season_to_string": lambda s: ["spring", "summer", "fall", "winter"][s], "array_has": lambda a, v: v in a,
             "irandom": lambda n: self.rng.randint(0, int(n)), "irandom_range": lambda a, b: self.rng.randint(int(a), int(b)),
             "days": lambda n: n * DAY,
+            "is_real": lambda v: isinstance(v, (int, float)) and not isinstance(v, (bool, Int64)),
+            "typeof": lambda v: "int64" if isinstance(v, Int64) else gml.gml_type(v), "real": float,
             "create_notification": lambda t: self.notes.append(t), "ANCHOR": GStruct(wrap_for_local=lambda t: t),
             "TANGO": GStruct(play=tango_play),
             "LiveItem": lambda i: GStruct(serialize=lambda: GStruct(item_id=str(i))), "__mistrimulti_ct_norm": lambda it: it,
@@ -607,7 +613,60 @@ def test_waiting_for_host():
     print("PASS: before the host's trap has arrived a guest's press waits and asks nothing")
 
 
-TESTS = [test_guest_baits_host_applies_once, test_refusal_costs_nothing, test_open_by_guest_and_by_host, test_two_players_race,
+def test_int64_clock():
+    world = start_world(20)
+    host, g1, g2 = games(world)
+    for g in (host, g1, g2):
+        g.node.calendar["time"] = Int64(5000)
+    host.node.held = BAIT_R
+    assert press(host, "misc_local/add_bait") is None                     # the host's own bait: the trap holds an int64 time
+    settle(world)
+    assert g1.node.trap() == (5000, "rare"), ("the guest never saw the host's bait", g1.node.trap())
+    check_same(world, "int64 clock")
+    for g in (host, g1, g2):
+        g.node.calendar["time"] = Int64(5000 + DAY)
+    assert press(g1, "misc_local/open") is False
+    settle(world)
+    assert len(g1.node.yields) == 0 and host.node.trap() == (None, None)
+    assert any(i in YIELD_ITEMS for i in g1.node.inv), g1.node.inv
+    g1.node.held = BAIT_C
+    assert press(g1, "misc_local/add_bait") is False                      # a guest's bait: the host stamps its own int64 clock
+    settle(world)
+    for g in (host, g1, g2):
+        assert g.node.trap() == (5000 + DAY, "common"), (g.slot, g.node.trap())
+    clean(world, "int64 clock")
+    print("PASS: a trap baited with the game's int64 clock reaches the guests")
+
+
+def test_int64_item_ids():
+    """ItemId is a game enum: its values are int64 (the game's requirements_pass tells them apart with is_int64). The host's
+    yield is rolled from such literals (every roll has seaweed or water chestnuts)."""
+    keys = ("Seaweed", "WaterChestnut", "TreasureBoxCopper", "TreasureBoxSilver", "TreasureBoxGold", "EssenceStoneTiny",
+            "EssenceStoneSmall", "EssenceStoneMedium")
+    saved = {k: ITEM_ID[k] for k in keys}
+    try:
+        for k in keys:
+            ITEM_ID[k] = Int64(saved[k])
+        world = start_world(21)
+        host, g1, g2 = games(world)
+        g1.node.held = BAIT_C
+        assert press(g1, "misc_local/add_bait") is False
+        settle(world)
+        assert host.node.trap() == (5000, "common"), host.node.trap()
+        advance(world, DAY)
+        assert press(g1, "misc_local/open") is False
+        settle(world)
+        assert host.node.trap() == (None, None), ("the guest's open was refused", g1.node.notes)
+        assert any(i in YIELD_ITEMS for i in g1.node.inv), g1.node.inv
+        check_records(world, "int64 ids")
+        clean(world, "int64 ids")
+    finally:
+        for k in keys:
+            ITEM_ID[k] = saved[k]
+    print("PASS: a guest opens the trap although the game's item ids are int64")
+
+
+TESTS = [test_int64_item_ids, test_int64_clock, test_guest_baits_host_applies_once, test_refusal_costs_nothing, test_open_by_guest_and_by_host, test_two_players_race,
          test_lossy_rounds, test_guest_drop_mid_request, test_host_restart, test_expired_answer_is_claimed,
          test_hostile_requests_and_state, test_host_and_single_player_untouched, test_waiting_for_host]
 

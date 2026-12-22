@@ -14,6 +14,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiMuseum.gml"
 
 MUTATIONS = [
+    ("expired answer not claimed", '''    if (ctx.expired && !mm.claiming) {''', '''    if (false) {''', ["test_expired_answer_is_claimed"]),
+    ("answer claimable twice", '''        struct_remove(parcels, uid);
+        return parcel.out;''', '''        return parcel.out;''', ["test_expired_answer_is_claimed"]),
     ("guest's ledger not intercepted", '''        subject.spawn_menu = method(subject, mistrimulti_museum_guest_menu);''', '''        ''',
      ["test_guest_donates"]),
     ("item taken twice", '''        if (ARI.inventory.item_id_quantity(id) > 0) ARI.inventory.remove(id, 1);''',

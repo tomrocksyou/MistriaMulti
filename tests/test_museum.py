@@ -666,7 +666,33 @@ def test_host_basket_race():
     print("PASS: an item in the host's own open basket is refused to guests, and an item a guest gave is locked out of it")
 
 
-TESTS = [test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
+def test_expired_answer_is_claimed():
+    world = make_world(81, inventory={1: {1: 1, 2: 1, 3: 1, 20: 1}})
+    host, g1, g2 = fakes(world)
+    node = world.games[1].node
+    world.net.block(0, 1)                                                 # the answer does not come back for now
+    assert donate(world.games[1], [1, 2, 3]) == "asked"
+    world.run(500)
+    assert donated(host) == [1, 2, 3]
+    rid = debug(world, 1)["pending"]
+    # What the event layer does when the answer has expired from the host's cache: the request was applied, its answer is gone.
+    node.call("mistrimulti_museum_give_reply", 0, None, gml.GStruct(id=rid, kind="museum_give", lost=False, expired=True))
+    node.call("__mistrimulti_ev_forget", rid)
+    world.net.block(0, 1, False)
+    world.run(5000)
+    assert nz(g1.inv) == {20: 1, 30: 1}, ("the donor still holds what the museum took, or has no reward", nz(g1.inv))
+    assert sorted(g1.renown) == [1, 2, 3], g1.renown
+    assert host.records["u1"] == {20: 1, 30: 1}, host.records["u1"]
+    assert debug(world, 1)["pending"] == ""
+    # A second claim for the same donation gets nothing.
+    node.call("mistrimulti_event_request", "museum_give", gml.GStruct(w=rid))
+    world.run(3000)
+    assert nz(g1.inv) == {20: 1, 30: 1} and sorted(g1.renown) == [1, 2, 3]
+    assert_clean(world)
+    print("PASS: a donation whose answer expired is claimed from the host once: items given up, reward and renown paid once")
+
+
+TESTS = [test_expired_answer_is_claimed, test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
          test_guest_drops_mid_request, test_host_restart, test_rejoin_no_repeat_reward, test_host_and_single_player_unchanged,
          test_host_basket_race]
 
