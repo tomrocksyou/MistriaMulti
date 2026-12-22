@@ -647,7 +647,9 @@ function __mistrimulti_dr_stream(dr) {
             if (s.first) {
                 data.r = true;
                 data.all = [];
-                for (var a = 0; a < array_length(s.ids); a++) array_push(data.all, real(s.ids[a]));
+                for (var a = 0; a < array_length(s.ids); a++) {
+                    if (dr.table[$ s.ids[a]] != undefined) array_push(data.all, dr.table[$ s.ids[a]].id);
+                }
             }
             if (!mistrimulti_event_emit("item_snap", data, slot)) {
                 dr.snaps[slot] = undefined;
