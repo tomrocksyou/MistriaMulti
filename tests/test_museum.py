@@ -39,9 +39,12 @@ def name(i):
     return f"it{i}"
 
 
+INT64_IDS = [False]     # try_string_to_item_id is native: in the real game its ids print as integers, like int64 values
+
+
 def item_id(text):
     if isinstance(text, str) and text.startswith("it") and text[2:].isdigit() and int(text[2:]) < N:
-        return int(text[2:])
+        return gml.Int64(int(text[2:])) if INT64_IDS[0] else int(text[2:])
     return None
 
 
@@ -414,6 +417,15 @@ def test_guest_donates():
     print("PASS: a guest's donation is applied once by the host, every museum shows it, the donor pays once and gets the set reward")
 
 
+def test_int64_item_ids():
+    INT64_IDS[0] = True
+    try:
+        test_guest_donates()
+    finally:
+        INT64_IDS[0] = False
+    print("PASS: a guest's donation goes through although the game's item ids are int64")
+
+
 def _lossy(seed):
     inventory = {1: {1: 1, 4: 1, 6: 1}, 2: {2: 1, 5: 1, 7: 1, 8: 1}}
     world = make_world(seed, inventory=inventory, loss=0.25, dup=0.25, jitter=80)
@@ -692,7 +704,7 @@ def test_expired_answer_is_claimed():
     print("PASS: a donation whose answer expired is claimed from the host once: items given up, reward and renown paid once")
 
 
-TESTS = [test_expired_answer_is_claimed, test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
+TESTS = [test_int64_item_ids, test_expired_answer_is_claimed, test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
          test_guest_drops_mid_request, test_host_restart, test_rejoin_no_repeat_reward, test_host_and_single_player_unchanged,
          test_host_basket_race]
 
