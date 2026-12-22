@@ -447,6 +447,8 @@ class Mine:
             "clamp": lambda v, lo, hi: max(lo, min(hi, v)),
             "mmapi_filter": lambda *a: None, "mmapi_override": lambda *a: None, "mmapi_on": lambda *a: None,
             "mmapi_guard": lambda *a: None,
+            # each game lists its candidate rooms in its own order; the mod sorts them (test_dungeon_itinerary.py)
+            "DUNGEON": S(level_ranges=[["rm_b", "rm_a"], ["rm_c", "rm_a", "rm_b"]]),
         }
 
 

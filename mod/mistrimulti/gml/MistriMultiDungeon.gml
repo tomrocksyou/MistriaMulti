@@ -258,6 +258,7 @@ function mistrimulti_dg_runner_created(ctx) {
         var runner = ctx[$ "runner"];
         if (runner == undefined) return;
         var count = runner.itinerary.count();
+        mistrimulti_dg_canon_ranges();
         random_set_seed(mistrimulti_dg_hash(d.seed, "itinerary"));
         seen = ARI.has_seen_arena_level_today;
         ARI.has_seen_arena_level_today = false;
@@ -272,6 +273,36 @@ function mistrimulti_dg_runner_created(ctx) {
         if (seen != undefined) ARI.has_seen_arena_level_today = seen;
         randomize();
         mistrimulti_dg_fail(d, e);
+    }
+}
+
+// The game builds each floor's list of candidate rooms (DUNGEON.level_ranges) from struct_get_names of a fiddle
+// table, whose order differs between game processes. The itinerary shuffles those lists, so the same seed picked
+// different rooms on two machines and no floor was shared. Every game sorts the lists by room name first, so the same
+// seed gives the same itinerary everywhere. Only the order changes; the rooms on offer stay the game's own.
+function mistrimulti_dg_canon_ranges() {
+    var dg = DUNGEON;
+    if (!is_struct(dg) || !is_array(dg[$ "level_ranges"])) return;
+    var ranges = dg.level_ranges;
+    for (var i = 0; i < array_length(ranges); i++) {
+        var a = ranges[i];
+        if (!is_array(a)) continue;
+        var n = array_length(a);
+        var names = array_create(n);
+        for (var k = 0; k < n; k++) names[k] = string(asset_to_string(a[k]));
+        // insertion sort: the lists hold a handful of rooms
+        for (var j = 1; j < n; j++) {
+            var v = a[j];
+            var nm = names[j];
+            var p = j - 1;
+            while (p >= 0 && names[p] > nm) {
+                a[p + 1] = a[p];
+                names[p + 1] = names[p];
+                p--;
+            }
+            a[p + 1] = v;
+            names[p + 1] = nm;
+        }
     }
 }
 
