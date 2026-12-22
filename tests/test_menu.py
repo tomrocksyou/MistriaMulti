@@ -703,7 +703,7 @@ def test_texts_and_keys():
     assert env.local("mistrimulti/multiplayer") == "Multiplayer" and env.local("misc_local/cancel") == "misc_local/cancel"
     # The popup buttons are about 97 px wide (the mod widens them to the popup, but the game's text does not wrap): short labels.
     for key in ("mistrimulti/singleplayer", "mistrimulti/multiplayer", "mistrimulti/continue_world", "mistrimulti/new_world",
-                "mistrimulti/opt_hearts_own", "mistrimulti/opt_hearts_shared"):
+                "mistrimulti/opt_hearts_own", "mistrimulti/opt_hearts_shared", "mistrimulti/opt_build_all", "mistrimulti/opt_build_host"):
         assert 0 < len(env.local(key)) <= 18, (key, env.local(key))
     assert env.local("mistrimulti/continue_world") == "Continue world" and env.local("mistrimulti/new_world") == "New world"
     print("PASS: menu: dynamic texts get their own keys, are bounded, other keys are left to the game, and the popup button labels are short")
@@ -1465,7 +1465,9 @@ def test_only_a_new_world_is_marked():
     env.interp.builtins["LoadState"] = GStruct(Load=lambda w: ("load", w["path"]))
     env.interp.call("mistrimulti_savespace_host_choice", True, "STATE")             # Continue world
     assert sp["new_world"] is False and env.title_calls == [("enter_game", ("load", "old"))], (sp["new_world"], env.title_calls)
-    env.interp.call("mistrimulti_world_options_hearts", "own", "STATE")             # New world: the hearts question was answered
+    env.interp.call("mistrimulti_world_options_hearts", "own", "STATE")             # New world: the hearts question was answered,
+    assert sp["new_world"] is False and sp["later"]["fn"].name == "mistrimulti_world_options_ask_build"   # then who may build
+    env.interp.call("mistrimulti_world_options_build", "host", "STATE")
     assert sp["new_world"] is True and env.title_calls[-1] == ("enter_game", "STATE")
     print("PASS: menu: only a NEW host world is marked for the early save; Continue world is not")
 

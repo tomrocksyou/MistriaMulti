@@ -48,6 +48,8 @@ Start the game from Steam as usual.
   characters are never used or changed). If you already have a character in that world you are asked **Keep mine** or **New
   character**; if you have several, a list lets you pick one. On **Load Game** you carry on with the character you already have
   there, with no editor. A new character gets the same first tools and seeds a new player gets.
+- **Who may build:** a new world asks whether everyone or only the host may place, move and pick up furniture and buildings.
+  The host can switch it at any time with **Shift+F6** (F8 shows the current choice).
 - **Hosts only, for testing:** press **Ctrl+F6** in a world to unlock the mines early for everyone (see `docs/DEVTOOLS.md`).
 
 Singleplayer stays separate: choosing **Singleplayer** uses your normal saves, which multiplayer never touches.

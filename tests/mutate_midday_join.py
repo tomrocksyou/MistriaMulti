@@ -29,7 +29,7 @@ MUTATIONS = [
      "    for (var g = 0; g < array_length(rc.gone); g++) {", "    for (var g = 0; g < 0; g++) {",
      ["test_ranch_furniture_and_animals"]),
     ("ranch: pickaxe of the host not watched", "MistriMultiRanch.gml",
-     "            if (!known && array_length(rc.picks) < 64) array_push(", "            if (false) array_push(",
+     "    if (!known && array_length(rc.picks) < 64) array_push(", "    if (false) array_push(",
      ["test_ranch_furniture_and_animals"]),
     ("ranch: ledger removals not kept", "MistriMultiRanch.gml",
      "        __mistrimulti_ranch_gone_add(rc, del);\n", "\n", ["test_ranch_ledger_removal_reaches_a_later_save"]),

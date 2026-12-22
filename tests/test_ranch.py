@@ -27,7 +27,7 @@ PLAN = {
 
 
 class RanchNode(GmlNode):
-    extra_files = ("MistriMultiBuildings.gml", "MistriMultiRanch.gml")
+    extra_files = ("MistriMultiBuildings.gml", "MistriMultiRanch.gml", "MistriMultiHearts.gml")   # Hearts: the world options
 
     def __init__(self, slot, epoch, clock, log, plan):
         self.plan = plan
@@ -51,7 +51,10 @@ class Driver:
     def frame(self):
         part = self.node.call("mistrimulti_room_part", self.node.interp.builtins["GRID"])
         room = f"{LOCATION_NAMES[self.node.fake.location]}:{part}"
-        return {"epoch": self.node.rt["epoch"], "room": room, "x": 80, "y": 80}
+        frame = {"epoch": self.node.rt["epoch"], "room": room, "x": 80, "y": 80}
+        if self.node.slot == 0 and self.node.rt.get("world_opts") is not None:
+            frame["o"] = self.node.rt["world_opts"]        # MistriMultiBoot.gml: the world options for the guests
+        return frame
 
     def tick(self, now):
         self.node.interp.call("mistrimulti_ranch_tick")

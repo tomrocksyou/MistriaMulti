@@ -108,8 +108,7 @@ here.
 
 ## Not covered
 
-* **Picking furniture up** inside a building (as on the farm): not intercepted; the digests do not restore furniture (the farm
-  sync owns only fences and sprinklers; other furniture is the ledger's), so the object stays in the host's copy.
+* **Picking furniture up** inside a building works as on the farm: a host request (`docs/SYNC-FURNITURE.md`).
 * **Items lying on the ground** inside a building: `MistriMultiDrops.gml` still ignores dynamic grids.
 * **Animals' positions**, mangers and products: `docs/SYNC-RANCH.md`.
 * `NpcFarm` tiles and the greenhouse's `greenhouse_watered_positions` (a save-time record of which tiles were watered) are

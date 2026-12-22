@@ -10,14 +10,29 @@
 // player (several players may be with the same villager; MistriMultiProgress.gml). Heart events and romance scenes stay private.
 #macro MISTRIMULTI_HEARTS_MAX_ADD 5000
 
+// build: who may place, move and pick up furniture and decorations and place blueprints ("all", or "host" only; docs/SYNC-FURNITURE.md).
 function mistrimulti_world_options_default() {
-    return { v: 1, hearts: "own" };
+    return { v: 1, hearts: "own", build: "all" };
 }
 
 function mistrimulti_world_options_clean(o) {
     var out = mistrimulti_world_options_default();
     if (is_struct(o) && (o[$ "hearts"] == "own" || o[$ "hearts"] == "shared")) out.hearts = o.hearts;
+    if (is_struct(o) && is_string(o[$ "build"]) && (o.build == "all" || o.build == "host")) out.build = o.build;
     return out;
+}
+
+// Host: change one option of the world being played (stored at once; the guests see it in the next frame).
+function mistrimulti_world_options_set(name, value) {
+    var r = __mistrimulti_runtime();
+    if (r.mode != "host" || r.world_path == "") return false;
+    var opts = mistrimulti_world_options_clean(r[$ "world_opts"]);
+    opts[$ name] = value;
+    opts = mistrimulti_world_options_clean(opts);
+    r.world_opts = opts;
+    save_text_file(r.world_path + "/options.json", json_stringify(opts));
+    mmapi_log_info("mistrimulti", "World options: " + json_stringify(opts));
+    return true;
 }
 
 // Host: the options of the world just loaded. A new world takes the choices made in the New world popups.

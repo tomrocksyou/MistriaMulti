@@ -180,7 +180,7 @@ of an earlier host session is cleared.
 
 Not covered (gaps): the request board, museum donations, seal tablets, the daycare and fish traps (not shared at all; other
 work in progress); items the host dropped in a room it has since left reach a joiner only when the host goes there again;
-rugs and objects standing on tables that the host picks up; soil the host turned back into something other than dirt or soil;
+soil the host turned back into something other than dirt or soil;
 the romance claims snapshot is sent once (a full queue at that moment would delay it to the next change). Only the real game
 can confirm that the host's pickaxe on furniture passes through `tool.targets` and that `erase_object_node` removes it cleanly
 on a guest.

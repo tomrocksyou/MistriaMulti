@@ -391,6 +391,8 @@ function mistrimulti_show_status() {
     if (r.mode == "join" && r.player_revision > r.player_saved_revision) text += " | Saving player progress";
     var trust = mistrimulti_trust_status_text();
     if (trust != "") text += " | " + trust;
+    var build = mistrimulti_build_status_text();
+    if (build != "") text += " | " + build;
     text += mistrimulti_update_note();
     create_notification(ANCHOR.wrap_for_local(text));
 }
@@ -492,6 +494,9 @@ function mistrimulti_register() {
     // Developer command, host only (docs/DEVTOOLS.md): unlock the mines.
     var unlock_binding = mmapi_hotkey_binding_from_name("CONTROL+F6");
     if (unlock_binding != undefined) mmapi_hotkey_register_binding(unlock_binding, mistrimulti_devtools_hotkey_unlock_mines);
+    // Host: who may place, move and pick up furniture and buildings (docs/SYNC-FURNITURE.md).
+    var build_binding = mmapi_hotkey_binding_from_name("SHIFT+F6");
+    if (build_binding != undefined) mmapi_hotkey_register_binding(build_binding, mistrimulti_build_hotkey);
     mistrimulti_ranch_register_hooks();
     mmapi_guard("input.take_press", mistrimulti_fishtrap_take_press);
     mistrimulti_museum_register_hooks();

@@ -231,10 +231,25 @@ function mistrimulti_world_options_ask(new_state) {
 }
 
 function mistrimulti_world_options_hearts(choice, new_state) {
+    var opts = mistrimulti_world_options_pending() ?? mistrimulti_world_options_default();
+    opts.hearts = choice;
+    mistrimulti_world_options_pending(opts);
+    mistrimulti_savespace_later(mistrimulti_world_options_ask_build, new_state);   // after this popup has closed
+}
+
+// Who may place, move and pick up furniture and buildings (MistriMultiRanch.gml; the host can change it later with SHIFT+F6).
+function mistrimulti_world_options_ask_build(new_state) {
+    var mcp = new MultipleChoicePopup("mistrimulti/opt_build_title");
+    mcp.option("mistrimulti/opt_build_all", mistrimulti_world_options_build, ["all", new_state]);
+    mcp.option("mistrimulti/opt_build_host", mistrimulti_world_options_build, ["host", new_state]);
+    mistrimulti_widen_choices(mcp);
+}
+
+function mistrimulti_world_options_build(choice, new_state) {
     var s = __mistrimulti_savespace();
     var opts = mistrimulti_world_options_pending() ?? mistrimulti_world_options_default();
     s.new_world = true;   // the host starts a NEW world: MistriMultiMenu.gml saves it early so friends can join it
-    opts.hearts = choice;
+    opts.build = choice;
     mistrimulti_world_options_pending(opts);
     mmapi_log_info("mistrimulti", "New world options: " + json_stringify(opts));
     s.orig_enter_game(new_state);
@@ -408,6 +423,9 @@ function mistrimulti_local_missing(value, ctx) {
         case "mistrimulti/opt_hearts_title": return "Hearts with villagers";
         case "mistrimulti/opt_hearts_own": return "Own (Recommended)";
         case "mistrimulti/opt_hearts_shared": return "Shared";
+        case "mistrimulti/opt_build_title": return "Furniture and buildings";
+        case "mistrimulti/opt_build_all": return "Everyone";
+        case "mistrimulti/opt_build_host": return "Host only";
         case "mistrimulti/no_world_title": return "No world to join yet";
         case "mistrimulti/no_world_body": return "The host's world was not found on this computer. Choose Multiplayer and Join a game again.";
         case "mistrimulti/offline_title": return "Multiplayer is offline";
