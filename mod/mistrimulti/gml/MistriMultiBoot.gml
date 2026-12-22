@@ -95,6 +95,7 @@ function mistrimulti_initialize() {
         mmapi_debug_register_fn("mistrimulti.drops", mistrimulti_drops_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.ranch", mistrimulti_ranch_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.fishtrap", mistrimulti_fishtrap_debug, { mod_name: "mistrimulti" });
+        mmapi_debug_register_fn("mistrimulti.museum", mistrimulti_museum_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.guestsave", mistrimulti_guestsave_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.import_character", mistrimulti_guestsave_import, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.wallet", mistrimulti_wallet_debug, { mod_name: "mistrimulti" });
@@ -120,6 +121,7 @@ function mistrimulti_register_events() {
     mistrimulti_drops_register_events();
     mistrimulti_ranch_register_events();
     mistrimulti_fishtrap_register_events();
+    mistrimulti_museum_register_events();
     mistrimulti_dungeon_register_events();
     mistrimulti_progress_register_events();
     mistrimulti_wallet_register_events();
@@ -214,6 +216,7 @@ function mistrimulti_tick() {
         mistrimulti_drops_tick();
         mistrimulti_ranch_tick();
         mistrimulti_fishtrap_tick();
+        mistrimulti_museum_tick();
         mistrimulti_dungeon_tick();
         mistrimulti_farm_tick();
         mistrimulti_wallet_tick();
@@ -485,6 +488,7 @@ function mistrimulti_register() {
     if (unlock_binding != undefined) mmapi_hotkey_register_binding(unlock_binding, mistrimulti_devtools_hotkey_unlock_mines);
     mistrimulti_ranch_register_hooks();
     mmapi_guard("input.take_press", mistrimulti_fishtrap_take_press);
+    mistrimulti_museum_register_hooks();
     mistrimulti_dungeon_register_hooks();
 }
 

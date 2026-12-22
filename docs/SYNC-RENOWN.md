@@ -102,8 +102,8 @@ answered yet`, so its own gain is never delivered back to it as a carrier.
 4. `QuestCategory.Story` is the category of story quests, and **the host's game pays the renown of a story quest a guest handed in**
    (the story reward mirror pushes `RenownEntry.Quest` into every game that skipped the step, the host included;
    `docs/SYNC-STORY.md`). If it does not, a guest's story-quest renown is lost: watch for a quest that gives renown.
-5. The museum is not synced yet: each player's donations are their own entries and each counts. When the museum becomes shared, its
-   sync must push the donation entry in only one game (or this file must drop the others).
+5. The museum is shared (`docs/SYNC-MUSEUM.md`): a guest's donation entry is pushed in the donor's game only (the host registers
+   the item without `donate_item_to_museum`), so each donation counts once.
 6. The rank quests `reach_..._star_town_rank` started and completed inside `set_renown` are harmless in every game. If they are story
    quests, the story sync treats the local start as the player's own step. The game starts `renown_level_to_quest(level)` without
    checking whether it is already active or done.
