@@ -631,6 +631,26 @@ def test_reset_locations_are_synced():
     print("PASS: a room whose objects are respawned nightly is synchronised")
 
 
+def test_glade_one_yield():
+    """A managed flower in a room with no forageables or dig sites (the Glade's temple flowers, spawned MANAGED |
+    SPAWN_GROWN by spawn_priority_object): two guests picking it get one flower between them."""
+    world = setup_world(45, guests=2)
+    games = [world.games[i] for i in range(3)]
+    for game in games:
+        game.node.interp.builtins["LOCATIONS"][1] = S(forageables=0, dig_sites=0, serializable=True, reset_every_night=True)
+        game.node.engine.put(1, "mushroom", 8, 8, ctx=CROP["MANAGED"] | CROP["SPAWN_GROWN"], stage=1)
+        game.node.engine.enter(1)
+        game.feature.room, game.feature.x, game.feature.y = "town:undefined", 40, 40
+    world.run(6000)
+    for game in games[1:]:
+        e = game.node.engine
+        e.interact(e.at(1, 8, 8))
+    world.run(6000)
+    got = [g.node.engine.inventory.get("mushroom", 0) for g in games]
+    assert sum(got) == 1, got
+    print("PASS: a flower in a room that only respawns nightly is picked once")
+
+
 def test_join_snapshot():
     world = setup_world(31, loss=0.05, dup=0.03, jitter=40)
     host, g1, g2 = (world.games[i].node for i in range(3))
@@ -1078,6 +1098,7 @@ if __name__ == "__main__":
     test_int64_enums()
     test_shake_keeps_ripening()
     test_reset_locations_are_synced()
+    test_glade_one_yield()
     test_join_snapshot()
     test_host_changes()
     test_guest_harvest()
