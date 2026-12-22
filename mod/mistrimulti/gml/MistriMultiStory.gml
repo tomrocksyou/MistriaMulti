@@ -227,6 +227,9 @@ function __mistrimulti_story_data(st) {
         // What the host's developer command "unlock the mines" brings about (MistriMultiDevTools.gml) is a world gate too, so
         // the scenes and facts it needs are shared like any other. Guarded: an older game without it keeps the story sync on.
         try { __mistrimulti_story_scan(REQUIREMENT_ALIASES[Requirement.OpenedMines], scenes, facts, 0); } catch (e) {}
+        // Heart-gated world content (MistriMultiHeartUnlocks.gml): the facts saying "a player saw that heart event / has those
+        // hearts" are world facts. Guarded like the line above: without that file nothing changes.
+        try { var hu = mistrimulti_heart_unlocks_prepare(); for (var i = 0; i < array_length(hu); i++) facts[$ hu[i]] = true; } catch (e) {}
         st.festq = festq;
         st.gate_scenes = scenes;
         st.gate_facts = facts;
@@ -272,6 +275,12 @@ function __mistrimulti_story_quests_in(list) {
     return false;
 }
 
+// A villager's heart event ("<npc>_<n>_hearts", all 54 of them in the game's data). Never a world scene, even when a world gate
+// reads it (the Dragonsworn Glade reads eiland_eight_hearts): what it unlocks is shared as a fact (MistriMultiHeartUnlocks.gml).
+function mistrimulti_story_heart_scene(name) {
+    return is_string(name) && string_length(name) > 7 && string_copy(name, string_length(name) - 6, 7) == "_hearts";
+}
+
 // A cutscene is the world's when the game's data says that it changes the world for everybody: it is part of the main or
 // the dragon story, it removes objects or clears an area, it starts or advances a story quest, or a world gate reads it.
 // Heart events, romance scenes and everything else stay with the player who watched them (docs/SYNC-STORY.md).
@@ -285,6 +294,7 @@ function __mistrimulti_story_scene_world(st, name) {
         var c = CUTSCENES.get(name);
         var personal = c.romantic_choice_warning != undefined || array_length(c.heart_level_changes) > 0
             || c.test_target == SceneTestTarget.MarriageAndChildren;
+        if (mistrimulti_story_heart_scene(name)) personal = true;
         if (!personal) {
             ok = st.gate_scenes[$ name] == true || c.test_target == SceneTestTarget.MainStory || c.test_target == SceneTestTarget.DragonStory
                 || array_length(c.object_removals) > 0 || c.nuke != undefined
@@ -318,6 +328,7 @@ function __mistrimulti_story_local(st) {
         if (__mistrimulti_story_name(keys[i]) && __mistrimulti_story_scene_world(st, keys[i])) sc[$ keys[i]] = true;
     }
     var f = {};
+    try { mistrimulti_heart_unlocks_local(); } catch (e) {}      // this player's heart unlocks, as facts (MistriMultiHeartUnlocks.gml)
     var names = __mistrimulti_story_concat(struct_get_names(st.gate_facts), mistrimulti_story_fixed_facts());
     for (var i = 0; i < array_length(names); i++) if (T2R.read(names[i]) == true) f[$ names[i]] = true;
     return { q: q, sc: sc, f: f, k: { n: SECRET_NARROWS, b: SECRET_BEACH, t: SECRET_TOWER } };
