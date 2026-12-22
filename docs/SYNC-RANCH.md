@@ -11,6 +11,7 @@ never run in the real game.** The assumptions that only the game can confirm are
 | Animals in barns and coops: name, hearts, fed, petted, age, production counter, treat and pairing, babies in the making, birthday, cosmetic | host | host publishes each barn; guests apply it |
 | Hand feeding, breeding treats, feed in the mangers, adopting | host | **paid action**: vetoed on the guest, the host decides, the guest pays on the "yes" |
 | Petting, renaming, moving between barns, selling | host | **reported action**: the game does it locally, the guest tells the host, a refusal is undone once |
+| The daycare (Hayden's shop): which animals are there, and their state | host | in the world record; putting an animal in or taking one out is a **reported move** to or from the place `dc` (see below) |
 | Animal products | host | pooled in the barn, handed to whoever walks in first, once |
 | Daily animal work (hearts, ageing, production, breeding) | host | guests never produce: `animal.production_gate` is false for them |
 | The farm pet: name, hearts, fed, petted | host | in the world record; feeding is a paid action, petting a reported one |
@@ -19,7 +20,7 @@ never run in the real game.** The assumptions that only the game can confirm are
 | Apiaries and terrariums: the request and its reward | host | the request is in the world record; handing over the item is a paid action |
 | Farm expansion, house size, upper floor, house look | host | **reported action** (the carpenter's menu charges at once) |
 
-Not shared: positions and walking of animals (see below), mounts, the daycare, anything inside a barn that is not an animal,
+Not shared: positions and walking of animals (see below), mounts, anything inside a barn that is not an animal,
 a manger or a pool (auto feeder, ocarina statue, toys), pet jobs, picking furniture up, and the contents of machines and
 turn-in boxes (those are containers; see the chest feature). Furniture and machines placed inside a building are shared
 (`docs/SYNC-BUILDINGS.md`).
@@ -59,7 +60,7 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
 
 ### Reported actions: the game acts first, the host decides
 
-Selling, renaming, moving, petting, farm expansion, house upgrades. The game gives no seam before these (the menus do the
+Selling, renaming, moving (between barns, and in or out of the daycare), petting, farm expansion, house upgrades. The game gives no seam before these (the menus do the
 work inside closures), so they happen locally and the guest's tick notices the difference between its animals or
 `FARM_EXPANDED`/`DECOR` and what the host last said, then sends a request (once per key while one is in flight).
 
@@ -77,7 +78,7 @@ work inside closures), so they happen locally and the guest's tick notices the d
 | --- | --- | --- |
 | `ranch_act` | request/result | the actions above; results of placements go to every guest |
 | `ranch_stable` | host to guests | one barn: animals, fetuses, manger contents, product pool. Replaces the guest's barn |
-| `ranch_world` | host to guests | farm expanded, house size/floor/look, floors and wallpapers per room, machine requests, the pet |
+| `ranch_world` | host to guests | farm expanded, house size/floor/look, floors and wallpapers per room, machine requests, the pet, the daycare (`dy`: one animal record each, at most 48) |
 | `ranch_struct` | host to guests | buildings finished, placements of this session (and their removal) |
 | `ranch_resync` | guest to host | send me everything again (after a lost answer, after the guest's own day change) |
 
@@ -93,6 +94,26 @@ work inside closures), so they happen locally and the guest's tick notices the d
 * **Host restart.** The first message of a new host stream makes the guest forget what it believed about the old one
   and take back the placements it applied for it (the new host sends the ones that survived). Guests that were away
   longer than 10 s receive a fresh snapshot because the host sees them appear again.
+
+### The daycare
+
+The daycare is world state the host owns and saves (gamedata `daycare`, `docs/SYNC-PROGRESS.md`). The game's daycare menu moves
+the animal at once inside its own closures and charges nothing, so there is no seam to veto and nothing to pay: a guest's move
+is reported like a move between barns, `{ a: "move", i, b: "dc", f: <where the guest saw it> }` to put an animal in and
+`{ a: "move", i, b: "72:52", f: "dc" }` to take one out.
+
+| Situation | Result |
+| --- | --- |
+| Host agrees | it moves its own animal once (calling a breeding pair off on both sides), sends the world record and the barn record (in the order that lets guests move their own copy, not remake it) |
+| Already where asked (a race, a move asked again after a lost answer or a new guest session) | yes, nothing changes |
+| The animal is no longer where the guest saw it (another player moved it first), it is expecting, or the barn is full or the wrong size | refused: the guest's animal goes back where the host has it, a notice says why, and the guest asks for the host's state again |
+| Host restarted, or the answer lost | asked again like every reported move; a new host session forgets it and its records put the animal back where its save has it |
+
+Guests apply the host's daycare from every world record: animals it lists move into the guest's daycare (the same animal
+object) or are made; animals the guest has there and the host does not go back to the barn the host last named, or away.
+A barn record takes an animal out of the guest's daycare. An animal whose move this player is still waiting on is left where
+the player put it until the host answers. Before the host's first snapshot has arrived the daycare menu is closed on a guest
+("Waiting for the host").
 
 ### Products
 
@@ -158,8 +179,11 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
 * Finishing a building is the host's job (a guest is told to ask); its materials sit in a turn-in box that is a container.
   A finished building's interior (greenhouse crops and water, furniture, chests) is shared by the features in
   `docs/SYNC-BUILDINGS.md`.
-* Babies are named in the popup of whoever sleeps; the host's name wins. The daycare is not shared (an animal a guest puts
-  there is put back by the next barn record). Animals standing outside at night are judged by the host's copy.
+* Babies are named in the popup of whoever sleeps; the host's name wins. Animals standing outside at night are judged by the
+  host's copy.
+* A treat-fed animal a guest puts in the daycare drops its treat in that guest's own game (the game's menu does it, as for a
+  move between barns); the host's copy calls the pairing off without dropping a second one. A daycare menu left open on a
+  guest while the host's records change the list shows the old list until it is opened again.
 * A guest cannot give a farm expansion's or a house upgrade's follow-up gifts (recipes) to others: those stay personal.
 * An item thrown away while a paid request is in flight (see above), and a farm expansion applied while the host stands on
   the farm, are unhandled corners.
@@ -194,6 +218,8 @@ Two games (host and guest) with a farm that has a coop, a barn, a chicken, a cow
 ```sh
 python3 tests/test_ranch.py            # all, about 30 s
 python3 tests/test_ranch.py test_feed_pays_once test_furniture
+python3 tests/test_daycare.py          # the daycare
+python3 tests/mutate_daycare.py        # fourteen daycare rules broken in turn
 ```
 
 `tests/ranch_fake.py` is the stand-in for the game (animals, barns, a farm grid, house decor, a pet, apiaries, an

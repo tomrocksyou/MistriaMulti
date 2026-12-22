@@ -20,6 +20,7 @@
 #macro MISTRIMULTI_RANCH_LEDGER_MAX 400
 #macro MISTRIMULTI_RANCH_WAIT_TICKS 200
 #macro MISTRIMULTI_RANCH_I32 2147483647
+#macro MISTRIMULTI_RANCH_DAYCARE "dc"
 
 // ---- state -------------------------------------------------------------------------------------------
 
@@ -161,10 +162,10 @@ function mistrimulti_guest_world_press(ctx) {
     return undefined;
 }
 
-// ui.menu_opened: the daycare is reached through a choice in Hayden's shop, not an interaction, so the menu itself is
-// closed (from the tick, once the shop has finished opening it).
+// ui.menu_opened: the daycare is shared (a move to or from it is a reported "move", see do_move), but only once the host's
+// state has arrived; before that the menu is closed (from the tick, once the shop has finished opening it).
 function mistrimulti_guest_world_menu_opened(ctx) {
-    if (!__mistrimulti_ranch_on("join") || ctx.kind != Menu.Daycare) return;
+    if (!__mistrimulti_ranch_on("join") || ctx.kind != Menu.Daycare || __mistrimulti_ranch().synced) return;
     __mistrimulti_runtime().guest_daycare_menu = ctx.menu;
 }
 
@@ -175,7 +176,7 @@ function mistrimulti_guest_world_tick() {
     r.guest_daycare_menu = undefined;
     try {
         if (!menu.close_requested) menu.close();
-        __mistrimulti_ranch_say("In multiplayer only the host can use the daycare.");
+        __mistrimulti_ranch_say("Waiting for the host.");
     } catch (e) {
         __mistrimulti_ranch_warn("The daycare could not be closed: " + string(e));
     }
@@ -397,8 +398,9 @@ function __mistrimulti_ranch_drop(rc, a) {
 function __mistrimulti_ranch_upsert(rc, b, rec) {
     var stable = b.stable;
     var a = find_animal(rec.i, false);
+    if (a == undefined) a = __mistrimulti_ranch_dc_leave(rc, stable, rec.i);
     if (a == undefined) {
-        if (find_animal(rec.i, true) != undefined) return;     // in the daycare: not shared
+        if (find_animal(rec.i, true) != undefined) return;     // in the daycare here, and this player's move of it is undecided
         if (struct_exists(rc.inflight, "sell:" + string(rec.i))) return;     // this player just sold it
         if (!__mistrimulti_ranch_free_stall(stable)) {
             __mistrimulti_ranch_warn("A shared animal did not fit in its building.");
@@ -485,7 +487,8 @@ function __mistrimulti_ranch_apply_stable(rc, rec) {
         var extra = [];
         var here = __mistrimulti_ranch_stalls(stable);
         for (var j = 0; j < array_length(here); j++) {
-            if (!struct_exists(keep, string(here[j].idx))) array_push(extra, here[j]);
+            // An animal this player moved here (from another barn or the daycare) stays until the host decides.
+            if (!struct_exists(keep, string(here[j].idx)) && !__mistrimulti_ranch_asking(rc, "move:" + string(here[j].idx))) array_push(extra, here[j]);
         }
         for (var k = 0; k < array_length(extra); k++) __mistrimulti_ranch_drop(rc, extra[k]);
         stable.incubating_fetuses.clear();
@@ -884,6 +887,8 @@ function __mistrimulti_ranch_do_rename(rc, d) {
 
 function __mistrimulti_ranch_do_move(rc, d) {
     if (!__mistrimulti_ranch_int(d[$ "i"], 0, MISTRIMULTI_RANCH_I32) || !__mistrimulti_ranch_text(d[$ "b"], 24)) return __mistrimulti_ranch_no("bad_request");
+    // The daycare ("dc") is a place like a barn: in or out of it is a move (see the daycare section).
+    if (d.b == MISTRIMULTI_RANCH_DAYCARE || (is_string(d[$ "f"]) && d.f == MISTRIMULTI_RANCH_DAYCARE) || __mistrimulti_ranch_dc_has(find_animal(d.i, true))) return __mistrimulti_ranch_do_daycare(rc, d);
     var a = find_animal(d.i, false);
     var to = __mistrimulti_ranch_stable_by_id(d.b);
     if (a == undefined || a.stable == undefined || to == undefined) return __mistrimulti_ranch_no("gone");
@@ -1014,6 +1019,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
         mistrimulti_event_emit("ranch_resync", {}, 0);
         return true;
     }
+    if (p.a == "move") return __mistrimulti_ranch_move_answer(rc, p, result);
     if (p.a == "sell") struct_remove(rc.known, string(p.i));      // answered: the animal is not ours to watch any more
     if (p.a == "world" && is_struct(rc.world_known)) rc.world_known[$ p.w] = p.v;       // answered: not a difference to report again
     if (result[$ "ok"] != true) {
@@ -1082,15 +1088,16 @@ function __mistrimulti_ranch_watch_animals(rc) {
                 if (asked != "") mistrimulti_trace("ranch", "pet of " + key + " reported: " + string(asked), 100);
             }
             else if (a.name != k.n && string_length(a.name) >= 1 && string_length(a.name) <= MISTRIMULTI_RANCH_NAME_MAX) __mistrimulti_ranch_ask(rc, "rename:" + key, { a: "rename", i: a.idx, n: a.name }, {});
-            else if (bid != k.b) __mistrimulti_ranch_ask(rc, "move:" + key, { a: "move", i: a.idx, b: bid }, {});
+            else if (bid != k.b) __mistrimulti_ranch_ask(rc, "move:" + key, { a: "move", i: a.idx, b: bid, f: k.b }, {});
         }
     }
+    __mistrimulti_ranch_watch_daycare(rc, seen);
     var names = struct_get_names(rc.known);
     for (var m = 0; m < array_length(names); m++) {
         if (struct_exists(seen, names[m]) || struct_exists(rc.inflight, "sell:" + names[m])) continue;
         var was = rc.known[$ names[m]];
         var id = real(names[m]);
-        if (find_animal(id, true) != undefined) continue;
+        if (find_animal(id, true) != undefined || __mistrimulti_ranch_asking(rc, "move:" + names[m])) continue;
         // Gone from every barn and not in the daycare: the player sold it. The game already paid.
         __mistrimulti_ranch_ask(rc, "sell:" + names[m], { a: "sell", i: id }, { i: id, g: was.v });
     }
@@ -1749,6 +1756,7 @@ function __mistrimulti_ranch_world_record() {
     if (PET.unlocked()) {
         rec.pet = { u: true, n: PET.name, h: PET.heart_points, e: PET.has_eaten == true, p: PET.has_been_pat == true };
     }
+    rec.dy = __mistrimulti_ranch_daycare_record();
     return rec;
 }
 
@@ -1767,6 +1775,7 @@ function __mistrimulti_ranch_world_valid(rec) {
         if (!is_struct(f) || !__mistrimulti_ranch_place_ok(f[$ "l"]) || !__mistrimulti_ranch_int(f[$ "x"], 0, 4096) || !__mistrimulti_ranch_int(f[$ "y"], 0, 4096)) return false;
         if (!__mistrimulti_ranch_int(f[$ "q"], -1, ItemId.LEN - 1) || !__mistrimulti_ranch_int(f[$ "t"], -1, FactoryTier.LEN - 1) || !__mistrimulti_ranch_int(f[$ "d"], 0, 1000)) return false;
     }
+    if (!__mistrimulti_ranch_daycare_valid(rec[$ "dy"])) return false;
     if (rec.pet.u != true) return true;
     return __mistrimulti_ranch_text(rec.pet[$ "n"], MISTRIMULTI_RANCH_NAME_MAX) && is_real(rec.pet[$ "h"]) && rec.pet.h >= 0 && rec.pet.h <= 1000000
         && typeof(rec.pet[$ "e"]) == "bool" && typeof(rec.pet[$ "p"]) == "bool";
@@ -1837,6 +1846,7 @@ function __mistrimulti_ranch_world_message(rc, rec) {
     }
     __mistrimulti_ranch_watch_world(rc);
     __mistrimulti_ranch_apply_world(rc, rec);
+    __mistrimulti_ranch_apply_daycare(rc, rec.dy);       // not in apply_world: a deferred world record must not bring an old daycare back
     if (rec[$ "fin"] == true && is_real(rec[$ "sid"]) && is_real(rec[$ "sn"])) {
         rc.fin = { sid: rec.sid, sn: rec.sn };
         __mistrimulti_ranch_check_sync(rc);
@@ -1912,6 +1922,204 @@ function __mistrimulti_ranch_do_world(rc, d) {
     }
     rc.wsent = "";
     return { ok: true };
+}
+
+// ---- the daycare (Hayden's shop) ------------------------------------------------------------------------------------------
+// World state the host owns and saves (gamedata "daycare"). Its list travels in the world record ("dy": one animal record each).
+// Putting an animal in or taking one out is a reported "move" to or from the place "dc": the game's menu does it at once inside
+// its own closures (there is no seam to veto, and it charges nothing). The guest's watch reports it with where the animal was
+// ("f"), the host moves its own animal once and answers; asking for what is already so is a yes; a refusal puts the guest's
+// animal back where the host has it. Barn records take an animal out of a guest's daycare, the world record puts it in.
+
+function __mistrimulti_ranch_dc_has(a) {
+    return a != undefined && DAYCARE != undefined && DAYCARE.find_lazy(a) != undefined;
+}
+
+function __mistrimulti_ranch_dc_take(a) {
+    var i = DAYCARE.find_lazy(a);
+    if (i != undefined) DAYCARE.remove(i);
+}
+
+// Breeding is called off on both sides first: the game's deregister would drop the treat a second time (the guest's own menu
+// already did) and leave the partner pointing at an animal no barn has.
+function __mistrimulti_ranch_unpair(a) {
+    if (a.breeding_with != undefined) {
+        var mate = find_animal(a.breeding_with, false);
+        if (mate != undefined && mate.breeding_with == a.idx) mate.breeding_with = undefined;
+    }
+    a.breeding_with = undefined;
+    a.ate_breeding_treat = false;
+}
+
+// Out of its barn and into the daycare list, as the game's menu does it.
+function __mistrimulti_ranch_dc_put(a) {
+    __mistrimulti_ranch_unpair(a);
+    if (a.stable != undefined) a.stable.deregister(a);
+    if (a.instance != undefined) instance_destroy(a.instance);
+    if (ARI.held_animal_id == a.idx) ARI.held_animal_id = undefined;
+    if (!__mistrimulti_ranch_dc_has(a)) DAYCARE.push(a);
+}
+
+// Guest, applying a barn record: the host has this animal in that barn, so it leaves this game's daycare (the same animal, so
+// an open menu still knows it), unless this player's own move of it is undecided. Returned not yet registered, or undefined.
+function __mistrimulti_ranch_dc_leave(rc, stable, idx) {
+    var a = find_animal(idx, true);
+    if (!__mistrimulti_ranch_dc_has(a) || __mistrimulti_ranch_asking(rc, "move:" + string(idx)) || !__mistrimulti_ranch_free_stall(stable)) return undefined;
+    __mistrimulti_ranch_dc_take(a);
+    return a;
+}
+
+function __mistrimulti_ranch_daycare_record() {
+    var out = [];
+    if (DAYCARE == undefined) return out;
+    for (var i = 0; i < min(DAYCARE.count(), MISTRIMULTI_RANCH_ANIMALS_MAX); i++) array_push(out, __mistrimulti_ranch_animal_record(DAYCARE.get(i)));
+    return out;
+}
+
+function __mistrimulti_ranch_daycare_valid(list) {
+    if (!is_array(list) || array_length(list) > MISTRIMULTI_RANCH_ANIMALS_MAX) return false;
+    for (var i = 0; i < array_length(list); i++) if (!__mistrimulti_ranch_animal_valid(list[i])) return false;
+    return true;
+}
+
+function __mistrimulti_ranch_publish_world(rc) {
+    var world = __mistrimulti_ranch_world_record();
+    var text = json_stringify(world);
+    rc.wsent = __mistrimulti_ranch_send("ranch_world", world, -1) ? text : "";
+}
+
+// Host: in or out of the daycare, once. Called by do_move when the daycare is the target, the origin or where the animal is.
+function __mistrimulti_ranch_do_daycare(rc, d) {
+    if (d[$ "f"] != undefined && !__mistrimulti_ranch_text(d.f, 24)) return __mistrimulti_ranch_no("bad_request");
+    var a = find_animal(d.i, true);
+    if (a == undefined || __mistrimulti_ranch_is_pet(a)) return __mistrimulti_ranch_no("gone");
+    var inside = __mistrimulti_ranch_dc_has(a);
+    var here = inside ? MISTRIMULTI_RANCH_DAYCARE : (a.stable != undefined ? __mistrimulti_ranch_bid(a.stable.building) : "");
+    if (here == d.b) return { ok: true };
+    if (here == "" || (is_string(d[$ "f"]) && d.f != here)) return __mistrimulti_ranch_no("gone");     // someone moved it first
+    if (d.b == MISTRIMULTI_RANCH_DAYCARE) {
+        if (a.is_incubating) return __mistrimulti_ranch_no("pregnant");
+        if (DAYCARE.count() >= MISTRIMULTI_RANCH_ANIMALS_MAX) return __mistrimulti_ranch_no("full");
+        var from = a.stable.building;
+        rc.applying++;
+        __mistrimulti_ranch_dc_put(a);
+        rc.applying--;
+        // The world record first: a guest then moves its own copy into the daycare before the barn record would drop it.
+        __mistrimulti_ranch_publish_world(rc);
+        __mistrimulti_ranch_publish(rc, from, -1, 0);
+        return { ok: true };
+    }
+    var to = __mistrimulti_ranch_stable_by_id(d.b);
+    if (to == undefined || !inside) return __mistrimulti_ranch_no("gone");
+    if (to.prototype.permitted_animal_size != a.prototype.core.size || to.stable.availability() < 1 || !__mistrimulti_ranch_free_stall(to.stable)) return __mistrimulti_ranch_no("no_room");
+    rc.applying++;
+    __mistrimulti_ranch_dc_take(a);
+    to.stable.register(a);
+    if (a.is_present() && a.instance == undefined) spawn_animal(a);
+    rc.applying--;
+    __mistrimulti_ranch_publish(rc, to, -1, 0);       // the barn first: a guest takes its own copy out of the daycare
+    __mistrimulti_ranch_publish_world(rc);
+    return { ok: true };
+}
+
+// Guest: animals this player put in the daycare (the game's menu moved them already) are reported as a move.
+function __mistrimulti_ranch_watch_daycare(rc, seen) {
+    if (DAYCARE == undefined) return;
+    for (var i = 0; i < DAYCARE.count(); i++) {
+        var a = DAYCARE.get(i);
+        var key = string(a.idx);
+        seen[$ key] = true;
+        var k = rc.known[$ key];
+        if (is_struct(k) && k.b != MISTRIMULTI_RANCH_DAYCARE) __mistrimulti_ranch_ask(rc, "move:" + key, { a: "move", i: a.idx, b: MISTRIMULTI_RANCH_DAYCARE, f: k.b }, {});
+    }
+}
+
+// Guest: the host's daycare. Animals it has there are moved (or made) here; what this game has there and the host does not
+// goes back where the host has it, or away. An animal this player is still moving is left alone until the host decides.
+function __mistrimulti_ranch_apply_daycare(rc, list) {
+    if (DAYCARE == undefined) return;
+    __mistrimulti_ranch_watch_animals(rc);       // report the player's own moves first
+    rc.applying++;
+    try {
+        var keep = {};
+        for (var i = 0; i < array_length(list); i++) {
+            var rec = list[i];
+            var key = string(rec.i);
+            keep[$ key] = true;
+            var a = find_animal(rec.i, true);
+            if (__mistrimulti_ranch_asking(rc, "move:" + key) || struct_exists(rc.inflight, "sell:" + key)) {
+                if (a != undefined) __mistrimulti_ranch_set_fields(a, rec);      // the host's fields, but not its place yet
+                continue;
+            }
+            if (a == undefined) {
+                a = mistrimulti_ranch_make_animal(rec.k, rec.v, rec.s);
+                a.idx = rec.i;
+                DAYCARE.push(a);
+            } else if (!__mistrimulti_ranch_dc_has(a)) {
+                __mistrimulti_ranch_dc_put(a);
+            }
+            __mistrimulti_ranch_set_fields(a, rec);
+            __mistrimulti_ranch_note(rc, a, MISTRIMULTI_RANCH_DAYCARE);
+        }
+        for (var j = DAYCARE.count() - 1; j >= 0; j--) {
+            var b = DAYCARE.get(j);
+            var bkey = string(b.idx);
+            if (struct_exists(keep, bkey) || __mistrimulti_ranch_asking(rc, "move:" + bkey)) continue;
+            var k = rc.known[$ bkey];
+            if (is_struct(k) && k.b != MISTRIMULTI_RANCH_DAYCARE) __mistrimulti_ranch_settle(rc, b);
+            if (__mistrimulti_ranch_dc_has(b)) {
+                // The host has it nowhere this game knows of: if it is in a barn, that barn's record brings it.
+                __mistrimulti_ranch_dc_take(b);
+                struct_remove(rc.known, bkey);
+            }
+        }
+    } catch (err) {
+        __mistrimulti_ranch_warn("A shared daycare update failed: " + string(err));
+    }
+    rc.applying--;
+}
+
+// Guest: put an animal back where the host last said it is (a refused move, or a daycare the host does not have it in).
+function __mistrimulti_ranch_settle(rc, a) {
+    var k = rc.known[$ string(a.idx)];
+    if (!is_struct(k)) return;
+    rc.applying++;
+    try {
+        if (k.b == MISTRIMULTI_RANCH_DAYCARE) {
+            if (!__mistrimulti_ranch_dc_has(a)) __mistrimulti_ranch_dc_put(a);
+        } else {
+            var b = __mistrimulti_ranch_stable_by_id(k.b);
+            if (b != undefined && a.stable != b.stable && __mistrimulti_ranch_free_stall(b.stable)) {
+                __mistrimulti_ranch_dc_take(a);
+                if (a.stable != undefined) {
+                    __mistrimulti_ranch_unpair(a);
+                    a.stable.deregister(a);
+                }
+                b.stable.register(a);
+                if (a.is_present() && a.instance == undefined) spawn_animal(a);
+            }
+        }
+    } catch (e) {
+        __mistrimulti_ranch_warn("An animal could not be put back: " + string(e));
+    }
+    rc.applying--;
+}
+
+// Guest: the answer to a move (between barns, or in or out of the daycare) the game already made here. On a yes the host's
+// state is that place now (its record may still be on the way); on a no the animal goes back and the host's state is asked for.
+function __mistrimulti_ranch_move_answer(rc, p, result) {
+    var k = rc.known[$ string(p.d.i)];
+    if (result[$ "ok"] == true) {
+        if (is_struct(k)) k.b = p.d.b;
+        return true;
+    }
+    if (result[$ "why"] == "not_in_world") return true;      // asked again (redo)
+    var a = find_animal(p.d.i, true);
+    if (a != undefined) __mistrimulti_ranch_settle(rc, a);
+    var text = __mistrimulti_ranch_why(result[$ "why"]);
+    if (text != "") __mistrimulti_ranch_say(text);
+    mistrimulti_event_emit("ranch_resync", {}, 0);
+    return true;
 }
 
 // ---- tick (20 Hz, called by the boot tick while a world is loaded) ------------------------------------------------------
