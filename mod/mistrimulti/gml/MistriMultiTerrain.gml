@@ -4,7 +4,7 @@ function mistrimulti_terrain_grid(ref) {
     if (GRIDS == undefined) return undefined;
     if (ref == undefined) ref = LocationId.Farm;
     if (is_string(ref)) return mistrimulti_grid_by_ref(ref);
-    return is_real(ref) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;
+    return (is_real(ref) || is_int64(ref)) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;   // an enum literal may be an int64
 }
 
 // The grid the player is in, if soil and water are shared there, and its ref.
