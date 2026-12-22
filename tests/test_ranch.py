@@ -648,6 +648,18 @@ def test_machine():
     print("PASS: machines: the request is state of the host, the reward is paid to one player once")
 
 
+def test_villager_gift_while_unsynced():
+    """The game's "give item" key is a villager's gift too (par_NPC): the ranch holds a guest's machine press until the
+    host's ranch state arrived, never the gift."""
+    world = make_world(44, guests=1)
+    node = world.games[1].node
+    node.call("__mistrimulti_ranch")["synced"] = False
+    hold(node.fake, ITEM_APPLE, 1)
+    assert press(node, "misc_local/give_item", G(me=G(), npc_id=0)) is None, "a gift to a villager is not the ranch's"
+    assert press(node, "misc_local/give_item", G(node=node.fake.factories.data[0])) is False, "a machine still waits for the host"
+    print("PASS: a guest's gift to a villager does not wait for the ranch sync")
+
+
 def test_machine_inside_a_building():
     for seed in range(36, 39):
         world = make_world(seed, loss=0.1, dup=0.1, jitter=40)

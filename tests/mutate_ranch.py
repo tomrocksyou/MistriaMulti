@@ -13,6 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiRanch.gml"
 
 MUTATIONS = [
+    ("villager gift held by the ranch sync", '''        if (!is_struct(node)) return undefined;''', "", ["test_villager_gift_while_unsynced"]),
     ("charge twice", '''        if (!__mistrimulti_ranch_charge(result.pay)) __mistrimulti_ranch_say("You no longer had everything for that.");''',
      '''        __mistrimulti_ranch_charge(result.pay); __mistrimulti_ranch_charge(result.pay);''', ["test_feed_pays_once"]),
     ("no sale clawback", '''        if (p.a == "sell") ARI.modify_gold(-p.g);
