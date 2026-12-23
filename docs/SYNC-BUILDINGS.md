@@ -113,7 +113,8 @@ here.
 * **Animals' positions**, mangers and products: `docs/SYNC-RANCH.md`.
 * `NpcFarm` tiles and the greenhouse's `greenhouse_watered_positions` (a save-time record of which tiles were watered) are
   not special-cased: the water state is the grid's `node_terrain_is_watered`, shared by the terrain feature.
-* A building finished or destroyed during the session while a guest is inside it.
+* A building finished during the session while a guest is inside it. A building the host removes is removed in every guest
+  game (`ranch_struct` `brm`, after the guest has left it); only the host can use the name plate (rename or remove).
 * Players with a different save of the farm (a building at another place, a missing building): their interior has another name
   and nothing is exchanged for it.
 
