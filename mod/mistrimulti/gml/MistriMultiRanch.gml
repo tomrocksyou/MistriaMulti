@@ -1197,6 +1197,12 @@ function mistrimulti_ranch_take_press(ctx) {
     if (!__mistrimulti_ranch_on("join")) return undefined;
     var key = ctx.local_key;
     if (key != "misc_local/feed" && key != "misc_local/place_animal_feed" && key != "misc_local/give_item") return undefined;
+    // "give_item" is also how the game gives a villager a gift (par_NPC): only a press on a placed node is the ranch's.
+    if (key == "misc_local/give_item") {
+        var node = undefined;
+        try { node = ctx.subject[$ "node"]; } catch (e) {}
+        if (!is_struct(node)) return undefined;
+    }
     var rc = __mistrimulti_ranch();
     if (rc.applying > 0) return undefined;
     if (!rc.synced) {

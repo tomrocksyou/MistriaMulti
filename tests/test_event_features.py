@@ -58,6 +58,8 @@ class FeatureNode(GmlNode):
         self.dings = []            # heart level-up animations shown
         self.reports = []          # report_hearts calls
         self.calls = []
+        self.achievements = []     # refresh_achievements calls
+        self.most_liked = 0        # T2R.write_most_liked_npc calls
         mist = gml.GStruct(is_running=lambda: False)
         self.buildings = []        # the farm's buildings that have an inside (tests that need them add some)
         self.dyn_grids = {}        # dyn_index -> the inside's grid
@@ -81,6 +83,9 @@ class FeatureNode(GmlNode):
             "mistrimulti_player_fresh": self.player_fresh,
             "NPCS": gml.GArray([self.make_npc(i) for i in range(NPCS_LEN)]), "NpcId": gml.GStruct(LEN=NPCS_LEN),
             "Menu": gml.GStruct(Dingaling=7),
+            "Requirement": gml.GStruct(ReachedHeartLevel=5),
+            "refresh_achievements": lambda f: self.achievements.append(list(f)),
+            "T2R": gml.GStruct(write_most_liked_npc=self.count_most_liked),
             "ANCHOR": gml.GStruct(get_menu=lambda m: gml.GStruct(
                 create_heart_dingaling=lambda i, old: self.dings.append((i, old)))),
         }
@@ -94,9 +99,12 @@ class FeatureNode(GmlNode):
         self.dyn_grids[dyn] = inside
         return inside
 
+    def count_most_liked(self):
+        self.most_liked += 1
+
     def make_npc(self, i):
         npc = gml.GStruct(id=i, heart_points=0)
-        npc["heart_level"] = lambda: int(npc["heart_points"] // 100)
+        npc["heart_level"] = lambda: min(int(npc["heart_points"] // 100), 10)
         npc["report_hearts"] = lambda: self.reports.append(i)
         return npc
 
@@ -910,6 +918,28 @@ def test_shared_hearts():
           "the host's own gains are sent; forged requests and events are ignored")
 
 
+def test_shared_hearts_like_the_game():
+    """The host adds a guest's gain as Npc.add_heart_points would: nothing past the last level, and a level gained is shown,
+    counted for achievements and for the most liked villager on the host too; the guests count it as well."""
+    world = World(33, {i: FeatureNode for i in range(2)}, loss=0.05, jitter=40)
+    for game in world.games.values():
+        game.feature = HeartsDriver(game, {"v": 1, "hearts": "shared"})
+    host, guest = (world.games[i].node for i in range(2))
+    world.run(4000)
+    gain(guest, 1, 150)
+    world.run(3000)
+    assert (1, 0) in host.dings, ("the host sees the level its guest reached", host.dings)
+    assert [5] in host.achievements and [5] in guest.achievements, (host.achievements, guest.achievements)
+    assert host.most_liked > 0 and guest.most_liked > 0, (host.most_liked, guest.most_liked)
+    # A villager at the last level takes no more points (the game's filter runs before its own level check).
+    host.interp.builtins["NPCS"][2]["heart_points"] = 1000
+    world.run(3000)
+    gain(guest, 2, 50)
+    world.run(3000)
+    assert hearts(host)[2] == 1000 and hearts(guest)[2] == 1000, (hearts(host), hearts(guest))
+    print("PASS: shared hearts: a guest's gain stops at the last level, and a level it reaches counts in every game")
+
+
 def test_own_hearts():
     world = World(32, {i: FeatureNode for i in range(2)}, loss=0.05, jitter=40)
     for game in world.games.values():
@@ -935,4 +965,5 @@ if __name__ == "__main__":
     test_clock_stall_scenarios()
     test_clock_untrusted_input()
     test_shared_hearts()
+    test_shared_hearts_like_the_game()
     test_own_hearts()
