@@ -8,8 +8,8 @@
 // `museum_give` request with their names. The host, once per request (the event layer), accepts each item that the museum still
 // wants and registers it (register_item_to_museum: no renown or reward for the host), refuses the others, and answers which items
 // it took and which set each one completed, with the reward index the game itself would have chosen. Only in the requester's
-// reply does the guest give the items up, queue its own renown entries and receive the set rewards through the game's own popups
-// (handle_donation_ui_for_results). So:
+// reply does the guest give the items up, queue its own renown entries and receive the set rewards, all in one step; the popups
+// (handle_donation_ui_for_results, reward_popup) only show them. So:
 //   * an item leaves the guest only when the host took it; a refused item never left;
 //   * a set is completed once in the host's collection, by the one donation that made it complete, and its reward goes to the
 //     player of that donation, once per world (a later donor of that set gets nothing extra);
@@ -423,7 +423,10 @@ function mistrimulti_museum_donation_menu() {
 }
 
 function mistrimulti_museum_donate_think(button, basket) {
-    button.set_unlocked(!basket.is_empty() && __mistrimulti_museum().pending == "");
+    // A record still on its way to the host would arrive after the host's edit of the stored record and undo it.
+    var r = __mistrimulti_runtime();
+    var stored = r[$ "player_revision"] == r[$ "player_saved_revision"];
+    button.set_unlocked(!basket.is_empty() && stored && __mistrimulti_museum().pending == "");
 }
 
 // The Donate button: the items go back to the player until the host takes them, and one request asks for all of them.
@@ -451,6 +454,14 @@ function mistrimulti_museum_donate_tap(menu, basket) {
         }
     }
     menu.close();
+}
+
+// The reward window of handle_donation_ui_for_results (MuseumDonationMenu.gml), without giving anything.
+function mistrimulti_museum_reward_popup(done) {
+    var popup = reward_popup(done.set.display_name, "misc_local/new_reward_unlocked", "misc_local/set_completed", done.rewards);
+    popup.title.set_text_style("standard");
+    popup.title.set_y(16);
+    popup.rainbow_root.set_y(-10);
 }
 
 // on_reply (the requester, once): give up what the host took, queue this player's renown, the popups and the set rewards.
@@ -481,6 +492,7 @@ function mistrimulti_museum_give_reply(from, result, ctx) {
     if (!is_array(no)) no = [];
     if (!is_array(done)) done = [];
     var results = [];
+    var rewarded = [];
     var short = 0;
     for (var i = 0; i < array_length(ok) && i < MISTRIMULTI_MUSEUM_BASKET; i++) {
         var id = __mistrimulti_museum_item(ok[i]);
@@ -497,15 +509,24 @@ function mistrimulti_museum_give_reply(from, result, ctx) {
             if (is_struct(c) && c[$ "i"] == ok[i] && c[$ "w"] == found.w) entries = __mistrimulti_museum_reward(c.w, c[$ "n"]);
         }
         if (entries != undefined) {
-            array_push(results, { type: DonationResult.CompletedSet, set: found.set, wing: found.w, rewards: entries, item_donated: id });
+            // The game gives a reward when its popup opens, which can be much later: a record taken before that would miss it.
+            // Here it comes with the answer, in the same step as the items leave; its popup only shows it.
+            for (var e = 0; e < entries.count(); e++) {
+                var gifts = consume_reward(entries.get(e));
+                for (var g = 0; g < gifts.count(); g++) ARI.give_item(gifts.get(g), 1, false, false, false);
+            }
+            array_push(rewarded, { set: found.set, wing: found.w, rewards: entries });
             mm.paid++;
-        } else {
-            array_push(results, { type: DonationResult.ProgressMade, set: found.set, wing: found.w, item_donated: id });
         }
+        array_push(results, { type: DonationResult.ProgressMade, set: found.set, wing: found.w, item_donated: id });
     }
     if (array_length(results) > 0) {
-        // The game's own popups; a completed set's popup gives its reward to this player.
+        // The game's own donation popups, then the rewards this player has just received.
         handle_donation_ui_for_results(ListFromArray(results));
+        for (var c = 0; c < array_length(rewarded); c++) {
+            array_push(GAME_STATS.set_completions, { set: rewarded[c].set.name, wing: museum_wing_to_string(rewarded[c].wing), day: total_days() });
+            await_popup(mistrimulti_museum_reward_popup, [rewarded[c]]);
+        }
         try {
             refresh_achievements([Requirement.CompletedMuseum, Requirement.CompletedMuseumSet, Requirement.CompletedMuseumSetWithin]);
             T2R.write("completed_museum", requirements_pass(ACHIEVEMENTS[Achievement.CelebratedCurator]));

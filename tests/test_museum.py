@@ -269,7 +269,7 @@ class MuseumFake:
             "await_popup": self.await_popup, "GAME_STATS": G(set_completions=self.completions), "total_days": lambda: 3,
             "museum_wing_to_string": lambda w: f"wing{int(w)}",
             "reward_popup": lambda title, text, label, entries: (self.reward_popups.append(entries), Chain(self.log, label="popup"))[1],
-             "obj_ari": G(x=0, y=0), "obj_museum": "obj_museum",
+            "obj_ari": G(x=0, y=0), "obj_museum": "obj_museum",
             "instance_exists": lambda obj: obj == "obj_museum" and self.in_museum, "instance_find": lambda obj, k: self.museum_inst,
             "is_numeric": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool), "ceil": lambda v: math.ceil(v),
             "is_nullish": lambda v: v is None, "deserialize_live_item": from_json_item,
@@ -433,7 +433,7 @@ def test_guest_donates():
     # Items 1, 2 and 3 complete the river set: the donor pays one of each and gets the wing's first reward, once.
     assert nz(g1.inv) == {2: 1, 20: 3, 30: 1}, g1.inv
     assert sorted(g1.renown) == [1, 2] and host.renown == [] and g2.renown == [], (g1.renown, host.renown)
-    assert [t for t, _ in g1.popups] == [PROGRESS, COMPLETED], g1.popups
+    assert g1.popups == [(PROGRESS, 1), (PROGRESS, 2)] and len(g1.reward_popups) == 1, g1.popups
     assert rewards(host) == {} and rewards(g2) == {}
     # The host wrote the outcome into the donor's stored record as well.
     assert host.records["u1"] == {2: 1, 20: 3, 30: 1}, host.records["u1"]
@@ -517,9 +517,9 @@ def test_race_two_items():
         # Neither guest's own view completed the set; the one the host applied second did, and only that one is paid.
         paid = [f for f in (g1, g2) if rewards(f)]
         assert len(paid) == 1 and rewards(paid[0]) == {30: 1}, total_rewards(world)
-        assert [t for t, _ in paid[0].popups] == [COMPLETED]
+        assert len(paid[0].popups) == 1 and len(paid[0].reward_popups) == 1
         other = g2 if paid[0] is g1 else g1
-        assert [t for t, _ in other.popups] == [PROGRESS]
+        assert len(other.popups) == 1 and other.reward_popups == []
         assert_clean(world)
     print("PASS: two guests finishing one set with different items at once: the set is paid once, to the one that completed it")
 
@@ -630,7 +630,7 @@ def test_rejoin_no_repeat_reward():
     world.games[1].node.call("mistrimulti_events_reset")
     world.run(6000)
     assert donated(g1) == [8] and debug(world, 1)["synced"]
-    assert total_rewards(world) == {32: 1} and g1.renown == [8] and g1.popups == [(COMPLETED, 8)]
+    assert total_rewards(world) == {32: 1} and g1.renown == [8] and g1.popups == [(PROGRESS, 8)] and len(g1.reward_popups) == 1
     # Another guest with the same item cannot complete the set again.
     g2.inv[8] = 1
     donate(world.games[2], [8])
