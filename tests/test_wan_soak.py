@@ -1,6 +1,6 @@
 """WAN soak: four players (host + three scripted guests) on a bad internet link for many simulated days.
 
-    python3 tests/test_wan_soak.py                       # every family of the default run, about 2.5 minutes
+    python3 tests/test_wan_soak.py                       # every family of the default run, about 2.5 minutes (5 on a busy PC)
     python3 tests/test_wan_soak.py --days 12 wallet      # one family, longer
     python3 tests/test_wan_soak.py --list
 

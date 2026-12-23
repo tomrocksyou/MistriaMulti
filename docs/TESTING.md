@@ -76,7 +76,7 @@ time with a full window, and anything about the real hooks, menus or saves. `tes
 ## Soak on a bad internet link
 
 ```sh
-python3 tests/test_wan_soak.py                     # the default run: eight parts, one process, about 2.5 minutes of CPU
+python3 tests/test_wan_soak.py                     # the default run: eight parts, one process, about 2.5 minutes (5 on a busy PC)
 python3 tests/test_wan_soak.py --days 12 wallet    # one part, more days; --seed N for another run, --list for the parts
 ```
 
