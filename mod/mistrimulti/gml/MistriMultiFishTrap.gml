@@ -80,7 +80,7 @@ function __mistrimulti_ft_int(v, lo, hi) {
 
 // The game's bait items and the rarity each one sets (obj_fish_trap, misc_local/add_bait).
 function __mistrimulti_ft_bait_rarity(item_id) {
-    if (!is_real(item_id)) return undefined;
+    if (!__mistrimulti_ft_number(item_id)) return undefined;     // the held item's id may be an int64
     if (item_id == ItemId.FishBaitCommon) return "common";
     if (item_id == ItemId.FishBaitUncommon) return "uncommon";
     if (item_id == ItemId.FishBaitRare) return "rare";

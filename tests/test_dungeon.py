@@ -187,7 +187,9 @@ class Mine:
         mon = S(uid=self.uid, monster_id=monster_id, hit_points=MONSTERS[monster_id][1], original_spawn_pos=vec(x, y), x=x, y=y,
                 depth=0, skip_destroy_logic=False, alive=True, dir=0, z=0, aggro=False, image_index=0, image_xscale=1,
                 draw_y_offset=0, state=0, config=S(sprite_catalogue=catalogue), sprite_index="spr_%s_0_0" % name)
-        mon["fsm"] = S(current_state_id=lambda: mon.state)
+        # The game registers states with its own enum literals (StateBuilder(BatState.Idle), obj_monster_bat.gml), which are
+        # int64 (Requirements.gml requirements_pass tells one from an array with is_int64): so is current_state_id().
+        mon["fsm"] = S(current_state_id=lambda: gml.Int64(mon.state))
         mon["get_cardinal"] = lambda: int(mon.dir // 90) % 4
         mon["calculate_flipper"] = lambda: -1 if 90 <= mon.dir < 270 else 1
         mon["set_state_sprite"] = lambda reset, state: mon.__setitem__("sprite_index", catalogue[state][mon.get_cardinal()])
