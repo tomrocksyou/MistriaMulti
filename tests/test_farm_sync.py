@@ -281,7 +281,7 @@ class Engine:
             self.give(proto.harvest, proto.count)
             destroy = not (node["ctx"] & CROP["MANAGED"])
             if proto.post_harvest_day_to_stage is not None:
-                node["regrow_cycle"], node["day_count"], node["stage"] = True, 0, proto.post_harvest_day_to_stage.get(0)
+                node["regrow_cycle"], node["day_count"], node["stage"] = True, 0, proto.post_harvest_day_to_stage["get"](0)
                 destroy = False
             if node["ctx"] & CROP["FORAGEABLE"]:
                 destroy = True
