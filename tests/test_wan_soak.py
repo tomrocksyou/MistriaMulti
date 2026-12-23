@@ -1,6 +1,6 @@
 """WAN soak: four players (host + three scripted guests) on a bad internet link for many simulated days.
 
-    python3 tests/test_wan_soak.py                       # every family, short (CI size)
+    python3 tests/test_wan_soak.py                       # every family of the default run, about 2.5 minutes
     python3 tests/test_wan_soak.py --days 12 wallet      # one family, longer
     python3 tests/test_wan_soak.py --list
 
@@ -9,25 +9,49 @@ tests/event_sim.py, with each feature's own engine fake and checkers (the test_<
 is the network and the length:
 
 - WAN profile (`Wan`): 125 ms one-way delay with +-30 ms jitter (so datagrams reorder), 2 % loss per fragment, 0.5 %
-  duplicates, 3 % of datagrams held back a further 100-400 ms, and blackouts of 2-20 s, per guest link and sometimes for the
-  host's whole connection.
+  duplicates, 3 % of datagrams held back a further 100-400 ms, and blackouts: in turn a hiccup of 2-6.5 s (nobody may expire)
+  and an outage of 10.5-14 s (the peers expire and must come back), on one guest's link or on the host's whole connection.
 - Disconnect accounting: every time a helper expires a peer (10 s of silence) is recorded and matched against the blackouts.
   An expiry that no blackout of at least 8 s explains is a spurious disconnect and fails the run.
-- Each "day": mixed activity under blackouts, then the network heals (still lossy and slow), the games settle, and the
-  feature's own invariants are checked (host == every guest, exactly-once items/gold/rewards); then the day changes.
+- Each "day": mixed activity under blackouts, then the last one ends (the link stays lossy and slow) and within 45 s every
+  player must be back in every game, every queue drained and the feature's own invariants true (host == every guest,
+  exactly-once items/gold/rewards); then the day changes. "Back" is what each game sees, so nobody is dropped for good.
 - Soak metrics at every quiet point: the event layer's backlog/requests/blobs (must drain), queued datagrams, frame size,
-  warnings and errors, and the size of every game's runtime state (must not keep growing).
+  errors, and the size of every game's runtime state (must not keep growing).
+- Every random choice comes from the seed. The printed fingerprint covers every frame every game published: the same seed must
+  give the same fingerprint.
 """
 import argparse
+import hashlib
 import random
 import sys
 import time
 
 import event_sim
 from event_sim import World
+import gml_subset
 
 PROFILE = dict(latency=95, jitter=60, loss=0.02, dup=0.005)      # 125 +- 30 ms
-EXPIRY_OK_MS = 8000          # a blackout at least this long may expire a peer (1 s heartbeat + loss margin before 10 s)
+EXPIRY_OK_MS = 8000          # only a longer blackout may expire a peer: an idle link is silent for 1-2 s more on each side
+HICCUP, OUTAGE = (2000, 6500), (10500, 14000)
+SETTLE_MS = 45000            # after the last blackout everything must be right within this time
+
+
+def parse_once(parse=gml_subset.parse, cache={}):
+    """Four players load the same mod files: parse each file once per set of macros defined before it."""
+    def cached(source, filename="<gml>", macros=None):
+        macros = {} if macros is None else macros
+        key = (filename, source, tuple(sorted(macros)))
+        if key not in cache:
+            program = parse(source, filename, macros)
+            cache[key] = (program, dict(macros))
+        program, after = cache[key]
+        macros.update(after)
+        return program
+    return cached
+
+
+gml_subset.parse = parse_once()
 
 
 # ---- the network ----------------------------------------------------------------------------------------------------
@@ -35,12 +59,13 @@ EXPIRY_OK_MS = 8000          # a blackout at least this long may expire a peer (
 class Wan:
     """WAN conditions and a blackout schedule on top of event_sim.Net. Call `tick` every simulated 10 ms."""
 
-    def __init__(self, world, seed, reorder=0.03, gap=(8000, 35000), length=(2000, 20000), host_share=0.25):
+    def __init__(self, world, seed, reorder=0.03, gap=(5000, 15000), host_share=0.25):
         self.world, self.net = world, world.net
         self.rng = random.Random(seed * 7919 + 1)
         for k, v in PROFILE.items():
             setattr(self.net, k, v)
-        self.reorder, self.gap, self.length, self.host_share = reorder, gap, length, host_share
+        self.reorder, self.gap, self.host_share = reorder, gap, host_share
+        self.count = 0
         self.cuts = []              # (guest slot, start, end) of every blackout
         self.active = []            # cuts in progress
         self.next_at = world.clock.ms + self.rng.randint(*gap)
@@ -66,7 +91,8 @@ class Wan:
         now = self.world.clock.ms
         self.max_queue = max(self.max_queue, len(self.net.queue))
         if self.enabled and now >= self.next_at:
-            length = self.rng.randint(*self.length)
+            length = self.rng.randint(*(OUTAGE if self.count % 2 else HICCUP))
+            self.count += 1
             targets = self.guests() if self.rng.random() < self.host_share else [self.rng.choice(self.guests())]
             for g in targets:
                 cut = (g, now, now + length)
@@ -82,9 +108,10 @@ class Wan:
         self.watch(now)
 
     def heal(self):
+        """No more blackouts: waits for the end of the one in progress."""
         self.enabled = False
-        self.active = []
-        self.net.blocked = set()
+        while self.active:
+            run(self.world, self, 100)
 
     def resume(self):
         self.enabled = True
@@ -152,22 +179,52 @@ class Soak:
         self.name, self.world, self.wan = name, world, wan
         self.samples = []           # per quiet point: {slot: rt size}
         self.days = 0
-        self.notes = []
+        self.slowest = 0            # longest time to settle after the blackouts stopped
 
-    def quiet(self, settle_ms, label, rt_of=lambda game: getattr(game.node, "rt", None)):
-        """Heal the network, let everything drain, check the event layer, record state sizes."""
-        self.wan.heal()
-        run(self.world, self.wan, settle_ms)
-        # Features that publish all the time (the clock) always have a fresh event in flight: everything must be
-        # acknowledged within a few round trips, not at one exact instant.
-        for _ in range(40):
-            if all(g.node.call("mistrimulti_events_debug")["backlog"] == 0 for g in self.world.games.values()):
-                break
-            run(self.world, self.wan, 100)
+    def absent(self):
+        """(observer, player) for every player some game does not see: in its helper, or in the mask the game reads."""
+        every = set(self.world.games)
+        out = []
+        for slot, game in self.world.games.items():
+            for other in sorted(every - {slot}):
+                if other not in game.helper().seen or not game.node.mask & (1 << other):
+                    out.append((slot, other))
+        return out
+
+    def problem(self, check):
+        absent = self.absent()
+        if absent:
+            return f"players missing (observer, player): {absent}"
         for game in self.world.games.values():
             d = game.node.call("mistrimulti_events_debug")
-            assert d["backlog"] == 0, f"{self.name} {label}: slot {game.slot} still holds {d['backlog']} events {dict(d)}"
-            assert d["requests"] == 0 and d["blobs"] == 0, (self.name, label, game.slot, dict(d))
+            if d["backlog"] or d["requests"] or d["blobs"]:
+                return f"slot {game.slot} still holds events {dict(d)}"
+        if check is not None:
+            try:
+                check()
+            except AssertionError as e:
+                return f"{type(e).__name__}: {e}"
+        return None
+
+    def quiet(self, label, check=None, least=3000, rt_of=lambda game: getattr(game.node, "rt", None)):
+        """Stop the blackouts; within SETTLE_MS everybody must be back, the event layer drained and `check` pass.
+        Then it must still pass 2 s later: a late duplicate or a correction still on its way is a failure too."""
+        self.wan.heal()
+        begin = self.world.clock.ms
+        run(self.world, self.wan, least)
+        while True:
+            problem = self.problem(check)
+            if problem is None:
+                break
+            assert self.world.clock.ms - begin < SETTLE_MS, (
+                f"{self.name} {label}: not settled after {SETTLE_MS // 1000} s: {problem}; cuts {self.wan.cuts[-4:]}")
+            run(self.world, self.wan, 500)
+        self.slowest = max(self.slowest, self.world.clock.ms - begin)
+        run(self.world, self.wan, 2000)
+        if check is not None:
+            check()
+        for game in self.world.games.values():
+            d = game.node.call("mistrimulti_events_debug")
             assert d["errors"] == 0, (self.name, label, game.slot, dict(d), game.warnings[:4])
             assert game.max_frame <= 16384, (self.name, game.slot, game.max_frame)
         assert len(self.world.net.queue) < 200, (self.name, label, len(self.world.net.queue))
@@ -206,11 +263,15 @@ class Soak:
 
     def report(self, started, extra=""):
         self.check_growth()
+        assert any(e - s < EXPIRY_OK_MS for _g, s, e in self.wan.cuts) and self.wan.expiries, (
+            f"{self.name}: too short to mean anything, it needs a hiccup and an expiry: {self.wan.summary()}")
+        trace = hashlib.sha256("".join(g.trace.hexdigest() for _s, g in sorted(self.world.games.items())).encode())
         sim = self.world.clock.ms / 1000
         sizes = " ".join(f"{s}:{self.samples[1].get(s)}->{self.samples[-1].get(s)}" for s in sorted(self.samples[-1])) \
             if len(self.samples) > 1 else ""
         print(f"PASS: [{self.name}] {len(self.world.games)} players, {self.days} days, {sim:.0f} s simulated "
-              f"({time.monotonic() - started:.0f} s real); {self.wan.summary()}; state {sizes}{extra}", flush=True)
+              f"({time.process_time() - started:.0f} s of CPU); {self.wan.summary()}; settled within "
+              f"{self.slowest / 1000:.1f} s; state {sizes}{extra}; fingerprint {trace.hexdigest()[:12]}", flush=True)
 
 
 # ---- family: the event layer itself (pings, requests, blobs) ------------------------------------------------------
@@ -225,18 +286,18 @@ def family_events(days, seed, gml_nodes=False):
     soak = Soak("events", world, wan)
     ledger = T.Ledger()
     T.attach(world, ledger, {"all": {"requests": 0.25, "blob_size": 30000, "pings": 2, "defer": 0.1}})
-    started = time.monotonic()
+    started = time.process_time()
     for day in range(days):
         for game in world.games.values():
             game.feature.plan["traffic"] = True
             game.feature.plan["blobs"] = 2 * (day + 1)        # about two blobs per player per day
         wan.resume()
-        run(world, wan, 120000)
+        run(world, wan, 60000)
         wan.heal()
         run(world, wan, 10000)          # a guest back from an expiry hears the host's results again (the test feature
         for game in world.games.values():       # has no resync after a gap; real features ask again on on_gap)
             game.feature.plan["traffic"] = False
-        soak.quiet(30000, f"day {day}", rt_of=lambda g: g.node.ev)
+        soak.quiet(f"day {day}", rt_of=lambda g: g.node.ev)
         T.full_checks(world, ledger)
         soak.days += 1
     applied = sum(ledger.applied.values())
@@ -266,10 +327,10 @@ def family_wallet(days, seed):
         return C.host_chest_total(world, n) + C.player_total(world, n)
     stock = {n: items(n) for n in names}
     sold_total = 0
-    started = time.monotonic()
+    started = time.process_time()
     for day in range(days):
         wan.resume()
-        for step in range(150):
+        for step in range(45):
             game = world.games[rng.randrange(len(world.games))]
             r = rng.random()
             if r < 0.25:
@@ -293,11 +354,12 @@ def family_wallet(days, seed):
                     if cands:
                         C.ui_put(game, xy, rng.choice(cands), name, rng.randint(1, min(4, game.node.player.total(name))))
             run(world, wan, rng.choice((0, 50, 200, 600, 1500)))
-        soak.quiet(30000, f"day {day} active")
-        C.converged(world, f"wallet day {day}")
-        W.check_conserved(world, W.START, f"wallet day {day}")
-        for n in names:
-            assert items(n) == stock[n], (day, n, items(n), stock[n])
+        def same():
+            C.converged(world, f"wallet day {day}")
+            W.check_conserved(world, W.START, f"wallet day {day}")
+            for n in names:
+                assert items(n) == stock[n], (day, n, items(n), stock[n])
+        soak.quiet(f"day {day} active", same)
         W.clean(world, f"wallet day {day}")
         # The day ends: everybody goes to bed in some order; the host's sale is the one that counts.
         host = world.games[0].node
@@ -309,20 +371,19 @@ def family_wallet(days, seed):
             if slot == 0:
                 sold = got
             run(world, wan, rng.randint(50, 800))
-        run(world, wan, 15000)
+        run(world, wan, 5000)
         for g in world.games.values():
             W.wake(g)
         sold_total += sold
         for n in names:
             stock[n] -= in_bins[n]
-        soak.quiet(15000, f"day {day} end")
-        for g in world.games.values():
-            for xy in (W.A, W.B, W.C):
-                assert g.node.inv(xy).contents() == {}, ("bins not empty", day, g.slot, xy, g.node.inv(xy).contents())
-        C.converged(world, f"wallet day {day} end")
-        W.check_conserved(world, W.START, f"wallet day {day} end")
-        for n in names:
-            assert items(n) == stock[n], (day, n, items(n), stock[n])
+
+        def emptied():
+            for g in world.games.values():
+                for xy in (W.A, W.B, W.C):
+                    assert g.node.inv(xy).contents() == {}, ("bins not empty", g.slot, xy, g.node.inv(xy).contents())
+            same()
+        soak.quiet(f"day {day} end", emptied)
         # Restock the players a little so the economy keeps moving.
         for g in world.games.values():
             if g.node.player.total("apple") < 5 and any(s["count"] == 0 for s in g.node.player.slots):
@@ -341,12 +402,12 @@ def family_requests(days, seed):
     soak = Soak("request board", world, wan)
     rng = random.Random(seed)
     run(world, wan, 5000)
-    started = time.monotonic()
+    started = time.process_time()
     day = 1
     taken = {}
     for d in range(days):
         wan.resume()
-        for step in range(120):
+        for step in range(50):
             g = world.games[rng.randrange(len(world.games))].node
             names = [q for q in g.board_names() if R.category(q) != R.STORY]
             r = rng.random()
@@ -363,16 +424,14 @@ def family_requests(days, seed):
                     g.complete(rng.choice(done))
             run(world, wan, rng.choice((10, 100, 400, 1200)))
             R.check(world, f"day {d} step {step}", settled=False)
-        soak.quiet(30000, f"day {d}")
-        R.check(world, f"day {d} settled")
+        soak.quiet(f"day {d}", lambda: R.check(world, f"day {d} settled"))
         R.clean(world, f"day {d}")
         day += 1
         order = rng.sample(sorted(world.games), len(world.games))
         for slot in order:
             world.games[slot].node.create_request_board(day)
             run(world, wan, rng.randint(30, 2000))
-        soak.quiet(15000, f"day {d} new board")
-        R.check(world, f"day {d} new board")
+        soak.quiet(f"day {d} new board", lambda: R.check(world, f"day {d} new board"))
         soak.days += 1
     paid = sum(len(g.node.paid) for g in world.games.values())
     soak.report(started, f"; {paid} requests paid, each once, one owner each")
@@ -387,11 +446,11 @@ def family_renown(days, seed):
     soak = Soak("renown", world, wan)
     rng = random.Random(seed)
     run(world, wan, 5000)
-    started = time.monotonic()
+    started = time.process_time()
     expected = 0
     for d in range(days):
         wan.resume()
-        for step in range(80):
+        for step in range(30):
             game = world.games[rng.randrange(len(world.games))]
             what = rng.random()
             if what < 0.3:
@@ -404,10 +463,9 @@ def family_renown(days, seed):
         for slot in rng.sample(sorted(world.games), len(world.games)):
             expected += N.roll(world.games[slot])
             run(world, wan, rng.randint(30, 3000))
-        soak.quiet(30000, f"day {d}")
+        soak.quiet(f"day {d}")
         expected += N.rollover_everyone(world, ms=8000)
-        soak.quiet(5000, f"day {d} rolled")
-        N.check_same(world, min(expected, N.MAX_RENOWN), f"day {d}")
+        soak.quiet(f"day {d} rolled", lambda: N.check_same(world, min(expected, N.MAX_RENOWN), f"day {d}"))
         N.clean(world, f"day {d}")
         soak.days += 1
     soak.report(started, f"; pool {N.pool(world)} = every gain once, level rewards once in every game")
@@ -422,19 +480,18 @@ def family_museum(days, seed):
     world = M.make_world(seed, inventory=inventory, guests=3)
     wan = Wan(world, seed)
     soak = Soak("museum", world, wan)
-    started = time.monotonic()
+    started = time.process_time()
     before = {s: dict(f.inv) for s, f in enumerate(M.fakes(world))}
     for d in range(days):
         wan.resume()
-        for step in range(40):
+        for step in range(20):
             slot = rng.randrange(len(world.games))
             f = world.games[slot].node.fake
             have = [i for i in M.MUSEUM_ITEMS if f.inv.get(i, 0) > 0 and not f.progress[i]]
             if have and M.debug(world, slot)["pending"] == "":
                 M.donate(world.games[slot], rng.sample(have, min(len(have), rng.randint(1, 2))))
             run(world, wan, rng.choice((50, 300, 1500, 4000)))
-        soak.quiet(30000, f"day {d}")
-        M.assert_same_museum(world, f"day {d}")
+        soak.quiet(f"day {d}", lambda: M.assert_same_museum(world, f"day {d}"))
         M.assert_clean(world)
         soak.days += 1
     host = M.fakes(world)[0]
@@ -475,10 +532,10 @@ def family_ranch(days, seed):
         f.items[ITEM_LAMP] = 3
         f.items[ITEM_CHAIR] = 2
     total = {item: sum(f.items[item] for f in T.fakes(world)) for item in pieces}
-    started = time.monotonic()
+    started = time.process_time()
     for d in range(days):
         wan.resume()
-        for step in range(100):
+        for step in range(50):
             slot = rng.randrange(len(world.games))
             node = world.games[slot].node
             f = node.fake
@@ -498,14 +555,15 @@ def family_ranch(days, seed):
             else:
                 F.swing(node, x, y)
             run(world, wan, rng.choice((20, 150, 600, 1500)))
-        soak.quiet(30000, f"day {d}")
-        fakes = T.fakes(world)
-        for item, o in pieces.items():
-            n = F.count(fakes, item, o, cells)
-            assert n == total[item], f"day {d}: {n} copies of furniture {item} in the world, started with {total[item]}"
+        def same():
+            fakes = T.fakes(world)
+            for item, o in pieces.items():
+                n = F.count(fakes, item, o, cells)
+                assert n == total[item], f"day {d}: {n} copies of furniture {item} in the world, started with {total[item]}"
             for x, y in cells:
                 assert len({F.obj(g, x, y) for g in fakes}) == 1, (d, (x, y), [F.obj(g, x, y) for g in fakes])
-        T.assert_same_animals(world, f"day {d}")
+            T.assert_same_animals(world, f"day {d}")
+        soak.quiet(f"day {d}", same)
         T.assert_clean(world)
         soak.days += 1
     soak.report(started, f"; furniture conserved {total}, every cell the same in every game")
@@ -516,16 +574,24 @@ def family_ranch(days, seed):
 def family_farm(days, seed):
     import test_farm_sync as FS
     world = FS.setup_world(seed, guests=3)
+    # A pass of the scanner over the real farm takes about a second (docs/SYNC-FARM.md); over the 400 cells of the stand-in
+    # one tick. The farm's tick on every 16th bridge tick (0.8 s) keeps the game's pace at a fraction of the CPU.
+    for game in world.games.values():
+        def tick(now, feature=game.feature, whole=game.feature.tick, count=[0]):
+            count[0] += 1
+            if count[0] % 16 == 0:
+                whole(now)
+        game.feature.tick = tick
     wan = Wan(world, seed)
     soak = Soak("farm", world, wan)
     rng = random.Random(seed)
     run(world, wan, 6000)
-    started = time.monotonic()
+    started = time.process_time()
     tools = {FS.CAT["Tree"]: "axe_gold", FS.CAT["Stump"]: "axe_gold", FS.CAT["Rock"]: "pickaxe_gold",
              FS.CAT["DigSite"]: "shovel", FS.CAT["Grass"]: "pickaxe"}
     for d in range(days):
         wan.resume()
-        for step in range(100):
+        for step in range(35):
             game = world.games[rng.randrange(len(world.games))]
             e = game.node.engine
             nodes = [n for n in e.grids[0].nodes() if n["prototype"].category_id in tools or n["prototype"].category_id == FS.CAT["Crop"]]
@@ -536,20 +602,22 @@ def family_farm(days, seed):
                 if n["prototype"].category_id == FS.CAT["Crop"] or (n["prototype"].category_id == FS.CAT["Tree"] and rng.random() < 0.3):
                     e.interact(n)
                 else:
-                    game.node.rt["ticks"] += 200            # a new swing, not the previous one still in progress
+                    game.node.rt["ticks"] += 240            # a new swing, not the previous one still in progress (a whole
+                                                            # number of seconds: the mask is read when ticks % 60 == 3)
                     FS.swing(game, tools[n["prototype"].category_id], [(x, y)])
             if game.slot == 0 and rng.random() < 0.2:
-                e.put(0, "turnip", rng.randrange(1, 9) * 2, rng.choice((8, 10, 12)), stage=rng.randint(0, 4), day_count=1)
+                x, y = rng.randrange(1, 9) * 2, rng.choice((8, 10, 12))
+                there = [e.grids[0].struct["node_parent"][e.grids[0].index(x + i, y + j)] for i in (0, 1) for j in (0, 1)]
+                if all(n is None or n["prototype"].category_id == FS.CAT["Grass"] for n in there):
+                    e.put(0, "turnip", x, y, stage=rng.randint(0, 4), day_count=1)
             run(world, wan, rng.choice((20, 300, 1000, 1600)))
-        soak.quiet(30000, f"day {d}")
-        FS.assert_same(world, f"day {d}")
+        soak.quiet(f"day {d}", lambda: FS.assert_same(world, f"day {d}"))
         FS.assert_clean(world)
         for game in world.games.values():
             game.node.engine.new_day()
             game.node.call("mistrimulti_farm_new_day", FS.S(total_days=d + 2))
             run(world, wan, rng.randint(30, 1500))
-        soak.quiet(20000, f"day {d} growth")
-        FS.assert_same(world, f"day {d} growth")
+        soak.quiet(f"day {d} growth", lambda: FS.assert_same(world, f"day {d} growth"))
         FS.assert_clean(world)
         soak.days += 1
     soak.report(started, f"; {len(FS.view(world.games[0]))} synced nodes, every guest equal to the host every day")
@@ -563,11 +631,11 @@ def family_clock(days, seed):
     nodes = EF.nodes(world)
     EF.attach_warnings(world)
     for n in nodes:
-        n.configure(time=EF.DAWN, minutes=2)
+        n.configure(time=EF.DAWN, minutes=1)
     wan = Wan(world, seed)
     soak = Soak("clock+sleep", world, wan)
     rng = random.Random(seed)
-    started = time.monotonic()
+    started = time.process_time()
     run(world, wan, 3000)
     for d in range(days):
         want = d + 2
@@ -582,9 +650,9 @@ def family_clock(days, seed):
                         and n.clock["time"] > EF.HOUR * rng.choice((20, 22, 24)):
                     n.go_to_bed()
             run(world, wan, 500)
-        soak.quiet(15000, f"day {d}")
+        soak.quiet(f"day {d}")
         EF.check_days(world, list(range(2, want + 1)), f"clock day {d}")
-        assert EF.spread(world) < 150, (d, EF.spread(world))
+        assert EF.spread(world) < 300, (d, EF.spread(world))       # 0.2 s of a one-minute day
         soak.days += 1
     soak.report(started, f"; {days} days ended once in every game, the host saved {nodes[0].saves} times")
 
@@ -592,8 +660,8 @@ def family_clock(days, seed):
 FAMILIES = {"events": family_events, "events-gml": lambda days, seed: family_events(days, seed, True), "wallet": family_wallet,
             "requests": family_requests, "renown": family_renown, "museum": family_museum, "ranch": family_ranch,
             "farm": family_farm, "clock": family_clock}
-DEFAULT_DAYS = {"events": 3, "events-gml": 1, "wallet": 2, "requests": 2, "renown": 2, "museum": 2, "ranch": 2, "farm": 2,
-                "clock": 2}
+# The default run. "events-gml" is left out: tests/test_event_layer.py already holds the GML to the model frame by frame.
+DEFAULT_DAYS = {"events": 5, "wallet": 4, "requests": 5, "renown": 4, "museum": 3, "ranch": 5, "farm": 3, "clock": 3}
 
 
 def main():
@@ -606,9 +674,9 @@ def main():
     if args.list:
         print(" ".join(FAMILIES))
         return 0
-    for name in args.families or list(FAMILIES):
-        FAMILIES[name](args.days or DEFAULT_DAYS[name], args.seed)
-    print("all WAN soak runs passed")
+    for name in args.families or list(DEFAULT_DAYS):
+        FAMILIES[name](args.days or DEFAULT_DAYS.get(name, 2), args.seed)
+    print(f"all WAN soak runs passed ({time.process_time():.0f} s of CPU)")
     return 0
 
 

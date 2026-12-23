@@ -73,6 +73,36 @@ example `json_parse` number types, `json_stringify` key order, or array copy-on-
 time with a full window, and anything about the real hooks, menus or saves. `test_live_game.py` and
 `test_player_data.py` (below) speak the new protocol through the same model but need the real game.
 
+## Soak on a bad internet link
+
+```sh
+python3 tests/test_wan_soak.py                     # the default run: eight parts, one process, about 2.5 minutes of CPU
+python3 tests/test_wan_soak.py --days 12 wallet    # one part, more days; --seed N for another run, --list for the parts
+```
+
+A host and three scripted guests play several days each of: the event layer alone (on its Python model), gold + chests + shipping bins, the
+request board, renown, the museum, furniture + animals, the farm, and the clock with the sleep vote. Apart from the first, the mod's real GML runs
+in the test interpreter over the simulated helpers of `tests/event_sim.py`, with the stand-in game of each feature's own
+suite. The link has 95-155 ms one-way delay, 2 % loss per fragment, 0.5 % duplicates, late datagrams, and by turns a hiccup of
+2-6.5 s and an outage of 10.5-14 s (longer than the 10 s after which a helper drops a silent peer), on one guest's link or on
+the host's whole connection.
+
+After every day the outages stop (the link stays bad) and within 45 s, and still 2 s later:
+
+- every game sees every other player again, so nobody is dropped for good;
+- no event, request or blob is left waiting;
+- the feature's own checks hold: every guest equals the host, items, gold and furniture are conserved, rewards are paid once,
+  each day ended once.
+
+It also fails when a peer expires without an outage that explains it, on any handler error, on a frame over 16 KB, when a
+game's state keeps growing from day to day, and when a run met no hiccup or no expiry (it would prove nothing).
+
+Every random choice comes from the seed. Each part prints a fingerprint of all frames published; the same seed and code must
+print the same one, so a failure can be replayed by running that part again with the same `--seed` and `--days`.
+
+What it does not prove: anything about the native helper or the real game, features together in one world (each part runs one
+feature group), or real internet links. `tools/netmuddle` in front of a real host does the same to a real session.
+
 ## Trust checks (join authentication, identity binding, abuse limits)
 
 ```sh
@@ -415,7 +445,7 @@ The script re-runs itself in a private network namespace (`unshare -n`, loopback
 up) and runs `test_containers`, `test_ranch`, `test_progress`, `test_farm_sync`,
 `test_wallet`, `test_dungeon`, `test_story`, `test_buildings`, `test_guestsave`, `test_guestchar`,
 `test_devtools`, `test_maplive`, `test_menu` (GML parts), `test_trust_gml`,
-`test_event_features`, `test_event_layer` and `test_engine_audit` (without the real game
+`test_event_features`, `test_event_layer`, `test_wan_soak` and `test_engine_audit` (without the real game
 scripts), printing PASS or FAIL with the time of each and exiting non-zero on any failure.
 
 Load test of the real helper (CPU, memory, traffic for 1/3/7 guests, lossy proxy): `python3 tests/loadtest_helper.py build/mistrimulti-helper-linux --matrix`; results and caveats in `docs/PERFORMANCE.md`.
