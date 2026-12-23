@@ -102,7 +102,8 @@ being torn down. So:
 | restarted | the host's world epoch or world key changed: it reloaded or started another world | 2 s | message, then title |
 | wrongworld | the host plays another world than the one this guest loaded (`r.world_mismatch`, set by `MistriMultiMenu.gml` from the world key's id and `Game.unique_identifier`); the character is never handed to such a host | 2 s | message ("The host is playing a different world than the one you downloaded ..."), then title; `docs/SYNC-MENU.md`, "Which world does a guest get?" |
 
-A return of the host inside its grace period (a short outage) cancels the state; nothing happens. A guest cannot tell "the host
+A return of the host inside its grace period (a short outage) cancels the state; the guest resumes silently (`PLAYER-DATA.md`,
+"Connection drops"). A guest cannot tell "the host
 died" from "my own connection died"; both show as `lost`.
 
 **The message** is the game's popup (`popup_creator`): "Disconnected from the host", with a body that says the character was

@@ -276,7 +276,7 @@ An oversized section is never sent; the guest reports it and stops sending that 
 
 | Kind | Direction | Meaning |
 | --- | --- | --- |
-| `progress_request` | guest → host | the core record is in; send my progress |
+| `progress_request` | guest → host | the core record is in; send my progress (`again: true`: after a connection drop, the answer may be lost) |
 | `progress_start` | host → guest | no progress record yet: start as a new character |
 | `progress_record` (blob) | host → guest | the stored record, delivered whole or not at all |
 | `progress_update` (blob) | guest → host | the sections that changed since the last acknowledged upload, with revision n+1 |

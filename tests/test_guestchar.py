@@ -1225,6 +1225,65 @@ def test_dropout_while_the_question_or_editor_is_open():
     print("PASS: a drop while the question or the editor is open leaves it open and it still works")
 
 
+def test_drop_only_the_host_noticed():
+    """The guest hears the host again just before its own timeout: it never saw a drop, but the host had given up on it."""
+    world, host, alice = first_world(47)
+    world.run(3000)
+    alice.engine.ari["gold"] = 701
+    end = world.clock.ms + 30000
+    while core_file(host, ALICE)["data"]["gold"] != 701:
+        assert world.clock.ms < end
+        world.run(10)
+    world.net.queue.clear()
+    world.net.block(1, 0)                             # only the guest's packets are lost: it keeps hearing the host
+    world.net.block(0, 1)
+    world.run(3000)
+    world.net.block(0, 1, False)
+    world.run(12000)
+    assert host.rt["mask"] & 2 == 0 and alice.rt["mask"] & 1, "the host expired the guest, the guest saw nothing"
+    world.net.block(1, 0, False)
+    world.run(3000)
+    alice.engine.ari["gold"] = 702
+    run_until(world, lambda: core_file(host, ALICE)["data"]["gold"] == 702, 30000, "later play is stored")
+    assert alice.rt["player_ready"] and alice.question() is None
+    no_errors(world)
+    print("PASS: a drop only the host noticed: the guest sends what is unacknowledged again and keeps saving")
+
+
+def test_second_answer_changes_nothing():
+    """Both answers to a question asked twice arrive, the second one while the guest plays: it is ignored."""
+    world, host, alice = first_world(48)
+    world.run(3000)
+    old = core_file(host, ALICE)
+    alice.engine.ari["gold"] = 801
+    host.call("mistrimulti_player_send", "profile_record", 1, alice.rt["epoch"], old["revision"], host.data(old["data"]))
+    host.call("mistrimulti_event_emit", "profile_start", {"peer_epoch": alice.rt["epoch"], "uid": ALICE, "world": WORLD}, 1)
+    world.run(8000)
+    assert alice.engine.ari["gold"] == 801 and alice.rt["character_phase"] == "done" and alice.editor is None
+    assert core_file(host, ALICE)["data"]["gold"] == 801 and alice.rt["player_ready"]
+    no_errors(world)
+    print("PASS: a second answer of the handshake never takes a playing guest back")
+
+
+def test_resume_checks_the_hosts_identity():
+    world, host, alice = first_world(49)
+    world.run(3000)
+    verdict = [False]
+    alice.rt["trust"] = GStruct(host_verified=True, warning="The host's identity changed")
+    alice.rt["trust_host_ok"] = lambda: verdict[0]
+    drop_host(world)
+    world.run(5000)
+    assert alice.rt["mask"] & 1 and alice.rt["player_ready"] is False and alice.rt["player_error"] == "The host's identity changed"
+    alice.engine.ari["gold"] = 901
+    world.run(8000)
+    assert core_file(host, ALICE)["data"]["gold"] != 901, "nothing goes to a host whose identity changed"
+    verdict[0] = True                                 # F7
+    run_until(world, lambda: core_file(host, ALICE)["data"]["gold"] == 901, 20000, "accepted: play goes on and is saved")
+    assert alice.question() is None and alice.rt["player_error"] == ""
+    no_errors(world)
+    print("PASS: after a drop the host's identity is checked again before the guest resumes")
+
+
 def test_wiring():
     boot = (GML_DIR / "MistriMultiBoot.gml").read_text(encoding="utf-8")
     manifest = (ROOT / "mod/mistrimulti/manifest.toml").read_text(encoding="utf-8")
@@ -1254,7 +1313,8 @@ TESTS = [test_history_keeps_five_generations, test_picker_lists_own_characters, 
          test_failures_are_logged_and_retried, test_record_during_editing_is_ignored, test_forged_choices_are_ignored,
          test_entry_path, test_no_ghosts_while_the_guest_is_not_playing, test_brief_dropout_resumes_silently,
          test_dropout_then_host_restart_does_not_ask_again, test_saving_goes_on_when_the_drop_hides_an_answer,
-         test_dropout_during_the_handshake, test_dropout_while_the_question_or_editor_is_open, test_wiring]
+         test_dropout_during_the_handshake, test_dropout_while_the_question_or_editor_is_open, test_drop_only_the_host_noticed,
+         test_second_answer_changes_nothing, test_resume_checks_the_hosts_identity, test_wiring]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]
