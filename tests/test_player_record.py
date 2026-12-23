@@ -8,6 +8,7 @@ the character check (MistriMultiCharacter.gml, tested elsewhere) is stubbed to a
 exercised by the opt-in live test tests/test_player_data.py.
 """
 import copy
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -98,10 +99,19 @@ PROGRESS = GML.with_name("MistriMultiProgress.gml")
 
 class Bag:
     """An engine Inventory: only what the snapshot and the menus need."""
-    def __init__(self, *names):
+    def __init__(self, *names, size=10):
         self.names = list(names)
-        self.struct = GStruct(serialize=lambda: gml.from_json([slot(n, 1) for n in self.names] + [slot() for _ in range(10 - len(self.names))]),
-                              is_empty=lambda: not self.names)
+        self.struct = GStruct(serialize=lambda: gml.from_json([slot(n, 1) for n in self.names] + [slot() for _ in range(size - len(self.names))]),
+                              is_empty=lambda: not self.names, drain=self.drain, size=lambda: size, slot=lambda i: GStruct(updates=0),
+                              deserialize=self.deserialize)
+
+    def drain(self):
+        out = list(self.names)
+        self.names.clear()
+        return out
+
+    def deserialize(self, slots):
+        self.names[:] = [s["item"]["item_id"] for s in slots if s["item"] is not None]
 
 
 def holding_game():
@@ -112,7 +122,7 @@ def holding_game():
                  player_signature="", uid=UID, world_key=WORLD, epoch="e", player_error="", progress_loaded=True,
                  progress_revision=0, progress_saved_revision=0, progress_locked=GStruct(), progress_sigs=GStruct())
     st.rt = rt
-    ari = GStruct(name="A", birthday=1, pronouns=GStruct(), inventory=st.bag.struct, armor=Bag().struct, skill_xp=GArray([0] * SKILLS),
+    ari = GStruct(name="A", birthday=1, pronouns=GStruct(), inventory=st.bag.struct, armor=Bag(size=ARMOR).struct, skill_xp=GArray([0] * SKILLS),
                   perks=GArray([False] * PERKS), spells_learned=GArray([False] * SPELLS),
                   animation_assets=lambda: GStruct(serialize=lambda: GStruct()))
     keys = GStruct(keys=lambda: GArray([]))
@@ -192,8 +202,75 @@ def test_menus_holding_nothing_do_not_stop_records():
     print("PASS: an empty cursor, a chest's contents and a closed donation menu do not stop the records")
 
 
+def test_view_wings_menu_does_not_stop_records():
+    it, st = holding_game()
+    wings = GStruct(type=9)                # the ledger's other option: the game's MuseumMenu has no `left`
+    st.menus.append(wings)
+    st.ledger = GStruct(menu_inst=wings)
+    assert len(checkpoints(it, st)) == 2
+    print("PASS: looking at the museum's wings does not stop the records")
+
+
+def test_no_record_while_a_donation_is_unanswered():
+    it, st = holding_game()
+    assert len(checkpoints(it, st)) == 2
+    # Donate was pressed: the items are back in the backpack, and the host may already have taken them out of the stored record.
+    st.rt.update(ev=GStruct(stream="s1"), museum=GStruct(stream="s1", pending="7"))
+    st.bag.names.append("turnip")
+    st.rewards.names.clear()
+    assert checkpoints(it, st) == [], "this record would put a donated item back into the host's stored record"
+    st.rt["museum"]["pending"] = ""        # answered
+    assert len(checkpoints(it, st)) == 2
+    st.bag.names.append("ring")
+    st.rewards.names.append("ring")
+    st.rt["museum"].update(pending="8", stream="s0")     # left over from an earlier session: it will never be answered
+    assert len(checkpoints(it, st)) == 2
+    print("PASS: no character record is taken between a donation and the host's answer")
+
+
+def restorable(it, st):
+    """What mistrimulti_player_restore needs of the engine on top of holding_game()."""
+    ari = it.builtins["ARI"]
+    ari.update(presets=GStruct(set=lambda i, p: None), preset_index_selected=0, deserialize_pronouns=lambda p: None)
+    for npc in it.builtins["NPCS"]:
+        npc.update(report_hearts=lambda: None, report_relationship=lambda: None)
+    it.builtins["T2R"]["write"] = lambda k, v: None
+    it.builtins.update({"player_animation_assets_deserialize": lambda look: GStruct(), "build_obj_ari_par_from": lambda p: None,
+                        "local_set_pronouns": lambda p: None, "HashSetFromArray": lambda a: a, "int64": lambda v: v})
+    it.load("function mistrimulti_hearts_shared() { return false; } function mistrimulti_progress_core_ready() {}", "restore stub")
+
+
+def test_restore_while_a_menu_holds_items():
+    """The connection drops for a moment while the menu is open: the host sends its record again, and that has the item."""
+    for label, basket in (("the Donate basket", True), ("the cursor", False)):
+        it, st = holding_game()
+        restorable(it, st)
+        for field in it.call("mistrimulti_player_stat_fields"):
+            it.builtins["ARI"][field] = 10
+        st.bag.names[:] = ["hoe", "turnip"]
+        record_text = checkpoints(it, st)[0]
+        held = Bag()
+        menu = storage_menu(held, Bag()) if basket else storage_menu(Bag("hoe"), held)
+        st.menus.append(menu)
+        if basket:
+            st.ledger = GStruct(menu_inst=menu)
+        st.bag.names.remove("turnip")
+        held.names.append("turnip")
+        assert checkpoints(it, st) == []
+        assert it.call("mistrimulti_player_restore", gml.from_json(json.loads(record_text))) is True, label
+        # The menu closes and gives back what it still holds.
+        st.bag.names.extend(held.drain())
+        assert sorted(st.bag.names) == ["hoe", "turnip"], label + ": " + str(st.bag.names)
+        if not basket:
+            assert menu["left"]["is_empty"]() is False, "a chest's own contents are not touched"
+    print("PASS: a record restored while a menu holds items neither loses nor duplicates them")
+
+
 if __name__ == "__main__":
     test_valid_record()
     test_refused_records()
     test_no_record_while_a_menu_holds_items()
     test_menus_holding_nothing_do_not_stop_records()
+    test_view_wings_menu_does_not_stop_records()
+    test_no_record_while_a_donation_is_unanswered()
+    test_restore_while_a_menu_holds_items()

@@ -678,6 +678,24 @@ def test_host_basket_race():
     print("PASS: an item in the host's own open basket is refused to guests, and an item a guest gave is locked out of it")
 
 
+def test_cancelled_menu_gives_items_back():
+    world = make_world(95, inventory={1: {1: 1, 2: 2}})
+    host, g1, _ = fakes(world)
+    node = world.games[1].node
+    press(world.games[1])
+    node.interp.call_value(g1.museum_inst["spawn_menu"], [], 0)
+    node.interp.call_value(g1.mcps[-1]["options"][0][1], [], 0)
+    menu = g1.museum_inst["menu_inst"]
+    assert g1.put(menu["left"], 1) and g1.put(menu["left"], 2) and g1.inv == {1: 0, 2: 1}
+    node.interp.call_value(menu["on_free"], [], 0)      # closed without Donate
+    # Straight into the inventory: on the ground, a record taken before the player picks them up would miss them.
+    assert g1.inv == {1: 1, 2: 2} and g1.dropped == [], (g1.inv, g1.dropped)
+    world.run(3000)
+    assert donated(host) == [] and debug(world, 0)["applied"] == 0 and g1.inv == {1: 1, 2: 2}
+    assert_clean(world)
+    print("PASS: a donation menu closed without donating gives every item back to the inventory once")
+
+
 def test_expired_answer_is_claimed():
     world = make_world(81, inventory={1: {1: 1, 2: 1, 3: 1, 20: 1}})
     host, g1, g2 = fakes(world)
@@ -704,7 +722,7 @@ def test_expired_answer_is_claimed():
     print("PASS: a donation whose answer expired is claimed from the host once: items given up, reward and renown paid once")
 
 
-TESTS = [test_int64_item_ids, test_expired_answer_is_claimed, test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
+TESTS = [test_int64_item_ids, test_cancelled_menu_gives_items_back, test_expired_answer_is_claimed, test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
          test_guest_drops_mid_request, test_host_restart, test_rejoin_no_repeat_reward, test_host_and_single_player_unchanged,
          test_host_basket_race]
 
