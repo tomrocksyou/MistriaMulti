@@ -141,7 +141,7 @@ def test_host_unlocks_and_everyone_follows():
         assert g.fake.removals == 2, "the blockers of the two scenes that remove objects are removed in this game too"
         assert g.fake.fulfilled == [], "a guest's game is changed by the story sync, never by the command"
         assert g.fake.items == {"pickaxe_gift": 1}, g.fake.items               # the scene's own gift, once
-        assert g.fake.gold == 120, g.fake.gold                                # the quest's two tasks, once (the story sync's ledger)
+        assert g.fake.gold == 100, g.fake.gold                                # gold is one shared pool, and nobody handed the quest in
         assert all(v == 1 for v in g.fake.granted.values()), g.fake.granted
     assert host.fake.gold == 100 and host.fake.items == {}
     assert_clean(world)
