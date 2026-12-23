@@ -207,8 +207,21 @@ class Cells(gml.GArray):
         return TURN_IN_BOX if (int(i) % 100, int(i) // 100) in self.fake.boxes else None
 
 
+# Gold is one pool for the whole world (docs/SYNC-WALLET.md): every game's modify_gold goes into it and every HUD shows it.
+# make_world empties it; the first game of a world fills it from its save.
+POOL = {}
+
+
 class Fake:
     """One game's copy of the quest log, history, facts and villagers."""
+
+    @property
+    def gold(self):
+        return POOL["gold"]
+
+    @gold.setter
+    def gold(self, value):
+        POOL["gold"] = value
 
     def __init__(self, save):
         self.day = save["day"]
@@ -222,7 +235,7 @@ class Fake:
         self.blackboard = {}
         self.cut = {}                                   # scene -> the one struct CUTSCENES.get returns (the mod switches can_repeat on it)
         self.nuked = set()
-        self.gold = save["gold"]
+        POOL.setdefault("gold", save["gold"])
         self.items = dict(save.get("items", {}))        # what the player holds (item -> count)
         self.renown = list(save.get("renown", []))      # renown entries filed for completed quests
         self.granted = {}                               # reward tag -> times granted here
