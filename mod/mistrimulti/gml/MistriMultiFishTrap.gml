@@ -69,13 +69,18 @@ function __mistrimulti_ft_is_trap(subject) {
     catch (e) { return false; }
 }
 
+// The game's own enum values (item ids in a rolled yield) are int64, which is_real does not accept; a bool is not a number here.
+function __mistrimulti_ft_number(v) {
+    return typeof(v) == "number" || typeof(v) == "int64";
+}
+
 function __mistrimulti_ft_int(v, lo, hi) {
-    return is_real(v) && v == floor(v) && v >= lo && v <= hi;
+    return __mistrimulti_ft_number(v) && v == floor(v) && v >= lo && v <= hi;
 }
 
 // The game's bait items and the rarity each one sets (obj_fish_trap, misc_local/add_bait).
 function __mistrimulti_ft_bait_rarity(item_id) {
-    if (!is_real(item_id)) return undefined;
+    if (!__mistrimulti_ft_number(item_id)) return undefined;     // the held item's id may be an int64
     if (item_id == ItemId.FishBaitCommon) return "common";
     if (item_id == ItemId.FishBaitUncommon) return "uncommon";
     if (item_id == ItemId.FishBaitRare) return "rare";
@@ -85,11 +90,12 @@ function __mistrimulti_ft_bait_rarity(item_id) {
 // ---- the state -----------------------------------------------------------------------------------------------------------
 
 // { t: baited at (or -1), r: rarity (or "") } from this game's globals.
+// CALENDAR.time is an int64, so a trap baited in this session holds one: is_real would read it as empty.
 function __mistrimulti_ft_state() {
     var t = FISH_TRAP_TIMESTAMP;
     var rar = FISH_TRAP_RARITY;
-    if (t == undefined || !is_real(t)) return { t: -1, r: "" };
-    return { t: t, r: is_string(rar) ? rar : "" };
+    if (t == undefined || !__mistrimulti_ft_number(t)) return { t: -1, r: "" };
+    return { t: real(t), r: is_string(rar) ? rar : "" };
 }
 
 function __mistrimulti_ft_valid_state(s) {

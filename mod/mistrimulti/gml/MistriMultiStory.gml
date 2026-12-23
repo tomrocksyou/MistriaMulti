@@ -1293,11 +1293,22 @@ function __mistrimulti_story_reward_quest(name) {
     QUEST_LOG.start(name);
 }
 
+// A copy of a gold reward that gives nothing (the game's data stays as it is).
+function __mistrimulti_story_no_gold(reward) {
+    var copy = {};
+    var names = struct_get_names(reward);
+    for (var i = 0; i < array_length(names); i++) copy[$ names[i]] = reward[$ names[i]];
+    copy.amount = 0;
+    return copy;
+}
+
 function __mistrimulti_story_grant(rewards) {
     var out = List();
     for (var i = 0; i < rewards.count(); i++) {
         var reward = rewards.get(i);
         if (reward.type == QuestRewardType.Quest) __mistrimulti_story_reward_quest(reward.quest_name);
+        // Gold is one shared pool (docs/SYNC-WALLET.md): the step's gold went into it when a player handed the step in.
+        else if (reward.type == QuestRewardType.Gold) out.push(__mistrimulti_story_no_gold(reward));
         else out.push(reward);
     }
     grant_quest_rewards(out);

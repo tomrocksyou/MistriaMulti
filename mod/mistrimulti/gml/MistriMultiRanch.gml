@@ -87,6 +87,7 @@ function __mistrimulti_ranch_reset(rc) {
     rc.binit = false;         // host: existing buildings noted
     rc.bset = {};             // host: ids of buildings that exist
     rc.bnew = [];             // host: buildings finished during this session
+    rc.brm = [];              // host: buildings removed during this session, for a game that joins later
     rc.snaps = [];            // host: slots waiting for a full snapshot
     rc.led = [];              // host: placements of this session { rec, node, grid }
     rc.gone = [];             // host: removals of this session (del records), replayed to a game that joins later
@@ -391,8 +392,7 @@ function __mistrimulti_ranch_note(rc, a, bid) {
 
 // Takes an animal out of its building without the side effects of a sale (no treat drops, no gold).
 function __mistrimulti_ranch_drop(rc, a) {
-    a.ate_breeding_treat = false;
-    a.breeding_with = undefined;
+    __mistrimulti_ranch_unpair(a);     // the mate too: the next day change looks a pair's male up in the barn
     if (a.instance != undefined) instance_destroy(a.instance);
     if (a.stable != undefined) a.stable.deregister(a);
     if (ARI.held_animal_id == a.idx) ARI.held_animal_id = undefined;
@@ -636,18 +636,55 @@ function __mistrimulti_ranch_building_record(b) {
 function __mistrimulti_ranch_scan_buildings(rc) {
     var list = get_buildings();
     var fresh = [];
+    var here = {};
     for (var i = 0; i < list.count(); i++) {
         var b = list.get(i);
         var bid = __mistrimulti_ranch_bid(b);
+        here[$ bid] = true;
         if (struct_exists(rc.bset, bid)) continue;
-        rc.bset[$ bid] = true;
+        rc.bset[$ bid] = __mistrimulti_ranch_building_record(b);
         if (rc.binit) {
+            __mistrimulti_ranch_forget_removal(rc, b);
             array_push(fresh, __mistrimulti_ranch_building_record(b));
             array_push(rc.bnew, __mistrimulti_ranch_building_record(b));
         }
     }
+    __mistrimulti_ranch_scan_removed(rc, here);
     rc.binit = true;
     if (array_length(fresh) > 0) __mistrimulti_ranch_send("ranch_struct", { bld: fresh }, -1);
+}
+
+// The same kind of building stands on that place again: a game that joins later keeps the one it has.
+function __mistrimulti_ranch_forget_removal(rc, b) {
+    for (var i = array_length(rc.brm) - 1; i >= 0; i--) {
+        var e = rc.brm[i];
+        if (e.x == b.top_left_x && e.y == b.top_left_y && e.o == b.object_id) array_delete(rc.brm, i, 1);
+    }
+}
+
+// Buildings the host took down (the name plate's menu): the guests take them down too, and nothing about them is kept.
+function __mistrimulti_ranch_scan_removed(rc, here) {
+    var names = struct_get_names(rc.bset);
+    var gone = [];
+    for (var i = 0; i < array_length(names); i++) {
+        var bid = names[i];
+        if (struct_exists(here, bid)) continue;
+        var was = rc.bset[$ bid];
+        struct_remove(rc.bset, bid);
+        struct_remove(rc.sent, bid);
+        for (var j = array_length(rc.bnew) - 1; j >= 0; j--) {
+            if (rc.bnew[j].x == was.x && rc.bnew[j].y == was.y) array_delete(rc.bnew, j, 1);
+        }
+        var ref = "b" + string(was.x) + "_" + string(was.y);
+        for (var k = array_length(rc.led) - 1; k >= 0; k--) {
+            if (is_string(rc.led[k].rec.l) && rc.led[k].rec.l == ref) array_delete(rc.led, k, 1);
+        }
+        var rec = { x: was.x, y: was.y, o: was.o };
+        array_push(gone, rec);
+        if (array_length(rc.brm) >= 64) array_delete(rc.brm, 0, 1);
+        array_push(rc.brm, rec);
+    }
+    if (array_length(gone) > 0) __mistrimulti_ranch_send("ranch_struct", { brm: gone }, -1);
 }
 
 function __mistrimulti_ranch_scan(rc) {
@@ -681,7 +718,7 @@ function __mistrimulti_ranch_snapshot(rc, slot) {
         ok = __mistrimulti_ranch_send("ranch_struct", { del: part }, slot) && ok;
         part = [];
     }
-    ok = __mistrimulti_ranch_send("ranch_struct", { bld: rc.bnew, add: __mistrimulti_ranch_live_ledger(rc) }, slot) && ok;
+    ok = __mistrimulti_ranch_send("ranch_struct", { brm: rc.brm, bld: rc.bnew, add: __mistrimulti_ranch_live_ledger(rc) }, slot) && ok;
     for (var i = 0; i < array_length(all); i++) ok = __mistrimulti_ranch_publish(rc, all[i], slot, rc.sid) && ok;
     var world = __mistrimulti_ranch_world_record();
     world.fin = true;
@@ -913,8 +950,7 @@ function __mistrimulti_ranch_do_move(rc, d) {
     if (a.stable == to.stable) return { ok: true };
     if (to.prototype.permitted_animal_size != a.prototype.core.size || to.stable.availability() < 1 || !__mistrimulti_ranch_free_stall(to.stable)) return __mistrimulti_ranch_no("no_room");
     var from = a.stable.building;
-    a.ate_breeding_treat = false;
-    a.breeding_with = undefined;
+    __mistrimulti_ranch_unpair(a);
     a.stable.deregister(a);
     to.stable.register(a);
     __mistrimulti_ranch_publish(rc, from, -1, 0);
@@ -967,7 +1003,8 @@ function __mistrimulti_ranch_ask_paid(rc, data, extra) {
     return true;
 }
 
-function __mistrimulti_ranch_charge(pay) {
+// item (optional): the very item that was used. Inventory.remove takes the first of its item id, whatever the infusion.
+function __mistrimulti_ranch_charge(pay, item = undefined) {
     if (!is_struct(pay)) return true;
     var ok = true;
     var its = pay[$ "it"];
@@ -977,6 +1014,13 @@ function __mistrimulti_ranch_charge(pay) {
             if (!is_struct(e) || !is_real(e[$ "i"]) || !is_real(e[$ "n"])) continue;
             var have = ARI.inventory.item_id_quantity(e.i);
             if (have < e.n) ok = false;
+            if (is_struct(item) && item.item_id == e.i && e.n == 1) {
+                var slot = ARI.inventory.slot_with_item(item);
+                if (slot != undefined) {
+                    slot.remove(1);
+                    continue;
+                }
+            }
             ARI.inventory.remove(e.i, min(have, e.n));
         }
     }
@@ -1056,7 +1100,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
         return true;
     }
     if (is_struct(result[$ "pay"])) {
-        if (!__mistrimulti_ranch_charge(result.pay)) __mistrimulti_ranch_say("You no longer had everything for that.");
+        if (!__mistrimulti_ranch_charge(result.pay, p[$ "item"])) __mistrimulti_ranch_say("You no longer had everything for that.");
         rc.charged++;
     }
     __mistrimulti_ranch_reply_effects(rc, p, result);
@@ -1188,7 +1232,19 @@ function mistrimulti_ranch_new_day(ctx) {
 function mistrimulti_ranch_take_press(ctx) {
     if (!__mistrimulti_ranch_on("join")) return undefined;
     var key = ctx.local_key;
+    // The name plate renames or removes a building, and removing drops its materials, its contents and its blueprint:
+    // on a guest's copy that would be a second set beside the building that still stands on the host.
+    if (key == "misc_local/name_plate") {
+        __mistrimulti_ranch_say("Only the host can rename or remove buildings.");
+        return false;
+    }
     if (key != "misc_local/feed" && key != "misc_local/place_animal_feed" && key != "misc_local/give_item") return undefined;
+    // "give_item" is also how the game gives a villager a gift (par_NPC): only a press on a placed node is the ranch's.
+    if (key == "misc_local/give_item") {
+        var node = undefined;
+        try { node = ctx.subject[$ "node"]; } catch (e) {}
+        if (!is_struct(node)) return undefined;
+    }
     var rc = __mistrimulti_ranch();
     if (rc.applying > 0) return undefined;
     if (!rc.synced) {
@@ -1342,7 +1398,7 @@ function __mistrimulti_ranch_use_remote(rc, item, use) {
     } else {
         return undefined;
     }
-    __mistrimulti_ranch_ask_paid(rc, data, {});
+    __mistrimulti_ranch_ask_paid(rc, data, { item: item });
     return false;
 }
 
@@ -1366,9 +1422,14 @@ function mistrimulti_ranch_place_guard(ctx) {
                 __mistrimulti_ranch_say(__mistrimulti_ranch_why("host_only"));
                 return false;
             }
+            // The picture is in this game's own save: the host could not keep it, and the item leaves the bag once placed.
+            if (use.item[$ "date_photo"] != undefined) {
+                __mistrimulti_ranch_say("Only the host can put up a date photo in multiplayer.");
+                return false;
+            }
             var inf = try_infusion_to_string(use.item.infusion) ?? "";
             __mistrimulti_ranch_ask_paid(rc, { a: "place", t: "f", l: place, x: ctx.x, y: ctx.y,
-                o: ctx.proto.object_id, r: ctx.rotation, it: use.item.item_id, inf: inf }, {});
+                o: ctx.proto.object_id, r: ctx.rotation, it: use.item.item_id, inf: inf }, { item: use.item });
             return false;
         }
         var mine = mistrimulti_grid_ref(ctx.grid);
@@ -1676,6 +1737,7 @@ function __mistrimulti_ranch_remove_local(rec) {
                 if (ni != undefined && grid.node_rug_id[ni] == rec[$ "o"] && grid.node_rug_parent[ni].top_left_x == rec.tx
                     && grid.node_rug_parent[ni].top_left_y == rec.ty) erase_rug_node(grid, ni);
             } else if (ni != undefined && grid.node_object_id[ni] == rec[$ "o"]) {
+                __mistrimulti_furn_empty_chests(grid.node_parent[ni]);
                 erase_object_node(grid, ni);
             }
         } else if (rec.k == "b" && __mistrimulti_ranch_int(rec[$ "bp"], 0, Blueprint.LEN - 1)) {
@@ -1695,6 +1757,11 @@ function __mistrimulti_ranch_build_local(rec) {
     var farm = GRIDS[LocationId.Farm];
     if (!__mistrimulti_ranch_int(rec[$ "x"], 0, farm.dims.x - 1) || !__mistrimulti_ranch_int(rec[$ "y"], 0, farm.dims.y - 1)) return true;
     if (!__mistrimulti_ranch_int(rec[$ "vr"], 0, 16) || !__mistrimulti_ranch_text(rec[$ "n"], 64)) return true;
+    // A building that is still waiting to be taken down stands there: build after it is gone.
+    for (var w = 0; w < array_length(rc.retry); w++) {
+        var raze = rc.retry[w][$ "raze"];
+        if (raze != undefined && raze.x == rec.x && raze.y == rec.y) return false;
+    }
     var all = get_buildings();
     for (var i = 0; i < all.count(); i++) {
         if (all.get(i).top_left_x == rec.x && all.get(i).top_left_y == rec.y) return true;
@@ -1729,9 +1796,50 @@ function __mistrimulti_ranch_build_local(rec) {
     return ok;
 }
 
+// A building the host took down: take it down here without drops (the materials went to the host). Not while this
+// player is inside it (false: tried again).
+function __mistrimulti_ranch_raze_local(rec) {
+    var rc = __mistrimulti_ranch();
+    if (!is_struct(rec) || !__mistrimulti_ranch_int(rec[$ "x"], 0, 4096) || !__mistrimulti_ranch_int(rec[$ "y"], 0, 4096)) return true;
+    var all = get_buildings();
+    var b = undefined;
+    for (var i = 0; i < all.count(); i++) {
+        var c = all.get(i);
+        if (c.top_left_x == rec.x && c.top_left_y == rec.y && c.object_id == rec[$ "o"]) b = c;
+    }
+    if (b == undefined) return true;
+    if (GRID != undefined && GRID.dyn_index != undefined && GRID.dyn_index == b[$ "dyn_index"]) return false;
+    var bid = __mistrimulti_ranch_bid(b);
+    rc.applying++;
+    try {
+        if (b.stable != undefined) {
+            // Animals the host moved out arrive again with their new building; none of these counts as sold by this player.
+            var inside = __mistrimulti_ranch_stalls(b.stable);
+            for (var a = 0; a < array_length(inside); a++) __mistrimulti_ranch_drop(rc, inside[a]);
+        }
+        erase_object_node_by_parent(GRIDS[LocationId.Farm], b);
+        struct_remove(rc.deferred, bid);
+    } catch (e) {
+        __mistrimulti_ranch_warn("A building could not be taken down: " + string(e));
+    }
+    rc.applying--;
+    return true;
+}
+
 function __mistrimulti_ranch_struct_message(rc, data) {
     if (!__mistrimulti_ranch_on("join") || !is_struct(data)) return;
     __mistrimulti_ranch_session(rc);
+    var brm = data[$ "brm"];
+    if (is_array(brm)) {
+        for (var r = 0; r < min(array_length(brm), 64); r++) {
+            // A build of the same place that was still being retried is overtaken by this removal.
+            for (var q = array_length(rc.retry) - 1; q >= 0; q--) {
+                var old = rc.retry[q][$ "build"];
+                if (old != undefined && is_struct(brm[r]) && old[$ "x"] == brm[r][$ "x"] && old[$ "y"] == brm[r][$ "y"]) array_delete(rc.retry, q, 1);
+            }
+            if (!__mistrimulti_ranch_raze_local(brm[r]) && array_length(rc.retry) < 64) array_push(rc.retry, { raze: brm[r], until: MISTRIMULTI_RANCH_I32 });
+        }
+    }
     var bld = data[$ "bld"];
     if (is_array(bld)) {
         for (var b = 0; b < min(array_length(bld), 64); b++) {
@@ -1766,7 +1874,8 @@ function __mistrimulti_ranch_retry_tick(rc) {
     for (var i = array_length(rc.retry) - 1; i >= 0; i--) {
         var e = rc.retry[i];
         var done = rc.n > e.until;
-        if (!done && is_struct(e[$ "rec"])) done = __mistrimulti_ranch_place_local(e.rec);
+        if (!done && is_struct(e[$ "raze"])) done = __mistrimulti_ranch_raze_local(e.raze);
+        else if (!done && is_struct(e[$ "rec"])) done = __mistrimulti_ranch_place_local(e.rec);
         else if (!done) done = __mistrimulti_ranch_build_local(e.build);
         if (done) array_delete(rc.retry, i, 1);
     }
@@ -1864,6 +1973,18 @@ function __mistrimulti_ranch_build_watch(rc) {
 function __mistrimulti_furn_is_rug(node) {
     var proto = is_struct(node) ? node[$ "prototype"] : undefined;
     return is_struct(proto) && proto[$ "rug"] == true;
+}
+
+// A guest's chests are copies of the host's. Erasing a chest throws its contents on the floor (erase_object_node_data), so a
+// copy is emptied first: what was in it is the host's, and its game has thrown it out already.
+function __mistrimulti_furn_empty_chests(node) {
+    var all = [{ node: node }];
+    if (is_struct(node[$ "child_grid"])) __mistrimulti_furn_collect(node.child_grid, 1, all);
+    for (var k = 0; k < array_length(all); k++) {
+        var n = all[k].node;
+        if (n.prototype[$ "interaction_chest"] == undefined || n[$ "inventory"] == undefined) continue;
+        for (var i = 0; i < n.inventory.size(); i++) n.inventory.slot(i).drain();
+    }
 }
 
 // Fences and sprinklers are the farm sync's (docs/SYNC-FARM.md).
@@ -2261,7 +2382,10 @@ function __mistrimulti_ranch_apply_world(rc, rec) {
             else rc.world_defer = rec;
         }
         if (rec.uf && DECOR.upper_floor != true) DECOR.upper_floor = true;
-        if (rec.hv != DECOR.variant) DECOR.variant = rec.hv;
+        // The house style is the one value that moves both ways: a style bought here that the host has not answered yet is
+        // not overwritten by a record from before the host heard of it (it would be reported back as a change to the old one).
+        var own_hv = is_struct(rc.world_known) && (struct_exists(rc.inflight, "world:hv") || DECOR.variant != rc.world_known.hv);
+        if (!own_hv && rec.hv != DECOR.variant) DECOR.variant = rec.hv;
         var names = struct_get_names(rec.dc);
         for (var i = 0; i < array_length(names); i++) {
             for (var loc = 0; loc < LocationId.LEN; loc++) {
@@ -2280,7 +2404,7 @@ function __mistrimulti_ranch_apply_world(rc, rec) {
         }
         rc.pet_known = rec.pet.u == true && rec.pet.p;
         // What the host has, not what this game has: a purchase made here since is then still a difference.
-        rc.world_known = { fx: rec.fx, hu: rec.hu, uf: rec.uf, hv: rec.hv };
+        rc.world_known = { fx: rec.fx, hu: rec.hu, uf: rec.uf, hv: own_hv ? rc.world_known.hv : rec.hv };
     } catch (e) {
         __mistrimulti_ranch_warn("The shared farm and house could not be updated: " + string(e));
     }
@@ -2578,7 +2702,9 @@ function mistrimulti_ranch_tick() {
     var r = __mistrimulti_runtime();
     var rc = __mistrimulti_ranch();
     rc.n++;
-    if (rc.busy != "" && rc.n > rc.busy_until) rc.busy = "";
+    // The wait ends with the answer. While one is still due (a slow connection), another paid request would be paid from the
+    // same items: both placed, one taken from the bag.
+    if (rc.busy != "" && rc.n > rc.busy_until && !struct_exists(rc.pending, rc.busy)) rc.busy = "";
     // A failure here must never reach the game's frame: it is logged and tried again on the next tick.
     try {
         if (r.mode == "join") mistrimulti_guest_world_tick();

@@ -92,8 +92,15 @@ neither the host's character nor another player's can appear. Code: `MistriMulti
   recent). Five generations are kept; a sixth reuses the slot of the oldest, so nothing has to be deleted. The name, day and gold
   that the question shows are read from the record, so there is no separate index to get out of step; a slot file that fails the
   records' own validation is not offered and not loaded. Two copies of the same character (the guest left the editor unfinished and
-  chose "New character" again, or a swap failed halfway) have the same signature (revisions, day, name) and are stored and offered
-  once.
+  chose "New character" again, or a swap failed halfway) have the same signature (revisions, day, name and the core record itself,
+  written with its keys in a fixed order) and are stored and offered once. The record is part of it because revisions start again
+  at 0 for every new character: a second character with the first one's name, made on the same day, used to look like a copy and
+  was dropped by the next "New character".
+- **Host reloads.** A host save commit notes, per player, the history's newest `seq` (`hist`). When the host loads that save and the
+  number differs, another character became the current one after the save ("New character" or a swap): before the committed
+  records are written back, the current character is parked in the history (it would otherwise survive only in `.bak` and
+  `commits/discarded.json`), and the commit file is updated with the new number so that loading the same save again parks nothing
+  more. Commits written before this have no `hist` and restore as before.
 - **The question.** `profile_exists` carries `chars`: the current character first (`id` 0), then the earlier ones newest first
   (`id` = slot), each `{id, name, day, gold}` (about 100 bytes each, far below the 8 KiB event limit). After **Keep mine**, a guest
   whose list has more than one entry gets a second popup (`MultipleChoicePopup`, "Your characters here") with one row per

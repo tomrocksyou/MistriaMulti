@@ -13,6 +13,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiDungeon.gml"
 
 MUTATIONS = [
+    ("an int64 monster state is sent as 0", '''            is_real(st) || is_int64(st) ? clamp(floor(real(st)), 0, 63) : 0,''',
+     '''            is_real(st) ? clamp(floor(st), 0, 63) : 0,''', ["test_followers_move_with_the_authority"]),
     ("a copy may die by itself", '''        tarball.damage = max(0, min(amount, mon.hit_points - 1));''', '''        tarball.damage = tarball.damage;''',
      ["test_two_players_one_enemy", "test_loss_matrix"]),
     ("a remote kill is not silent", '''    mon.skip_destroy_logic = true;
@@ -58,6 +60,9 @@ MUTATIONS = [
     ("a stream for another floor is followed", ''' || dm[$ "k"] != d.key || !is_array(dm[$ "m"])''', ''' || !is_array(dm[$ "m"])''', ["test_silent_authority_and_hostile_streams"]),
     ("the stream is not bounded", '''    var take = min(n, MISTRIMULTI_DG_STREAM);''', '''    var take = n;''', ["test_stream_budget_and_rotation"]),
     ("the stream never rotates", '''    d.cur = n > 0 ? (d.cur + take) mod n : 0;''', '''    d.cur = 0;''', ["test_stream_budget_and_rotation"]),
+    ("a chest being opened here is forced open, so its loot is lost", '''&& rd.image_speed != 0) return;''', '''&& rd.image_speed != 0 && false) return;''', ["test_chest_opened_by_one_player_pays_out"]),
+    ("a slashed chest is not claimed", '''if (mistrimulti_dg_interact(ctx.node) == true) return false;''', '''''', ["test_slashed_chest_is_claimed"]),
+    ("the arena reward chest is part of the record", '''if (node == mistrimulti_dg_reward_chest()) return false;''', '''''', ["test_arena_reward_chest_is_left_alone"]),
     ("the arena floor is not shared", '''(level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)''', '''(level[$ "impl"] == DungeonImpl.Enemy)''', ["test_arena_floor_is_shared"]),
     ("a special room is not announced", '''    mistrimulti_dg_special_send(d, false);
 }''', '''    d.errors = d.errors;

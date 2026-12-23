@@ -15,7 +15,9 @@
 //     player of that donation, once per world (a later donor of that set gets nothing extra);
 //   * the host also edits the guest's stored record (the item out, the reward in), as chests do, so a guest that drops or
 //     crashes before its next checkpoint comes back with the outcome the host decided;
-//   * a host restart rolls back the collection and the records together (the save commit); an unanswered request costs nothing.
+//   * a host restart rolls back the collection and the records together (the save commit); an unanswered request costs nothing;
+//   * an answer that expired from the host's event cache was still applied: the host keeps the player's last answer, and the
+//     guest claims it once (`museum_give { w: request id }`).
 // The host and single player run the game's own code: nothing here changes them.
 //
 // Kinds: museum_give (request/result), museum_state (host event, to everyone or to one joining game, in pages).
@@ -42,6 +44,8 @@ function __mistrimulti_museum() {
             npage: 0,             //        next page expected
             pending: "",          // guest: id of the donation in flight (one at a time)
             asked: [],            //        its item names
+            claiming: false,      //        `pending` is the claim of an expired answer
+            parcels: {},          // host: uid -> { w: request id, out: answer } until claimed or replaced
             applied: 0, refused: 0, completed: 0, paid: 0, short: 0 };   // diagnostics
         r.museum = mm;
     }
@@ -87,7 +91,8 @@ function __mistrimulti_museum_warn(text) {
 function __mistrimulti_museum_item(name) {
     if (!is_string(name) || string_length(name) == 0 || string_length(name) > MISTRIMULTI_MUSEUM_NAME_MAX) return undefined;
     var id = try_string_to_item_id(name);
-    if (id == undefined || !is_real(id) || id < 0 || id >= ItemId.LEN) return undefined;
+    // try_string_to_item_id is native; its ids look like int64 values in the real game, which is_real does not accept.
+    if (id == undefined || !(is_real(id) || is_int64(id)) || id < 0 || id >= ItemId.LEN) return undefined;
     return MUSEUM_DATA.museum_items[id] ? id : undefined;
 }
 
@@ -210,10 +215,20 @@ function __mistrimulti_museum_host_basket() {
 }
 
 // on_request (host, once per request id): { it: [item names] } -> { ok: [taken], no: [refused], done: [{ i, w, s, n }] }.
+// { w: earlier request id } hands that request's answer out again, once (its own answer expired).
 function mistrimulti_museum_give_request(from, data, ctx) {
     var r = __mistrimulti_runtime();
     var out = { ok: [], no: [], done: [] };
     if (!r.enabled || r.mode != "host" || from == 0) return out;
+    var peer = r.peers[from];
+    var uid = is_struct(peer) && is_string(peer[$ "uid"]) ? peer.uid : "";
+    if (is_struct(data) && is_string(data[$ "w"])) {
+        var parcels = __mistrimulti_museum().parcels;
+        var parcel = uid == "" ? undefined : parcels[$ uid];
+        if (!is_struct(parcel) || parcel.w != data.w) return out;
+        struct_remove(parcels, uid);
+        return parcel.out;
+    }
     var asked = is_struct(data) ? data[$ "it"] : undefined;
     if (!is_array(asked) || array_length(asked) == 0 || array_length(asked) > MISTRIMULTI_MUSEUM_BASKET) return out;
     var mm = __mistrimulti_museum();
@@ -258,6 +273,7 @@ function mistrimulti_museum_give_request(from, data, ctx) {
     mm.refused += array_length(out.no);
     // The guest's stored record says what happened even if its game dies before its next checkpoint (chests do the same).
     if (array_length(flows) > 0) mistrimulti_ct_record_apply(from, flows);
+    if (uid != "" && is_string(ctx[$ "id"])) mm.parcels[$ uid] = { w: ctx[$ "id"], out: out };
     return out;
 }
 
@@ -440,6 +456,17 @@ function mistrimulti_museum_donate_tap(menu, basket) {
 function mistrimulti_museum_give_reply(from, result, ctx) {
     var mm = __mistrimulti_museum();
     mm.pending = "";
+    if (ctx.expired && !mm.claiming) {
+        // The host applied the donation but its answer is gone: claim it (the items stay here until the claim is answered).
+        var cid = mistrimulti_event_request("museum_give", { w: ctx.id });
+        if (cid != undefined) {
+            mm.pending = cid;
+            mm.claiming = true;
+            return true;
+        }
+        __mistrimulti_museum_warn("A donation's answer could not be claimed from the host.");
+    }
+    mm.claiming = false;
     mm.asked = [];
     if (ctx.lost || ctx.expired || !is_struct(result)) {
         // Nothing was taken. A restarted host rolled its museum and the stored records back together (the save commit).

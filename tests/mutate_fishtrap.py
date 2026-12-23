@@ -13,6 +13,12 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiFishTrap.gml"
 
 MUTATIONS = [
+    ("int64 bait refused", '''    if (!__mistrimulti_ft_number(item_id)) return undefined;''', '''    if (!is_real(item_id)) return undefined;''',
+     ["test_int64_item_ids"]),
+    ("int64 refused", '''    return typeof(v) == "number" || typeof(v) == "int64";''', '''    return is_real(v);''',
+     ["test_int64_item_ids", "test_int64_clock"]),
+    ("int64 type not accepted", '''    return typeof(v) == "number" || typeof(v) == "int64";''', '''    return typeof(v) == "number";''',
+     ["test_int64_item_ids", "test_int64_clock"]),
     ("press not vetoed", '''        __mistrimulti_ft_warn("A fish trap press failed: " + string(e));
     }
     return false;''', '''        __mistrimulti_ft_warn("A fish trap press failed: " + string(e));

@@ -275,7 +275,7 @@ def test_new_character_gets_the_kit_again():
     assert alice.bag == KIT and alice.ledger == FIRST_DAY and alice.engine.ari["free_baths"] == 1, alice.bag
     G.finish(world, alice, "Alice the second")
     assert G.host_file(host, ".json")["data"]["bag"] == KIT and stored_kit(host) == FIRST_DAY
-    old = G.host_file(host, ".replaced.json")
+    old = G.slots(host)[1]["core"]          # the replaced character is now the newest generation of the history (MistriMultiCharPicker.gml)
     assert old["data"]["bag"] == {"lunch": 1, "watering_can": 1, "turnip_seeds": 0}, "the old character is kept aside"
     # And the new one is the one that comes back, without a third kit.
     alice = restart(world, "load")

@@ -239,8 +239,9 @@ pick ordinary monster species), and the scene `arena` only closes the ladder and
 `Game` runs `arena_end` when `instance_number(par_monster)` reaches 0. So it needs no special code: it is shared like any other floor
 (`MISTRIMULTI_DG_ARENA`, true; set it to false to leave the arena to each game). One record, shared health, one killer per monster
 (drops, xp and the kill count to that player), and since every other game removes its copy without drops, every game's last
-monster disappears together and `arena_end` runs on each game. The reward chest is a node of the record: the first player to
-open it gets what is inside (the chest is opened for the others), as with the other chests.
+monster disappears together and `arena_end` runs on each game. The reward chest is **not** in the record: every game writes
+its own (gold or silver by its own roll, kept as the trapdoor's `linked_chest`) and its own `arena_end` scene opens it, so
+each player there gets a reward of their own.
 
 ## Boss, seal and priestess floors
 
@@ -270,7 +271,7 @@ Read from the scripts (1.0.8):
 | --- | --- | --- |
 | Rock, ore (pickaxe) | No. `tool.targets` takes the cell out of the swing; the request goes out when the swing is final (charged tools: when released) | The host replays `pick_node`'s damage rules on the record (quality gate, `hp -= min(damage, hp)`). The requester then brings its node to the pre-state and runs the **game's own `pick_node`** with the swing's modifier, so drops, perks, xp and stamina are its own. Other games get the new hit points or the removal. |
 | Dig site (shovel or pickaxe) | No | One game digs; the others lose the site. |
-| Chest (press) | No. `object.interact` claims it | The first press opens it; the game's own `interact` runs for that player; the others see it open. |
+| Chest (press, sword or fire) | No. `object.interact` claims a press, `object.chest_open_guard` a slash | The first one opens it; the game's own `interact` runs for that player (the opening animation is left to finish: its end drops the loot); the others see it open. |
 | Forageable (press) | No | One game gathers it. |
 | Breakables (pots), rocks broken by bombs, anything else | Yes | The game acts; the scan (every 10 frames) sees the node gone and reports it; the host removes it from the record; the others erase it. If two games break it in the same instant both get the drops: the one case that is not exactly once. |
 
@@ -331,6 +332,7 @@ places, at most 200 monsters on a floor).
 | Boot's every-frame step (`mistrimulti_dungeon_step`) | Move the other games' projectile ghosts (returns at once when there are none). |
 | `tool.targets` (filter) | Take pickaxe and shovel swings at shared rocks and dig sites out of the swing and ask the host. |
 | `object.interact` (override) | Claim chest and forageable presses. |
+| `object.chest_open_guard` (guard) | Claim a chest a sword or fire would open. |
 | `game.new_day` (event) | The host starts a new run. |
 
 All are in `requires_hooks`. Considered and not used: `monster.spawn` (it could cancel or move spawns, but the spawn set is

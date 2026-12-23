@@ -151,6 +151,7 @@ class Fake:
             self.add_daycare(*spec)
         for spec in plan.get("factories", []):
             self.add_factory(*spec)
+        self.spilled = {}       # items this game threw on its own floor out of erased chests
         self.ari = self.make_ari()
         self.install(node)
 
@@ -217,7 +218,8 @@ class Fake:
             node.child_grid = self.make_grid(grid.location_id, size.x, size.y)
             node.child_grid.parent_node = node
         if proto.interaction_chest is not None:
-            node.inventory = G(total_items=lambda: sum(node.contents.values()))
+            node.inventory = G(total_items=lambda: sum(node.contents.values()), size=lambda: 1,
+                               slot=lambda i: G(drain=lambda: node.contents.clear()))
             node.contents = {}
         if o == O_APIARY:
             node.update(production_request=None, production_tier=None, day_count=0)
@@ -274,6 +276,11 @@ class Fake:
             raise gml.GmlError("Tried to add an animal to a full stall!")
 
         def deregister(animal):
+            if animal.breeding_with is not None:     # Stable.deregister: the pair is called off on both sides
+                mate = self.find_animal(animal.breeding_with)
+                if mate is not None:
+                    mate.breeding_with = None
+                animal.breeding_with = None
             for i in range(capacity):
                 if stable.stalls.data[i] is animal:
                     stable.stalls.data[i] = None
@@ -352,6 +359,7 @@ class Fake:
             fake.items[int(i)] = fake.items.get(int(i), 0) - int(n)
 
         inv.remove = remove
+        inv.slot_with_item = lambda item: None      # this fake counts items, it has no slots (the charge falls back to remove)
         unlock = lambda: G(insert=lambda v: fake.unlocks.append(v))
         ari = G(inventory=inv, held_animal_id=None, animal_variant_unlocks=A([unlock(), unlock()]),
                 animal_cosmetic_unlocks=A([unlock(), unlock()]))
@@ -401,6 +409,9 @@ class Fake:
         node = grid.node_parent[i]
         if node is None:
             return False
+        # erase_object_node_data (GridUtils.gml): a chest that is erased with something in it throws the contents out.
+        for item_id, n in (node.get("contents") or {}).items():
+            self.spilled[item_id] = self.spilled.get(item_id, 0) + n
         for k in range(len(grid.node_parent)):
             if grid.node_parent[k] is node:
                 grid.node_parent[k] = None
@@ -413,6 +424,16 @@ class Fake:
             node.child_grid = None
         if node in self.factories.data:
             self.factories.data.remove(node)
+        return True
+
+    def erase_by_parent(self, grid, node):
+        """erase_object_node_by_parent for a building: the node, its cells and its interior are gone, nothing drops."""
+        for k in range(len(grid.node_parent)):
+            if grid.node_parent[k] is node:
+                grid.node_parent[k] = None
+                grid.node_object_id[k] = None
+        self.buildings.remove(node)
+        self.dynamic.pop(node.dyn_index, None)
         return True
 
     def erase_rug(self, grid, i):
@@ -518,7 +539,7 @@ class Fake:
             "file_exists": lambda p: p in self.files,
             "try_read_json_file": lambda p: gml.from_json(json.loads(self.files[p])),
             "string_lower": lambda s: s.lower(),
-            "erase_rug_node": self.erase_rug, "find_item_prototype": self.find_item_prototype, "can_pick_node": self.can_pick_node,
+            "erase_rug_node": self.erase_rug, "erase_object_node_by_parent": self.erase_by_parent, "find_item_prototype": self.find_item_prototype, "can_pick_node": self.can_pick_node,
             "animals_using_toy": lambda node: 0, "try_string_to_infusion": lambda s: "inf:" + s,
             "List": make_list, "quality_to_range_pattern": lambda q: 0, "RangePattern": G(One=0, OneByThree=1),
             "INPUT": G(check=lambda key: False), "InputId": G(UseToolCharged=5), "ToolType": G(Axe=0, PickAxe=1, Shovel=2),
