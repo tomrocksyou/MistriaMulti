@@ -4,7 +4,7 @@ function mistrimulti_terrain_grid(ref) {
     if (GRIDS == undefined) return undefined;
     if (ref == undefined) ref = LocationId.Farm;
     if (is_string(ref)) return mistrimulti_grid_by_ref(ref);
-    return is_real(ref) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;
+    return (is_real(ref) || is_int64(ref)) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;   // an enum literal may be an int64
 }
 
 // The grid the player is in, if soil and water are shared there, and its ref.
@@ -132,13 +132,15 @@ function mistrimulti_terrain_request(player, data, ctx) {
     var tile = data.tiles[0];
     var before = data[$ "before"];
     if (!mistrimulti_valid_tile(tile, farm) || !mistrimulti_valid_tile(before, farm)) { mistrimulti_trace("terrain_req", "refused: invalid tile " + json_stringify(data)); return none; }
-    if (peer.room != mistrimulti_room_of_grid(farm)) { mistrimulti_trace("terrain_req", "refused: guest room " + string(peer.room)); return none; }
-    if (point_distance(peer.x, peer.y, tile.x*8, tile.y*8) > 256) { mistrimulti_trace("terrain_req", "refused: too far " + string(peer.x) + "," + string(peer.y) + " tile " + string(tile.x) + "," + string(tile.y)); return none; }
+    // A request can arrive late (a lost connection), after the guest has walked on: it is not applied, but the answer
+    // still carries the host's tile, so that the guest's own copy does not stay wet (or tilled) while the host's is not.
+    var near = peer.room == mistrimulti_room_of_grid(farm) && point_distance(peer.x, peer.y, tile.x*8, tile.y*8) <= 256;
+    if (!near) mistrimulti_trace("terrain_req", "refused: guest at " + string(peer.room) + " " + string(peer.x) + "," + string(peer.y) + " tile " + string(tile.x) + "," + string(tile.y));
     var current = mistrimulti_terrain_tile(farm, tile.x, tile.y);
     if (current == undefined) { mistrimulti_trace("terrain_req", "refused: no ground at " + string(tile.x) + "," + string(tile.y)); return none; }
     // Conflicting predictions are corrected to the existing host state.
     var applied = false;
-    if (current.g == before.g && current.w == before.w) applied = mistrimulti_apply_terrain(tile, ref);
+    if (near && current.g == before.g && current.w == before.w) applied = mistrimulti_apply_terrain(tile, ref);
     mistrimulti_trace("terrain_req", "host " + json_stringify(current) + " guest before " + json_stringify(before) + " after " + json_stringify(tile) + (applied ? " applied" : " NOT applied"));
     var committed = mistrimulti_terrain_tile(farm, tile.x, tile.y);
     if (committed == undefined) return none;

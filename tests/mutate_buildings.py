@@ -36,7 +36,7 @@ MUTATIONS = [
         f.hello = true;
     }''', '''    f.known = names;''', "test_buildings.py", ["test_enter_and_unknown_building"]),
     ("terrain request: room unchecked", "MistriMultiTerrain.gml",
-     '''    if (peer.room != mistrimulti_room_of_grid(farm)) {''', '''    if (false) {''', "test_buildings.py", ["test_terrain_inside"]),
+     '''    var near = peer.room == mistrimulti_room_of_grid(farm) &&''', '''    var near = true &&''', "test_buildings.py", ["test_terrain_inside"]),
     ("terrain of the building applied to the farm", "MistriMultiTerrain.gml",
      '''    if (is_string(ref)) return mistrimulti_grid_by_ref(ref);
     return is_real(ref)''', '''    if (is_string(ref)) return GRIDS[LocationId.Farm];

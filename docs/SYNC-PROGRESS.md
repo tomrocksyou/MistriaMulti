@@ -310,7 +310,9 @@ that is reloaded later would give a player items that the reloaded world never h
 2. **Loading.** At `save.game_loaded` the host notes which save is coming in. When its world session starts (before any guest is
    admitted) the host looks for the commit of that save whose in-game day equals the loaded day (newest first, then the previous
    generation, which covers a crash between writing the commit and writing the save). If it finds one it first copies the
-   records it is about to replace to `commits/discarded.json`, then writes the committed records over the working ones.
+   records it is about to replace to `commits/discarded.json`, then writes the committed records over the working ones. A player
+   whose current character changed after the save (the commit's `hist`, the newest generation of the player's character history,
+   differs; docs/PLAYER-DATA.md, "Host reloads") has that character parked in the history first, so it can still be chosen.
    Players who joined after that save have nothing to restore and keep their records. A new world, or a save without a
    matching commit, restores nothing (F8 shows "Player records may be newer than this save" when commits exist but none match).
 3. The host's *own* character is inside its save file and needs no commit.

@@ -1507,9 +1507,9 @@ function mistrimulti_dg_stream_build(r, d) {
         if (!instance_exists(mon) || mon.hit_points <= 0) continue;
         var p = mon.original_spawn_pos;
         var dir = ((round(mon.dir) mod 360) + 360) mod 360;
-        var st = mon[$ "fsm"] != undefined ? mon.fsm.current_state_id() : 0;
+        var st = mon[$ "fsm"] != undefined ? mon.fsm.current_state_id() : 0;   // the game's enum literal: an int64
         array_push(out, [round(p.x), round(p.y), clamp(round(mon.x), 0, 40000), clamp(round(mon.y), 0, 40000), dir,
-            is_real(st) ? clamp(floor(st), 0, 63) : 0, clamp(floor(mon.image_index), 0, 1000),
+            is_real(st) || is_int64(st) ? clamp(floor(real(st)), 0, 63) : 0, clamp(floor(mon.image_index), 0, 1000),
             mon.sprite_index == spr_nothing ? 1 : 0, clamp(round(mon[$ "z"] ?? 0), -200, 200)]);
     }
     d.cur = n > 0 ? (d.cur + take) mod n : 0;

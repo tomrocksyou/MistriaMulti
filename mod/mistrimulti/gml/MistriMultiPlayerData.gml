@@ -80,7 +80,7 @@ function mistrimulti_player_valid(data, uid, world) {
     var fields = mistrimulti_player_stat_fields();
     for (var i = 0; i < array_length(fields); i++) {
         var value = data.stats[$ fields[i]];
-        if (!is_real(value) || value < 0 || value > 1000000000) return false;
+        if (!(is_real(value) || is_int64(value)) || value < 0 || value > 1000000000) return false;   // mana is an int64 after a load
     }
     if (!mistrimulti_player_inventory_valid(data[$ "inventory"], 10, 100)) return false;
     if (!mistrimulti_player_inventory_valid(data[$ "armor"], ArmorSlot.LEN, ArmorSlot.LEN)) return false;
