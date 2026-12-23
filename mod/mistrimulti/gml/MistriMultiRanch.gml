@@ -12,7 +12,7 @@
 // Positions are not shared: animals move in each game, only their logical state (hearts, flags, names,
 // building, pairing, fetuses, feed in the mangers) is the host's.
 //
-// Event kinds: ranch_act (request/result), ranch_stable, ranch_world, ranch_struct, ranch_resync.
+// Event kinds: ranch_act (request/result), ranch_stable, ranch_world, ranch_struct, ranch_resync, ranch_photo.
 
 #macro MISTRIMULTI_RANCH_NAME_MAX 24
 #macro MISTRIMULTI_RANCH_TEXT_MAX 6500
@@ -22,6 +22,10 @@
 #macro MISTRIMULTI_RANCH_I32 2147483647
 #macro MISTRIMULTI_RANCH_DAYCARE "dc"
 #macro MISTRIMULTI_RANCH_GONE_PART 32
+#macro MISTRIMULTI_PHOTO_BYTES 200000
+#macro MISTRIMULTI_PHOTO_SESSION_BYTES 16777216
+#macro MISTRIMULTI_PHOTO_WAIT 1200
+#macro MISTRIMULTI_PHOTO_HANDED_MAX 64
 
 // ---- state -------------------------------------------------------------------------------------------
 
@@ -113,6 +117,16 @@ function __mistrimulti_ranch_reset(rc) {
     rc.world_known = undefined;
     rc.world_defer = undefined;
     rc.pet_known = false;
+    rc.photo_keys = {};       // index in DATE_PHOTOS -> { e, key } (see "date photos")
+    rc.photo_out = undefined; // guest: a photo being hung whose picture is still being sent { data, item, until }
+    rc.photo_wants = [];      // guest: frames waiting for their picture { key, node, grid }
+    rc.photo_gives = [];      // guest: picked up photos waiting for their picture { r, j, i, inf, dk, until, done }
+    rc.photo_acks = [];       // guest: what to tell the host about picked up photos
+    rc.photo_asked = {};      // guest: picture key -> when it was asked for
+    rc.photo_offer = array_create(8, undefined);    // host: the picture each guest sent for its next placement
+    rc.photo_queue = [];      // host: pictures the guests asked for { t, key }
+    rc.photo_bytes = 0;       // host: pictures taken over from guests this session
+    rc.handed = [];           // host: photos picked up by a guest that has not confirmed them { r, j, stream, rec, index, gv, rem, back, node, grid }
     rc.charged = 0;           // diagnostics: paid requests settled
 }
 
@@ -134,6 +148,7 @@ function mistrimulti_ranch_register_events() {
     mistrimulti_event_register("ranch_world", { on_event: mistrimulti_ranch_world_event, on_blob: mistrimulti_ranch_world_blob });
     mistrimulti_event_register("ranch_struct", { on_event: mistrimulti_ranch_struct_event, on_blob: mistrimulti_ranch_struct_blob });
     mistrimulti_event_register("ranch_resync", { on_event: mistrimulti_ranch_resync_event });
+    mistrimulti_event_register("ranch_photo", { on_event: mistrimulti_photo_event, on_blob: mistrimulti_photo_blob });
 }
 
 function mistrimulti_ranch_register_hooks() {
@@ -582,6 +597,11 @@ function __mistrimulti_ranch_session(rc) {
     rc.inflight = {};
     if (!first) rc.redo = {};     // another host session: what the old one never decided is not asked again
     rc.busy = "";
+    rc.photo_out = undefined;     // the photo is still in the bag
+    rc.photo_wants = [];
+    rc.photo_gives = [];
+    rc.photo_acks = [];
+    rc.photo_asked = {};
     rc.deferred = {};
     rc.world_known = undefined;
     rc.world_defer = undefined;
@@ -591,6 +611,7 @@ function __mistrimulti_ranch_session(rc) {
 function mistrimulti_ranch_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     if (r.enabled && r.mode == "host" && joined) __mistrimulti_ranch_want_snapshot(__mistrimulti_ranch(), slot);
+    if (r.enabled && r.mode == "host" && !joined) __mistrimulti_photo_return(__mistrimulti_ranch(), stream);
 }
 
 function __mistrimulti_ranch_want_snapshot(rc, slot) {
@@ -736,6 +757,7 @@ function __mistrimulti_ranch_host_tick(r, rc) {
     if (rc.n mod 40 == 15) __mistrimulti_ranch_ledger_check(rc);
     if (rc.n mod 10 == 5) __mistrimulti_ranch_picks_check(rc);
     if (r.mask == 0) return;
+    __mistrimulti_photo_queue_tick(rc);
     if (array_length(rc.snaps) > 0 && __mistrimulti_ranch_snapshot(rc, rc.snaps[0])) array_delete(rc.snaps, 0, 1);
     if (rc.n mod 10 == 0) __mistrimulti_ranch_scan(rc);
     if (rc.n mod 20 == 5) {
@@ -772,7 +794,7 @@ function mistrimulti_ranch_request(from, data, ctx) {
         else if (a == "collect") res = __mistrimulti_ranch_do_collect(rc, data, from);
         else if ((a == "place" || a == "pick") && from != r.id && !mistrimulti_build_allowed(from)) res = { ok: false, why: "host_only" };
         else if (a == "place") res = __mistrimulti_ranch_do_place(rc, data, from);
-        else if (a == "pick") res = __mistrimulti_ranch_do_pick(rc, data, from);
+        else if (a == "pick") res = __mistrimulti_ranch_do_pick(rc, data, from, ctx.id);
         else if (a == "fgive") res = __mistrimulti_ranch_do_factory(rc, data, from);
         else if (a == "world") res = __mistrimulti_ranch_do_world(rc, data);
     } catch (err) {
@@ -1020,6 +1042,12 @@ function __mistrimulti_ranch_charge(pay, item = undefined) {
                     slot.remove(1);
                     continue;
                 }
+                // Another photo is another picture: it is never taken instead.
+                var object_id = ITEM_PROTOTYPES[e.i][$ "object"];
+                if (object_id != undefined && __mistrimulti_photo_is_frame(object_id)) {
+                    ok = false;
+                    continue;
+                }
             }
             ARI.inventory.remove(e.i, min(have, e.n));
         }
@@ -1057,6 +1085,7 @@ function __mistrimulti_ranch_why(why) {
     if (why == "taken") return "Another animal already took a treat.";
     if (why == "host_only") return "In this world only the host may place, move and pick up furniture and buildings.";
     if (why == "not_empty") return "Empty it first.";
+    if (why == "photo") return "The host could not take the picture over, so the photo stays with you.";
     return "The host did not accept that.";
 }
 
@@ -1326,6 +1355,8 @@ function __mistrimulti_ranch_collect_tick(rc) {
 function mistrimulti_ranch_save_guard(ctx) {
     var r = __mistrimulti_runtime();
     if (!r.enabled || r.mode != "host" || r.world_path == "") return undefined;
+    try { __mistrimulti_photo_return(__mistrimulti_ranch(), undefined); }
+    catch (e) { __mistrimulti_ranch_warn("A date photo on its way could not be kept: " + string(e)); }
     try { save_text_file(r.world_path + "/ranch.json", json_stringify({ v: 1, day: total_days(), pool: __mistrimulti_ranch().pool })); }
     catch (e) { __mistrimulti_ranch_warn("The barn products could not be saved."); }
     return undefined;
@@ -1422,14 +1453,11 @@ function mistrimulti_ranch_place_guard(ctx) {
                 __mistrimulti_ranch_say(__mistrimulti_ranch_why("host_only"));
                 return false;
             }
-            // The picture is in this game's own save: the host could not keep it, and the item leaves the bag once placed.
-            if (use.item[$ "date_photo"] != undefined) {
-                __mistrimulti_ranch_say("Only the host can put up a date photo in multiplayer.");
-                return false;
-            }
             var inf = try_infusion_to_string(use.item.infusion) ?? "";
-            __mistrimulti_ranch_ask_paid(rc, { a: "place", t: "f", l: place, x: ctx.x, y: ctx.y,
-                o: ctx.proto.object_id, r: ctx.rotation, it: use.item.item_id, inf: inf }, { item: use.item });
+            var ask = { a: "place", t: "f", l: place, x: ctx.x, y: ctx.y,
+                o: ctx.proto.object_id, r: ctx.rotation, it: use.item.item_id, inf: inf };
+            if (__mistrimulti_photo_has(use.item)) __mistrimulti_photo_place(rc, ask, use.item);
+            else __mistrimulti_ranch_ask_paid(rc, ask, { item: use.item });
             return false;
         }
         var mine = mistrimulti_grid_ref(ctx.grid);
@@ -1510,6 +1538,8 @@ function __mistrimulti_ranch_watch_own(rc) {
             done = true;
             if (node != undefined) {
                 var rec = { k: "f", l: w.l, x: w.x, y: w.y, o: w.o, r: w.r, inf: node[$ "infusion"] ?? "" };
+                var shown = __mistrimulti_photo_is_frame(w.o) ? __mistrimulti_photo_of_node(rc, node) : "";
+                if (shown != "") rec.dk = shown;
                 __mistrimulti_ranch_ledger_add(rc, grid, rec, node);
                 __mistrimulti_ranch_send("ranch_struct", { add: [rec] }, -1);
             }
@@ -1648,7 +1678,8 @@ function __mistrimulti_ranch_rec_valid(rec) {
         || !__mistrimulti_ranch_int(rec[$ "y"], 0, grid == undefined ? 4095 : grid.dims.y - 1)) return false;
     if (rec.k == "f") {
         return __mistrimulti_ranch_int(rec[$ "o"], 0, ObjectId.LEN - 1) && object_id_to_object_category(rec.o) == ObjectCategory.Furniture
-            && __mistrimulti_ranch_int(rec[$ "r"], -64, 64) && __mistrimulti_ranch_text(rec[$ "inf"], 48);
+            && __mistrimulti_ranch_int(rec[$ "r"], -64, 64) && __mistrimulti_ranch_text(rec[$ "inf"], 48)
+            && (rec[$ "dk"] == undefined || (__mistrimulti_photo_key_ok(rec.dk) && __mistrimulti_photo_is_frame(rec.o)));
     }
     if (rec.k == "b") return __mistrimulti_ranch_int(rec[$ "bp"], 0, Blueprint.LEN - 1) && __mistrimulti_ranch_int(rec[$ "it"], 0, ItemId.LEN - 1);
     return false;
@@ -1682,12 +1713,17 @@ function __mistrimulti_ranch_place_local(rec) {
             var node = grid.write_node(rec.x, rec.y, rec.o, rec.r);
             if (node != undefined) {
                 node.infusion = rec.inf == "" ? undefined : rec.inf;
-                array_push(rc.applied, { rec: rec, node: node, grid: is_struct(node[$ "parent_grid"]) ? node.parent_grid : grid });
+                var home = is_struct(node[$ "parent_grid"]) ? node.parent_grid : grid;
+                array_push(rc.applied, { rec: rec, node: node, grid: home });
                 ok = true;
+                __mistrimulti_photo_attach(rc, node, home, rec[$ "dk"]);
             } else {
                 // Already there (a snapshot after a placement we saw) counts as placed; a rug or a piece on a table too.
                 var here = __mistrimulti_furn_nodes_at(grid, rec.x, rec.y);
-                for (var h = 0; h < array_length(here) && !ok; h++) ok = here[h].node.object_id == rec.o;
+                for (var h = 0; h < array_length(here) && !ok; h++) {
+                    ok = here[h].node.object_id == rec.o;
+                    if (ok) __mistrimulti_photo_attach(rc, here[h].node, here[h].grid, rec[$ "dk"]);
+                }
             }
         } else {
             ok = __mistrimulti_ranch_find_site(grid, rec.x, rec.y, rec.bp) != undefined;
@@ -1725,7 +1761,7 @@ function __mistrimulti_ranch_revert_applied(rc) {
 
 function __mistrimulti_ranch_remove_local(rec) {
     var rc = __mistrimulti_ranch();
-    if (!is_struct(rec) || !__mistrimulti_ranch_place_ok(rec[$ "l"])) return;
+    if (!is_struct(rec) || rec[$ "no"] == 1 || !__mistrimulti_ranch_place_ok(rec[$ "l"])) return;      // no: taken back (__mistrimulti_photo_rehang)
     var grid = mistrimulti_grid_by_ref(rec.l);
     if (grid != undefined && rec[$ "k"] == "f") grid = __mistrimulti_furn_grid(grid, rec[$ "p"]);     // a piece on a table
     if (grid == undefined || !__mistrimulti_ranch_int(rec[$ "tx"], 0, grid.dims.x - 1) || !__mistrimulti_ranch_int(rec[$ "ty"], 0, grid.dims.y - 1)) return;
@@ -1893,12 +1929,22 @@ function __mistrimulti_ranch_do_place(rc, d, from) {
         if (!__mistrimulti_ranch_int(d[$ "o"], 0, ObjectId.LEN - 1) || !__mistrimulti_ranch_int(d[$ "r"], -64, 64) || !__mistrimulti_ranch_text(d[$ "inf"], 48)) return __mistrimulti_ranch_no("bad_request");
         if (proto.use != ItemUse.PlaceObject || proto.object != d.o || object_id_to_object_category(d.o) != ObjectCategory.Furniture) return __mistrimulti_ranch_no("refused");
         if (!__mistrimulti_ranch_placeable(d.o, grid.location_id)) return __mistrimulti_ranch_no("refused");
+        // A date photo: refused whole unless the host has its picture, so the photo stays in the guest's bag.
+        var photo = undefined;
+        if (d[$ "pk"] != undefined) {
+            photo = __mistrimulti_photo_offered(rc, d, from);
+            if (photo == undefined) return __mistrimulti_ranch_no("photo");
+        }
         rc.applying++;
         var node = grid.write_node(d.x, d.y, d.o, d.r);
         rc.applying--;
         if (node == undefined) return __mistrimulti_ranch_no("blocked");
         node.infusion = d.inf == "" ? undefined : d.inf;
         var rec = { k: "f", l: d.l, x: d.x, y: d.y, o: d.o, r: d.r, inf: d.inf };
+        if (photo != undefined) {
+            __mistrimulti_photo_keep(rc, node, photo);
+            rec.dk = d.pk;
+        }
         __mistrimulti_ranch_ledger_add(rc, grid, rec, node);
         return { ok: true, rec: rec, pay: __mistrimulti_ranch_pay_item(d.it) };
     }
@@ -2096,12 +2142,12 @@ function __mistrimulti_furn_layer(t) {
     return out;
 }
 
-// Why the host will not take a piece away for a guest ("" if it will). Machines and chests with something inside, date
-// photos and the Tesserae tree are refused: the host could not hand over exactly what the game would.
+// Why the host will not take a piece away for a guest ("" if it will). Machines and chests with something inside, the
+// cradle and the Tesserae tree are refused: the host could not hand over exactly what the game would.
 function __mistrimulti_furn_blocked(node) {
     var proto = node.prototype;
     if (proto[$ "animal_toy"] != undefined && animals_using_toy(node) > 0) return "refused";
-    if (proto[$ "is_date_photo"] == true || node.object_id == ObjectId.TesseraeTree || node.object_id == ObjectId.BabyCradle) return "refused";
+    if (node.object_id == ObjectId.TesseraeTree || node.object_id == ObjectId.BabyCradle) return "refused";
     if (proto[$ "interaction_chest"] != undefined || proto[$ "factory"] != undefined) {
         var inv = node[$ "inventory"];
         if (inv != undefined && inv.total_items() > 0) return "not_empty";
@@ -2156,6 +2202,7 @@ function __mistrimulti_ranch_guest_pick(r, value, ctx) {
             else if (!mistrimulti_build_allowed(r.id)) why = __mistrimulti_ranch_why("host_only");
             else if (!struct_exists(rc.inflight, key)) {
                 var data = { a: "pick", l: place, x: cell.x, y: cell.y, o: t.node.object_id, tx: t.node.top_left_x, ty: t.node.top_left_y, rg: t.rug ? 1 : 0 };
+                if (t.node.prototype[$ "is_date_photo"] == true) data.dk = __mistrimulti_photo_of_node(rc, t.node);
                 if (__mistrimulti_ranch_ask(rc, key, data, {}) == undefined) why = "The host is busy. Try again in a moment.";
             }
             if (why != "" && !struct_exists(rc.pswing, "say")) {
@@ -2171,7 +2218,7 @@ function __mistrimulti_ranch_guest_pick(r, value, ctx) {
 }
 
 // Host: a guest picks a piece up. The first request wins; the items go to the requester only, through the reply.
-function __mistrimulti_ranch_do_pick(rc, d, from) {
+function __mistrimulti_ranch_do_pick(rc, d, from, rid) {
     var grid = mistrimulti_grid_by_ref(d[$ "l"]);
     if (grid == undefined) return __mistrimulti_ranch_no("bad_request");
     if (!__mistrimulti_ranch_int(d[$ "x"], 0, grid.dims.x - 1) || !__mistrimulti_ranch_int(d[$ "y"], 0, grid.dims.y - 1)
@@ -2188,6 +2235,12 @@ function __mistrimulti_ranch_do_pick(rc, d, from) {
     for (var i = 0; i < array_length(layer); i++) {
         var why = __mistrimulti_furn_blocked(layer[i].node);
         if (why != "") return __mistrimulti_ranch_no(why);
+        layer[i].dk = "";
+        if (layer[i].node.prototype[$ "is_date_photo"] != true) continue;
+        layer[i].dk = __mistrimulti_photo_of_node(rc, layer[i].node);
+        if (layer[i].dk == "" && __mistrimulti_photo_has(layer[i].node)) return __mistrimulti_ranch_no("refused");      // a picture that cannot be sent
+        // The guest names the picture it saw: another photo in the same place is not the one it asked for.
+        if (layer[i].node == t.node && (!is_string(d[$ "dk"]) || d.dk != layer[i].dk)) return __mistrimulti_ranch_no("gone");
     }
     var dels = [];
     var items = [];
@@ -2199,6 +2252,13 @@ function __mistrimulti_ranch_do_pick(rc, d, from) {
             var rem = { k: "f", l: d.l, x: node.top_left_x, y: node.top_left_y, o: node.object_id, bp: -1, tx: node.top_left_x, ty: node.top_left_y };
             __mistrimulti_furn_where(rem, node);
             var item = __mistrimulti_furn_item(node);
+            if (item != undefined && layer[j].dk != "") {
+                item.dk = layer[j].dk;
+                item.j = j;
+                if (array_length(rc.handed) >= MISTRIMULTI_PHOTO_HANDED_MAX) array_delete(rc.handed, 0, 1);
+                array_push(rc.handed, { r: rid, j: j, stream: __mistrimulti_ev_stream_of(from), index: node.date_photo, gv: item, rem: rem, back: false,
+                    rec: __mistrimulti_photo_place_rec(rc, node, d.l, layer[j].dk), node: undefined, grid: undefined });
+            }
             __mistrimulti_ranch_forget_node(rc, node);
             var ni = g.try_node_index_for_cell(node.top_left_x, node.top_left_y);
             if (__mistrimulti_furn_is_rug(node)) erase_rug_node(g, ni);
@@ -2220,6 +2280,7 @@ function __mistrimulti_ranch_pick_answer(rc, p, result, ctx) {
     if (ctx.lost || ctx.expired || !is_struct(result)) {
         // lost: the host restarted and kept nothing of it. expired: it was applied but the answer is gone (docs).
         __mistrimulti_ranch_say("The host did not confirm that.");
+        if (ctx.expired) array_push(rc.photo_acks, { a: "lost", r: ctx.id, j: -1 });     // a photo in it is hung up again
         mistrimulti_event_emit("ranch_resync", {}, 0);
         return true;
     }
@@ -2233,11 +2294,380 @@ function __mistrimulti_ranch_pick_answer(rc, p, result, ctx) {
     for (var i = 0; i < min(array_length(gv), 16); i++) {
         var e = gv[i];
         if (!is_struct(e) || !__mistrimulti_ranch_int(e[$ "i"], 0, ItemId.LEN - 1) || !__mistrimulti_ranch_text(e[$ "inf"], 48)) continue;
+        if (e[$ "x"] == true) {      // hung up again meanwhile
+            __mistrimulti_ranch_say(__mistrimulti_ranch_why("gone"));
+            continue;
+        }
+        if (e[$ "dk"] != undefined) {
+            if (!__mistrimulti_photo_key_ok(e.dk)) continue;
+            var g = { r: ctx.id, j: e[$ "j"], i: e.i, inf: e.inf, dk: e.dk, until: rc.n + MISTRIMULTI_PHOTO_WAIT, done: false };
+            if (!__mistrimulti_photo_give(rc, g)) array_push(rc.photo_gives, g);
+            continue;
+        }
         var item = mistrimulti_ranch_make_item(e.i);
         if (e.inf != "") item.infusion = try_string_to_infusion(e.inf);
         ARI.give_item(item, 1);
     }
     return true;
+}
+
+// ---- date photos ------------------------------------------------------------------------------------------------------
+// docs/SYNC-FURNITURE.md, "Date photos". A photo item and a hung frame hold an index into DATE_PHOTOS, a list every game has
+// its own copy of: an index means nothing to another game. On the wire a picture is { n: npc, d: date, ts: timestamp, ph: the
+// game's compressed picture } in a blob (it does not fit in an event) and is named by a key made from its content.
+//   guest -> host   blob before a paid placement; the request names it (pk) and the host keeps it with its own photos
+//   host -> guests  placement records name it (dk); a guest that does not have it asks (want) and gets the blob
+//   pick-up         the answer names it (gv[].dk); the host keeps the hand-over open (rc.handed) until the guest says it has
+//                   the item ("got"). A guest that goes away before that never got it: the photo is hung up again.
+
+// Indexes, npc ids and times can be int64 in the game (is_real is false for one). undefined: not a whole number in range.
+function __mistrimulti_photo_int(v, lo, hi) {
+    if (!is_real(v) && !is_int64(v)) return undefined;
+    v = real(v);
+    return __mistrimulti_ranch_int(v, lo, hi) ? v : undefined;
+}
+
+// Whether an item or a frame has a picture at all (an item read back from a save may hold a null instead of undefined).
+function __mistrimulti_photo_has(holder) {
+    var index = holder[$ "date_photo"];
+    return is_real(index) || is_int64(index);
+}
+
+function __mistrimulti_photo_is_frame(object_id) {
+    return NODE_PROTOTYPES[object_id][$ "is_date_photo"] == true;
+}
+
+// The part of a key that costs nothing to compute.
+function __mistrimulti_photo_head(pd) {
+    return string(int64(pd.n)) + "." + string(int64(pd.d)) + "." + string(int64(pd.ts)) + "." + string(string_byte_length(pd.ph)) + ".";
+}
+
+function __mistrimulti_photo_key(pd) {
+    return __mistrimulti_photo_head(pd) + string(int64(__mistrimulti_ev_hash(MISTRIMULTI_EV_FNV_OFFSET, pd.ph)));
+}
+
+function __mistrimulti_photo_key_ok(key) {
+    return is_string(key) && key != "" && string_length(key) <= 64;
+}
+
+// A picture from the network, or from this game's own list: checked, with plain numbers. undefined: not one.
+function __mistrimulti_photo_clean(pd) {
+    if (!is_struct(pd) || !is_string(pd[$ "ph"]) || pd.ph == "" || string_byte_length(pd.ph) > MISTRIMULTI_PHOTO_BYTES) return undefined;
+    var n = __mistrimulti_photo_int(pd[$ "n"], 0, array_length(NPC_PROTOTYPES) - 1);
+    var d = __mistrimulti_photo_int(pd[$ "d"], 0, array_length(DATES) - 1);
+    var ts = __mistrimulti_photo_int(pd[$ "ts"], 0, 1000000000000);
+    if (n == undefined || d == undefined || ts == undefined) return undefined;
+    if (NPC_PROTOTYPES[n][$ "date_photo_offset"] == undefined) return undefined;     // the frame is drawn with it
+    return { n: n, d: d, ts: ts, ph: pd.ph };
+}
+
+function __mistrimulti_photo_read(text) {
+    var pd = undefined;
+    try { pd = json_parse(text); }
+    catch (e) { return undefined; }
+    return __mistrimulti_photo_clean(pd);
+}
+
+// The picture at an index of this game's own list. undefined: there is none.
+function __mistrimulti_photo_at(index) {
+    index = __mistrimulti_photo_int(index, 0, array_length(DATE_PHOTOS) - 1);
+    if (index == undefined) return undefined;
+    var e = DATE_PHOTOS[index];
+    if (!is_struct(e)) return undefined;
+    return __mistrimulti_photo_clean({ n: e[$ "npc"], d: e[$ "date"], ts: e[$ "timestamp"], ph: e[$ "photo"] });
+}
+
+// Its key ("" if there is none). Hashing reads every byte, so the keys are remembered; entries never change.
+function __mistrimulti_photo_key_at(rc, index) {
+    var pd = __mistrimulti_photo_at(index);
+    if (pd == undefined) return "";
+    var known = rc.photo_keys[$ string(real(index))];
+    if (is_struct(known) && known.e == DATE_PHOTOS[real(index)]) return known.key;
+    var key = __mistrimulti_photo_key(pd);
+    rc.photo_keys[$ string(real(index))] = { e: DATE_PHOTOS[real(index)], key: key };
+    return key;
+}
+
+// The index of a picture in this game's own list, -1 if it does not have it.
+function __mistrimulti_photo_find(rc, key) {
+    for (var i = array_length(DATE_PHOTOS) - 1; i >= 0; i--) {
+        var pd = __mistrimulti_photo_at(i);
+        if (pd == undefined) continue;
+        var head = __mistrimulti_photo_head(pd);
+        if (string_copy(key, 1, string_length(head)) == head && __mistrimulti_photo_key_at(rc, i) == key) return i;
+    }
+    return -1;
+}
+
+// Adds a checked picture the way save_date_photo does. Returns its index.
+function __mistrimulti_photo_add(pd) {
+    array_push(DATE_PHOTOS, { photo: pd.ph, photo_decompressed: undefined, npc: pd.n, timestamp: pd.ts, date: pd.d });
+    return array_length(DATE_PHOTOS) - 1;
+}
+
+// The game would open the picture only when it draws the frame: a picture that cannot be opened must not get that far.
+function __mistrimulti_photo_opens(pd) {
+    try {
+        var size = fiddle_get("misc/date_photo_size");
+        var spr = animation_decompress(pd.ph, size[0], size[1]);
+        if (spr == undefined) return false;
+        animation_remove(spr);
+        return true;
+    } catch (e) {
+        __mistrimulti_ranch_warn("A date photo from a guest could not be opened; it is refused.");
+        return false;
+    }
+}
+
+// ---- date photos: a guest hangs one ----
+
+// The picture goes first, the paid request once all of it is on its way (an event may overtake a blob). The item stays in
+// the bag until the host says yes, whatever happens in between.
+function __mistrimulti_photo_place(rc, data, item) {
+    if (rc.busy != "") {
+        __mistrimulti_ranch_say("Still waiting for the host.");
+        return;
+    }
+    var pd = __mistrimulti_photo_at(item.date_photo);
+    if (pd == undefined) {
+        __mistrimulti_ranch_say("The picture of this photo is missing, so it cannot be hung up here.");
+        return;
+    }
+    if (!mistrimulti_event_send_blob("ranch_photo", json_stringify(pd), 0)) {
+        __mistrimulti_ranch_say("The host is busy. Try again in a moment.");
+        return;
+    }
+    data.pk = __mistrimulti_photo_key_at(rc, item.date_photo);
+    rc.photo_out = { data: data, item: item, until: rc.n + MISTRIMULTI_PHOTO_WAIT };
+    rc.busy = "photo";
+    rc.busy_until = rc.photo_out.until + 1;
+}
+
+function __mistrimulti_photo_out_tick(rc) {
+    var o = rc.photo_out;
+    if (o == undefined) return;
+    var say = "";
+    if (rc.n > o.until) say = "The host is busy. Try again in a moment.";
+    else if (mistrimulti_event_blobs_pending() > 0) return;
+    else if (ARI.inventory.slot_with_item(o.item) == undefined) say = "You no longer had everything for that.";
+    else {
+        var rid = __mistrimulti_ranch_ask(rc, "", o.data, { item: o.item });
+        if (!is_string(rid)) return;
+        rc.photo_out = undefined;
+        rc.busy = rid;
+        rc.busy_until = rc.n + MISTRIMULTI_RANCH_WAIT_TICKS;
+        return;
+    }
+    rc.photo_out = undefined;
+    rc.busy = "";
+    __mistrimulti_ranch_say(say);
+}
+
+// Host: the picture a placement request names, from what that guest sent just before (used once), or "" + why not.
+function __mistrimulti_photo_offered(rc, d, from) {
+    var offer = rc.photo_offer[from];
+    rc.photo_offer[from] = undefined;
+    if (!__mistrimulti_photo_key_ok(d.pk) || !__mistrimulti_photo_is_frame(d.o) || offer == undefined) return undefined;
+    if (DATES[offer.d][$ "photo_item"] != d.it || __mistrimulti_photo_key(offer) != d.pk) return undefined;
+    var index = __mistrimulti_photo_find(rc, d.pk);
+    if (index >= 0) return DATE_PHOTOS[index].photo == offer.ph ? { index: index, pd: offer } : undefined;
+    if (rc.photo_bytes + string_byte_length(offer.ph) > MISTRIMULTI_PHOTO_SESSION_BYTES || !__mistrimulti_photo_opens(offer)) return undefined;
+    return { index: -1, pd: offer };
+}
+
+// Host: the photo hangs. Its picture joins the host's own, which the game saves with the frame.
+function __mistrimulti_photo_keep(rc, node, photo) {
+    if (photo.index < 0) {
+        photo.index = __mistrimulti_photo_add(photo.pd);
+        rc.photo_bytes += string_byte_length(photo.pd.ph);
+    }
+    node.date_photo = photo.index;
+}
+
+// ---- date photos: pictures for the guests ----
+
+// A frame record names its picture: shown at once if this game has it, else asked of the host (photo_wants_tick).
+function __mistrimulti_photo_attach(rc, node, grid, key) {
+    if (key == undefined || !__mistrimulti_photo_is_frame(node.object_id)) return;
+    for (var i = array_length(rc.photo_wants) - 1; i >= 0; i--) if (rc.photo_wants[i].node == node) array_delete(rc.photo_wants, i, 1);
+    var index = __mistrimulti_photo_find(rc, key);
+    if (index >= 0) node.date_photo = index;
+    else array_push(rc.photo_wants, { key: key, node: node, grid: grid });
+}
+
+// The key of the picture a frame here shows, or will show once it has arrived. "" for an empty frame.
+function __mistrimulti_photo_of_node(rc, node) {
+    for (var i = 0; i < array_length(rc.photo_wants); i++) if (rc.photo_wants[i].node == node) return rc.photo_wants[i].key;
+    return __mistrimulti_photo_has(node) ? __mistrimulti_photo_key_at(rc, node.date_photo) : "";
+}
+
+function __mistrimulti_photo_want(rc, key) {
+    var asked = rc.photo_asked[$ key];
+    if (asked != undefined && rc.n - asked < MISTRIMULTI_RANCH_WAIT_TICKS) return;
+    if (mistrimulti_event_emit("ranch_photo", { a: "want", key: key }, 0)) rc.photo_asked[$ key] = rc.n;
+}
+
+// Guest, twice a second: pictures that arrived go to the frames and items waiting for them, the rest is asked for (again).
+function __mistrimulti_photo_wants_tick(rc) {
+    while (array_length(rc.photo_acks) > 0) {
+        if (!mistrimulti_event_emit("ranch_photo", rc.photo_acks[0], 0)) return;
+        array_delete(rc.photo_acks, 0, 1);
+    }
+    for (var i = array_length(rc.photo_wants) - 1; i >= 0; i--) {
+        var w = rc.photo_wants[i];
+        var index = __mistrimulti_ranch_node_alive(w) ? __mistrimulti_photo_find(rc, w.key) : -2;
+        if (index >= 0) w.node.date_photo = index;
+        if (index == -1) __mistrimulti_photo_want(rc, w.key);
+        else array_delete(rc.photo_wants, i, 1);
+    }
+    for (var j = array_length(rc.photo_gives) - 1; j >= 0; j--) {
+        var g = rc.photo_gives[j];
+        if (!__mistrimulti_photo_give(rc, g) && rc.n <= g.until) {
+            __mistrimulti_photo_want(rc, g.dk);
+            continue;
+        }
+        if (rc.n > g.until && !g.done) {
+            array_push(rc.photo_acks, { a: "lost", r: g.r, j: g.j });
+            __mistrimulti_ranch_say("The picture did not arrive; the photo is hung up again.");
+        }
+        array_delete(rc.photo_gives, j, 1);
+    }
+}
+
+// Guest: a picked up photo, as the very item it was. false: its picture is not here yet.
+function __mistrimulti_photo_give(rc, g) {
+    var index = __mistrimulti_photo_find(rc, g.dk);
+    if (index < 0) return false;
+    var item = mistrimulti_ranch_make_item(g.i);
+    if (g.inf != "") item.infusion = try_string_to_infusion(g.inf);
+    item.date_photo = index;
+    g.done = true;
+    ARI.give_item(item, 1);
+    array_push(rc.photo_acks, { a: "got", r: g.r, j: g.j });
+    return true;
+}
+
+// ranch_photo blobs: a guest's picture for the placement that follows (host), or one this guest asked for (from the host).
+function mistrimulti_photo_blob(from, text, meta) {
+    var rc = __mistrimulti_ranch();
+    if (__mistrimulti_ranch_on("host")) {
+        rc.photo_offer[from] = __mistrimulti_photo_read(text);
+        return true;
+    }
+    if (from != 0 || !__mistrimulti_ranch_on("join")) return true;
+    var pd = __mistrimulti_photo_read(text);
+    if (pd == undefined) return true;
+    var key = __mistrimulti_photo_key(pd);
+    if (rc.photo_asked[$ key] == undefined) return true;
+    struct_remove(rc.photo_asked, key);
+    if (__mistrimulti_photo_find(rc, key) < 0) __mistrimulti_photo_add(pd);
+    return true;
+}
+
+// ranch_photo events, guest -> host: { a: "want", key } and, after a pick-up, { a: "got" | "lost", r: request id, j: item }.
+function mistrimulti_photo_event(from, data, ctx) {
+    if (!__mistrimulti_ranch_on("host") || !is_struct(data)) return true;
+    var rc = __mistrimulti_ranch();
+    var a = data[$ "a"];
+    if (a == "want") {
+        if (!__mistrimulti_photo_key_ok(data[$ "key"]) || array_length(rc.photo_queue) >= 256) return true;
+        for (var i = 0; i < array_length(rc.photo_queue); i++) if (rc.photo_queue[i].t == from && rc.photo_queue[i].key == data.key) return true;
+        array_push(rc.photo_queue, { t: from, key: data.key });
+    } else if (a == "got" || a == "lost") {
+        if (!is_string(data[$ "r"]) || !__mistrimulti_ranch_int(data[$ "j"], -1, 64)) return true;
+        for (var k = array_length(rc.handed) - 1; k >= 0; k--) {
+            var h = rc.handed[k];
+            if (h.r != data.r || (data.j != -1 && h.j != data.j) || h.stream != __mistrimulti_ev_stream_of(from)) continue;
+            if (a == "lost") {
+                __mistrimulti_photo_rehang(rc, h);
+                continue;
+            }
+            array_delete(rc.handed, k, 1);
+            if (h.node != undefined) __mistrimulti_photo_unhang(rc, h);
+        }
+    }
+    return true;
+}
+
+// Host: one picture at a time, only when no other blob is waiting.
+function __mistrimulti_photo_queue_tick(rc) {
+    if (array_length(rc.photo_queue) == 0 || mistrimulti_event_blobs_pending() > 0) return;
+    var q = rc.photo_queue[0];
+    array_delete(rc.photo_queue, 0, 1);
+    var index = __mistrimulti_photo_find(rc, q.key);
+    if (index >= 0) mistrimulti_event_send_blob("ranch_photo", json_stringify(__mistrimulti_photo_at(index)), q.t);
+}
+
+// ---- date photos: the hand-over of a picked up one ----
+
+// Host: how to hang a frame up again exactly where it is (taken before it is erased): its placement record.
+function __mistrimulti_photo_place_rec(rc, node, room, key) {
+    for (var i = 0; i < array_length(rc.led); i++) if (rc.led[i].node == node) return rc.led[i].rec;
+    var where = __mistrimulti_furn_where({}, node);
+    var x = node.top_left_x;
+    var y = node.top_left_y;
+    var path = where[$ "p"] ?? [];
+    for (var p = 0; p < array_length(path); p++) {
+        x += path[p][0];
+        y += path[p][1];
+    }
+    var turn = 0;
+    var cs = node.prototype[$ "cardinals"];
+    if (is_array(cs)) for (var c = 0; c < array_length(cs); c++) if (cs[c] == node[$ "cardinal_index"]) turn = c;
+    return { k: "f", l: room, x: x, y: y, o: node.object_id, r: turn, inf: is_string(node[$ "infusion"]) ? node.infusion : "", dk: key };
+}
+
+// The guest did not get it: the photo hangs again where it was, for everyone. The answer the event layer keeps for that
+// guest holds the same structs (gv, rem): the photo is struck out of it, so a late repeat gives nothing and removes nothing.
+function __mistrimulti_photo_rehang(rc, h) {
+    if (h.node != undefined || h.back) return;
+    h.back = true;
+    h.gv.x = true;
+    h.rem.no = 1;
+    var grid = mistrimulti_grid_by_ref(h.rec.l);
+    var node = undefined;
+    rc.applying++;
+    try { if (grid != undefined) node = grid.write_node(h.rec.x, h.rec.y, h.rec.o, h.rec.r); }
+    catch (e) { __mistrimulti_ranch_warn("A date photo could not be hung up again: " + string(e)); }
+    rc.applying--;
+    if (node == undefined) {
+        // Something else stands there by now. It must not be lost: the host's player keeps it.
+        var item = mistrimulti_ranch_make_item(h.gv.i);
+        if (h.gv.inf != "") item.infusion = try_string_to_infusion(h.gv.inf);
+        item.date_photo = h.index;
+        ARI.give_item(item, 1);
+        __mistrimulti_ranch_say("A date photo another player took down did not reach them; it is in your bag.");
+        return;
+    }
+    node.infusion = h.rec.inf == "" ? undefined : h.rec.inf;
+    node.date_photo = h.index;
+    h.node = node;
+    __mistrimulti_ranch_ledger_add(rc, grid, h.rec, node);
+    h.grid = rc.led[array_length(rc.led) - 1].grid;
+    __mistrimulti_ranch_send("ranch_struct", { add: [h.rec] }, -1);
+}
+
+// The guest did get it after all (its word was still on the way): take the frame down again.
+function __mistrimulti_photo_unhang(rc, h) {
+    if (!__mistrimulti_ranch_node_alive(h)) return;
+    var rem = { k: "f", l: h.rec.l, x: h.node.top_left_x, y: h.node.top_left_y, o: h.node.object_id, bp: -1,
+        tx: h.node.top_left_x, ty: h.node.top_left_y };
+    __mistrimulti_furn_where(rem, h.node);
+    __mistrimulti_ranch_forget_node(rc, h.node);
+    rc.applying++;
+    try { erase_object_node(h.grid, h.grid.try_node_index_for_cell(h.node.top_left_x, h.node.top_left_y)); }
+    catch (e) { __mistrimulti_ranch_warn("A date photo could not be taken down: " + string(e)); }
+    rc.applying--;
+    __mistrimulti_ranch_gone_add(rc, rem);
+    __mistrimulti_ranch_send("ranch_struct", { del: [rem] }, -1);
+}
+
+// Host: hang up again what was not confirmed: by one guest's session that left, or (stream undefined) by anyone, before the
+// host's game is saved, so the save never lacks a photo that is still on its way.
+function __mistrimulti_photo_return(rc, stream) {
+    for (var i = 0; i < array_length(rc.handed); i++) {
+        if (stream == undefined || rc.handed[i].stream == stream) __mistrimulti_photo_rehang(rc, rc.handed[i]);
+    }
 }
 
 // ---- the house: floors and wallpapers ---------------------------------------------------------------------
@@ -2713,6 +3143,8 @@ function mistrimulti_ranch_tick() {
         } else if (r.mode == "join") {
             __mistrimulti_ranch_session(rc);
             __mistrimulti_ranch_resolve(rc);
+            __mistrimulti_photo_out_tick(rc);
+            if (rc.n mod 10 == 4) __mistrimulti_photo_wants_tick(rc);
             if (rc.n mod 10 == 0) __mistrimulti_ranch_watch_animals(rc);
             if (rc.n mod 20 == 3) __mistrimulti_ranch_watch_world(rc);
             if (rc.n mod 20 == 7) __mistrimulti_ranch_retry_tick(rc);

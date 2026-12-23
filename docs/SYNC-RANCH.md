@@ -81,6 +81,7 @@ work inside closures), so they happen locally and the guest's tick notices the d
 | `ranch_world` | host to guests | farm expanded, house size/floor/look, floors and wallpapers per room, machine requests, the pet, the daycare (`dy`: one animal record each, at most 48) |
 | `ranch_struct` | host to guests | buildings finished, placements of this session (and their removal) |
 | `ranch_resync` | guest to host | send me everything again (after a lost answer, after the guest's own day change) |
+| `ranch_photo` | both | a date photo's picture (blob), asking for one, confirming a picked up one (`docs/SYNC-FURNITURE.md`, "Date photos") |
 
 * Barns are keyed by the position of the building (`"72:52"`), not by `dyn_index`, which each game assigns itself.
 * The host publishes a barn when its record text changes (checked twice a second), the world record when it changes, and

@@ -382,7 +382,7 @@ class Fake:
                 fake.given.append((i.item_id, i.get("infusion")))
                 if i.get("date_photo") is not None:
                     e = fake.date_photos[int(i.date_photo)]
-                    fake.photos_given.append((i.item_id, (e.photo, e.npc, e.timestamp, e.date)))
+                    fake.photos_given.append((i.item_id, (e["photo"], e["npc"], e["timestamp"], e["date"])))
                 i = i.item_id
             fake.items[int(i)] = fake.items.get(int(i), 0) + int(n)
         ari.give_item = give_item
@@ -536,6 +536,7 @@ class Fake:
 
         pet_fiddle = {"ranching/misc/heart_points/pet": 4, "ranching/misc/min_heart_level_for_breeding": 2,
                       "misc/home_variant_cost": 300, "misc/date_photo_size": A([226, 166])}
+        interp_real = interp.builtins["real"]          # a number (an int64 becomes a real), as the interpreter has it
         builtins = {
             "get_buildings": get_buildings, "DYNAMIC_GRIDS": G(get=lambda i: self.dynamic.get(int(i)),
                                                               count=lambda: max(self.dynamic, default=-1) + 1), "find_animal": self.find_animal, "DAYCARE": self.daycare_list, "ANIMAL_PROTOTYPES": A(self.animal_protos),
@@ -551,7 +552,7 @@ class Fake:
             "instance_destroy": lambda i: None, "instance_exists": lambda i: False, "instance_find": lambda o, n: G(cell_select=self.cell),
             "obj_ari": "obj_ari", "create_notification": lambda t: fake.notes.append(t),
             "ANCHOR": G(wrap_for_local=lambda t: t), "clamp": lambda v, lo, hi: max(lo, min(hi, v)),
-            "real": lambda s: float(s) if "." in s else int(s), "array_contains": lambda arr, v: v in arr,
+            "real": lambda s: interp_real(s) if not isinstance(s, str) else float(s) if "." in s else int(s), "array_contains": lambda arr, v: v in arr,
             "irandom": lambda n: 0, "chance_percent": lambda p: False, "seasons": lambda s: 1000 * s, "days": lambda d: d,
             "CALENDAR": G(season=lambda: 1, day=lambda: 3), "total_days": lambda: self.day,
             "location_id_to_string": lambda i: LOCATION_NAMES[int(i)], "is_home_location": lambda i: int(i) == HOME,
