@@ -15,6 +15,23 @@ function mistrimulti_player_data_initialize() {
     mistrimulti_progress_initialize();
 }
 
+// An item can be outside ARI.inventory while still the player's: on a menu's cursor (InventoryMenu.hand) or in the museum's
+// Donate basket, a temporary inventory the game gives back when the menu closes. A record taken then would lose it, so none is
+// taken: the last one still has it.
+function mistrimulti_player_items_in_menus() {
+    var menus = ANCHOR.open_menus;
+    var donation = instance_exists(obj_museum) ? instance_find(obj_museum, 0).menu_inst : undefined;
+    for (var i = 0; i < menus.count(); i++) {
+        var menu = menus.get(i);
+        var views = [menu[$ "left_menu"], menu[$ "right_menu"], menu[$ "inventory"], menu[$ "inventory_ui"]];
+        for (var v = 0; v < array_length(views); v++) {
+            if (is_struct(views[v]) && is_struct(views[v][$ "hand"]) && !views[v].hand.is_empty()) return true;
+        }
+        if (menu == donation && !menu.left.is_empty()) return true;
+    }
+    return false;
+}
+
 function mistrimulti_player_capture() {
     var r = __mistrimulti_runtime();
     var stats = {};

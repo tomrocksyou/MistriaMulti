@@ -24,7 +24,8 @@ MUTATIONS = [
      ["test_guest_save_is_vetoed"]),
     ("save attempt does not flush", G, '''        mistrimulti_guestsave_flush();
         var now = get_timer();''', '''        var now = get_timer();''', ["test_save_attempt_sends_character"]),
-    ("flush not repeated after an in-flight upload", G, '''    g.flush_pending = r.player_revision != r.player_saved_revision || r.progress_revision != r.progress_saved_revision;''',
+    ("flush not repeated after an in-flight upload", G, '''    g.flush_pending = mistrimulti_player_items_in_menus()     // nothing was recorded: ask again
+        || r.player_revision != r.player_saved_revision || r.progress_revision != r.progress_saved_revision;''',
      '''    g.flush_pending = false;''', ["test_save_attempt_sends_character"]),
     ("any menu flushes", G, ''' || ctx[$ "kind"] != Menu.Settings) return;''', ''') return;''', ["test_final_flush_on_quit_and_return"]),
     ("settings menu does not flush", G, '''        __mistrimulti_guestsave().export_now = true;
