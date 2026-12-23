@@ -726,6 +726,7 @@ def test_date_photo_charge_takes_no_other_photo():
     slots[1].item, slots[1].count = None, 0                  # the photo left the bag before the host answered
     settle(world, 8000)
     assert slots[0].item is other, "another photo is never taken in its place"
+    assert obj(host, 10, 4) is None, "a photo that is gone by the time its picture has been sent is not asked for (it would hang and be elsewhere)"
     assert any("no longer had" in note for note in g1.notes)
     print("PASS: date photos: a photo that left the bag before the answer is not replaced by another photo")
 
