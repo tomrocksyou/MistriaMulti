@@ -865,6 +865,62 @@ def test_claim_races_under_faults():
     print("PASS: 5 randomised pickup races under 12% loss/duplication: every item reaches exactly one player")
 
 
+def test_a_guest_away_keeps_one_copy_of_its_drops():
+    # A guest that was out of reach gets the host's item table again. Its own dropped items must stay what they are: the
+    # table's, not private items to publish a second time (which made two of everything it had dropped).
+    for seed, pending, claimed in ((95, False, False), (96, True, False), (97, False, True), (98, True, True)):
+        world = make_world(seed, jitter=20)
+        settle(world, 4000)
+        host, g1 = world.games[0].node, world.games[1].node
+        g1.drop("apple", 5, 100, 100)
+        if pending:                                 # cut off while the publication is still unanswered
+            for _ in range(400):
+                world.run(10)
+                if g1.rt["dr"]["pending"]:
+                    break
+            assert g1.rt["dr"]["pending"] == 1
+            world.run(100)
+        else:
+            world.run(3500)
+        world.net.partition(0, 1)
+        world.run(13000)
+        if claimed:
+            host.chase(next(iter(host.instances.values())))
+            world.run(1000)
+            assert host.player.total("apple") == 5
+        world.net.partition(0, 1, False)
+        settle(world, 15000)
+        left = 0 if claimed else 5
+        assert table_units(world, "apple") == left, (seed, table_units(world, "apple"))
+        counts = [len(game.node.instances) for game in world.games.values()]
+        assert counts == [left // 5] * 3, (seed, counts)
+        conserved(world, "apple", 5, f"away {seed}")
+        if not claimed:                             # and it is still claimed once
+            g1.chase(next(iter(g1.instances.values())))
+            settle(world, 4000)
+            assert g1.player.total("apple") == 5 and table_units(world, "apple") == 0
+            assert [len(game.node.instances) for game in world.games.values()] == [0, 0, 0]
+            conserved(world, "apple", 5, f"away claim {seed}")
+    print("PASS: a guest cut off and back keeps one copy of its drops (published, unanswered, or claimed meanwhile)")
+
+
+def test_a_thrown_shared_item_is_not_taken_by_a_chest():
+    # obj_item.step (obj_item.gml): an item the player threw goes into a chest it touches as soon as that chest has room.
+    # A shared item must not: the table would still hold it, and somebody could claim it a second time.
+    world = make_world(99, chests={A: {}}, jitter=20)
+    settle(world, 4000)
+    host, g1 = world.games[0].node, world.games[1].node
+    inst = g1.drop("apple", 5, 100, 100, thrown=True)      # the chest it lies against is full
+    world.run(4000)
+    assert table_units(world, "apple") == 5
+    if inst["thrown_by_ari"] and inst["kill_timer"] == -1:  # room is made: what the game's step then does
+        g1.inv(A).slots[0]["add"](make_item("apple"), 5)
+        g1.instances.pop(inst["uid"])
+    settle(world, 4000)
+    conserved(world, "apple", 5, "thrown")
+    print("PASS: a shared item that was thrown does not slide into a chest and stay in the table too")
+
+
 def test_day_change_and_lost_items():
     world = make_world(100, jitter=20)
     settle(world, 4000)
@@ -1132,6 +1188,8 @@ def main():
     test_item_drop_and_claim()
     test_items_a_scene_drops_stay_with_each_viewer()
     test_claim_races_under_faults()
+    test_a_guest_away_keeps_one_copy_of_its_drops()
+    test_a_thrown_shared_item_is_not_taken_by_a_chest()
     test_day_change_and_lost_items()
     test_leaving_and_entering_a_room_keeps_one_copy()
     test_items_inside_a_building_are_shared()

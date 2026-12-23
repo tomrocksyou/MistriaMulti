@@ -229,7 +229,8 @@ the rewards of its tasks `0..L-1` have been given; the level "done" adds the que
    "done" also the quest's own rewards and the renown entry. A reward that fails is logged and **not** repeated (it might have been half
    given): losing one reward is better than giving it twice.
 
-What is filtered: a reward that **starts a quest** starts it only if the quest is not a story quest (those come through the mirror,
+**Gold is not paid again.** The wallet is one shared pool (`docs/SYNC-WALLET.md`): the step's gold went into it when a player
+handed the step in, so the other players get a gold reward of 0. What is also filtered: a reward that **starts a quest** starts it only if the quest is not a story quest (those come through the mirror,
 and a second start would restart it) and the player has it neither active nor finished, so a step that opens a personal errand
 opens it for everybody once. A message ("Story reward: ...") is shown once per pass in which something was paid.
 

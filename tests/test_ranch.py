@@ -290,6 +290,38 @@ def test_treat_and_manger():
     print("PASS: breeding treat and manger: validated by the host, pairing replicated, arrays edited in place, refusals are free")
 
 
+PAIR_PLAN = dict(PLAN, buildings=PLAN["buildings"] + [(130, 52, 13, LARGE, 4)])
+
+
+def _pair_broken_by(how):
+    world = make_world(12, plan=PAIR_PLAN, jitter=20)
+    host, g1, g2 = fakes(world)
+    for f in (host, g1, g2):
+        f.find_animal(1001).update(ate_breeding_treat=True, breeding_with=1002)
+        f.find_animal(1002).update(ate_breeding_treat=True, breeding_with=1001)
+    settle(world, 4000)
+    a = g1.find_animal(1001)          # the game's own menu: deregister, then (a move) register
+    a.stable.deregister(a)
+    a.ate_breeding_treat = False
+    if how == "move":
+        g1.buildings[2].stable.register(a)
+    else:
+        g1.gold += a.sell_value()
+    settle(world, 6000)
+    for f in fakes(world):
+        mate = f.find_animal(1002)
+        # A dangling pair crashes the game's next day change (Stable.on_new_day looks the male up in the barn).
+        assert mate.breeding_with is None, (how, f.node.slot, mate.breeding_with)
+    assert_same_animals(world, how)
+    assert_clean(world)
+
+
+def test_pair_called_off_by_guest_move_or_sale():
+    _pair_broken_by("move")
+    _pair_broken_by("sell")
+    print("PASS: a guest moving or selling one of a breeding pair calls the pairing off on both sides everywhere")
+
+
 def _adopt_and_sell(seed):
     world = make_world(seed, loss=0.1, dup=0.1, jitter=40)
     host, g1, g2 = fakes(world)
@@ -587,6 +619,41 @@ def test_blueprint_and_building():
     print("PASS: blueprints and buildings: placed through the host, paid once, finished buildings appear and hold animals")
 
 
+def test_building_removed_and_name_plate():
+    world = make_world(9, loss=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    # The name plate (rename, or remove with every material and content dropped) is the host's alone.
+    assert press(world.games[1].node, "misc_local/name_plate", G()) is False
+    assert press(world.games[0].node, "misc_local/name_plate", G()) is None
+    # The host finishes a building, then takes it down again: guests lose it too, and nothing counts as sold.
+    node = host.grids[FARM].write_node(24, 24, O_BARN, 0)
+    node.name = "Shed"
+    settle(world, 5000)
+    assert all(any(b.top_left_x == 24 for b in f.buildings) for f in (g1, g2))
+    gold = (g1.gold, g2.gold)
+    at_building(world, None)
+    inside = next(b for b in g2.buildings if b.top_left_x == 24)
+    world.games[2].node.interp.builtins["GRID"] = G(dyn_index=inside.dyn_index)   # guest 2 stands inside
+    host.erase_by_parent(host.grids[FARM], node)
+    settle(world, 5000)
+    assert not any(b.top_left_x == 24 for b in g1.buildings), "the removed building still stands on the guest"
+    assert any(b.top_left_x == 24 for b in g2.buildings), "taken down around the player inside it"
+    at_building(world, None)
+    settle(world, 2000)
+    assert not any(b.top_left_x == 24 for b in g2.buildings)
+    # Built again on the same place: it is announced again.
+    node = host.grids[FARM].write_node(24, 24, O_BARN, 0)
+    node.name = "Shed II"
+    settle(world, 5000)
+    for f in (g1, g2):
+        assert [b.name for b in f.buildings if b.top_left_x == 24] == ["Shed II"]
+    assert (g1.gold, g2.gold) == gold
+    assert_clean(world)
+    print("PASS: a building the host removes goes from every game (not around a player inside) and may be built again; "
+          "guests cannot use the name plate")
+
+
 def _decor(seed):
     world = make_world(seed, loss=0.1, jitter=40)
     host, g1, g2 = fakes(world)
@@ -646,6 +713,18 @@ def test_machine():
     for seed in range(30, 35):
         _machine(seed)
     print("PASS: machines: the request is state of the host, the reward is paid to one player once")
+
+
+def test_villager_gift_while_unsynced():
+    """The game's "give item" key is a villager's gift too (par_NPC): the ranch holds a guest's machine press until the
+    host's ranch state arrived, never the gift."""
+    world = make_world(44, guests=1)
+    node = world.games[1].node
+    node.call("__mistrimulti_ranch")["synced"] = False
+    hold(node.fake, ITEM_APPLE, 1)
+    assert press(node, "misc_local/give_item", G(me=G(), npc_id=0)) is None, "a gift to a villager is not the ranch's"
+    assert press(node, "misc_local/give_item", G(node=node.fake.factories.data[0])) is False, "a machine still waits for the host"
+    print("PASS: a guest's gift to a villager does not wait for the ranch sync")
 
 
 def test_machine_inside_a_building():
@@ -713,6 +792,30 @@ def test_expansion_and_house():
     assert refunds == [0, 1200], refunds
     assert_clean(world)
     print("PASS: farm expansion and house upgrades: host-arbitrated, deferred while in the room, refunded once on a race")
+
+
+def test_house_variant_bought_while_the_host_publishes():
+    world = make_world(20, plan=dict(PLAN, gold=5000), latency=250)
+    host, g1, g2 = fakes(world)
+    host.decor.upper_floor, host.decor.size_upgrade = True, 3
+    go(world, TOWN_LOCATION)
+    settle(world, 4000)
+    node = world.games[1].node
+    gold = g1.gold
+    g1.gold -= 300                    # the carpenter's menu charges at once
+    g1.decor.variant = 4
+    for _ in range(200):
+        settle(world, 20)
+        if "world:hv" in node.interp.call("__mistrimulti_ranch")["inflight"]:
+            break
+    host.pet_state.heart_points += 1  # the host's world record changes while the request is on its way
+    for _ in range(8):
+        settle(world, 2000)
+        assert g1.decor.variant == 4, "the bought house was taken back"
+    assert [f.decor.variant for f in (host, g1, g2)] == [4, 4, 4]
+    assert g1.gold == gold - 300
+    assert_clean(world)
+    print("PASS: a house style bought while the host publishes its world record stays, and is paid once")
 
 
 def _expansion_race(seed):

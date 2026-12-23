@@ -427,6 +427,46 @@ function mmdev_press(what) {
 function __mmdev_hotkey_full_start() { mmdev_full_start(); }
 function __mmdev_hotkey_kit() { mmdev_ranch_kit(); }
 
+// The runtime type of values the mod validates (is_real is false for an int64): typeof of each, "error: ..." when it throws.
+// In a world, holding something: `python scripts/mmdev.py call mmdev.types`. Read-only.
+function mmdev_types() {
+    var probes = [
+        ["mod LocationId.Farm", function() { return LocationId.Farm; }],
+        ["mod ItemId.Seaweed", function() { return ItemId.Seaweed; }],
+        ["mod 1 << 3", function() { return 1 << 3; }],
+        ["mod 5 & 1", function() { return 5 & 1; }],
+        ["mod 7 div 2", function() { return 7 div 2; }],
+        ["is_real(int64(1))", function() { return is_real(int64(1)); }],
+        ["is_numeric(true)", function() { return is_numeric(true); }],
+        ["json 1", function() { return json_parse("[1,3000000000,1.5]")[0]; }],
+        ["json 3000000000", function() { return json_parse("[1,3000000000,1.5]")[1]; }],
+        ["json 1.5", function() { return json_parse("[1,3000000000,1.5]")[2]; }],
+        ["CALENDAR.time", function() { return CALENDAR.time; }],
+        ["GRID.location_id", function() { return GRID.location_id; }],
+        ["try_string_to_item_id", function() { return try_string_to_item_id("seaweed"); }],
+        ["string_to_location_id", function() { return string_to_location_id("farm"); }],
+        ["fiddle_get number", function() { return fiddle_get("misc/wishing_well/low_price"); }],
+        ["essence_charge", function() { return ITEM_PROTOTYPES[ItemId.EssenceStoneTiny].essence_charge; }],
+        ["T2R.read mm_paid_init", function() { return T2R.read("mm_paid_init"); }],
+        ["T2R.read a paid level", function() { var n = struct_get_names(T2R.read_world() ?? {}); for (var i = 0; i < array_length(n); i++) if (string_pos("mm_paid_", n[i]) == 1 && n[i] != "mm_paid_init") return T2R.read(n[i]); return "none"; }],
+        ["held item_id", function() { var h = ARI.held_item(); return h == undefined ? "nothing held" : h.item_id; }],
+        ["ARI.mana_max", function() { return ARI.mana_max; }],
+        ["ARI.birthday", function() { return ARI.birthday; }],
+        ["ARI.gold", function() { return ARI.gold; }],
+        ["a monster's current_state_id", function() { with (par_monster) if (variable_instance_exists(id, "fsm") && fsm != undefined) return fsm.current_state_id(); return "no monster here"; }],
+    ];
+    var out = {};
+    var text = "types:";
+    for (var i = 0; i < array_length(probes); i++) {
+        var t;
+        try { var v = probes[i][1](); t = typeof(v) + " " + string(v); } catch (e) { t = "error: " + string(e[$ "message"] ?? e); }
+        out[$ probes[i][0]] = t;
+        text += " | " + probes[i][0] + " = " + t;
+    }
+    __mmdev_say(text);
+    return out;
+}
+
 function mmdev_register() {
     if (global[$ "__mmdev_registered"] == true) return;
     global.__mmdev_registered = true;
@@ -455,6 +495,7 @@ function mmdev_register() {
         mmapi_debug_register_fn("mmdev.monsters", mmdev_monsters, { mod_name: "mistrimulti_devkit" });
         mmapi_debug_register_fn("mmdev.input", mmdev_input, { mod_name: "mistrimulti_devkit", args: ["input", "frames"] });
         mmapi_debug_register_fn("mmdev.ui", mmdev_ui, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.types", mmdev_types, { mod_name: "mistrimulti_devkit" });
         mmapi_debug_register_fn("mmdev.press", mmdev_press, { mod_name: "mistrimulti_devkit", args: ["what"] });
         mmapi_on("game.clock_tick", __mmdev_input_tick);
     } catch (e) {}
