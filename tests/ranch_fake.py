@@ -276,6 +276,11 @@ class Fake:
             raise gml.GmlError("Tried to add an animal to a full stall!")
 
         def deregister(animal):
+            if animal.breeding_with is not None:     # Stable.deregister: the pair is called off on both sides
+                mate = self.find_animal(animal.breeding_with)
+                if mate is not None:
+                    mate.breeding_with = None
+                animal.breeding_with = None
             for i in range(capacity):
                 if stable.stalls.data[i] is animal:
                     stable.stalls.data[i] = None

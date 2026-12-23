@@ -391,8 +391,7 @@ function __mistrimulti_ranch_note(rc, a, bid) {
 
 // Takes an animal out of its building without the side effects of a sale (no treat drops, no gold).
 function __mistrimulti_ranch_drop(rc, a) {
-    a.ate_breeding_treat = false;
-    a.breeding_with = undefined;
+    __mistrimulti_ranch_unpair(a);     // the mate too: the next day change looks a pair's male up in the barn
     if (a.instance != undefined) instance_destroy(a.instance);
     if (a.stable != undefined) a.stable.deregister(a);
     if (ARI.held_animal_id == a.idx) ARI.held_animal_id = undefined;
@@ -913,8 +912,7 @@ function __mistrimulti_ranch_do_move(rc, d) {
     if (a.stable == to.stable) return { ok: true };
     if (to.prototype.permitted_animal_size != a.prototype.core.size || to.stable.availability() < 1 || !__mistrimulti_ranch_free_stall(to.stable)) return __mistrimulti_ranch_no("no_room");
     var from = a.stable.building;
-    a.ate_breeding_treat = false;
-    a.breeding_with = undefined;
+    __mistrimulti_ranch_unpair(a);
     a.stable.deregister(a);
     to.stable.register(a);
     __mistrimulti_ranch_publish(rc, from, -1, 0);

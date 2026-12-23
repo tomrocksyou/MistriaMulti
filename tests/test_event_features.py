@@ -193,6 +193,29 @@ def test_terrain():
           "out-of-reach and guest commits rejected, snapshot on (re)join")
 
 
+def test_terrain_refused_late():
+    # A request that reaches the host after the guest has walked away (a lost connection) is refused; the guest's own
+    # watered tile must not stay wet while the host's stays dry (no growth overnight).
+    world = make_world(23)
+    host, guest, other = (world.games[i].node for i in range(3))
+    world.run(4000)
+    for n in (host, guest, other):
+        n.grid.write_ground(12, 12, SOIL)
+    dry = {"x": 12, "y": 12, "g": SOIL, "w": False}
+    for where in ("far", "room"):
+        guest.grid.water(guest.grid.struct, 12, 12, True)      # the guest's own watering can
+        assert request(guest, {"tiles": [dict(dry, w=True)], "before": dry}) is not None
+        if where == "far":
+            world.games[1].feature.x = -5000
+        else:
+            world.games[1].feature.room = "town:undefined"
+        world.run(4000)
+        assert host.grid.tile(12, 12) == (SOIL, False) and guest.grid.tile(12, 12) == (SOIL, False), (where, guest.grid.tile(12, 12))
+        world.games[1].feature.x, world.games[1].feature.room = 80, "farm:undefined"
+        world.run(2000)
+    print("PASS: terrain: a late request refused for distance or room puts the guest's tile back to the host's")
+
+
 def test_player_records():
     world = make_world(22, loss=0.05, jitter=40)
     host, guest, other = (world.games[i].node for i in range(3))
@@ -956,6 +979,7 @@ def test_own_hearts():
 
 if __name__ == "__main__":
     test_terrain()
+    test_terrain_refused_late()
     test_player_records()
     test_clock_sync()
     test_sleep_vote()
