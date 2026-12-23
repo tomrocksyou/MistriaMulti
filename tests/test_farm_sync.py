@@ -571,6 +571,86 @@ def next_swing(world, game):
 
 # ---- scenarios --------------------------------------------------------------------------------------------------------
 
+class Int64(int):
+    """The game's enum constants are int64, which is_real does not accept (see MistriMultiFishTrap.gml)."""
+
+
+def int64_types(node):
+    node.interp.builtins["is_real"] = lambda v: isinstance(v, (int, float)) and not isinstance(v, (bool, Int64))
+    node.interp.builtins["typeof"] = lambda v: "int64" if isinstance(v, Int64) else gml.gml_type(v)
+    node.interp.builtins["real"] = float
+
+
+def test_int64_enums():
+    """LocationId.Farm and the CropFlag bits of a spawned forageable are int64 in the game: the farm must still be
+    scanned, and a forageable's flags must reach the guests (else a guest harvests it as a planted crop)."""
+    world = setup_world(42)
+    games = [world.games[i].node for i in range(3)]
+    for g in games:
+        int64_types(g)
+        g.interp.builtins["LocationId"]["Farm"] = Int64(0)
+    host, g1, g2 = games
+    world.run(5000)
+    host.engine.put(0, "mushroom", 14, 2, ctx=Int64(CROP["FORAGEABLE"] | CROP["SPAWN_GROWN"]), stage=1)
+    world.run(4000)
+    for g in (g1, g2):
+        node = g.engine.at(0, 14, 2)
+        assert node is not None, "the host's new farm forageable never arrived"
+        assert node["ctx"] == CROP["FORAGEABLE"] | CROP["SPAWN_GROWN"], ("forageable flags lost", node["ctx"])
+    print("PASS: the game's int64 enum values do not stop the farm sync or strip a forageable's flags")
+
+
+def test_shake_keeps_ripening():
+    """Shaking a grown tree with no fruit does not restart its ripening (tree_attempt_drop_fruit only resets on fruit)."""
+    world = setup_world(43)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    world.run(5000)
+    host.engine.at(0, 2, 14).update(has_fruit=False, fruiting_days=2)
+    world.run(4000)
+    g1.engine.interact(g1.engine.at(0, 2, 14))
+    world.run(4000)
+    for g in (host, g1, g2):
+        assert g.engine.at(0, 2, 14)["fruiting_days"] == 2, (g.slot, g.engine.at(0, 2, 14)["fruiting_days"])
+    print("PASS: a guest shaking a bare fruit tree leaves its ripening alone")
+
+
+def test_reset_locations_are_synced():
+    """The Dragonsworn Glade has forageables = 0 and dig_sites = 0, but its flowers and bushes are respawned every night
+    (reset_every_night), so it must be synchronised like any other room that grows things."""
+    world = setup_world(44)
+    host = world.games[0].node
+    host.interp.builtins["LocationId"]["LEN"] = 5
+    host.interp.builtins["LOCATIONS"] = gml.GArray([
+        S(forageables=0, dig_sites=0, serializable=True), S(forageables=3, dig_sites=1, serializable=True),
+        S(), S(forageables=0, dig_sites=0, serializable=True, reset_every_night=True),
+        S(forageables=0, dig_sites=0, serializable=True, reset_every_night=False)])
+    f = host.call("mistrimulti_farm_state")
+    f["ids"] = None
+    ids = [int(i) for i in host.call("mistrimulti_farm_location_ids", f)]
+    assert ids == [0, 1, 3], ids
+    print("PASS: a room whose objects are respawned nightly is synchronised")
+
+
+def test_glade_one_yield():
+    """A managed flower in a room with no forageables or dig sites (the Glade's temple flowers, spawned MANAGED |
+    SPAWN_GROWN by spawn_priority_object): two guests picking it get one flower between them."""
+    world = setup_world(45, guests=2)
+    games = [world.games[i] for i in range(3)]
+    for game in games:
+        game.node.interp.builtins["LOCATIONS"][1] = S(forageables=0, dig_sites=0, serializable=True, reset_every_night=True)
+        game.node.engine.put(1, "mushroom", 8, 8, ctx=CROP["MANAGED"] | CROP["SPAWN_GROWN"], stage=1)
+        game.node.engine.enter(1)
+        game.feature.room, game.feature.x, game.feature.y = "town:undefined", 40, 40
+    world.run(6000)
+    for game in games[1:]:
+        e = game.node.engine
+        e.interact(e.at(1, 8, 8))
+    world.run(6000)
+    got = [g.node.engine.inventory.get("mushroom", 0) for g in games]
+    assert sum(got) == 1, got
+    print("PASS: a flower in a room that only respawns nightly is picked once")
+
+
 def test_join_snapshot():
     world = setup_world(31, loss=0.05, dup=0.03, jitter=40)
     host, g1, g2 = (world.games[i].node for i in range(3))
@@ -1015,6 +1095,10 @@ def test_bulk():
 
 
 if __name__ == "__main__":
+    test_int64_enums()
+    test_shake_keeps_ripening()
+    test_reset_locations_are_synced()
+    test_glade_one_yield()
     test_join_snapshot()
     test_host_changes()
     test_guest_harvest()
