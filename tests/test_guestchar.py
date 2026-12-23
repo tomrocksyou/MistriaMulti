@@ -786,6 +786,78 @@ def test_unfinished_new_character_is_not_listed_twice():
     print("PASS: leaving the editor unfinished and choosing 'New character' again does not duplicate a character in the history or the list")
 
 
+def test_same_name_same_day_is_another_character():
+    """Revisions start again for every new character: a second 'Alice' made on the first one's day had the first one's history
+    signature, so it was hidden from the list and 'New character' dropped it as a copy (it was lost)."""
+    world, host, alice = first_world(31)
+    day = alice.engine.calendar["time"]
+    alice = new_character(world, "Alice the first", 999, day)
+    first = next(iter(slots(host).values()))
+    assert first["core"]["revision"] == host_file(host, ".json")["revision"], "the collision this test is about"
+    # Both characters are offered: the current one does not hide the earlier one with the same name.
+    alice, q = ask_pick(world)
+    assert len(q.options) == 3 and q.options[0][0].endswith(", 999g") and q.options[1][0].endswith(", 0g"), [o[0] for o in q.options]
+    q.tap("New character")
+    run_until(world, lambda: alice.editor is not None, 30000, "the editor")
+    finish(world, alice, "Cy")
+    assert sorted(f["core"]["data"]["gold"] for f in slots(host).values()) == [0, 999], "the second Alice was kept"
+    no_errors(world)
+    print("PASS: a second character with the first one's name, made on the same day, is kept and listed as a character of its own")
+
+
+def reachable(host):
+    """Every character the guest can still pick: the current one and the history (not .bak, .swap or the commits)."""
+    return sorted([host_name(host)] + names_of(host))
+
+
+def test_host_reload_keeps_characters_changed_after_the_save():
+    """The host saves; the guest then picks an earlier character (or makes a new one); the host quits without saving or crashes and
+    loads that save. The commit put the saved character back as the current one and the character that was current was lost: its
+    only copies were players/<id>.json.bak (gone at the next upload) and commits/discarded.json."""
+    world, host = three_characters(41)
+    P.save_host(host)
+    assert reachable(host) == ["Alice the first", "Bea", "Cy"]
+    alice, q = ask_pick(world)
+    q.tap(option(q, "Bea"))
+    run_until(world, lambda: alice.rt["player_ready"], 30000, "Bea is current")
+    world.run(3000)
+    assert host_name(host) == "Bea"
+    host = restart(world, 0, "load")
+    P.load_host(host)
+    world.run(15000)
+    assert host_name(host) == "Cy", "the world is back at the save, and so is the current character"
+    assert "Bea" in names_of(host), ("the character chosen after the save is kept in the history", names_of(host))
+    seen, count = reachable(host), len(slots(host))
+    # Cy plays on (the record moves ahead of the commit), then loading the same save again (another crash) does not park the
+    # current character once more.
+    path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".json"
+    record = json.loads(host.fs.files[path])
+    record["revision"] += 1
+    record["data"]["gold"] = record["data"]["stats"]["gold"] = 4321
+    host.fs.files[path] = json.dumps(record)
+    host = restart(world, 0, "load")
+    P.load_host(host)
+    world.run(15000)
+    assert reachable(host) == seen and len(slots(host)) == count, (reachable(host), seen, slots(host).keys())
+    # A new character made after the save is kept the same way.
+    world, host = three_characters(42)
+    P.save_host(host)
+    new_character(world, "Dot", 400, 170)
+    host = restart(world, 0, "load")
+    P.load_host(host)
+    world.run(15000)
+    assert host_name(host) == "Cy" and "Dot" in names_of(host), (host_name(host), names_of(host))
+    # Nothing changed in the history since the save: the reload restores the current character and parks nothing.
+    world, host = three_characters(43)
+    P.save_host(host)
+    before = dict(slots(host))
+    host = restart(world, 0, "load")
+    P.load_host(host)
+    world.run(15000)
+    assert dict(slots(host)) == before and host_name(host) == "Cy"
+    print("PASS: a host reload keeps a character that became current after the save in the history (and parks it only once)")
+
+
 def test_character_of_version_045_is_in_the_history():
     world, host, alice = first_world(18)
     new_character(world, "Bea", 200, 130)
@@ -1078,7 +1150,9 @@ def test_wiring():
 TESTS = [test_history_keeps_five_generations, test_picker_lists_own_characters, test_no_list_for_a_single_character,
          test_pick_an_earlier_character_swaps, test_pick_the_current_character, test_pick_keeps_everything_when_writes_fail,
          test_swap_is_not_repeated_when_the_answer_is_retried, test_forged_generation_choices,
-         test_unfinished_new_character_is_not_listed_twice, test_character_of_version_045_is_in_the_history,
+         test_unfinished_new_character_is_not_listed_twice, test_same_name_same_day_is_another_character,
+         test_host_reload_keeps_characters_changed_after_the_save,
+         test_character_of_version_045_is_in_the_history,
          test_load_list_shows_the_guests_own_character, test_load_list_never_breaks_a_save, test_character_cache_follows_the_character,
          test_picker_wiring,
          test_new_world_starts_fresh, test_same_world_again_has_no_editor, test_new_game_into_a_world_with_a_character_asks,

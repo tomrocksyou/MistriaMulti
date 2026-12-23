@@ -1370,7 +1370,8 @@ function mistrimulti_commit_snapshot(key) {
     for (var i = 0; i < array_length(uids); i++) {
         var core = mistrimulti_player_load(uids[i]);
         var progress = mistrimulti_progress_load(uids[i]);
-        if (core != undefined || progress != undefined) players[$ uids[i]] = { core: core, progress: progress };
+        // hist: the history's newest generation, which changes when another character of this player becomes the current one.
+        if (core != undefined || progress != undefined) players[$ uids[i]] = { core: core, progress: progress, hist: mistrimulti_history_top(uids[i]) };
     }
     return { v: 1, key: key, world: r.world_key, day: string(CALENDAR.time), players: players };
 }
@@ -1416,7 +1417,10 @@ function mistrimulti_commit_pick(key) {
         var file = path + (i == 0 ? "" : ".bak");
         if (!file_exists(file)) continue;
         var commit = try_read_json_file(file);
-        if (mistrimulti_commit_valid(commit) && commit.day == string(CALENDAR.time)) return commit;
+        if (mistrimulti_commit_valid(commit) && commit.day == string(CALENDAR.time)) {
+            __mistrimulti_runtime().commit_picked = file;
+            return commit;
+        }
     }
     return undefined;
 }
@@ -1432,11 +1436,30 @@ function mistrimulti_commit_restore(key) {
         }
         return false;
     }
+    var picked = r[$ "commit_picked"];
     mistrimulti_commit_write(r.world_path + "/commits/discarded.json", mistrimulti_commit_snapshot(key));
+    var renoted = false;
     var uids = struct_get_names(commit.players);
     for (var i = 0; i < array_length(uids); i++) {
         var entry = commit.players[$ uids[i]];
         if (!mistrimulti_valid_uid(uids[i]) || !is_struct(entry)) continue;
+        // Another character became this player's current one after the save ("New character", or an earlier character chosen):
+        // the committed records are of a different character, so the current one goes into the history first instead of being
+        // overwritten (its only other copies were .bak and discarded.json). The commit then notes the new generation, so loading
+        // the same save again does not park the same character a second time.
+        var hist = entry[$ "hist"];
+        if (is_real(hist) && mistrimulti_history_top(uids[i]) != hist) {
+            var current = mistrimulti_player_load(uids[i]);
+            var kept = current == undefined;
+            if (!kept) {
+                try { kept = mistrimulti_history_park(uids[i], current, mistrimulti_progress_load(uids[i]), -1); }
+                catch (e) { mmapi_warn_rate_limited("mistrimulti_commit", "mistrimulti", "The current character could not be kept: " + string(e)); }
+            }
+            if (kept) {
+                entry.hist = mistrimulti_history_top(uids[i]);
+                renoted = true;
+            }
+        }
         var core = entry[$ "core"];
         if (is_struct(core) && is_real(core[$ "revision"]) && !mistrimulti_player_store(uids[i], core.revision, core[$ "data"])) {
             mmapi_warn_rate_limited("mistrimulti_commit", "mistrimulti", "A committed player record was not restored.");
@@ -1446,6 +1469,10 @@ function mistrimulti_commit_restore(key) {
             mmapi_warn_rate_limited("mistrimulti_commit", "mistrimulti", "A committed progress record was not restored.");
         }
         mistrimulti_progress_member(uids[i]);
+    }
+    if (renoted && is_string(picked)) {
+        try { mistrimulti_history_write(picked, commit); }
+        catch (e) { mmapi_warn_rate_limited("mistrimulti_commit", "mistrimulti", "The commit could not note the new generation: " + string(e)); }
     }
     return true;
 }

@@ -52,8 +52,7 @@ FIDDLE[f"artifacts/loot/{ARTIFACT}"] = "common"
 YIELD_ITEMS = set(FISH_ITEMS.values()) | {SEAWEED, CHESTNUT, ARTIFACT} | set(BOX.values()) | set(STONE.values()) | set(PIRATE)
 
 
-class Int64(int):
-    """The game keeps CALENDAR.time as an int64 (`CALENDAR.time = int64(...)` in LoadGame), which is_real does not accept."""
+Int64 = gml.Int64      # the game keeps CALENDAR.time as an int64 (`CALENDAR.time = int64(...)` in LoadGame)
 
 
 def tags_list(tags):
@@ -649,7 +648,7 @@ def test_int64_item_ids():
             ITEM_ID[k] = Int64(saved[k])
         world = start_world(21)
         host, g1, g2 = games(world)
-        g1.node.held = BAIT_C
+        g1.node.held = Int64(BAIT_C)            # the inventory's ids come from the native try_string_to_item_id
         assert press(g1, "misc_local/add_bait") is False
         settle(world)
         assert host.node.trap() == (5000, "common"), host.node.trap()

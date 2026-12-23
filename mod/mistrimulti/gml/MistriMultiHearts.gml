@@ -104,10 +104,27 @@ function mistrimulti_hearts_request(player, data, ctx) {
     var a = data[$ "a"];
     if (!is_real(n) || n != floor(n) || n < 0 || n >= NpcId.LEN || !is_real(a) || a <= 0 || a > MISTRIMULTI_HEARTS_MAX_ADD) return { ok: false };
     var npc = NPCS[n];
+    var old = npc.heart_level();
+    // As Npc.add_heart_points: the filter runs before the game's own "already at the last level" check, so the guest asks anyway.
+    if (old >= 10) return { ok: true };
     npc.heart_points += a;
     npc.report_hearts();
+    __mistrimulti_hearts_gained(n, npc, old);
     __mistrimulti_hearts().dirty = true;
     return { ok: true };
+}
+
+// What the game does after a gain (Npc.add_heart_points), for points this game did not add through it.
+function __mistrimulti_hearts_gained(i, npc, old) {
+    try {
+        if (npc.heart_level() > old) {
+            ANCHOR.get_menu(Menu.Dingaling).create_heart_dingaling(i, old);
+            refresh_achievements([Requirement.ReachedHeartLevel]);
+        }
+        T2R.write_most_liked_npc();
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_hearts", "mistrimulti", "Shared hearts failed: " + string(e));
+    }
 }
 
 function mistrimulti_hearts_peer(slot, joined, stream) {
@@ -127,9 +144,7 @@ function mistrimulti_hearts_event(player, data, ctx) {
         var old = npc.heart_level();
         npc.heart_points = p[i];
         npc.report_hearts();
-        if (npc.heart_level() > old) {
-            try { ANCHOR.get_menu(Menu.Dingaling).create_heart_dingaling(i, old); } catch (e) {}
-        }
+        __mistrimulti_hearts_gained(i, npc, old);
     }
     return true;
 }

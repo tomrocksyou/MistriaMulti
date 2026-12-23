@@ -115,7 +115,8 @@ it. Every `obj_item` instance is a puppet of an entry, or a private item that no
 
 1. **Appear**: any `obj_item` this game did not create from the table is polled each bridge tick. It is private for 2 s
    (`PUBLISH_TICKS`), during which the dropper's own pickup works as in the game and costs no traffic.
-2. **Publish**: after 2 s (and only in a shared location, not in a per-player dungeon floor) `item_drop` (request) asks the host
+2. **Publish**: after 2 s (and only in a shared location, not in a per-player dungeon floor; a thrown item stops being
+   "thrown" then, so it cannot later slide into a chest while the table still holds it) `item_drop` (request) asks the host
    to create the entry; the answer is broadcast; the dropper's instance becomes bound to the entry and every other game spawns
    a puppet if it is in that room (and when it enters the room later).
 3. **Pickup is a claim.** `obj_item` starts its own pickup by setting `kill_timer`/`kill_target = obj_ari`. Every frame the mod
@@ -138,7 +139,9 @@ it. Every `obj_item` instance is a puppet of an entry, or a private item that no
    disappear; nothing is duplicated because no instance is ever granted without a claim.
 8. **Back-pressure/limits**: 256 entries, 6 groups of one item id per entry, 999 units, 8 unconfirmed publications per game.
    A refused publication leaves the item private.
-9. **Join**: the host streams the table (`item_snap`, 2 entries per event, 2 events per tick) with a `reset` flag first.
+9. **Join**: the host streams the table (`item_snap`, 2 entries per event, 2 events per tick) with a `reset` flag and the list
+   of all entry ids first. A guest that already has this host's table (it was out of reach) keeps what is bound and only drops
+   the entries that are not in the list; making its own drops private again published them a second time.
    The guest's world is the host's download, which holds the host's lost items: `save.game_loaded` on a guest takes them out
    of every grid, because the host makes them shared entries when it comes into their room (found in the game: both games
    made them again and published them, two of everything). A room the host has not visited that day shows them only after it does.
