@@ -51,6 +51,10 @@ town rank once (`docs/SYNC-RENOWN.md`).
 
    A refused item never left the inventory, and a notice says it was already in the museum.
 
+A menu closed without Donate gives the basket's items back to the inventory (the game drops them at the player's feet).
+While items lie in the basket, and from Donate until the host's answer, the guest's record is not taken (`docs/PLAYER-DATA.md`,
+"Items held by a menu"), so the host's stored record keeps the items, or the outcome the host wrote into it.
+
 ### Messages
 
 | Kind | Direction | Content |
@@ -114,8 +118,10 @@ The new file must be added to `release/latest.txt` (`sh scripts/make-release.sh`
 
 ## Known limits
 
-- A guest's checkpoint captured just before the host's answer can overwrite the host's record edit until the next checkpoint
-  (the same window as chests). A guest crash inside that window brings back the donated item.
+- No checkpoint is captured between Donate and the answer, but one still on its way when Donate was pressed can overwrite the
+  host's record edit until the next checkpoint. A guest crash inside that window brings back the donated item.
+- A set's reward is given when its popup opens. A checkpoint after the answer and before that popup lacks it, so a guest that
+  crashes while the popup is still waiting (behind another popup or the ledger's choice) loses the reward.
 - An item the guest throws away between the request and the answer is still donated. A warning is logged, and the guest
   keeps the renown and the reward.
 - If the host empties its basket of an item a guest just gave (the host had put it in before the lock), the game's own code

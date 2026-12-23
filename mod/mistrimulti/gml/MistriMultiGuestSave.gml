@@ -126,7 +126,7 @@ function mistrimulti_guestsave_flush() {
     if (MIST.is_running()) { g.flush_pending = true; return true; }
     mistrimulti_player_checkpoint();
     mistrimulti_progress_checkpoint();
-    g.flush_pending = mistrimulti_player_items_in_menus()     // nothing was recorded: ask again
+    g.flush_pending = mistrimulti_player_items_unsettled()    // nothing was recorded: ask again
         || r.player_revision != r.player_saved_revision || r.progress_revision != r.progress_saved_revision;
     return true;
 }

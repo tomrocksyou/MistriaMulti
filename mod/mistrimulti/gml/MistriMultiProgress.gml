@@ -1271,7 +1271,7 @@ function mistrimulti_progress_download(player, text, meta) {
 function mistrimulti_progress_checkpoint() {
     var r = __mistrimulti_runtime();
     if (r.mode != "join" || !r.player_ready || !r.progress_loaded || ARI == undefined || r.character_pending) return false;
-    if (mistrimulti_player_items_in_menus()) return false;   // MistriMultiPlayerData.gml: a renown reward on the cursor
+    if (mistrimulti_player_items_unsettled()) return false;   // MistriMultiPlayerData.gml: a renown reward on the cursor
     // One upload at a time, so the host always applies them in order.
     if (r.progress_revision != r.progress_saved_revision) return false;
     var changed = {};

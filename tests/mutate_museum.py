@@ -26,6 +26,10 @@ MUTATIONS = [
      ["test_guest_donates"]),
     ("item kept in the basket instead of going back to the player", '''        ARI.give_item(item, 1, false, false, false);''', '''        ''',
      ["test_guest_donates"]),
+    ("cancelled items lost", '''    for (var i = 0; i < left.count(); i++) ARI.give_item(left.get(i), 1, false, false, false);''', '''''',
+     ["test_cancelled_menu_gives_items_back"]),
+    ("cancelled items on the ground", '''ARI.give_item(left.get(i), 1, false, false, false);''',
+     '''drop_item(left.get(i), obj_ari.x, obj_ari.y);''', ["test_cancelled_menu_gives_items_back"]),
     ("refused item taken too", '''    var ok = result[$ "ok"];
     var no = result[$ "no"];''', '''    var ok = result[$ "ok"];
     var no = result[$ "no"];

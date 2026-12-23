@@ -100,7 +100,7 @@ function mistrimulti_player_data_tick() {
 
 function mistrimulti_player_checkpoint() {
     var r = __mistrimulti_runtime();
-    if (!r.player_ready || ARI == undefined || r.character_pending || mistrimulti_player_items_in_menus()) return false;
+    if (!r.player_ready || ARI == undefined || r.character_pending || mistrimulti_player_items_unsettled()) return false;
     var data = mistrimulti_player_capture();
     var signature = json_stringify(data);
     if (string_byte_length(signature) > 131072) {

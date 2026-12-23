@@ -391,10 +391,11 @@ function mistrimulti_museum_guest_wings_freed() {
     self.spawn_menu();
 }
 
-// The menu closed: whatever is still in the basket goes to the player's feet (the game's own behaviour), then the choice again.
+// The menu closed: whatever is still in the basket goes back to the player, then the choice again. The game drops it at the
+// player's feet; a record taken before it is picked up would miss it (give_item still drops what does not fit).
 function mistrimulti_museum_guest_menu_freed() {
     var left = self.menu_inst.left.drain();
-    for (var i = 0; i < left.count(); i++) drop_item(left.get(i), obj_ari.x, obj_ari.y);
+    for (var i = 0; i < left.count(); i++) ARI.give_item(left.get(i), 1, false, false, false);
     await_popup(self.spawn_menu);
 }
 

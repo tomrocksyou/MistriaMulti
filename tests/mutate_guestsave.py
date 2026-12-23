@@ -12,6 +12,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 G = "MistriMultiGuestSave.gml"
 B = "MistriMultiBoot.gml"
+D = "MistriMultiPlayerData.gml"
+P = "MistriMultiProgress.gml"
 
 MUTATIONS = [
     ("a guest may save", G, '''        mistrimulti_guestsave_blocked();
@@ -24,9 +26,19 @@ MUTATIONS = [
      ["test_guest_save_is_vetoed"]),
     ("save attempt does not flush", G, '''        mistrimulti_guestsave_flush();
         var now = get_timer();''', '''        var now = get_timer();''', ["test_save_attempt_sends_character"]),
-    ("flush not repeated after an in-flight upload", G, '''    g.flush_pending = mistrimulti_player_items_in_menus()     // nothing was recorded: ask again
+    ("flush not repeated after an in-flight upload", G, '''    g.flush_pending = mistrimulti_player_items_unsettled()    // nothing was recorded: ask again
         || r.player_revision != r.player_saved_revision || r.progress_revision != r.progress_saved_revision;''',
      '''    g.flush_pending = false;''', ["test_save_attempt_sends_character"]),
+    ("flush forgotten while a menu holds items", G, '''mistrimulti_player_items_unsettled()    // nothing''', '''false    // nothing''',
+     ["test_save_attempt_with_an_item_on_the_cursor"]),
+    ("a record while a menu holds items", D, '''    return array_length(mistrimulti_player_menu_items()) > 0;''', '''    return false;''',
+     ["test_player_record.py"]),
+    ("the Donate basket is not looked at", D, '''array_push(held, menu.left);''', '''held = held;''', ["test_player_record.py"]),
+    ("the wings menu is taken for a basket", D, '''is_struct(menu[$ "left"]) && ''', '''''', ["test_player_record.py"]),
+    ("a record while a donation is unanswered", D, '''mm.pending != "") return true;''', '''mm.pending != "") held = 0;''', ["test_player_record.py"]),
+    ("a donation of an earlier session stops the records", D, '''mm.stream == r.ev.stream && ''', '''''', ["test_player_record.py"]),
+    ("a restored record doubles what a menu holds", D, '''held[i].drain();''', '''held[i].is_empty();''', ["test_player_record.py"]),
+    ("the progress record ignores the menus", P, '''    if (mistrimulti_player_items_unsettled()) return false;''', '''''', ["test_player_record.py"]),
     ("any menu flushes", G, ''' || ctx[$ "kind"] != Menu.Settings) return;''', ''') return;''', ["test_final_flush_on_quit_and_return"]),
     ("settings menu does not flush", G, '''        __mistrimulti_guestsave().export_now = true;
         mistrimulti_guestsave_flush();''', '''        __mistrimulti_guestsave().export_now = true;''', ["test_final_flush_on_quit_and_return", "test_export_and_import"]),
@@ -96,7 +108,8 @@ try:
             bad += 1
             continue
         path.write_text(text.replace(old, new, 1))
-        out = subprocess.run([sys.executable, "test_guestsave.py"] + tests, cwd=ROOT / "tests", capture_output=True, text=True, timeout=900)
+        command = tests if tests[0].endswith(".py") else ["test_guestsave.py"] + tests
+        out = subprocess.run([sys.executable] + command, cwd=ROOT / "tests", capture_output=True, text=True, timeout=900)
         path.write_text(text)
         caught = out.returncode != 0
         print(("caught " if caught else "NOT CAUGHT ") + name, flush=True)

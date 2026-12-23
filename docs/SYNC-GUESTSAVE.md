@@ -63,7 +63,8 @@ The guard fails closed for a guest: with no ctx (the debug console calls it that
 
 `mistrimulti_guestsave_flush` makes the guest checkpoint now instead of at the next 5 s tick: it zeroes both checkpoint timers
 and calls the core and progress checkpoints. They send one record at a time, so if the previous upload is not acknowledged yet
-the flush is repeated by the tick as soon as it is (`flush_pending`). Nothing happens while the character is not loaded
+the flush is repeated by the tick as soon as it is (`flush_pending`). No record is taken while a menu holds items (on the cursor,
+in the museum's Donate basket) or a donation is unanswered (`docs/PLAYER-DATA.md`); the flush then follows as soon as that ends. Nothing happens while the character is not loaded
 (`player_ready`) or a cutscene runs (the existing rule of the checkpoint).
 
 ## Leaving cleanly
