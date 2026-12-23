@@ -92,11 +92,15 @@ class MuseumFake:
         self.inv = dict(shared.get("inventory", {}).get(node.slot, {}))
         self.renown = []
         self.popups = []
+        self.reward_popups = []     # reward windows shown: their entries
+        self.popups_wait = False    # another popup is open: what is awaited does not open yet
+        self.awaiting = []
         self.notes = []
         self.dropped = []
         self.log = []
         self.mcps = []
         self.local_donations = 0
+        self.completions = A()
         self.records = {k: dict(v) for k, v in (save["records"] if save else shared.get("records", {})).items()} if node.slot == 0 else {}
         self.museum_inst = G(object_index="obj_museum", spawn_menu=self.native_spawn_menu, menu_inst=None)
         self.in_museum = True
@@ -135,14 +139,33 @@ class MuseumFake:
         return make_list([live(entry["item"]) for _ in range(entry["count"])])
 
     def handle_ui(self, results):
-        """handle_donation_ui_for_results: one popup per result; a completed set's popup gives its reward."""
+        """handle_donation_ui_for_results: one popup per result; a completed set's popup gives its reward WHEN IT OPENS."""
         for k in range(results["count"]()):
             res = results["get"](k)
             self.popups.append((res["type"], res["item_donated"]))
             if res["type"] == COMPLETED:
-                for e in range(res["rewards"]["count"]()):
-                    for it in self.consume_reward(res["rewards"]["get"](e)).data:
-                        self.give(it, 1)
+                self.await_popup(self.native_reward_popup, A([res]))
+
+    def native_reward_popup(self, res):
+        self.reward_popups.append(res["rewards"])
+        for e in range(res["rewards"]["count"]()):
+            for it in self.consume_reward(res["rewards"]["get"](e)).data:
+                self.give(it, 1)
+
+    def await_popup(self, fn, args=None):
+        """The game's await_popup: opens now, or once the open popup is closed (open_popups)."""
+        if args is None:
+            self.log.append(("await_popup", (fn,)))        # the ledger's choice again
+            return
+        self.awaiting.append((fn, args))
+        if not self.popups_wait:
+            self.open_popups()
+
+    def open_popups(self):
+        self.popups_wait = False
+        while self.awaiting:
+            fn, args = self.awaiting.pop(0)
+            fn(*args) if not isinstance(fn, gml.Function) else self.node.interp.call_value(fn, list(args), 0)
 
     # -- the game's own ledger and donation (what runs when the mod does not step in) ------------------------------
     def native_spawn_menu(self):
@@ -243,7 +266,10 @@ class MuseumFake:
             "Align": G(Center=0, BottomIn=1, LeftOut=2, Middle=3), "COMMON_LUT": 0, "CommonLutIndex": G(Dark=0),
             "spr_ui_bark_icon_museum": 1, "spr_ui_generic_museum_sub_icon": 2, "MultipleChoicePopup": self.mcp,
             "Inventory": self.basket, "drop_item": lambda it, x, y: self.dropped.append(it["item_id"]),
-            "await_popup": lambda fn: self.log.append(("await_popup", (fn,))), "obj_ari": G(x=0, y=0), "obj_museum": "obj_museum",
+            "await_popup": self.await_popup, "GAME_STATS": G(set_completions=self.completions), "total_days": lambda: 3,
+            "museum_wing_to_string": lambda w: f"wing{int(w)}",
+            "reward_popup": lambda title, text, label, entries: (self.reward_popups.append(entries), Chain(self.log, label="popup"))[1],
+             "obj_ari": G(x=0, y=0), "obj_museum": "obj_museum",
             "instance_exists": lambda obj: obj == "obj_museum" and self.in_museum, "instance_find": lambda obj, k: self.museum_inst,
             "is_numeric": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool), "ceil": lambda v: math.ceil(v),
             "is_nullish": lambda v: v is None, "deserialize_live_item": from_json_item,
@@ -678,6 +704,65 @@ def test_host_basket_race():
     print("PASS: an item in the host's own open basket is refused to guests, and an item a guest gave is locked out of it")
 
 
+def _waiting_reward(seed):
+    """The host has answered a donation that completes a set; the guest's reward popup waits behind another popup."""
+    world = make_world(seed, inventory={1: {1: 1, 2: 1}}, start=[3])
+    host, g1, _ = fakes(world)
+    g1.popups_wait = True
+    donate(world.games[1], [1, 2])
+    world.run(4000)
+    assert debug(world, 1)["pending"] == "" and donated(g1) == [1, 2, 3] and len(g1.awaiting) == 1 and g1.reward_popups == []
+    return world, host, g1
+
+
+def test_reward_while_its_popup_waits():
+    # The guest's next record replaces the host's edit, then its game closes: the popup never opens.
+    world, host, g1 = _waiting_reward(41)
+    host.records["u1"] = dict(g1.inv)
+    g1.awaiting.clear()
+    g1.inv = dict(host.records["u1"])
+    assert rewards(g1) == {30: 1}, "crash after a record: " + str(g1.inv)
+    # The same crash before that record: the host's own edit has the reward.
+    world, host, g1 = _waiting_reward(42)
+    g1.awaiting.clear()
+    g1.inv = dict(host.records["u1"])
+    assert rewards(g1) == {30: 1}, "crash before a record: " + str(g1.inv)
+    # A short outage: the record comes back into the running game, and the popup opens afterwards.
+    for recorded in (False, True):
+        world, host, g1 = _waiting_reward(43)
+        if recorded:
+            host.records["u1"] = dict(g1.inv)
+        world.games[1].node.call("mistrimulti_events_reset")
+        g1.inv = dict(host.records["u1"])
+        world.run(4000)
+        g1.open_popups()
+        assert rewards(g1) == {30: 1} and total_rewards(world) == {30: 1}, (recorded, g1.inv)
+    # Nothing goes wrong: one reward, one window, one entry in the game's statistics.
+    world, host, g1 = _waiting_reward(44)
+    g1.open_popups()
+    assert nz(g1.inv) == {30: 1} and len(g1.reward_popups) == 1 and total_rewards(world) == {30: 1}, g1.inv
+    assert [(c["set"], c["wing"], c["day"]) for c in g1.completions] == [("river", "wing0", 3)]
+    assert_clean(world)
+    print("PASS: a set's reward is received once, also when the guest crashes or reconnects while its popup is waiting")
+
+
+def test_donate_waits_for_the_last_record():
+    # A record still on its way would arrive after the host's edit and undo it: Donate stays locked until it is stored.
+    world = make_world(45, inventory={1: {1: 1}})
+    _, g1, _ = fakes(world)
+    node = world.games[1].node
+    basket = g1.basket(25)
+    basket["maximum_item_counts"][1] = 1
+    assert g1.put(basket, 1)
+    states = []
+    button = G(set_unlocked=states.append)
+    for revision, saved in ((4, 3), (4, 4)):
+        node.rt.update(player_revision=revision, player_saved_revision=saved)
+        node.call("mistrimulti_museum_donate_think", button, basket)
+    assert states == [False, True], states
+    print("PASS: Donate is locked while a character record is still on its way to the host")
+
+
 def test_cancelled_menu_gives_items_back():
     world = make_world(95, inventory={1: {1: 1, 2: 2}})
     host, g1, _ = fakes(world)
@@ -722,7 +807,7 @@ def test_expired_answer_is_claimed():
     print("PASS: a donation whose answer expired is claimed from the host once: items given up, reward and renown paid once")
 
 
-TESTS = [test_int64_item_ids, test_cancelled_menu_gives_items_back, test_expired_answer_is_claimed, test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
+TESTS = [test_int64_item_ids, test_cancelled_menu_gives_items_back, test_reward_while_its_popup_waits, test_donate_waits_for_the_last_record, test_expired_answer_is_claimed, test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
          test_guest_drops_mid_request, test_host_restart, test_rejoin_no_repeat_reward, test_host_and_single_player_unchanged,
          test_host_basket_race]
 
