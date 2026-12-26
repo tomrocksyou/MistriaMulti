@@ -913,6 +913,37 @@ def test_slashed_chest_is_claimed():
     print("PASS: a sword on a shared chest is claimed like a press: one loot")
 
 
+def test_chest_opened_before_the_floor_is_live():
+    """A player presses a shared chest (or hits it with a sword) right after arriving, while its game still waits for the
+    floor's record: the chest must not pay out there and then again to another player through the host."""
+    for how in ("press", "slash"):
+        world = make_world(15, guests=2, jitter=30)
+        for slot in (0, 1):
+            go(world, slot, 3, ms=300)
+        wait_live(world, (0, 1))
+        c = world.games[0].node.mine.named("chest")[0]
+        x, y = c["top_left_x"], c["top_left_y"]
+        late = world.games[2]
+        go(world, 2, 3, ms=0)                         # arrives; the record is not there yet
+        assert dg(late.node)["st"] != "live"
+        for _ in range(3):
+            if how == "press":
+                press(late, chest_at(late, x, y))
+            else:
+                late.node.mine.slash(chest_at(late, x, y))
+            world.run(50)
+        wait_live(world, (0, 1, 2))
+        world.run(3000)
+        for slot in (1, 0, 2):
+            press(world.games[slot], chest_at(world.games[slot], x, y))
+            world.run(3000)
+        loot = sum(g.node.mine.items.get("loot", 0) for g in world.games.values())
+        assert loot == 1, (how, loot, [g.node.mine.items.get("loot", 0) for g in world.games.values()])
+        assert all(chest_at(g, x, y)["is_open"] for g in world.games.values()), how
+        clean(world, "chest before live")
+    print("PASS: a chest pressed or slashed before the floor is live pays out once on the whole floor")
+
+
 def test_arena_reward_chest_is_left_alone():
     """DungeonRunner.on_room_start writes the arena's chest with choose(gold, silver) after the generator's seed is
     given back, and keeps it as the trapdoor's linked_chest: the record must never erase or replace it."""
@@ -1883,7 +1914,7 @@ def test_children_survive_a_host_restart():
     print("PASS: children are re-founded as children by a restarted host's floor and still die once with no ladder score")
 
 
-TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_arena_reward_chest_is_left_alone, test_ladder,
+TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
          test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_different_rooms_are_not_shared, test_hostile_input,
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,

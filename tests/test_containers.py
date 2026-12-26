@@ -1170,8 +1170,31 @@ def test_loot_seed():
     print("PASS: loot seed: every game seeds a roll from the host's seed and the source, restores randomness, new seed each day")
 
 
+def test_loot_seed_names_the_floor():
+    """Every mine floor is the same location, and floors of the same premade room put their chests and rocks on the same cells:
+    the loot roll must also follow the floor (the room key names the run and floor), or a chest gives the same loot on every
+    floor of the day."""
+    world = make_world(121, jitter=20)
+    settle(world, 4000)
+    host = world.games[0].node
+    seeds = {}
+    for key in ("Dungeon:main:r7f3", "Dungeon:main:r7f4"):
+        host.interp.builtins["mistrimulti_room_key"] = lambda key=key: key
+        host.seeds.clear()
+        host.interp.call("mistrimulti_drops_treasure", gml.GStruct(x=64, y=96))
+        host.interp.call("mistrimulti_drops_rock", gml.GStruct(result="rock", destroyed=True, burn=False, effect_override=None,
+                                                               node=gml.GStruct(top_left_x=4, top_left_y=6)))
+        seeds[key] = [s for s in host.seeds if s[0] == "seed"]
+    host.interp.builtins["mistrimulti_room_key"] = lambda: ROOM
+    a, b = seeds.values()
+    assert len(a) == 2 and len(b) == 2, seeds
+    assert a[0] != b[0], "the same chest cell on another floor rolls the same loot"
+    assert a[1] != b[1], "the same rock cell on another floor rolls the same drops"
+    print("PASS: loot seed: the same cell on another mine floor rolls other loot")
+
+
 def main():
-    if len(sys.argv) > 1:                     # python3 tests/test_containers.py test_basic test_gift
+    if len(sys.argv) > 1:                    # python3 tests/test_containers.py test_basic test_gift
         for name in sys.argv[1:]:
             globals()[name]()
         return
@@ -1197,6 +1220,7 @@ def main():
     test_gift()
     test_shipping_bins_are_shared()
     test_loot_seed()
+    test_loot_seed_names_the_floor()
     test_exact_conservation_under_faults()
     print("all container tests passed")
 

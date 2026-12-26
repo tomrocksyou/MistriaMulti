@@ -209,6 +209,8 @@ function mistrimulti_tick() {
     mistrimulti_drops_frame(); // every frame: the game's item pickup is checked against the host's claims
     mistrimulti_dungeon_step(); // every frame: other players' monster projectiles move smoothly (MistriMultiDungeon.gml)
     mistrimulti_map_tick(); // keeps the other players' markers moving while the map menu is open
+    try { mistrimulti_swing_watch(); } // every frame: a pause of one frame between two swings is seen
+    catch (e) { mmapi_warn_rate_limited("mistrimulti_swing", "mistrimulti", "Swing count failed: " + string(e)); }
     if (r.ticks mod 3 != 0) return; // 20 Hz bridge; actors animate at the game frame rate.
     // A room change is settled once the location and the engine room stayed the same for a second: nothing is created
     // (other players, shared items, farm nodes) while the game is still tearing down the old room or building the new one.
@@ -261,11 +263,8 @@ function mistrimulti_tick() {
         frame.c = ari.cardinal;
         frame.ba = ari.par.base_animation() ?? AnimationName.Idle;
         frame.att = mistrimulti_attachment_name(ari.par.attachment);
-        frame.ma = -1;
-        for (var i = 0; i < array_length(ari.par.slots); i++) {
-            var ma = ari.par.slots[i].modifier.animation_name;
-            if (ma != undefined) { frame.ma = ma; break; }
-        }
+        frame.ma = mistrimulti_local_modifier(ari);
+        frame.mn = r[$ "swing_n"] ?? 0;
         frame.name = string(ARI.name);
         mistrimulti_dungeon_frame(frame);
     }
@@ -289,6 +288,25 @@ function mistrimulti_tick() {
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_tx", "mistrimulti", "Bridge write will retry.");
     }
+}
+
+// The modifier animation the local player shows (a tool swing), or -1.
+function mistrimulti_local_modifier(ari) {
+    for (var i = 0; i < array_length(ari.par.slots); i++) {
+        var ma = ari.par.slots[i].modifier.animation_name;
+        if (ma != undefined) return ma;
+    }
+    return -1;
+}
+
+// Every frame: counts the local player's swings (a modifier that starts), sent as "mn" so the others replay two identical swings.
+function mistrimulti_swing_watch() {
+    var r = __mistrimulti_runtime();
+    if (!instance_exists(obj_ari)) return;
+    var ma = mistrimulti_local_modifier(instance_find(obj_ari, 0));
+    var last = r[$ "swing_last"] ?? -1;
+    if (ma != -1 && ma != last) r.swing_n = ((r[$ "swing_n"] ?? 0) + 1) mod 1000000;
+    r.swing_last = ma;
 }
 
 // This game takes part in the world: its room settled, its character exists and is finished (a guest still in the character
