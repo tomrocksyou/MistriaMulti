@@ -1517,7 +1517,11 @@ function __mistrimulti_story_house_pass(st, morning) {
 // story, removes objects, or starts or advances a story quest). Otherwise the new player would never get the villager's heart
 // events (the game does not play a seen scene again, Mist.check_cutscene_eligible), and could not date a villager the host dated.
 function __mistrimulti_story_scene_romance(st, name) {
-    if (!is_string(name) || !CUTSCENES.contains_key(name) || st.gate_scenes[$ name] == true) return false;
+    if (!is_string(name) || !CUTSCENES.contains_key(name)) return false;
+    // A villager's heart event is the viewer's even when a world gate reads it (the Dragonsworn Glade, Balor's room): what it
+    // unlocks is shared as a fact (MistriMultiHeartUnlocks.gml), as the world classifier above decides.
+    if (mistrimulti_story_heart_scene(name)) return true;
+    if (st.gate_scenes[$ name] == true) return false;
     var c = CUTSCENES.get(name);
     if (c.romantic_choice_warning == undefined && array_length(c.heart_level_changes) == 0
         && c.test_target != SceneTestTarget.MarriageAndChildren) return false;
