@@ -225,6 +225,63 @@ def test_player_records():
           "refused, record restored after re-entry, out-of-order revision ignored")
 
 
+def test_player_record_answers_survive_a_drop():
+    """The host drops a guest (10 s without a packet) and retires what it had queued for it, among that the answers of the
+    record handshake. When the same guest session is back, a saved confirmation or a record it never got must be repeated."""
+    world = make_world(23, guests=1)
+    host, guest = world.games[0].node, world.games[1].node
+
+    def until(condition, label):
+        for _ in range(1000):
+            if condition():
+                return
+            world.run(10)
+        raise AssertionError(label)
+
+    def outage():
+        world.net.block(1, 0)
+        world.run(13000)
+        assert (host.rt["mask"] & 2) == 0, "the host did not drop the guest"
+        # What mistrimulti_player_data_tick does on a guest that lost the host.
+        assert (guest.rt["mask"] & 1) == 0
+        guest.rt["player_ready"] = False
+        world.net.partition(1, 0, False)
+        world.run(10000)
+
+    world.run(4000)
+    uid = guest.rt["uid"]
+    guest.rt["player_request"] = guest.rt["epoch"]
+    assert guest.call("mistrimulti_event_emit", "profile_request", {"world": "world_1", "uid": uid}, 0)
+    world.run(3000)
+    assert guest.calls == [("fresh",)]
+    guest.rt["progress_core_loaded"] = guest.rt["progress_loaded"] = True      # as the real fresh start leaves them
+    # profile_saved is lost: the host stores the upload, its confirmation never arrives.
+    profile = {"v": 1, "uid": uid, "world": "world_1", "n": 1}
+    guest.rt["player_revision"] = 1
+    guest.rt["player_signature"] = json.dumps(profile)
+    assert guest.interp.call("mistrimulti_player_send", "profile_update", 0, guest.rt["epoch"], 1, guest.data(profile))
+    world.net.block(0, 1)
+    until(lambda: uid in host.store, "the upload did not arrive")
+    outage()
+    assert guest.rt["player_saved_revision"] == 1, "the confirmation is lost for good: the guest never checkpoints again"
+    assert guest.rt["player_ready"] is True, "the guest never checkpoints again: it stayed not ready"
+    # profile_record is lost: a guest that re-entered asks, the record is retired before it arrives.
+    guest.interp.call("mistrimulti_player_reset_session")
+    guest.rt["player_request"] = ""
+    guest.rt["player_signature"] = ""
+    guest.rt["player_ready"] = False
+    world.run(3000)
+    world.net.block(0, 1)
+    guest.rt["player_request"] = guest.rt["epoch"]
+    assert guest.call("mistrimulti_event_emit", "profile_request", {"world": "world_1", "uid": uid}, 0)
+    until(lambda: host.rt["player_sessions"][1] is not None and host.rt["player_sessions"][1]["epoch"] == guest.rt["epoch"],
+          "the request did not arrive")
+    assert not any(c[0] == "restore" for c in guest.calls)
+    outage()
+    assert ("restore", profile) in guest.calls, "the record is lost for good: the guest waits forever"
+    print("PASS: player records: a confirmation or record retired while the host had dropped the guest is repeated")
+
+
 # ---- clock, weather and the all-player sleep vote (MistriMultiClock.gml) ----------------------------------
 
 HOUR = 3600
@@ -927,6 +984,7 @@ def test_own_hearts():
 if __name__ == "__main__":
     test_terrain()
     test_player_records()
+    test_player_record_answers_survive_a_drop()
     test_clock_sync()
     test_sleep_vote()
     test_sleep_disconnect_and_late_join()
