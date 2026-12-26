@@ -979,6 +979,25 @@ def test_host_restart_takes_back_a_new_full_chest_without_spilling():
     print("PASS: a host restart takes back a chest placed in the old session without spilling its contents in guests' games")
 
 
+def test_item_gone_before_the_placement_answer():
+    # The guest asks to place a chair, then sells it (or puts it in a chest) before the host's yes arrives. The yes cannot
+    # charge it: the chair must not stay in the world for free.
+    world = make_world(206)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    settle(world, 3000)
+    hold(g1, ITEM_CHAIR, 1)
+    assert use_item(n1, ITEM_CHAIR, 10, 10, location=HOME) is False
+    g1.items[ITEM_CHAIR] = 0                                  # sold while the request is on its way
+    settle(world, 8000)
+    placed = [obj(f, 10, 10) for f in (host, g1, g2)]
+    assert placed == [None] * 3, "a chair that was sold before the answer stayed in the world: " + str(placed)
+    assert g1.items.get(ITEM_CHAIR, 0) == 0, "and none is given back for it"
+    assert_clean(world)
+    print("PASS: an item that left the bag before the host's yes is taken out of the world again, nothing given for it")
+
+
 def test_no_second_placement_of_the_same_item_while_unanswered():
     world = make_world(204)
     host, g1, g2 = fakes(world)
