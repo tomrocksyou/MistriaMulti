@@ -17,6 +17,7 @@
 #macro MISTRIMULTI_RANCH_NAME_MAX 24
 #macro MISTRIMULTI_RANCH_TEXT_MAX 6500
 #macro MISTRIMULTI_RANCH_ANIMALS_MAX 48
+#macro MISTRIMULTI_RANCH_MACHINES_MAX 256
 #macro MISTRIMULTI_RANCH_LEDGER_MAX 400
 #macro MISTRIMULTI_RANCH_WAIT_TICKS 200
 #macro MISTRIMULTI_RANCH_I32 2147483647
@@ -2790,7 +2791,7 @@ function __mistrimulti_ranch_world_record() {
         var key = location_id_to_string(i);
         rec.dc[$ key] = [DECOR.floorings[$ key].flooring, DECOR.wallpapers[$ key].wallpaper];
     }
-    for (var j = 0; j < min(FACTORIES.count(), 32); j++) {
+    for (var j = 0; j < min(FACTORIES.count(), MISTRIMULTI_RANCH_MACHINES_MAX); j++) {
         var f = FACTORIES.get(j);
         var place = mistrimulti_grid_ref(f.parent_grid);
         if (place == undefined) continue;
@@ -2807,7 +2808,7 @@ function __mistrimulti_ranch_world_record() {
 function __mistrimulti_ranch_world_valid(rec) {
     if (!is_struct(rec) || typeof(rec[$ "fx"]) != "bool" || typeof(rec[$ "uf"]) != "bool") return false;
     if (!__mistrimulti_ranch_int(rec[$ "hu"], 0, HomeUpgrade.LEN - 1) || !__mistrimulti_ranch_int(rec[$ "hv"], 0, HomeVariant.LEN - 1)) return false;
-    if (!is_struct(rec[$ "dc"]) || !is_array(rec[$ "fa"]) || array_length(rec.fa) > 32 || !is_struct(rec[$ "pet"])) return false;
+    if (!is_struct(rec[$ "dc"]) || !is_array(rec[$ "fa"]) || array_length(rec.fa) > MISTRIMULTI_RANCH_MACHINES_MAX || !is_struct(rec[$ "pet"])) return false;
     var names = struct_get_names(rec.dc);
     if (array_length(names) > 16) return false;
     for (var i = 0; i < array_length(names); i++) {
