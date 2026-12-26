@@ -110,6 +110,7 @@ function __mistrimulti_ranch_reset(rc) {
     rc.inflight = {};         // duplicate guard for reported actions
     rc.redo = {};             // guest: reported actions the host never decided (connection cut), asked again
     rc.unresolved = [];       // guest: sales whose answer was lost (decided by the next snapshot)
+    rc.unsure = [];           // guest: placements whose answer expired (applied, paid when the snapshot shows them) { d, item, until }
     rc.deferred = {};         // guest: building records for buildings that do not exist yet
     rc.retry = [];            // guest: structures that could not be placed yet
     rc.applied = [];          // guest: placements applied for the current host session { rec, node, grid }
@@ -596,6 +597,7 @@ function __mistrimulti_ranch_session(rc) {
     rc.pool = {};
     rc.inflight = {};
     if (!first) rc.redo = {};     // another host session: what the old one never decided is not asked again
+    rc.unsure = [];
     rc.busy = "";
     rc.photo_out = undefined;     // the photo is still in the bag
     rc.photo_wants = [];
@@ -1109,6 +1111,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     if (ctx.lost || ctx.expired || !is_struct(result)) {
         // The host restarted or forgot the answer: nothing was charged. A sale is decided by the next snapshot.
         if (p.a == "sell") array_push(rc.unresolved, { i: p.i, g: p.g });
+        else if (ctx.expired && p.a == "place" && (p.d[$ "t"] == "f" || p.d[$ "t"] == "b")) __mistrimulti_ranch_unsure_add(rc, p);
         else if (p.a != "pet" && p.a != "rename" && p.a != "move" && p.a != "collect" && p.a != "world") __mistrimulti_ranch_say("The host did not confirm that.");
         mistrimulti_event_emit("ranch_resync", {}, 0);
         return true;
@@ -1135,6 +1138,26 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     }
     __mistrimulti_ranch_reply_effects(rc, p, result);
     return true;
+}
+
+// Guest: a placement the host applied whose answer expired from its cache (docs/EVENT-LAYER.md). Whether it was a yes is not
+// known yet: the piece arriving in the host's state (the snapshot asked for below) is the yes, and it is paid then, once.
+function __mistrimulti_ranch_unsure_add(rc, p) {
+    for (var i = array_length(rc.unsure) - 1; i >= 0; i--) if (rc.n > rc.unsure[i].until) array_delete(rc.unsure, i, 1);
+    if (array_length(rc.unsure) < 16) array_push(rc.unsure, { d: p.d, item: p[$ "item"], until: rc.n + 1200 });
+}
+
+function __mistrimulti_ranch_unsure_check(rc, rec) {
+    for (var i = array_length(rc.unsure) - 1; i >= 0; i--) {
+        var u = rc.unsure[i];
+        var d = u.d;
+        if (rc.n > u.until || string(rec.l) != string(d.l) || rec.k != d.t) continue;
+        if (rec.k == "f" && (rec.x != d.x || rec.y != d.y || rec.o != d.o)) continue;
+        if (rec.k == "b" && (rec.x != (d.x div 2) * 2 || rec.y != (d.y div 2) * 2 || rec.bp != d.bp)) continue;
+        array_delete(rc.unsure, i, 1);
+        __mistrimulti_ranch_place_paid(rc, rec, __mistrimulti_ranch_pay_item(d.it), u.item);
+        return;
+    }
 }
 
 // Guest: the host placed a piece for this player. If the item left the bag while the request was on its way (sold, put in a
@@ -1715,6 +1738,7 @@ function __mistrimulti_ranch_apply_placement(rc, rec) {
         return;
     }
     if (!__mistrimulti_ranch_rec_valid(rec)) return;
+    if (array_length(rc.unsure) > 0) __mistrimulti_ranch_unsure_check(rc, rec);
     if (!__mistrimulti_ranch_place_local(rec) && array_length(rc.retry) < 64) array_push(rc.retry, { rec: rec, until: rc.n + 600 });
 }
 
