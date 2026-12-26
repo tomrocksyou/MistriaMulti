@@ -947,8 +947,7 @@ class HeartsDriver(Driver):
 
     def tick(self, now):
         super().tick(now)
-        if self.node.rt["mode"] == "host":
-            self.node.interp.call("mistrimulti_hearts_tick")
+        self.node.interp.call("mistrimulti_hearts_tick")
 
 
 def gain(node, npc, amount):
@@ -1020,6 +1019,32 @@ def test_shared_hearts_like_the_game():
     print("PASS: shared hearts: a guest's gain stops at the last level, and a level it reaches counts in every game")
 
 
+def test_shared_hearts_set_directly():
+    """A heart value a guest's game writes itself (no npc.heart_points filter) is shared too: raised, never lowered."""
+    world = World(33, {i: FeatureNode for i in range(3)}, loss=0.05, jitter=40)
+    for game in world.games.values():
+        game.feature = HeartsDriver(game, {"v": 1, "hearts": "shared"})
+    host, guest, other = (world.games[i].node for i in range(3))
+    world.run(4000)
+    gain(host, 1, 100)
+    world.run(3000)
+    guest.interp.builtins["NPCS"][1]["heart_points"] = 400          # what a level set by a scene does
+    world.run(4000)
+    assert [hearts(n)[1] for n in (host, guest, other)] == [400] * 3, [hearts(n) for n in (host, guest, other)]
+    # The host gains at the same moment as the guest's write: neither is lost on the way.
+    guest.interp.builtins["NPCS"][2]["heart_points"] = 300
+    gain(host, 2, 50)
+    world.run(4000)
+    assert [hearts(n)[2] for n in (host, guest, other)] == [300] * 3, [hearts(n) for n in (host, guest, other)]
+    before = hearts(host)
+    for bad in ({"n": 1, "s": -1}, {"n": 1, "s": 10 ** 12}, {"n": 1, "s": "9999"}):
+        guest.call("mistrimulti_event_request", "heart_add", bad)
+    guest.call("mistrimulti_event_request", "heart_add", {"n": 1, "s": 5})          # never lowers
+    world.run(3000)
+    assert hearts(host) == before, (hearts(host), before)
+    print("PASS: shared hearts: a value a guest's game sets directly reaches everyone")
+
+
 def test_own_hearts():
     world = World(32, {i: FeatureNode for i in range(2)}, loss=0.05, jitter=40)
     for game in world.games.values():
@@ -1048,4 +1073,5 @@ if __name__ == "__main__":
     test_clock_untrusted_input()
     test_shared_hearts()
     test_shared_hearts_like_the_game()
+    test_shared_hearts_set_directly()
     test_own_hearts()

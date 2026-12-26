@@ -263,6 +263,37 @@ def test_guest_unlocks_for_everyone():
     print("PASS: a guest's heart events and hearts unlock the pot, the tree, the shop item for everybody; nobody else's hearts or history change")
 
 
+def test_nested_or_groups():
+    """A heart requirement inside an "or" group (also a nested one) is shared like a plain one."""
+    world = make_world(63, guests=1)
+    host = nodes(world)[0]
+    fake = host.fake
+    hu = host.data({"facts": {}, "rewritten": 0, "made": 0, "error": ""})
+    inner = r(or_=[r(hearts=[A([HAYDEN, 5])]), r(seen=["narrows_secret"])])
+    req = r(or_=[inner, r(partner=[ADELINE])])
+    rewrite = lambda rq: host.call("__mistrimulti_hu_rewrite", rq, hu)
+    assert not fake.passes(req)
+    assert rewrite(req) is True
+    assert "mm_hl_hayden_5" in hu["facts"], hu["facts"]
+    assert not fake.passes(req)
+    fake.facts["mm_hl_hayden_5"] = True
+    assert fake.passes(req), "another player's hearts unlock the nested branch"
+    once = gml.to_json(req)
+    assert rewrite(req) is False and gml.to_json(req) == once, "a second session rewrites nothing"
+    # A top-level heart part beside an "or" group: both are rewritten, once.
+    both = r(hearts=[A([HAYDEN, 6])], or_=[r(seen=["adeline_two_hearts"]), r(seen=["narrows_secret"])])
+    assert rewrite(both) is True
+    fake.facts.update({"mm_hl_hayden_6": True, "mm_hs_adeline_two_hearts": True})
+    assert fake.passes(both)
+    once = gml.to_json(both)
+    assert rewrite(both) is False and gml.to_json(both) == once
+    # A requirement that also asks about romance stays as the game wrote it, its groups included.
+    personal = r(dating_someone=True, or_=[r(hearts=[A([HAYDEN, 7])])])
+    once = gml.to_json(personal)
+    assert rewrite(personal) is False and gml.to_json(personal) == once
+    print("PASS: heart requirements inside or-groups are shared")
+
+
 def test_romance_stays_personal():
     world = make_world(302, loss=0.05, jitter=30)
     wait_ready(world)

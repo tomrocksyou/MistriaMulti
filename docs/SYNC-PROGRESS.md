@@ -121,6 +121,9 @@ children facts, skill levels. The mod restores the field and then **clears the f
 Facts that cannot be derived from a field and that the data files write (date counters such as `da_<npc>_<date>`, dialogue
 progress) are personal in nature and are **not carried**: a guest starts with the host's values.
 
+The quest a festival starts and ends by itself is personal as well, whatever its category (section `quests`; an active one
+carries the day it was captured and is only restored on that day).
+
 ## Relationships and romance
 
 **Personal.** Friendship points, gift/talk flags, known preferences and the relationship status (best friend, dating, fiancé,
@@ -145,8 +148,8 @@ per villager; a guest's gain (the game's `npc.heart_points` filter) is sent to t
 broadcast (`hearts`), and a guest's own record no longer restores hearts. Relationship status, dates, marriage and heart
 events stay per player (several players may still date and marry the same villager). Options are stored in
 `worlds/<world>/options.json` on the host and sent in the host's frame (`o`). Code: `MistriMultiHearts.gml`; tests:
-`test_event_features.py` (`test_shared_hearts`, `test_own_hearts`). A heart level set directly by a cutscene in a guest's game is
-not shared.
+`test_event_features.py` (`test_shared_hearts`, `test_own_hearts`). A value a guest's game writes past that filter (a heart level set
+by a cutscene) is noticed as a rise above the host's last value and shared too; a value lowered that way is not.
 
 ### Same villager (decided)
 

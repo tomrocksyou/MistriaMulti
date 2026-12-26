@@ -58,14 +58,35 @@ function __mistrimulti_hu_blockers() {
         Requirement.DefeatedMonster, Requirement.Custom];
 }
 
-// Rewrites one parsed requirement (an array indexed by Requirement) as described above. Returns true if it changed it.
-// A requirement already rewritten has no heart part left at its top level, so a second call does nothing. `unless` (optional)
+// Is this the "or" this file made (its second branch asks for one of the shared facts)?
+function __mistrimulti_hu_is_made(req) {
+    var any = req[Requirement.Or];
+    if (!is_array(any) || array_length(any) != 2 || !is_array(any[1]) || array_length(any[1]) != Requirement.LEN) return false;
+    var facts = any[1][Requirement.WorldFactIs];
+    if (!is_array(facts)) return false;
+    for (var i = 0; i < array_length(facts); i++) {
+        var name = facts[i][0];
+        if (string_pos(MISTRIMULTI_HU_SCENE, name) == 1 || string_pos(MISTRIMULTI_HU_LEVEL, name) == 1) return true;
+    }
+    return false;
+}
+
+// Rewrites one parsed requirement (an array indexed by Requirement) as described above, the requirements inside its "or"
+// groups first. Returns true if it changed anything. A second call does nothing. `unless` (optional)
 // is a requirement that must NOT pass for the shared branch: see the world mods below.
-function __mistrimulti_hu_rewrite(req, hu, unless = undefined) {
+function __mistrimulti_hu_rewrite(req, hu, unless = undefined, depth = 0) {
     if (!is_array(req) || array_length(req) != Requirement.LEN) return false;
     if (unless != undefined && __mistrimulti_hu_present(req[Requirement.Invert])) return false;
     var block = __mistrimulti_hu_blockers();
     for (var i = 0; i < array_length(block); i++) if (__mistrimulti_hu_present(req[block[i]])) return false;
+    if (__mistrimulti_hu_is_made(req)) return false;
+    var inner = false;
+    var groups = req[Requirement.Or];
+    if (is_array(groups) && depth < 4) {
+        for (var i = 0; i < array_length(groups); i++) {
+            if (__mistrimulti_hu_rewrite(groups[i], hu, unless, depth + 1)) inner = true;
+        }
+    }
     var keep = [];
     var add = [];
     var found = [];
@@ -86,13 +107,13 @@ function __mistrimulti_hu_rewrite(req, hu, unless = undefined) {
             var e = hearts[i];
             // A shape this file does not know: leave the requirement as the game wrote it. (is_numeric: the npc id is an enum
             // value and the level comes from the data parser, either may be an int64, which is_real does not accept.)
-            if (!is_array(e) || array_length(e) != 2 || !is_numeric(e[0]) || !is_numeric(e[1]) || e[0] < 0 || e[0] >= NpcId.LEN) return false;
+            if (!is_array(e) || array_length(e) != 2 || !is_numeric(e[0]) || !is_numeric(e[1]) || e[0] < 0 || e[0] >= NpcId.LEN) return inner;
             var level = floor(e[1]);
             array_push(add, [MISTRIMULTI_HU_LEVEL + npc_id_to_string(e[0]) + "_" + string(level), true]);
             array_push(found, { k: "l", npc: e[0], level: level });
         }
     }
-    if (array_length(add) == 0) return false;
+    if (array_length(add) == 0) return inner;
     var orig = array_create(Requirement.LEN, undefined);
     var subst = array_create(Requirement.LEN, undefined);
     for (var i = 0; i < Requirement.LEN; i++) {

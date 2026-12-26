@@ -108,6 +108,21 @@ def test_a_guest_marriage_never_touches_the_host_or_another_record():
     print("PASS: a guest marrying the host's spouse changes nothing of the host's romance data nor any other player's record")
 
 
+def test_claims_for_a_joiner_survive_a_full_queue():
+    world, (host, alice, bob) = start(77)
+    alice.engine.facts["cara_status"] = "dating"
+    world.run(9000)
+    assert tp.claims(bob) == {"cara": [ALICE]}, tp.claims(bob)
+    # Bob joins (again) at a moment when the host's queue has no room: its claims must still arrive.
+    bob.rt["romance_view"].clear()
+    while host.call("mistrimulti_event_emit", "test_filler", {}):
+        pass
+    host.call("mistrimulti_romance_peer", 2, True, "x")
+    world.run(9000)
+    assert tp.claims(bob) == {"cara": [ALICE]}, tp.claims(bob)
+    print("PASS: a joining game's romance claims are retried when the queue is full")
+
+
 def test_old_revoke_is_ignored():
     world, (host, alice) = start(72, guests=1)
     alice.engine.facts["cara_status"] = "dating"
