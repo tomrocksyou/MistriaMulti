@@ -287,6 +287,7 @@ class SimGame:
         self.warnings = []
         self.phase = world.rng.randint(0, 49)
         self.feature = None
+        self.frozen = False        # the game thread hangs; its helper keeps sending the last frame
         self.trace = hashlib.sha256()
 
     def log(self, key, text):
@@ -366,7 +367,7 @@ class World:
                 if helper.alive:
                     helper.step(now)
             for game in list(self.games.values()):
-                if (now + game.phase) % 50 < 10:
+                if not game.frozen and (now + game.phase) % 50 < 10:
                     game.bridge_tick(now)
             if check is not None:
                 check()

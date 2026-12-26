@@ -154,8 +154,8 @@ short, long or all-zero file means "no session". The launcher deletes all `world
   version-1 header, status 3, the text "Update MistriaMulti: the world download now needs a login" in the name field, and no
   data: the old client reports "invalid reply" (menu code 43) instead of hanging. A new client that talks to an old host
   gets its connection closed after the REQUEST and reports code 7. Both sides need the same release.
-- Every wait is bounded (3 s per request or proof read, 5 s for the client's challenge and header waits, 15 s for data) and one
-  connection is served at a time. The Linux host sends with `MSG_NOSIGNAL`, so a client that hangs up cannot kill the launcher.
+- Every wait is bounded (3 s per request or proof read, 30 s for the client's challenge wait, 5 s for its header wait, 15 s for data)
+  and one connection is served at a time, so the challenge wait covers another guest's download in progress. The Linux host sends with `MSG_NOSIGNAL`, so a client that hangs up cannot kill the launcher.
   The HMAC is built on each program's own SHA-256 (`common/hmac.inc`: bcrypt on Windows, `linux/sha256.inc` on Linux).
 - Client result codes: 0 ok, 1 cannot connect, 2 the host has no world yet, 3 invalid reply, 4 checksum mismatch, 5 cannot
   write, 6 out of memory, 7 refused (no joined session, wrong proof, unsigned or edited reply, or a host that does not speak

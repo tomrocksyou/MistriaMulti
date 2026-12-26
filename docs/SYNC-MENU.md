@@ -213,6 +213,10 @@ and the New Game wrapper (`mistrimulti_title_enter_game`) ignores the button whi
   presses New Game and Load Game again. Not covered: the "Continue world / New world" popup the game shows AFTER Start playing (a host
   who presses Escape there is in the multiplayer save space with a running host session; New Game still works, and the title screen stops the session).
 
+- **Singleplayer ends it too.** After Start playing, Escape on "Continue world / New world" (or backing out of the Load menu) leaves the
+  session running with no title screen in between. Choosing Singleplayer then sends `stop` and switches the multiplayer runtime off
+  (`mistrimulti_menu_leave_multiplayer`). Starting to host or join again also forgets the choices of an abandoned New world.
+
 ## Which world does a guest get? (finding 2 of the 0.4.5 real-game test)
 
 The host started a NEW world (New Game > Multiplayer > Host a game > Start a new world) without saving. The guest joined and downloaded the host's
@@ -222,7 +226,7 @@ character carried the old world's progress. The identity of a world is the game'
 
 1. **The host publishes the world it plays** (`menu/world.txt`, above). The launcher serves only that world's newest save, signs the id and a
    "saved" flag into the world header, answers a world that was never saved with status 4, and repeats the facts in the discovery answer (`docs/PROTOCOL.md`, "World info").
-2. **The guest compares before it enters.** After the download the launcher reports `hw`, `hf`, `dw`. The mod enters when the world that arrived
+2. **The guest compares before it enters** (and New Game > Multiplayer enters the save whose game id is `dw`, not simply the newest of all the hosts' worlds). After the download the launcher reports `hw`, `hf`, `dw`. The mod enters when the world that arrived
    is the world the host plays (`hw == dw`) or when nothing was said (`0`: an older host or launcher). Otherwise:
    - the host's world is not saved: error 48 "The host has started a new world but has not saved it yet. Ask them to sleep or save once, then press Join again." (**Try again** joins the same host again);
    - the host changed world while the guest was downloading (`hw != dw`): error 49, the session is stopped, **Try again** downloads again;

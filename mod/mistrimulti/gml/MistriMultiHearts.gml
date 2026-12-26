@@ -8,6 +8,8 @@
 // (talking, gifts: the game's npc.heart_points filter) is not applied locally; it is asked of the host ("heart_add"),
 // which adds it once and sends every villager's points to everybody ("hearts"). Dating, engagement and marriage stay per
 // player (several players may be with the same villager; MistriMultiProgress.gml). Heart events and romance scenes stay private.
+// A value a guest's game writes itself, past the filter (a heart level set by a scene), is seen as a rise above the host's last
+// value and sent as "at least this much": the host raises to it, never lowers.
 #macro MISTRIMULTI_HEARTS_MAX_ADD 5000
 
 // build: who may place, move and pick up furniture and decorations and place blueprints ("all", or "host" only; docs/SYNC-FURNITURE.md).
@@ -102,12 +104,20 @@ function mistrimulti_hearts_request(player, data, ctx) {
     if (player == r.id || !is_struct(peer) || peer[$ "active"] != true || !mistrimulti_hearts_shared() || !is_struct(data)) return { ok: false };
     var n = data[$ "n"];
     var a = data[$ "a"];
-    if (!is_real(n) || n != floor(n) || n < 0 || n >= NpcId.LEN || !is_real(a) || a <= 0 || a > MISTRIMULTI_HEARTS_MAX_ADD) return { ok: false };
+    var s = data[$ "s"];
+    if (!is_real(n) || n != floor(n) || n < 0 || n >= NpcId.LEN) return { ok: false };
     var npc = NPCS[n];
     var old = npc.heart_level();
-    // As Npc.add_heart_points: the filter runs before the game's own "already at the last level" check, so the guest asks anyway.
-    if (old >= 10) return { ok: true };
-    npc.heart_points += a;
+    if (s != undefined) {
+        if (!is_real(s) || s <= 0 || s > 100000000) return { ok: false };
+        if (s <= npc.heart_points) return { ok: true };
+        npc.heart_points = s;
+    } else {
+        if (!is_real(a) || a <= 0 || a > MISTRIMULTI_HEARTS_MAX_ADD) return { ok: false };
+        // As Npc.add_heart_points: the filter runs before the game's own "already at the last level" check, so the guest asks anyway.
+        if (old >= 10) return { ok: true };
+        npc.heart_points += a;
+    }
     npc.report_hearts();
     __mistrimulti_hearts_gained(n, npc, old);
     __mistrimulti_hearts().dirty = true;
@@ -138,6 +148,10 @@ function mistrimulti_hearts_event(player, data, ctx) {
     var p = data[$ "p"];
     if (!is_array(p) || array_length(p) != NpcId.LEN) return true;
     for (var i = 0; i < NpcId.LEN; i++) if (!is_real(p[i]) || p[i] < 0 || p[i] > 100000000) return true;
+    __mistrimulti_hearts_send_raises();     // before the host's values replace them
+    var h = __mistrimulti_hearts();
+    h.base = p;
+    h.key = __mistrimulti_hearts_session();
     for (var i = 0; i < NpcId.LEN; i++) {
         var npc = NPCS[i];
         if (npc.heart_points == p[i]) continue;
@@ -149,11 +163,33 @@ function mistrimulti_hearts_event(player, data, ctx) {
     return true;
 }
 
+// The world sessions a guest's copy of the host's values belongs to.
+function __mistrimulti_hearts_session() {
+    var ev = __mistrimulti_runtime().ev;
+    return ev.stream + "|" + ev.host_stream;
+}
+
+// Guest: values above the host's last ones were written by this game itself.
+function __mistrimulti_hearts_send_raises() {
+    var h = __mistrimulti_hearts();
+    if (h[$ "key"] != __mistrimulti_hearts_session()) return;
+    for (var i = 0; i < NpcId.LEN; i++) {
+        var points = NPCS[i].heart_points;
+        if (points <= h.base[i]) continue;
+        if (mistrimulti_event_request("heart_add", { n: i, s: points }) != undefined) h.base[i] = points;
+    }
+}
+
 // Host, every bridge tick: send the hearts when they changed (the host's own gifts too) or somebody joined.
+// Guests: send what this game wrote itself.
 function mistrimulti_hearts_tick() {
     var r = __mistrimulti_runtime();
-    if (r.mode != "host" || r.mask == 0 || !mistrimulti_hearts_shared()) return;
+    if (r.mask == 0 || !mistrimulti_hearts_shared()) return;
     try {
+        if (r.mode != "host") {
+            if ((r.mask & 1) != 0) __mistrimulti_hearts_send_raises();
+            return;
+        }
         var h = __mistrimulti_hearts();
         var p = array_create(NpcId.LEN, 0);
         for (var i = 0; i < NpcId.LEN; i++) p[i] = NPCS[i].heart_points;

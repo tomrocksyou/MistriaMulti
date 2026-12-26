@@ -256,6 +256,63 @@ def test_player_records():
           "refused, record restored after re-entry, out-of-order revision ignored")
 
 
+def test_player_record_answers_survive_a_drop():
+    """The host drops a guest (10 s without a packet) and retires what it had queued for it, among that the answers of the
+    record handshake. When the same guest session is back, a saved confirmation or a record it never got must be repeated."""
+    world = make_world(23, guests=1)
+    host, guest = world.games[0].node, world.games[1].node
+
+    def until(condition, label):
+        for _ in range(1000):
+            if condition():
+                return
+            world.run(10)
+        raise AssertionError(label)
+
+    def outage():
+        world.net.block(1, 0)
+        world.run(13000)
+        assert (host.rt["mask"] & 2) == 0, "the host did not drop the guest"
+        # What mistrimulti_player_data_tick does on a guest that lost the host.
+        assert (guest.rt["mask"] & 1) == 0
+        guest.rt["player_ready"] = False
+        world.net.partition(1, 0, False)
+        world.run(10000)
+
+    world.run(4000)
+    uid = guest.rt["uid"]
+    guest.rt["player_request"] = guest.rt["epoch"]
+    assert guest.call("mistrimulti_event_emit", "profile_request", {"world": "world_1", "uid": uid}, 0)
+    world.run(3000)
+    assert guest.calls == [("fresh",)]
+    guest.rt["progress_core_loaded"] = guest.rt["progress_loaded"] = True      # as the real fresh start leaves them
+    # profile_saved is lost: the host stores the upload, its confirmation never arrives.
+    profile = {"v": 1, "uid": uid, "world": "world_1", "n": 1}
+    guest.rt["player_revision"] = 1
+    guest.rt["player_signature"] = json.dumps(profile)
+    assert guest.interp.call("mistrimulti_player_send", "profile_update", 0, guest.rt["epoch"], 1, guest.data(profile))
+    world.net.block(0, 1)
+    until(lambda: uid in host.store, "the upload did not arrive")
+    outage()
+    assert guest.rt["player_saved_revision"] == 1, "the confirmation is lost for good: the guest never checkpoints again"
+    assert guest.rt["player_ready"] is True, "the guest never checkpoints again: it stayed not ready"
+    # profile_record is lost: a guest that re-entered asks, the record is retired before it arrives.
+    guest.interp.call("mistrimulti_player_reset_session")
+    guest.rt["player_request"] = ""
+    guest.rt["player_signature"] = ""
+    guest.rt["player_ready"] = False
+    world.run(3000)
+    world.net.block(0, 1)
+    guest.rt["player_request"] = guest.rt["epoch"]
+    assert guest.call("mistrimulti_event_emit", "profile_request", {"world": "world_1", "uid": uid}, 0)
+    until(lambda: host.rt["player_sessions"][1] is not None and host.rt["player_sessions"][1]["epoch"] == guest.rt["epoch"],
+          "the request did not arrive")
+    assert not any(c[0] == "restore" for c in guest.calls)
+    outage()
+    assert ("restore", profile) in guest.calls, "the record is lost for good: the guest waits forever"
+    print("PASS: player records: a confirmation or record retired while the host had dropped the guest is repeated")
+
+
 # ---- clock, weather and the all-player sleep vote (MistriMultiClock.gml) ----------------------------------
 
 HOUR = 3600
@@ -890,8 +947,7 @@ class HeartsDriver(Driver):
 
     def tick(self, now):
         super().tick(now)
-        if self.node.rt["mode"] == "host":
-            self.node.interp.call("mistrimulti_hearts_tick")
+        self.node.interp.call("mistrimulti_hearts_tick")
 
 
 def gain(node, npc, amount):
@@ -963,6 +1019,32 @@ def test_shared_hearts_like_the_game():
     print("PASS: shared hearts: a guest's gain stops at the last level, and a level it reaches counts in every game")
 
 
+def test_shared_hearts_set_directly():
+    """A heart value a guest's game writes itself (no npc.heart_points filter) is shared too: raised, never lowered."""
+    world = World(33, {i: FeatureNode for i in range(3)}, loss=0.05, jitter=40)
+    for game in world.games.values():
+        game.feature = HeartsDriver(game, {"v": 1, "hearts": "shared"})
+    host, guest, other = (world.games[i].node for i in range(3))
+    world.run(4000)
+    gain(host, 1, 100)
+    world.run(3000)
+    guest.interp.builtins["NPCS"][1]["heart_points"] = 400          # what a level set by a scene does
+    world.run(4000)
+    assert [hearts(n)[1] for n in (host, guest, other)] == [400] * 3, [hearts(n) for n in (host, guest, other)]
+    # The host gains at the same moment as the guest's write: neither is lost on the way.
+    guest.interp.builtins["NPCS"][2]["heart_points"] = 300
+    gain(host, 2, 50)
+    world.run(4000)
+    assert [hearts(n)[2] for n in (host, guest, other)] == [300] * 3, [hearts(n) for n in (host, guest, other)]
+    before = hearts(host)
+    for bad in ({"n": 1, "s": -1}, {"n": 1, "s": 10 ** 12}, {"n": 1, "s": "9999"}):
+        guest.call("mistrimulti_event_request", "heart_add", bad)
+    guest.call("mistrimulti_event_request", "heart_add", {"n": 1, "s": 5})          # never lowers
+    world.run(3000)
+    assert hearts(host) == before, (hearts(host), before)
+    print("PASS: shared hearts: a value a guest's game sets directly reaches everyone")
+
+
 def test_own_hearts():
     world = World(32, {i: FeatureNode for i in range(2)}, loss=0.05, jitter=40)
     for game in world.games.values():
@@ -981,6 +1063,7 @@ if __name__ == "__main__":
     test_terrain()
     test_terrain_refused_late()
     test_player_records()
+    test_player_record_answers_survive_a_drop()
     test_clock_sync()
     test_sleep_vote()
     test_sleep_disconnect_and_late_join()
@@ -990,4 +1073,5 @@ if __name__ == "__main__":
     test_clock_untrusted_input()
     test_shared_hearts()
     test_shared_hearts_like_the_game()
+    test_shared_hearts_set_directly()
     test_own_hearts()

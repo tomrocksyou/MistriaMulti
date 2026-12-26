@@ -94,6 +94,10 @@ session (same slot, epoch and identity); anything else is ignored.
   Load Game. The guest is normally sent to its title screen after 2 s (`SYNC-GUESTSAVE.md`); joining again from there through **New
   Game** is a new entry and asks, through **Load Game** it does not.
 
+**Only the host noticed the drop.** When the host had dropped a guest (10 s silent, or set aside as hung), the answers queued for it were retired.
+Once the same guest session is back the host sends `profile_resync`: a guest with its character sends an unconfirmed upload again,
+a guest still waiting sends `profile_request` again (and the host builds its answer afresh).
+
 ### Choosing between your characters (history)
 
 Only **a player's own** characters in **that world** are ever listed: the history is keyed by the identity and the world key, so

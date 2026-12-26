@@ -573,26 +573,40 @@ function mistrimulti_progress_restore_inbox(v) {
 }
 
 // ---- personal quests ----------------------------------------------------------------------------------------------------------
-// Story quests are the world's story and stay with the host. Every other category (crown, challenges, heart, fetch) is personal.
+// Story quests are the world's story and stay with the host. Every other category (crown, challenges, heart, fetch) is personal,
+// and so is the quest a festival starts and ends by itself in every game (whatever its category): the story sync does not mirror
+// it, so without the record a guest that rejoins during the festival would get the host's copy of it.
 
 function mistrimulti_progress_quest_personal(name) {
     var quest = QUESTS.get(name);
     return quest != undefined && quest.category != QuestCategory.Story;
 }
 
+function mistrimulti_progress_festival_quest(name) {
+    try {
+        for (var i = 0; i < FestivalId.LEN; i++) if (FESTIVALS[i].prototype[$ "associated_quest"] == name) return true;
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_festival_quest", "mistrimulti", "Festival quests could not be read: " + string(e));
+    }
+    return false;
+}
+
 function mistrimulti_progress_capture_quests() {
     var active = [];
     var keys = QUEST_LOG.active.keys();
     for (var i = 0; i < array_length(keys); i++) {
-        if (!mistrimulti_progress_quest_personal(keys[i])) continue;
+        var festival = mistrimulti_progress_festival_quest(keys[i]);
+        if (!festival && !mistrimulti_progress_quest_personal(keys[i])) continue;
         var quest = QUEST_LOG.active.get(keys[i]);
-        array_push(active, { name: keys[i], task: quest.current_stage, board: clone_value(quest.blackboard.inner) });
+        var entry = { name: keys[i], task: quest.current_stage, board: clone_value(quest.blackboard.inner) };
+        if (festival) entry.day = CALENDAR.time;    // only the same day's state of it is ever restored
+        array_push(active, entry);
     }
     var done = [];
     var times = {};
     keys = QUEST_LOG.completed.keys();
     for (var i = 0; i < array_length(keys); i++) {
-        if (!mistrimulti_progress_quest_personal(keys[i])) continue;
+        if (!mistrimulti_progress_festival_quest(keys[i]) && !mistrimulti_progress_quest_personal(keys[i])) continue;
         array_push(done, keys[i]);
         times[$ keys[i]] = QUEST_LOG.completion_timestamps.get(keys[i]) ?? 0;
     }
@@ -616,26 +630,27 @@ function mistrimulti_progress_restore_quests(v) {
     var touched = [];
     var keys = QUEST_LOG.active.keys();
     for (var i = 0; i < array_length(keys); i++) {
-        if (!mistrimulti_progress_quest_personal(keys[i])) continue;
+        if (!mistrimulti_progress_quest_personal(keys[i]) || mistrimulti_progress_festival_quest(keys[i])) continue;
         QUEST_LOG.active.remove(keys[i]);
         array_push(touched, keys[i]);
     }
     keys = QUEST_LOG.completed.keys();
     for (var i = 0; i < array_length(keys); i++) {
-        if (!mistrimulti_progress_quest_personal(keys[i])) continue;
+        if (!mistrimulti_progress_quest_personal(keys[i]) || mistrimulti_progress_festival_quest(keys[i])) continue;
         QUEST_LOG.completed.remove(keys[i]);
         QUEST_LOG.completion_timestamps.remove(keys[i]);
         array_push(touched, keys[i]);
     }
     for (var i = 0; i < array_length(v.done); i++) {
-        if (!mistrimulti_progress_quest_personal(v.done[i])) continue;
+        if (!mistrimulti_progress_quest_personal(v.done[i]) || mistrimulti_progress_festival_quest(v.done[i])) continue;
         QUEST_LOG.completed.insert(v.done[i]);
         QUEST_LOG.completion_timestamps.insert(v.done[i], v.times[$ v.done[i]] ?? 0);
         array_push(touched, v.done[i]);
     }
     for (var i = 0; i < array_length(v.active); i++) {
         var entry = v.active[i];
-        if (!mistrimulti_progress_quest_personal(entry.name) || QUEST_LOG.completed.contains(entry.name)) continue;
+        if (!mistrimulti_progress_quest_personal(entry.name) || mistrimulti_progress_festival_quest(entry.name)
+            || QUEST_LOG.completed.contains(entry.name)) continue;
         var quest = QUESTS.get(entry.name);
         if (entry.task >= quest.tasks.count()) continue;
         // Not QUEST_LOG.start: it would also place the quest's turn-in boxes in this game's copy of the host's world.
@@ -644,6 +659,7 @@ function mistrimulti_progress_restore_quests(v) {
         QUEST_LOG.active.insert(entry.name, active);
         array_push(touched, entry.name);
     }
+    mistrimulti_progress_restore_festival_quests(v, touched);
     MANUAL_QUEST_UNLOCKS.clear();
     for (var i = 0; i < array_length(v.manual); i++) MANUAL_QUEST_UNLOCKS.insert(v.manual[i]);
     REQUEST_BOARD_READ_ENTRIES.clear();
@@ -652,6 +668,45 @@ function mistrimulti_progress_restore_quests(v) {
     for (var i = 0; i < array_length(touched); i++) {
         T2R.write("quest_" + touched[i] + "_complete", QUEST_LOG.completed.contains(touched[i]));
         T2R.write("quest_" + touched[i] + "_in_progress", QUEST_LOG.active.contains_key(touched[i]));
+    }
+}
+
+// A festival's own quest. The record's state counts only if it is today's: finished today, or active and captured today.
+// Otherwise, while the world's copy says the festival is running (the quest active, or finished today), the player starts it at
+// the first task, as the calendar does. Any other time the world's copy is left alone: an old record must not bring it back.
+function mistrimulti_progress_restore_festival_quests(v, touched) {
+    var names = [];
+    try {
+        for (var i = 0; i < FestivalId.LEN; i++) {
+            var quest = FESTIVALS[i].prototype[$ "associated_quest"];
+            if (is_string(quest)) array_push(names, quest);
+        }
+    } catch (e) { return; }
+    var today = CALENDAR.time;
+    for (var i = 0; i < array_length(names); i++) {
+        var name = names[i];
+        var quest = QUESTS.get(name);
+        if (quest == undefined) continue;
+        var done = mistrimulti_progress_listed(v.done, name) && v.times[$ name] == today;
+        var mine = undefined;
+        for (var j = 0; j < array_length(v.active); j++) {
+            if (v.active[j].name == name && v.active[j][$ "day"] == today && v.active[j].task < quest.tasks.count()) mine = v.active[j];
+        }
+        var running = QUEST_LOG.active.contains_key(name)
+            || (QUEST_LOG.completed.contains(name) && QUEST_LOG.completion_timestamps.get(name) == today);
+        if (!done && mine == undefined && !running) continue;
+        QUEST_LOG.active.remove(name);
+        QUEST_LOG.completed.remove(name);
+        QUEST_LOG.completion_timestamps.remove(name);
+        if (done) {
+            QUEST_LOG.completed.insert(name);
+            QUEST_LOG.completion_timestamps.insert(name, today);
+        } else {
+            var active = new ActiveQuest(quest, name, mine == undefined ? 0 : mine.task);
+            if (mine != undefined) active.blackboard.inner = clone_value(mine.board);
+            QUEST_LOG.active.insert(name, active);
+        }
+        array_push(touched, name);
     }
 }
 
@@ -1611,7 +1666,9 @@ function mistrimulti_romance_publish() {
 // Host: a game just joined; it missed the earlier claim events.
 function mistrimulti_romance_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
-    if (joined && r.mode == "host" && r.player_ready) mistrimulti_event_emit("romance_claims", { claims: r.romance, spouses: r.romance_spouse }, slot);
+    if (!joined || r.mode != "host" || !r.player_ready) return;
+    // A full queue: the next publish (mistrimulti_romance_publish) sends them to everybody instead.
+    if (!mistrimulti_event_emit("romance_claims", { claims: r.romance, spouses: r.romance_spouse }, slot)) r.romance_dirty = true;
 }
 
 // romance_claims: the host's registry. romance_revoke (sent by versions with the old one-partner rule) is ignored: no message

@@ -30,6 +30,7 @@
 #macro MISTRIMULTI_EV_DONE_BYTES 65536
 #macro MISTRIMULTI_EV_REQ_STREAMS 16
 #macro MISTRIMULTI_EV_ACK_HOT_TICKS 90
+#macro MISTRIMULTI_EV_STALL_TICKS 900
 #macro MISTRIMULTI_EV_FNV_OFFSET 2166136261
 
 // ---- lifecycle ---------------------------------------------------------------------------------------
@@ -59,6 +60,7 @@ function mistrimulti_events_reset() {
     ev.pending_ids = [];
     ev.next_request = 1;
     ev.resend = false;
+    ev.resend_n = 0;
     ev.local = [];
     ev.req = {};
     ev.req_order = [];
@@ -66,6 +68,9 @@ function mistrimulti_events_reset() {
     ev.errors = 0;
     ev.stalls = 0;
     ev.gaps = 0;
+    ev.ack_seen = array_create(8, 0);
+    ev.ack_at = array_create(8, 0);
+    ev.lag = array_create(8, false);
 }
 
 function mistrimulti_event_register(kind, handlers) {
@@ -167,7 +172,10 @@ function mistrimulti_events_receive(slot, frame) {
         rx.blob = undefined;
         ev.gaps++;
         ev.ack_hot = r.ticks + MISTRIMULTI_EV_ACK_HOT_TICKS;
-        if (slot == 0 && r.id != 0) ev.resend = true;
+        if (slot == 0 && r.id != 0) {
+            ev.resend = true;
+            ev.resend_n = 0;
+        }
         __mistrimulti_ev_notify("on_gap", slot, e.b, expected);
     }
     var q = e.q;
@@ -192,6 +200,7 @@ function mistrimulti_events_receive(slot, frame) {
 
 function mistrimulti_events_tick() {
     var ev = __mistrimulti_runtime().ev;
+    __mistrimulti_ev_lag();
     __mistrimulti_ev_peers();
     __mistrimulti_ev_retire();
     if (ev.resend) __mistrimulti_ev_resend_pending();
@@ -272,7 +281,7 @@ function __mistrimulti_ev_valid(e) {
 
 function __mistrimulti_ev_live(slot) {
     var r = __mistrimulti_runtime();
-    if (slot == r.id || (r.mask & (1 << slot)) == 0) return false;
+    if (slot == r.id || (r.mask & (1 << slot)) == 0 || r.ev.lag[slot]) return false;
     var f = r.peers[slot];
     return is_struct(f) && __mistrimulti_ev_valid(f[$ "ev"]);
 }
@@ -549,9 +558,63 @@ function __mistrimulti_ev_fail_pending() {
 function __mistrimulti_ev_resend_pending() {
     var ev = __mistrimulti_runtime().ev;
     for (var i = 0; i < array_length(ev.pending_ids); i++) {
-        if (!__mistrimulti_ev_push("~q", ev.pending[$ ev.pending_ids[i]], 0, ev.host_stream)) return;
+        var p = ev.pending[$ ev.pending_ids[i]];
+        if (p.n <= ev.resend_n) continue;      // queued by an earlier tick of this resend
+        if (!__mistrimulti_ev_push("~q", p, 0, ev.host_stream)) return;
+        ev.resend_n = p.n;
     }
     ev.resend = false;
+}
+
+// The highest of this game's events the peer says it has delivered (0 while it has not seen this stream).
+function __mistrimulti_ev_ack_of(slot) {
+    var r = __mistrimulti_runtime();
+    var f = r.peers[slot];
+    var e = is_struct(f) ? f[$ "ev"] : undefined;
+    if (!__mistrimulti_ev_valid(e) || !is_string(e.c[r.id]) || e.c[r.id] != r.ev.stream || !is_real(e.a[r.id])) return 0;
+    return e.a[r.id];
+}
+
+// A peer that stays present but acknowledges nothing (its game hangs) would hold everyone else back.
+function __mistrimulti_ev_lag() {
+    var r = __mistrimulti_runtime();
+    var ev = r.ev;
+    for (var p = 0; p < 8; p++) {
+        if (p == r.id || (p == 0 && r.id != 0)) continue;
+        var f = r.peers[p];
+        if ((r.mask & (1 << p)) == 0 || !is_struct(f) || !__mistrimulti_ev_valid(f[$ "ev"])) {
+            ev.lag[p] = false;
+            ev.ack_at[p] = r.ticks;
+            ev.ack_seen[p] = 0;
+            continue;
+        }
+        var ack = __mistrimulti_ev_ack_of(p);
+        if (ev.lag[p]) {
+            // Back once it has caught up with what was retired without it.
+            var base = array_length(ev.out) > 0 ? ev.out[0].s : ev.next;
+            if (is_string(f.ev.c[r.id]) && f.ev.c[r.id] == ev.stream && ack >= base - 1) {
+                ev.lag[p] = false;
+                ev.ack_at[p] = r.ticks;
+                ev.ack_seen[p] = ack;
+            }
+            continue;
+        }
+        if (ack != ev.ack_seen[p] || ack >= ev.next - 1) {
+            ev.ack_seen[p] = ack;
+            ev.ack_at[p] = r.ticks;
+            continue;
+        }
+        if (r.ticks - ev.ack_at[p] < MISTRIMULTI_EV_STALL_TICKS) continue;
+        // Only when it is in the way: the queue is nearly full, or others wait for events behind its window.
+        var blocking = array_length(ev.out) >= MISTRIMULTI_EV_QUEUE_EVENTS * 3 / 4
+            || ev.out_bytes >= MISTRIMULTI_EV_QUEUE_BYTES * 3 / 4;
+        if (!blocking && ev.out_bytes >= MISTRIMULTI_EV_WINDOW_BYTES) {
+            for (var o = 0; o < 8; o++) {
+                if (o != p && __mistrimulti_ev_live(o) && __mistrimulti_ev_ack_of(o) > ack) blocking = true;
+            }
+        }
+        if (blocking) ev.lag[p] = true;
+    }
 }
 
 function __mistrimulti_ev_retire() {
