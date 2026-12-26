@@ -163,10 +163,13 @@ function __mistrimulti_wallet_pull(w) {
 function __mistrimulti_wallet_flush(w) {
     var sent = 0;
     while (array_length(w.queue) > 0 && sent < MISTRIMULTI_WALLET_SEND) {
-        var rid = mistrimulti_event_request("wallet_tx", { d: w.queue[0] });
+        // A change (or a merge of changes) beyond what one request may carry goes in several.
+        var d = max(-MISTRIMULTI_WALLET_MAX_DELTA, min(w.queue[0], MISTRIMULTI_WALLET_MAX_DELTA));
+        var rid = mistrimulti_event_request("wallet_tx", { d: d });
         if (rid == undefined) return;
-        w.pending[$ rid] = w.queue[0];
-        array_delete(w.queue, 0, 1);
+        w.pending[$ rid] = d;
+        if (d == w.queue[0]) array_delete(w.queue, 0, 1);
+        else w.queue[0] -= d;
         sent++;
     }
     if (w.resync && array_length(w.queue) == 0 && sent < MISTRIMULTI_WALLET_SEND) {

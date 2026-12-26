@@ -36,7 +36,7 @@ its day and the proceeds go to the pool. Code: `mod/mistrimulti/gml/MistriMultiW
 
 | Kind | Direction | Data |
 | --- | --- | --- |
-| `wallet_tx` (request) | guest -> host | `{ d }`: signed whole number, `|d| <= 100,000,000`. Result `{ ok, g: pool, s: debt }`, broadcast to everyone (every guest takes `g`). |
+| `wallet_tx` (request) | guest -> host | `{ d }`: signed whole number, `|d| <= 100,000,000` (a larger change is sent as several requests). Result `{ ok, g: pool, s: debt }`, broadcast to everyone (every guest takes `g`). |
 | `wallet_state` (event) | host -> everyone, or one joining guest | `{ g, s }`: sent when the host's own gold changes (`dirty`, at the next 20 Hz tick) and as a snapshot from `on_peer`. |
 
 Every field is validated (`is_real`, whole, range) on both sides; a refused request returns `{ ok: false }` and the guest's
