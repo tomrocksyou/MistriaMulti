@@ -266,6 +266,26 @@ def test_restore_while_a_menu_holds_items():
     print("PASS: a record restored while a menu holds items neither loses nor duplicates them")
 
 
+def test_restore_on_a_later_day_is_rested():
+    """A record from an earlier day (the commit of the host's end-of-day save, or a guest who left at night) starts the new day
+    rested, as the game's own night does: health and stamina full. On the same day they are what the player had."""
+    it, st = holding_game()
+    restorable(it, st)
+    ari = it.builtins["ARI"]
+    for field in it.call("mistrimulti_player_stat_fields"):
+        ari[field] = 10
+    ari.update(health_current=3, base_health=100, stamina_current=2, base_stamina=120)
+    st.bag.names[:] = ["hoe", "turnip"]
+    record_text = checkpoints(it, st)[0]            # taken at night, day 5
+    ari.update(health_current=50, stamina_current=50)
+    assert it.call("mistrimulti_player_restore", gml.from_json(json.loads(record_text))) is True
+    assert (ari["health_current"], ari["stamina_current"]) == (3, 2), "the same day: what the player had"
+    it.builtins["CALENDAR"]["time"] = 6             # the host's world is on the next morning
+    assert it.call("mistrimulti_player_restore", gml.from_json(json.loads(record_text))) is True
+    assert (ari["health_current"], ari["stamina_current"]) == (100, 120), (ari["health_current"], ari["stamina_current"])
+    print("PASS: a record from an earlier day starts the new day with full health and stamina")
+
+
 if __name__ == "__main__":
     test_valid_record()
     test_refused_records()
@@ -274,3 +294,4 @@ if __name__ == "__main__":
     test_view_wings_menu_does_not_stop_records()
     test_no_record_while_a_donation_is_unanswered()
     test_restore_while_a_menu_holds_items()
+    test_restore_on_a_later_day_is_rested()
