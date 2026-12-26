@@ -81,6 +81,10 @@ guest asks, then sends `profile_choice {world, uid, keep, gen}` (`keep` 1 = the 
 0 = a new one) and the host answers with the record or `profile_start`. The host acts only on a choice for a question it asked this
 session (same slot, epoch and identity); anything else is ignored.
 
+**After a drop.** When the host had dropped a guest (10 s silent, or set aside as hung), the answers queued for it were retired.
+Once the same guest session is back the host sends `profile_resync`: a guest with its character sends an unconfirmed upload again,
+a guest still waiting sends `profile_request` again (and the host builds its answer afresh).
+
 ### Choosing between your characters (history)
 
 Only **a player's own** characters in **that world** are ever listed: the history is keyed by the identity and the world key, so

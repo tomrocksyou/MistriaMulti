@@ -30,6 +30,7 @@ function mistrimulti_player_register_events() {
     mistrimulti_event_register("profile_exists", plain);
     mistrimulti_event_register("profile_choice", plain);
     mistrimulti_event_register("profile_saved", plain);
+    mistrimulti_event_register("profile_resync", { on_event: mistrimulti_player_event, on_peer: mistrimulti_player_peer });
     mistrimulti_event_register("profile_update", { on_blob: mistrimulti_player_upload });
     mistrimulti_event_register("profile_record", { on_blob: mistrimulti_player_download });
 }
@@ -150,7 +151,7 @@ function mistrimulti_player_request(player, data) {
         }
     }
     var session = r.player_sessions[player];
-    if (is_struct(session) && session.epoch == peer.epoch && session.uid == data.uid) return true;
+    if (is_struct(session) && session.epoch == peer.epoch && session.uid == data.uid && session[$ "dropped"] == undefined) return true;
     var saved = mistrimulti_player_load(data.uid);
     if (saved == undefined && (file_exists(mistrimulti_player_path(data.uid)) || file_exists(mistrimulti_player_path(data.uid) + ".bak"))) {
         return mistrimulti_event_emit("profile_error", { peer_epoch: peer.epoch, message: "The host player record needs recovery." }, player);
@@ -209,6 +210,39 @@ function mistrimulti_player_keep_replaced(uid) {
     mistrimulti_history_demote(uid);
 }
 
+// Host: while a guest was not a participant, the answers queued for it were retired. When the same guest session is back,
+// it is told to ask again for whatever it still misses.
+function mistrimulti_player_peer(slot, joined, stream) {
+    var r = __mistrimulti_runtime();
+    if (r.mode != "host") return;
+    var session = r.player_sessions[slot];
+    if (!is_struct(session)) return;
+    if (!joined) session.dropped = stream;
+    // Only the same game session coming back; a guest that re-entered its world is a new stream and asks by itself.
+    else if (session[$ "dropped"] == stream && r.peers[slot][$ "epoch"] == session.epoch) {
+        mistrimulti_event_emit("profile_resync", { peer_epoch: session.epoch }, slot);
+    } else session.dropped = undefined;
+}
+
+// Guest: the host had dropped this game; an answer of the record handshake may be gone.
+function mistrimulti_player_resync() {
+    var r = __mistrimulti_runtime();
+    if (r.player_request == "" && r.player_signature == "") return true;   // nothing asked yet
+    if (r.player_signature != "" || r[$ "character_phase"] == "edit") {
+        // The character is here. Losing the host switched player_ready off; an upload may still wait for its answer.
+        if (r[$ "progress_core_loaded"] == true && r[$ "progress_loaded"] == true) r.player_ready = true;
+        if (r.player_revision == r.player_saved_revision) return true;
+        return mistrimulti_player_send("profile_update", 0, r.epoch, r.player_revision, json_parse(r.player_signature));
+    }
+    if (r[$ "character_phase"] == "ask") return true;
+    if (r[$ "character_phase"] == "keep") {   // the chosen character's record may be what was lost: ask from the start
+        r.character_phase = "";
+        r.character_ask = undefined;
+    }
+    return mistrimulti_event_emit("profile_request", { world: r.world_key, uid: r.uid,
+        intent: r[$ "character_entry"] ?? "load" }, 0);
+}
+
 // profile_request (guest -> host) and the host's answers (targeted at one guest by the event layer).
 function mistrimulti_player_event(player, data, ctx) {
     var r = __mistrimulti_runtime();
@@ -218,6 +252,7 @@ function mistrimulti_player_event(player, data, ctx) {
         if (kind == "profile_request") return mistrimulti_player_request(player, data);
         if (kind == "profile_choice") return mistrimulti_player_choice(player, data);
         if (r.mode != "join" || player != 0 || data[$ "peer_epoch"] != r.epoch) return true;
+        if (kind == "profile_resync") return mistrimulti_player_resync();
         if (kind == "profile_start" && data[$ "uid"] == r.uid && data[$ "world"] == r.world_key) {
             if (!r.player_ready) mistrimulti_player_fresh();
             r.player_error = "";
