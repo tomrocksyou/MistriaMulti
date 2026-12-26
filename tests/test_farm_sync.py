@@ -1115,6 +1115,31 @@ def test_bulk():
     print(f"PASS: {n} new weeds and a mass removal on the host converge within the event budgets (frames <= 16 KB)")
 
 
+def test_no_local_yield_while_the_host_is_lost():
+    """A guest whose connection dropped (the helper expired the host after 10 s) keeps playing for up to 20 s before it is
+    sent to the title. Meanwhile a harvest or a swing at a synchronised node must not give a local yield: the host still has
+    the crop or the tree and gives it back to the guest on reconnection, while the guest keeps the produce (doubled items)."""
+    world = setup_world(37)
+    host, g1 = world.games[0].node, world.games[1].node
+    world.run(5000)
+    assert_same(world, "initial")
+    world.net.partition(0, 1)
+    world.run(14000)
+    assert g1.rt["mask"] & 1 == 0, "the guest's helper expired the host"
+    place(world.games[1], 4, 8)
+    g1.engine.interact(g1.engine.at(0, 2, 6))                    # the ripe turnip
+    place(world.games[1], 5, 19)
+    swing(world.games[1], "axe", [(4, 16)])                       # the oak's trunk
+    world.run(3000)
+    assert g1.engine.inventory == {}, f"a local yield while the host was lost: {g1.engine.inventory}"
+    assert g1.engine.at(0, 2, 14)["hitpoints"] == 8, "the swing hit the tree locally while the host was lost"
+    world.net.partition(0, 1, False)
+    world.run(15000)
+    assert host.engine.at(0, 2, 6) is not None and g1.engine.inventory == {}
+    assert_same(world, "after the outage")
+    print("PASS: while the host is lost a guest's harvest and swings at synchronised nodes give no local yield")
+
+
 if __name__ == "__main__":
     test_int64_enums()
     test_shake_keeps_ripening()
@@ -1131,3 +1156,4 @@ if __name__ == "__main__":
     test_rejoin_and_gap()
     test_hostile_input()
     test_bulk()
+    test_no_local_yield_while_the_host_is_lost()
