@@ -113,6 +113,7 @@ function __mistrimulti_story_reset(st) {
     st.tries = {};            // villager index -> swaps asked for today
     st.tries_day = -1;
     st.last_error = "";
+    st.ahead_text = undefined; // host: the last "mm_story_ahead" written (see __mistrimulti_story_ahead_save)
     st.stats = { claims: 0, applied: 0, scenes: 0, swaps: 0, steers: 0, refused: 0, paid: 0, homes: 0, shown: 0, viewed: 0, silent: 0 };
 }
 
@@ -1181,7 +1182,9 @@ function __mistrimulti_story_host_pass(st) {
     __mistrimulti_story_own_steps(st, local);
     __mistrimulti_story_views(st, local);
     if (!st.ready) {
-        // First pass of this session: the host's own game is the world as it was saved. Nobody needs a delta for it.
+        // First pass of this session: the host's own game is the world as it was saved. Nobody needs a delta for it. The quests
+        // its game held back for a scene are saved beside it ("mm_story_ahead"): the world's level of those is that one.
+        mistrimulti_story_merge(st, __mistrimulti_story_ahead_read(), true, MISTRIMULTI_STORY_LIST_MAX);
         mistrimulti_story_merge(st, __mistrimulti_story_up(st, local), false, MISTRIMULTI_STORY_LIST_MAX);
         st.ready = true;
     } else if (mistrimulti_event_can_emit(12)) {
@@ -1192,6 +1195,42 @@ function __mistrimulti_story_host_pass(st) {
     }
     __mistrimulti_story_down(st, local);
     __mistrimulti_story_rewards(st);
+    __mistrimulti_story_ahead_save(st);
+}
+
+// The host's own quest log can be behind the world: a quest held for a scene it has not watched (or a change its game refused).
+// The world's level of those quests is a world fact of the host's save ("mm_story_ahead": quest -> level), so a host that loads
+// the save while the players who made the step are away does not lose it (nobody could make it again: the scene is in their
+// history). Saved and loaded with the save, it rolls back with everything else.
+function __mistrimulti_story_ahead_save(st) {
+    if (!st.ready || !st.seen_ok) return;
+    var ahead = {};
+    var any = false;
+    var names = struct_get_names(st.q);
+    for (var i = 0; i < array_length(names); i++) {
+        if (st.q[$ names[i]] > (st.seen[$ names[i]] ?? -1)) {
+            ahead[$ names[i]] = st.q[$ names[i]];
+            any = true;
+        }
+    }
+    var text = any ? json_stringify(ahead) : "";
+    if (st[$ "ahead_text"] == text) return;
+    st.ahead_text = text;
+    T2R.write("mm_story_ahead", any ? text : undefined);
+}
+
+// The saved levels above, as a delta for the mirror (checked like a guest's claim).
+function __mistrimulti_story_ahead_read() {
+    var out = { q: [], sc: [], f: [], k: {} };
+    var text = T2R.read("mm_story_ahead");
+    if (!is_string(text)) return out;
+    var data = undefined;
+    try { data = json_parse(text); }
+    catch (e) { data = undefined; }
+    if (!is_struct(data)) return out;
+    var names = struct_get_names(data);
+    for (var i = 0; i < array_length(names) && i < MISTRIMULTI_STORY_LIST_MAX; i++) array_push(out.q, [names[i], data[$ names[i]]]);
+    return out;
 }
 
 // A delta is cut into events that fit (a name has at most 96 characters, an event at most 8 KB). Scenes go first: a game that
@@ -1517,7 +1556,11 @@ function __mistrimulti_story_house_pass(st, morning) {
 // story, removes objects, or starts or advances a story quest). Otherwise the new player would never get the villager's heart
 // events (the game does not play a seen scene again, Mist.check_cutscene_eligible), and could not date a villager the host dated.
 function __mistrimulti_story_scene_romance(st, name) {
-    if (!is_string(name) || !CUTSCENES.contains_key(name) || st.gate_scenes[$ name] == true) return false;
+    if (!is_string(name) || !CUTSCENES.contains_key(name)) return false;
+    // A villager's heart event is the viewer's even when a world gate reads it (the Dragonsworn Glade, Balor's room): what it
+    // unlocks is shared as a fact (MistriMultiHeartUnlocks.gml), as the world classifier above decides.
+    if (mistrimulti_story_heart_scene(name)) return true;
+    if (st.gate_scenes[$ name] == true) return false;
     var c = CUTSCENES.get(name);
     if (c.romantic_choice_warning == undefined && array_length(c.heart_level_changes) == 0
         && c.test_target != SceneTestTarget.MarriageAndChildren) return false;

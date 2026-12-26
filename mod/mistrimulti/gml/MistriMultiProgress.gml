@@ -632,9 +632,11 @@ function mistrimulti_progress_valid_quests(v) {
 
 function mistrimulti_progress_restore_quests(v) {
     var touched = [];
+    var before = {};          // the stage each personal quest had in this game (its task objects are in this world copy)
     var keys = QUEST_LOG.active.keys();
     for (var i = 0; i < array_length(keys); i++) {
         if (!mistrimulti_progress_quest_personal(keys[i]) || mistrimulti_progress_festival_quest(keys[i])) continue;
+        before[$ keys[i]] = QUEST_LOG.active.get(keys[i]).current_stage;
         QUEST_LOG.active.remove(keys[i]);
         array_push(touched, keys[i]);
     }
@@ -657,11 +659,17 @@ function mistrimulti_progress_restore_quests(v) {
             || QUEST_LOG.completed.contains(entry.name)) continue;
         var quest = QUESTS.get(entry.name);
         if (entry.task >= quest.tasks.count()) continue;
-        // Not QUEST_LOG.start: it would also place the quest's turn-in boxes in this game's copy of the host's world.
+        // Not QUEST_LOG.start (it would start the quest over). This world copy has none of the quest's task objects unless it
+        // already had the quest at this task, so the current task is set up as the game does on a stage change (the turn-in box):
+        // otherwise the quest could never be handed in.
         var active = new ActiveQuest(quest, entry.name, entry.task);
         active.blackboard.inner = clone_value(entry.board);
         QUEST_LOG.active.insert(entry.name, active);
         array_push(touched, entry.name);
+        if (before[$ entry.name] != entry.task) {
+            try { active.initialize_requirements_on_task(entry.task); }
+            catch (e) { mmapi_warn_rate_limited("mistrimulti_progress_task", "mistrimulti", "Quest " + entry.name + " task could not be set up: " + string(e)); }
+        }
     }
     mistrimulti_progress_restore_festival_quests(v, touched);
     MANUAL_QUEST_UNLOCKS.clear();

@@ -304,6 +304,32 @@ def test_romance_scene_filter():
     print("PASS: the host's private romance scenes are left out of a new character; world, story, gate and unknown scenes stay")
 
 
+def test_heart_event_read_by_a_world_gate_is_not_inherited():
+    # Eiland's and Balor's eight-heart events (romantic choices) are read by world mods (the Dragonsworn Glade, Balor's room).
+    # What they unlock is shared as a fact (MistriMultiHeartUnlocks.gml, mm_hs_<scene>), and the story's own classifier says a
+    # heart event is never the world's. A new character that inherited the host's viewing could never see the event itself (a
+    # seen scene is not played again) and so could never date that villager.
+    sf.SCENES["eiland_eight_hearts"] = dict(target=sf.T_GENERAL, warning=2)
+    original = sf.Fake.builtins
+
+    def builtins(self):
+        out = original(self)
+        out["WORLD_MODS"][3]["requirements"][sf.R_SEEN].append("eiland_eight_hearts")     # the glade reads the heart event
+        return out
+
+    sf.Fake.builtins = builtins
+    try:
+        world = ts.make_world(79, guests=0, loss=0.0)
+        host = ts.nodes(world)[0]
+        kept = list(host.call("mistrimulti_story_new_character_scenes", gml.GArray(["eiland_eight_hearts", "dragon_day2"])))
+        assert "eiland_eight_hearts" in host.debug()["gate_scenes"], host.debug()["gate_scenes"]
+    finally:
+        sf.Fake.builtins = original
+        del sf.SCENES["eiland_eight_hearts"]
+    assert kept == ["dragon_day2"], kept
+    print("PASS: a heart event a world gate reads is the host's own; a new character does not start with it")
+
+
 if __name__ == "__main__":
     tests = [value for name, value in globals().items() if name.startswith("test_")]
     only = sys.argv[1:]

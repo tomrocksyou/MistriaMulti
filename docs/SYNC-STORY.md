@@ -178,7 +178,9 @@ guest:  claim(up)  -> host -> merge (max) -> result to every guest      apply do
   guest appears (new session, or back after more than 10 seconds), on request (`story_sync`, which a guest sends if it has
   nothing after 10 seconds) and once per host session. A guest claims nothing before it holds the snapshot, and a guest that sees a
   *new host session* (it may have restarted from an older save) throws its mirror away and waits for that host's snapshot.
-* **Host restart.** The host's mirror is rebuilt from its own game (its save), without announcing it. Guests that are ahead of the
+* **Host restart.** The host's mirror is rebuilt from its own game (its save), without announcing it. The quests the host's own
+  game is behind the world on (held for a scene it has not watched yet) are saved beside it in the world fact `mm_story_ahead`
+  (quest -> level) and merged back first, so a step made by a guest who is away when the host loads is not lost. Guests that are ahead of the
   restored save claim the difference again, so the story the guests made after the host's last save returns. Progress made after a
   host crash is therefore not lost; the cost is that a rollback of the host's save does not roll the story back for guests who
   stay connected (they should rejoin).

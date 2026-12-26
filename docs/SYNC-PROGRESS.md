@@ -358,8 +358,9 @@ These are personal in nature and still **copied from the host's save** into a ne
 - Other saved appearance presets, `last_bed_used`, `save_position`, `active_mist_sight`, transient buffs and `status_effects`.
 - The statistics logs (cooked, caught, harvests, purchases, ...), so log-based achievements start from the host's totals.
 - Date photos.
-- Personal quests that need a world object (a turn-in box) are restored without that object: a guest's copy of the world does
-  not get the box, so such a quest cannot be handed in until the quest feature exists.
+- Personal quests that need a world object (a turn-in box): on restore the current task is set up with the game's own
+  `initialize_requirements_on_task` (once; not when this world copy already had the quest at that task), so the box is there to
+  hand the quest in. What a guest had already put in a box is not kept (the box lives in the guest's own copy of the world).
 - Records of players seen only by a version without this feature are not part of the commit until they rejoin once (the host cannot
   list the folder).
 - Loading a save made before this feature has no commit: the working records are used as they are, once.
