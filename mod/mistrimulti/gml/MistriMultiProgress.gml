@@ -1583,8 +1583,34 @@ function mistrimulti_progress_game_saving(ctx) {
 // save.game_loaded: remember which save is being loaded; the host's world session restores its commit.
 function mistrimulti_progress_game_loaded(ctx) {
     var r = __mistrimulti_runtime();
-    if (r.mode == "join") return;
+    if (r.mode == "join") {
+        mistrimulti_progress_guest_load(ctx);
+        return;
+    }
     r.progress_load_key = mistrimulti_commit_key(ctx[$ "save_path"]);
+}
+
+// A guest enters the host's world from the host's newest save, normally its end-of-day autosave. Game.gml runs load_game
+// (ARI.wedding_date and ARI.pending_child come from the save's player file: the HOST's) and, in the same call, the room
+// start's TAXI.arrive(), whose arrival callback runs wake_up_sequence for a non-manual save (Taxi.gml enter_world). On the
+// host's wedding morning that would play the host's wedding in the guest's game (ending the guest's day), on the host's due
+// date a birth. This event comes at the top of load_game, before the files are read, so the loader's player file is given
+// without those two fields; the guest's own values come with its romance record (mistrimulti_progress_restore_romance).
+function mistrimulti_progress_guest_load(ctx) {
+    try {
+        var loader = Game.load_state.loader;
+        if (!is_struct(loader) || loader[$ "save_path"] != ctx[$ "save_path"]) return;
+        loader.load_file = method({ original: loader.load_file }, function(name) {
+            var data = self.original(name);
+            if (name == "player" && is_struct(data)) {
+                data.wedding_date = undefined;
+                data.pending_child = undefined;
+            }
+            return data;
+        });
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_progress_guest_load", "mistrimulti", "The host's wedding day could not be left out of the load: " + string(e));
+    }
 }
 
 // The newest commit of this save whose in-game day matches the loaded world (the previous generation covers a save that
