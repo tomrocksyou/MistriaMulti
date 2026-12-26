@@ -380,13 +380,15 @@ function mistrimulti_player_capture() {
     for (var i = 0; i < NpcId.LEN; i++) {
         array_push(relations, { hearts: NPCS[i].heart_points, status: T2R.read(npc_id_to_string(i) + "_status") ?? "undefined" });
     }
-    return { v: 1, uid: r.uid, world: r.world_key, day: string(CALENDAR.time), gold: ARI.gold, relations: relations };
+    return { v: 1, uid: r.uid, world: r.world_key, day: string(CALENDAR.time), gold: ARI.gold, relations: relations,
+        inventory: ARI[$ "bag"] ?? [], armor: [] };
 }
 
 function mistrimulti_player_restore(data) {
     var r = __mistrimulti_runtime();
     if (!mistrimulti_player_valid(data, r.uid, r.world_key)) return false;
     ARI.gold = data.gold;
+    ARI.bag = data[$ "inventory"];
     for (var i = 0; i < NpcId.LEN; i++) {
         NPCS[i].heart_points = data.relations[i].hearts;
         T2R.write(npc_id_to_string(i) + "_status", data.relations[i].status);
@@ -1174,6 +1176,34 @@ def test_commit_and_rollback():
           "unmatched saves restore nothing, two generations survive an interrupted save")
 
 
+def test_newcomer_bag_goes_back_with_the_chests():
+    """A player who joined after the save is in no commit. The reloaded chests hold again what they took since."""
+    world = make_world(22, guests=2)
+    host, alice, bob = nodes(world)
+    world.run(4000)
+    wait_ready(world, alice)
+    world.run(8000)
+    save_host(host)
+    wait_ready(world, bob)
+    world.run(8000)
+    joined = core_file(host, BOB)["data"]["inventory"]
+    assert joined == [], joined
+    bob.engine.ari["bag"] = GArray(["apple from the chest"])
+    world.run(10000)
+    assert core_file(host, BOB)["data"]["inventory"] == ["apple from the chest"]
+    before = stored(host, BOB)
+    host2 = restart(world, 0)
+    load_host(host2)
+    world.run(15000)
+    assert core_file(host2, BOB)["data"]["inventory"] == [], "the chest of the save has the apple again"
+    assert list(bob.engine.ari["bag"]) == [], bob.engine.ari["bag"]
+    assert stored(host2, BOB)["data"]["sections"] == before["data"]["sections"], "the character and its progress stay"
+    discarded = plain(host2, "commits/discarded.json")
+    assert discarded["players"][BOB]["core"]["data"]["inventory"] == ["apple from the chest"], "the newer bag is kept aside"
+    no_errors(world)
+    print("PASS: a player who joined after the save gets their joining bag back, not a second copy of the chest's items")
+
+
 def test_commit_robustness():
     world = make_world(21, guests=1)
     host, alice = nodes(world)
@@ -1365,6 +1395,7 @@ def main():
     test_protocol_abuse()
     test_flush_on_save()
     test_commit_and_rollback()
+    test_newcomer_bag_goes_back_with_the_chests()
     test_commit_robustness()
     test_spouse_registry()
     test_big_record()

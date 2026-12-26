@@ -1540,6 +1540,7 @@ function mistrimulti_commit_restore(key) {
         }
         mistrimulti_progress_member(uids[i]);
     }
+    mistrimulti_commit_restore_newcomers(commit);
     if (renoted && is_string(picked)) {
         try { mistrimulti_history_write(picked, commit); }
         catch (e) { mmapi_warn_rate_limited("mistrimulti_commit", "mistrimulti", "The commit could not note the new generation: " + string(e)); }
@@ -1569,6 +1570,42 @@ function mistrimulti_progress_host_session() {
     for (var i = 0; i < array_length(uids); i++) {
         var saved = mistrimulti_player_load(uids[i]);
         if (saved != undefined) mistrimulti_romance_apply(uids[i], saved.data.relations);
+    }
+}
+
+// ---- players who joined after a save -----------------------------------------------------------------------------------------
+// Such a player is in no commit of that save, but the reloaded chests hold again whatever they took since. What they carried
+// when the host first saw them is noted, and they get that back instead.
+
+function mistrimulti_progress_joined_path(uid) {
+    return __mistrimulti_runtime().world_path + "/players/" + string_replace_all(uid, ":", "_") + ".joined.json";
+}
+
+function mistrimulti_progress_joined(uid, data) {
+    mistrimulti_progress_member(uid);
+    var path = mistrimulti_progress_joined_path(uid);
+    if (file_exists(path)) return;
+    try {
+        save_text_file(path + ".tmp", json_stringify({ v: 1, inventory: data[$ "inventory"], armor: data[$ "armor"] }));
+        file_rename(path + ".tmp", path);
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_members", "mistrimulti", "A new player's starting items could not be noted.");
+    }
+}
+
+function mistrimulti_commit_restore_newcomers(commit) {
+    var uids = struct_get_names(__mistrimulti_runtime().progress_members);
+    for (var i = 0; i < array_length(uids); i++) {
+        if (struct_exists(commit.players, uids[i])) continue;
+        var path = mistrimulti_progress_joined_path(uids[i]);
+        var joined = file_exists(path) ? try_read_json_file(path) : undefined;
+        var core = mistrimulti_player_load(uids[i]);
+        if (core == undefined || !is_struct(joined) || !is_array(joined[$ "inventory"]) || !is_array(joined[$ "armor"])) continue;
+        core.data.inventory = joined.inventory;
+        core.data.armor = joined.armor;
+        if (!mistrimulti_player_store(uids[i], core.revision, core.data)) {
+            mmapi_warn_rate_limited("mistrimulti_commit", "mistrimulti", "A new player's items were not restored.");
+        }
     }
 }
 
