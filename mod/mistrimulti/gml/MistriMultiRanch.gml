@@ -1749,8 +1749,10 @@ function __mistrimulti_ranch_revert_applied(rc) {
             var e = rc.applied[i];
             if (e.node == undefined || !__mistrimulti_ranch_node_alive(e)) continue;
             if (e.rec.k == "f" && __mistrimulti_furn_is_rug(e.node)) erase_rug_node(e.grid, e.grid.try_node_index_for_cell(e.node.top_left_x, e.node.top_left_y));
-            else if (e.rec.k == "f") erase_object_node(e.grid, e.grid.try_node_index_for_cell(e.node.top_left_x, e.node.top_left_y));
-            else remove_blueprint_from_location(e.grid, e.rec.x, e.rec.y, e.rec.bp);
+            else if (e.rec.k == "f") {
+                __mistrimulti_furn_empty_chests(e.node);       // a copy of the host's chest: what was in it is not this game's
+                erase_object_node(e.grid, e.grid.try_node_index_for_cell(e.node.top_left_x, e.node.top_left_y));
+            } else remove_blueprint_from_location(e.grid, e.rec.x, e.rec.y, e.rec.bp);
         }
     } catch (err) {
         __mistrimulti_ranch_warn("Shared placements could not be taken back: " + string(err));
