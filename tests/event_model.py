@@ -30,6 +30,7 @@ DONE_LIMIT = 64           # results the host keeps per requester stream, to answ
 DONE_BYTES = 65536        # and their encoded bytes per requester stream
 REQ_STREAMS = 16          # requester streams the host remembers (least recently active forgotten first)
 ACK_HOT_TICKS = 90        # game frames a changed ACK keeps the frame on the 100 ms resend timer
+STALL_TICKS = 900         # game frames without ACK progress before a peer that is in the way is set aside
 FNV_OFFSET = 2166136261
 
 
@@ -116,6 +117,7 @@ class EventLayer:
         ev.pending_ids = []
         ev.next_request = 1
         ev.resend = False
+        ev.resend_n = 0
         ev.local = []
         ev.req = {}
         ev.req_order = []
@@ -123,6 +125,9 @@ class EventLayer:
         ev.errors = 0
         ev.stalls = 0
         ev.gaps = 0
+        ev.ack_seen = [0] * MAX_PLAYERS
+        ev.ack_at = [0] * MAX_PLAYERS
+        ev.lag = [False] * MAX_PLAYERS
 
     def mistrimulti_event_register(self, kind, handlers):
         if self.r.ev is None:
@@ -222,6 +227,7 @@ class EventLayer:
             ev.ack_hot = r.ticks + ACK_HOT_TICKS
             if slot == 0 and r.id != 0:
                 ev.resend = True
+                ev.resend_n = 0
             self._ev_notify("on_gap", slot, e["b"], expected)
         q = e["q"]
         for i in range(len(q)):
@@ -241,6 +247,7 @@ class EventLayer:
 
     def mistrimulti_events_tick(self):
         ev = self.r.ev
+        self._ev_lag()
         self._ev_peers()
         self._ev_retire()
         if ev.resend:
@@ -310,7 +317,7 @@ class EventLayer:
 
     def _ev_live(self, slot):
         r = self.r
-        if slot == r.id or (r.mask & (1 << slot)) == 0:
+        if slot == r.id or (r.mask & (1 << slot)) == 0 or r.ev.lag[slot]:
             return False
         f = r.peers[slot]
         return isinstance(f, dict) and self._ev_valid(f.get("ev"))
@@ -570,9 +577,59 @@ class EventLayer:
     def _ev_resend_pending(self):
         ev = self.r.ev
         for rid in ev.pending_ids:
+            n = ev.pending[rid]["n"]
+            if n <= ev.resend_n:
+                continue
             if not self._ev_push("~q", ev.pending[rid], 0, ev.host_stream):
                 return
+            ev.resend_n = n
         ev.resend = False
+
+    def _ev_ack_of(self, slot):
+        # The highest of this game's events the peer says it has delivered (0 while it has not seen this stream).
+        r = self.r
+        f = r.peers[slot]
+        e = f.get("ev") if isinstance(f, dict) else None
+        if not self._ev_valid(e) or e["c"][r.id] != r.ev.stream or not is_real(e["a"][r.id]):
+            return 0
+        return e["a"][r.id]
+
+    def _ev_lag(self):
+        # A peer that stays present but acknowledges nothing (its game hangs) would hold everyone else back.
+        r = self.r
+        ev = r.ev
+        for p in range(MAX_PLAYERS):
+            if p == r.id or (p == 0 and r.id != 0):
+                continue
+            f = r.peers[p]
+            if (r.mask & (1 << p)) == 0 or not isinstance(f, dict) or not self._ev_valid(f.get("ev")):
+                ev.lag[p] = False
+                ev.ack_at[p] = r.ticks
+                ev.ack_seen[p] = 0
+                continue
+            ack = self._ev_ack_of(p)
+            if ev.lag[p]:
+                # Back once it has caught up with what was retired without it.
+                base = ev.out[0]["s"] if len(ev.out) > 0 else ev.next
+                if f["ev"]["c"][r.id] == ev.stream and ack >= base - 1:
+                    ev.lag[p] = False
+                    ev.ack_at[p] = r.ticks
+                    ev.ack_seen[p] = ack
+                continue
+            if ack != ev.ack_seen[p] or ack >= ev.next - 1:
+                ev.ack_seen[p] = ack
+                ev.ack_at[p] = r.ticks
+                continue
+            if r.ticks - ev.ack_at[p] < STALL_TICKS:
+                continue
+            # Only when it is in the way: the queue is nearly full, or others wait for events behind its window.
+            blocking = len(ev.out) >= QUEUE_EVENTS * 3 / 4 or ev.out_bytes >= QUEUE_BYTES * 3 / 4
+            if not blocking and ev.out_bytes >= WINDOW_BYTES:
+                for o in range(MAX_PLAYERS):
+                    if o != p and self._ev_live(o) and self._ev_ack_of(o) > ack:
+                        blocking = True
+            if blocking:
+                ev.lag[p] = True
 
     def _ev_retire(self):
         r = self.r
