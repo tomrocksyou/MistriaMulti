@@ -23,7 +23,7 @@ What the game does, and what the mod did with it. Game files are the decompiled 
 | Blueprints (new buildings) | `use_item.gml:126-139` | paid request; the host finishes buildings | none |
 | Chests | `GridUtils.gml:287-321`: erasing a chest drops its contents | a guest's pick-up dropped its replica contents as private items | refused for guests while not empty (below) |
 | Fences, sprinklers | furniture, but the farm sync owns them (`docs/SYNC-FARM.md`) | a guest's pick-up is a reported edit | **not changed**: two guests picking the same fence can both get it |
-| Date photos | `use_item.gml:122` copies the photo into the node | placement records carry no photo | a guest cannot put one up (it would lose the picture); a guest's copy of the host's shows no photo; a guest's pick-up of one is refused |
+| Date photos | `use_item.gml:122` copies the photo into the node | placement records carry no photo | a guest could not put one up, saw no picture in the host's and could not pick one up; now shared with the picture ("Date photos" below) |
 | Who may build | | nobody could be stopped | new world option |
 
 ## Picking up
@@ -45,8 +45,8 @@ The host (`__mistrimulti_ranch_do_pick`):
    the answer is `gone`: **the first request wins**, a second one gets nothing;
 3. takes the same layer as `pick_node` (the highest layer of what stands on a table, else the piece; a rug alone), refuses what
    the game would refuse (not destructable with nothing destructable on it, not placeable in this room, an animal using the
-   toy) and what it cannot hand over faithfully (a chest or machine with something inside: `not_empty` "Empty it first."; a
-   date photo, the Tesserae tree, the cradle: `refused`);
+   toy) and what it cannot hand over faithfully (a chest or machine with something inside: `not_empty` "Empty it first."; the
+   Tesserae tree, the cradle: `refused`); a date photo must be the one the guest saw (`dk`, below), else `gone`;
 4. erases it without the game's drop (nothing lands on the host's ground), forgets it in its ledger and pick watch, adds the
    removal to `rc.gone` (for joiners), and answers `{ ok, del: [removal records], gv: [{ i, inf }] }`.
 
@@ -90,9 +90,54 @@ Moving a piece is picking it up and placing it again: two requests, each applied
 
 * A guest's paid placement takes the very item used out of the bag (same infusion), not the first of its kind.
 * While a paid request is unanswered no second one is made, however slow the connection is.
-* A guest cannot put up a date photo (the picture lives in its own save and the host could not keep it): it stays in the bag.
+* A guest's date photo stays in the bag until the host says it hangs. If that very photo has left the bag by then, no other photo is
+  taken instead of it.
 * When the host picks a chest up, each guest's copy is emptied before it is removed, so the contents are thrown out once, by
   the host's game, and not again in every guest's.
+
+## Date photos
+
+A photo item and a hung frame only hold an index into `DATE_PHOTOS`, a list each game has its own copy of. An index is never sent:
+it means another picture, or none, in another game. The picture itself is.
+
+* **On the wire** a picture is `{ n: npc, d: date, ts: timestamp, ph: the game's compressed picture }`, always a `ranch_photo`
+  **blob**: it is larger than an event may be (8 KB). At most 200,000 bytes, so that with its JSON it stays below the 256 KB of a
+  blob. Everything else names it by its **key**, `n.d.ts.length.hash` (FNV-1a over `ph`), computed by each side from the content.
+* **A guest hangs one.** The guest sends the blob, waits until all of it is queued (a small event may overtake a blob) and that the
+  photo is still in the bag, then makes the usual paid `place` request with `pk`: the key. The host keeps the last picture of each
+  guest, uses it for one request and refuses (`photo`, the photo stays in the bag) unless: the picture is well formed, its npc can
+  be dated, that date gives this photo item, the object is a photo frame, the key fits, and the game can open the picture
+  (`animation_decompress`, freed again). Only when the frame stands does the picture join the host's `DATE_PHOTOS` (once per
+  picture; at most 16 MB from guests per session), which the game saves together with the frame.
+* **Everyone sees it.** Placement records (`ranch_struct` `add`, the `place` result, the snapshot for joiners) carry `dk`: the key. A
+  game that has the picture shows it at once. Otherwise the frame is empty until the picture comes: the guest asks the host
+  (`ranch_photo { a: "want", key }`, again every 10 s) and gets the blob. The host sends one picture at a time, and only when no
+  other blob is waiting. Guests take pictures from the host only, and only those they asked for. The host's own photos travel the
+  same way.
+* **Picking one up.** The request names the picture the guest sees (`dk`, `""` for an empty frame). The answer's `gv` entry has the
+  key (`dk`) and a number (`j`); the guest gives itself the item with its own index of that picture and tells the host
+  `{ a: "got", r: request id, j }`. Until then the host keeps the hand-over open (`rc.handed`).
+
+| Situation | Result |
+| --- | --- |
+| Placement refused (something in the way, host only, another room, bad picture) | the photo never left the bag |
+| Answer to a placement lost, connection back | the event layer repeats the answer: hung once, paid once |
+| Host restarted before answering | nothing paid; the photo is in the bag |
+| Guest silent for 10 s, or back as a new session, before it confirmed a pick-up | the host **hangs the photo up again** where it was, for everyone, and strikes it out of the remembered answer, so a late repeat gives nothing and removes nothing. Something stands there by now: the host's player gets the photo |
+| Only the confirmation was held up | the photo hangs again for a while and is taken down when the confirmation arrives |
+| Host saves while a pick-up is unconfirmed | hung up again before the save, as above: the save never lacks the photo |
+| Answer forgotten (`expired`), or the picture does not arrive within 60 s | the guest says `lost`; the host hangs the photo up again |
+| Host restarts from its save | picture and frame are both in the save; joiners load the same save |
+
+**Not covered:**
+
+* **A photo in a guest's bag across sessions.** The guest's record on the host stores the item with its bare index, and a guest that
+  joins again has the host's `DATE_PHOTOS`: the item then shows another picture or none (`docs/SYNC-PROGRESS.md`: date photos are not
+  carried). Hung photos are safe. Until this is solved a guest should hang its photos before it leaves. A photo without a picture is
+  refused with a notice; one whose index now means another picture cannot be told apart.
+* **Photos in chests and on the ground** still travel as a bare index (`docs/SYNC-CONTAINERS.md`), with the same effect.
+* A guest that **places** a photo and leaves for good before it hears the answer keeps the item in its record while the photo hangs, as
+  with any other piece of furniture.
 
 ## Who may build (world option)
 
@@ -125,6 +170,13 @@ upgrades and farm expansion, animals, crops or chests.
 6. `mmapi_hotkey_binding_from_name("SHIFT+F6")` exists like `CONTROL+F6`.
 7. The second New world popup opens after the first has closed (`mistrimulti_savespace_later`, as for Continue/New world).
 
+8. `DATE_PHOTOS`, `DATES` and `NPC_PROTOTYPES` are arrays a mod can read and `array_push` to; an entry needs only `photo`,
+   `photo_decompressed` (undefined), `npc`, `timestamp`, `date`.
+9. A frame draws from `node.date_photo` each time, so setting it after `write_node` (as `use_item.gml:122` does), and seconds later
+   when a picture arrives, shows the picture without leaving the room.
+10. `animation_decompress(text, 226, 166)` throws (and does not crash the game) for text that is not a picture, and real pictures stay
+    below 200,000 bytes.
+
 ## In-game checklist (host and one guest, in the farmhouse, then on the farm and in a barn)
 
 1. Guest places a chair: it appears for both, the item is gone once. Guest picks it up: it vanishes for both, the guest gets one
@@ -140,12 +192,16 @@ upgrades and farm expansion, animals, crops or chests.
    blueprint and the pickaxe on furniture: refused with a notice, nothing used. The host can still do all of it. Shift+F6
    again: the guest can build again. Quit and reload the host: the choice is kept.
 7. New world: the second question appears after the hearts question, and the choice is in `options.json`.
+8. The guest hangs a photo of its own date: after a second or two both see the picture, and the item is gone from the bag once. The
+   host hangs one of its own: the guest sees it. The host sleeps (saves) and restarts, the guest joins again: both pictures are there.
+   The guest takes its photo down and hangs it elsewhere: the same picture.
+9. Pull the guest's network cable, swing at a photo, wait 15 s, plug it in: there is one photo, on the wall or in the bag.
 
 ## Tests
 
 ```sh
 python3 tests/test_furniture.py           # about 2 minutes
-python3 tests/mutate_furniture.py         # 27 rules broken in turn; each must make a test fail
+python3 tests/mutate_furniture.py         # 48 rules broken in turn; each must make a test fail
 ```
 
 | Test | What it checks |
@@ -159,6 +215,14 @@ python3 tests/mutate_furniture.py         # 27 rules broken in turn; each must m
 | `test_permission_host_only` | Shift+F6 on host and guest, the stored option, the guest's notice, early refusals with nothing asked or used, the host's refusal of forged requests, the host still builds, back to everyone |
 | `test_option_storage` | missing and bad values mean everyone, a new world stores the popup's choice, a guest cannot set it |
 | `test_refusals_and_hostile_requests` | a fixed piece is left to the game, a full chest refused, an empty one taken, another room refused, rubbish requests and forged removal records change nothing |
+| `test_date_photo_placed_by_a_guest_keeps_its_picture` | at 10 % loss and duplication: a guest's photo hangs with its picture for all and a late joiner, the right photo is paid, another guest picks it up and hangs it elsewhere, the host's own photo, an empty frame |
+| `test_date_photo_refused_placement_keeps_it` | refused: stays in the bag, hangs elsewhere at once; int64 index, npc and time; a photo without a picture |
+| `test_date_photo_placement_answer_lost`, `test_date_photo_charge_takes_no_other_photo` | paid once after a 15 s cut; another photo is never taken instead |
+| `test_date_photo_picker_vanishes` | the four ways a pick-up can be cut (new session, same session, only the confirmation, place taken): one photo each time |
+| `test_date_photo_picked_up_before_its_picture_arrives` | the item waits for its picture; if that never comes the photo hangs again |
+| `test_date_photo_host_saves_during_a_pick_up` | the photo is on the wall at the moment of the save, and there is one afterwards |
+| `test_date_photo_survives_a_host_restart` | picture and frame from the save; a guest picks it up |
+| `test_date_photo_hostile_data_refused` | missing, malformed, oversized, mismatched and unopenable pictures, wrong frames and dates, forged records and pick-ups |
 | `test_single_player_untouched` | the hook does nothing with multiplayer off |
 
 `tests/ranch_fake.py` gained rugs (`node_rug_id`/`node_rug_parent`), tables with child grids, stacking up to three high, pieces

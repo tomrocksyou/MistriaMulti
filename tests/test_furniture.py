@@ -8,12 +8,14 @@ one host and two guests, each with its own copy of the faked game (tests/ranch_f
 way Furniture.gml writes them, pick_node's 2x2 choice and highest-layer-first rule mirrored in `game_pick` below). Only the
 engine is faked: what the real game must confirm is listed in the doc.
 """
+import json
 import sys
 
 import test_ranch as tr
 from test_ranch import Driver, assert_clean, fakes, hold, make_world, settle, use_item
+from gml_subset import Int64
 from ranch_fake import (G, make_list, FARM, HOME, ITEM_CHAIR, ITEM_LAMP, ITEM_RUG, ITEM_DESK, ITEM_VASE, ITEM_BP, ITEM_FLOOR_A,
-                        O_CHAIR, O_LAMP, O_RUG, O_DESK, O_VASE, O_CHEST, O_FIXED)
+                        O_CHAIR, O_LAMP, O_RUG, O_DESK, O_VASE, O_CHEST, O_FIXED, O_PHOTO, ITEM_PHOTO)
 
 PICKAXE = G(item=G(prototype=G(tool_type=1, quality=0)), range_pattern=0)
 
@@ -530,26 +532,406 @@ def test_placing_takes_the_very_item_placed():
     print("PASS: a guest's placement takes the item that was placed out of the bag, not another of the same kind")
 
 
-def test_date_photo_is_not_lost_by_placing():
-    world = make_world(202)
+# ---- date photos (docs/SYNC-FURNITURE.md, "Date photos") ----------------------------------------------------------------
+
+PICTURE = "img:" + "Qm9va2luZyBhIGRhdGU" * 500          # about 9.5 KB: more than one event can carry
+OTHER_PICTURE = "img:" + "c3Vuc2V0" * 40
+
+
+def add_photo(fake, picture, npc=1, date=0, ts=4242):
+    """A date this session gave this game's player a photo (Dates.gml save_date_photo): appended to its own DATE_PHOTOS."""
+    fake.date_photos.append(G(photo=picture, photo_decompressed=None, npc=npc, timestamp=ts, date=date))
+    return G(item_id=ITEM_PHOTO, infusion=None, date_photo=len(fake.date_photos) - 1)
+
+
+def picture_at(fake, x, y, location=HOME):
+    """The picture this game shows in the frame at x,y: (photo, npc, timestamp, date) of its DATE_PHOTOS entry, or None."""
+    grid = fake.grids[location]
+    node = grid.node_parent[grid.try_node_index_for_cell(x, y)]
+    if node is None or node.get("date_photo") is None:
+        return None
+    e = fake.date_photos[int(node.date_photo)]
+    return (e["photo"], e["npc"], e["timestamp"], e["date"])
+
+
+def test_date_photo_placed_by_a_guest_keeps_its_picture():
+    world = make_world(202, loss=0.1, dup=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    n0, n1, n2 = (world.games[i].node for i in range(3))
+    stand(world, HOME)
+    settle(world, 3000)
+    other = add_photo(g1, OTHER_PICTURE, npc=0, ts=1000)
+    photo = add_photo(g1, PICTURE)
+    mine = (PICTURE, 1, 4242, 0)
+    own_index = photo.date_photo
+    slots = slotted_bag(g1, [other, photo])
+    assert place_item(n1, photo, 10, 4) is False, "the guest's game does not place it itself"
+    settle(world, 8000)
+    assert [obj(f, 10, 4) for f in (host, g1, g2)] == [O_PHOTO] * 3
+    assert [picture_at(f, 10, 4) for f in (host, g1, g2)] == [mine] * 3, "every game shows the guest's picture"
+    assert g1.date_photos[own_index].photo == PICTURE and len(g1.date_photos) == own_index + 1, "the placer's own copy is reused"
+    assert [s.item for s in slots if s.item is not None] == [other], "exactly the placed photo left the bag"
+    assert not host.sprites, "the host's test opening of the picture is freed"
+    # A game that joins later shows it too.
+    world.start(2)
+    world.games[2].feature = Driver(world.games[2])
+    stand(world, HOME, slots=[2])
+    late = world.games[2].node.fake
+    n2 = world.games[2].node
+    settle(world, 9000)
+    assert obj(late, 10, 4) == O_PHOTO and picture_at(late, 10, 4) == mine
+    # The other guest picks it up: the same photo comes back to it, once; nobody else gets one.
+    swing(n2, 10, 4)
+    settle(world, 5000)
+    assert [obj(f, 10, 4) for f in (host, g1, late)] == [None] * 3
+    assert late.photos_given == [(ITEM_PHOTO, mine)] and late.items.get(ITEM_PHOTO) == 1
+    assert not g1.photos_given and not host.photos_given and host.items.get(ITEM_PHOTO, 0) == 0
+    # It hangs it somewhere else: the picture moves with it.
+    back = G(item_id=ITEM_PHOTO, infusion=None, date_photo=next(i for i, e in enumerate(late.date_photos) if e["photo"] == PICTURE))
+    slotted_bag(late, [back])
+    assert place_item(n2, back, 20, 4) is False
+    settle(world, 8000)
+    assert [picture_at(f, 20, 4) for f in (host, g1, late)] == [mine] * 3
+    assert sum(1 for e in host.date_photos if e["photo"] == PICTURE) == 1, "the host keeps one copy of a picture"
+    # The host's own photo (from a date of its own today, not in the guests' copies of the save) reaches the guests too.
+    hosts = add_photo(host, OTHER_PICTURE, npc=1, date=1, ts=777)
+    frame = host_place(world, ITEM_PHOTO, 24, 4)
+    frame.date_photo = hosts.date_photo                       # use_item.gml:122 copies it from the item
+    settle(world, 8000)
+    assert [picture_at(f, 24, 4) for f in (g1, late)] == [(OTHER_PICTURE, 1, 777, 1)] * 2
+    # A guest picks the host's photo up: that photo, once.
+    swing(n1, 24, 4)
+    settle(world, 5000)
+    assert g1.photos_given == [(ITEM_PHOTO, (OTHER_PICTURE, 1, 777, 1))] and obj(host, 24, 4) is None
+    # An empty frame (no picture on the item) is placed as any piece, and picked up as one.
+    slotted_bag(g1, [G(item_id=ITEM_PHOTO, infusion=None)])
+    assert place_item(n1, G(item_id=ITEM_PHOTO, infusion=None), 28, 4) is False
+    settle(world, 5000)
+    assert [obj(f, 28, 4) for f in (host, g1, late)] == [O_PHOTO] * 3 and picture_at(host, 28, 4) is None
+    assert_clean(world)
+    print("PASS: date photos: a guest's photo hangs with its picture in every game and for late joiners, the photo placed is the "
+          "one taken from the bag, a pick-up gives that photo back once, the host's own photo reaches the guests")
+
+
+def test_date_photo_survives_a_host_restart():
+    world = make_world(205, loss=0.05, jitter=30)
     host, g1, g2 = fakes(world)
     n1 = world.games[1].node
     stand(world, HOME)
     settle(world, 3000)
-    photo = G(item_id=ITEM_CHAIR, infusion=None, date_photo=3)
-    slots = slotted_bag(g1, [photo])
-    g1.notes.clear()
-    assert place_item(n1, photo, 10, 10) is False
-    settle(world, 4000)
-    assert obj(host, 10, 10) is None and slots[0].item is photo and g1.notes, "the photo stays in the bag and the player is told"
-    # An empty frame (no photo on the item) is placed as any piece.
-    empty = G(item_id=ITEM_CHAIR, infusion=None)
-    slotted_bag(g1, [empty])
-    assert place_item(n1, empty, 10, 10) is False
-    settle(world, 4000)
-    assert obj(host, 10, 10) == O_CHAIR
+    photo = add_photo(g1, PICTURE)
+    slotted_bag(g1, [photo])
+    assert place_item(n1, photo, 10, 4) is False
+    settle(world, 8000)
+    assert picture_at(host, 10, 4) == (PICTURE, 1, 4242, 0)
+    # The host sleeps (the game saves DATE_PHOTOS and every node's fields, date_photo included: Grid.gml
+    # create_grid_object_serialization_data) and later restarts from that save; a guest joins from the same save.
+    index = host.grids[HOME].node_parent[host.grids[HOME].try_node_index_for_cell(10, 4)].date_photo
+    saved = [(e["photo"], e["npc"], e["timestamp"], e["date"]) for e in host.date_photos]
+    world.start(0)
+    world.games[0].feature = Driver(world.games[0])
+    world.start(1)
+    world.games[1].feature = Driver(world.games[1])
+    stand(world, HOME, slots=[0, 1])
+    new_host, joiner = world.games[0].node.fake, world.games[1].node.fake
+    for f in (new_host, joiner):
+        del f.date_photos[:]
+        for p in saved:
+            f.date_photos.append(G(photo=p[0], photo_decompressed=None, npc=p[1], timestamp=p[2], date=p[3]))
+        f.grids[HOME].write_node(10, 4, O_PHOTO, 0).date_photo = index
+    settle(world, 15000)
+    assert picture_at(new_host, 10, 4) == picture_at(joiner, 10, 4) == (PICTURE, 1, 4242, 0)
+    # The guest that joined takes it down: the same photo, once.
+    swing(world.games[1].node, 10, 4)
+    settle(world, 5000)
+    assert joiner.photos_given == [(ITEM_PHOTO, (PICTURE, 1, 4242, 0))] and obj(new_host, 10, 4) is None
     assert_clean(world)
-    print("PASS: a guest cannot lose a date photo by placing it (the host could not keep the picture)")
+    print("PASS: date photos: a guest's photo is in the host's save (picture and frame); after a restart a guest picks it up "
+          "and gets that photo")
+
+
+def test_date_photo_hostile_data_refused():
+    world = make_world(206)
+    host, g1, g2 = fakes(world)
+    n1, n2 = world.games[1].node, world.games[2].node
+    stand(world, HOME)
+    settle(world, 3000)
+    count = len(host.date_photos)
+    good = {"n": 1, "d": 0, "ts": 4242, "ph": PICTURE}
+    def key(pd):
+        """The key the host computes for a picture (whatever it holds), "x" where it could not compute one."""
+        try:
+            return n2.call("__mistrimulti_photo_key", G(pd))
+        except Exception:
+            return "x"
+    place = {"a": "place", "t": "f", "l": HOME, "x": 10, "y": 4, "o": O_PHOTO, "r": 0, "it": ITEM_PHOTO, "inf": ""}
+
+    def attempt(pd_text, request):
+        if pd_text is not None:
+            assert n2.call("mistrimulti_event_send_blob", "ranch_photo", pd_text, 0)
+            settle(world, 3000)
+        n2.call("mistrimulti_event_request", "ranch_act", request)
+        settle(world, 3000)
+        assert obj(host, 10, 4) is None and obj(g1, 10, 4) is None, (pd_text and pd_text[:80], request)
+        assert len(host.date_photos) == count, "nothing kept from a refused picture"
+
+    attempt(None, dict(place, pk=key(good)))                                       # no picture sent first
+    for bad in (dict(good, n=2), dict(good, n=3), dict(good, n=-1), dict(good, n=1.5), dict(good, n="1"),
+                dict(good, d=3), dict(good, d=None), dict(good, ts=-5), dict(good, ts=1e13), dict(good, ts=1.5), dict(good, ts="x"),
+                dict(good, ph=12), dict(good, ph="img:" + "A" * 200001), dict(good, ph="not a picture"), {"n": 1, "d": 0}):
+        attempt(json.dumps(bad), dict(place, pk=key(bad)))
+    attempt("{not json", dict(place, pk=key(good)))
+    attempt(json.dumps(good), dict(place, pk=key(dict(good, ts=4243))))             # the picture is not the one named
+    attempt(json.dumps(dict(good, d=2)), dict(place, pk=key(dict(good, d=2))))       # that date gives no photo item
+    attempt(json.dumps(good), dict(place, o=O_CHAIR, it=ITEM_CHAIR, pk=key(good)))  # not a photo frame
+    attempt(json.dumps(good), dict(place, pk=7))
+    # Pictures and frame records from anyone but the host are ignored by guests.
+    n2.call("mistrimulti_event_send_blob", "ranch_photo", json.dumps(dict(good, ph=OTHER_PICTURE)), -1)
+    n2.call("mistrimulti_event_emit", "ranch_struct", {"add": [{"k": "f", "l": HOME, "x": 10, "y": 4, "o": O_PHOTO, "r": 0, "inf": "",
+                                                                "dk": key(good)}]}, -1)
+    settle(world, 3000)
+    assert obj(g1, 10, 4) is None and not any(e["photo"] == OTHER_PICTURE for e in g1.date_photos)
+    # A frame record with a bad picture key is rejected whole.
+    n1.call("__mistrimulti_ranch_apply_placement", n1.call("__mistrimulti_ranch"),
+            {"k": "f", "l": HOME, "x": 10, "y": 4, "o": O_PHOTO, "r": 0, "inf": "", "dk": ["x"]})
+    assert obj(g1, 10, 4) is None
+    # The real thing still works afterwards, and a pick-up naming another picture is refused.
+    photo = add_photo(g2, PICTURE)
+    slotted_bag(g2, [photo])
+    assert place_item(n2, photo, 10, 4) is False
+    settle(world, 8000)
+    assert picture_at(host, 10, 4) == (PICTURE, 1, 4242, 0)
+    pick = {"a": "pick", "l": HOME, "x": 10, "y": 4, "o": O_PHOTO, "tx": 10, "ty": 4, "rg": 0}
+    for dk in (None, "", key(dict(good, ts=1)), 5, "x" * 100):
+        req = dict(pick) if dk is None else dict(pick, dk=dk)
+        n1.call("mistrimulti_event_request", "ranch_act", req)
+        settle(world, 3000)
+        assert obj(host, 10, 4) == O_PHOTO and not g1.photos_given and g1.items.get(ITEM_PHOTO, 0) == 0, dk
+    assert not host.sprites
+    assert_clean(world)
+    print("PASS: date photos: missing, malformed, mismatched or unopenable pictures, wrong frames and dates, forged records "
+          "and pick-ups naming another picture change nothing")
+
+
+def test_date_photo_charge_takes_no_other_photo():
+    world = make_world(207)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    settle(world, 3000)
+    other = add_photo(g1, OTHER_PICTURE, npc=0, ts=1000)
+    photo = add_photo(g1, PICTURE)
+    slots = slotted_bag(g1, [other, photo])
+    assert place_item(n1, photo, 10, 4) is False
+    slots[1].item, slots[1].count = None, 0                  # the photo left the bag before the host answered
+    settle(world, 8000)
+    assert slots[0].item is other, "another photo is never taken in its place"
+    assert obj(host, 10, 4) is None, "a photo that is gone by the time its picture has been sent is not asked for (it would hang and be elsewhere)"
+    assert any("no longer had" in note for note in g1.notes)
+    print("PASS: date photos: a photo that left the bag before the answer is not replaced by another photo")
+
+
+def run_until(world, check, limit=8000):
+    """Small steps until check() holds, to cut a connection at an exact moment."""
+    for _ in range(limit // 10):
+        if check():
+            return
+        world.run(10)
+    raise AssertionError("it never happened")
+
+
+MINE = (PICTURE, 1, 4242, 0)
+
+
+def hung_photo(seed, **faults):
+    """A photo of guest 1 hanging at 10,4 for everyone, its bag empty of it."""
+    world = make_world(seed, **faults)
+    host, g1, g2 = fakes(world)
+    stand(world, HOME)
+    settle(world, 3000)
+    photo = add_photo(g1, PICTURE)
+    slots = slotted_bag(g1, [photo])
+    assert place_item(world.games[1].node, photo, 10, 4) is False
+    settle(world, 6000)
+    assert [picture_at(f, 10, 4) for f in (host, g1, g2)] == [MINE] * 3 and slots[0].item is None
+    return world
+
+
+def test_date_photo_refused_placement_keeps_it():
+    world = make_world(208)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    settle(world, 3000)
+    host.grids[HOME].write_node(10, 4, O_CHAIR, 0)           # only the host has it: the guest's own check cannot see it
+    before = len(host.date_photos)
+    photo = add_photo(g1, PICTURE)
+    # As the game holds them (tests/test_int64_values.py): the index, the npc and the calendar's time are int64.
+    g1.date_photos[photo.date_photo].npc, g1.date_photos[photo.date_photo].timestamp = Int64(1), Int64(4242)
+    photo.date_photo = Int64(photo.date_photo)
+    slots = slotted_bag(g1, [photo])
+    assert place_item(n1, photo, 10, 4) is False
+    settle(world, 5000)
+    assert slots[0].item is photo and len(host.date_photos) == before and any("in the way" in n for n in g1.notes), g1.notes
+    # The same photo hangs somewhere else straight away.
+    assert place_item(n1, photo, 20, 4) is False
+    settle(world, 5000)
+    assert [picture_at(f, 20, 4) for f in (host, g1, g2)] == [MINE] * 3 and slots[0].item is None
+    # A photo whose picture this game does not have is not asked for at all.
+    lost = G(item_id=ITEM_PHOTO, infusion=None, date_photo=77)
+    slots = slotted_bag(g1, [lost])
+    g1.notes.clear()
+    assert place_item(n1, lost, 24, 4) is False
+    settle(world, 3000)
+    assert slots[0].item is lost and obj(host, 24, 4) is None and any("picture" in n for n in g1.notes)
+    assert_clean(world)
+    print("PASS: date photos: a refused photo stays in the bag and can be hung elsewhere; one without a picture is not hung")
+
+
+def test_date_photo_placement_answer_lost():
+    world = make_world(209)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    settle(world, 3000)
+    other = add_photo(g1, OTHER_PICTURE, npc=0, ts=1000)
+    photo = add_photo(g1, PICTURE)
+    slots = slotted_bag(g1, [other, photo])
+    assert place_item(n1, photo, 10, 4) is False
+    run_until(world, lambda: obj(host, 10, 4) == O_PHOTO)
+    world.net.blocked.add((0, 1))                            # the guest does not hear the answer
+    world.net.queue.clear()
+    settle(world, 15000)                                     # longer than the host waits for a silent guest
+    assert picture_at(host, 10, 4) == MINE, picture_at(host, 10, 4)
+    assert slots[1].item is photo, g1.notes
+    world.net.blocked.discard((0, 1))
+    settle(world, 10000)
+    assert [picture_at(f, 10, 4) for f in (host, g1, g2)] == [MINE] * 3
+    assert slots[1].item is None and slots[0].item is other, "paid once, with that photo"
+    # The photo leaves the bag while the answer is on its way: another photo is not taken instead.
+    slotted_bag(g1, [other])
+    again = add_photo(g1, "img:again", ts=5)
+    slots = slotted_bag(g1, [other, again])
+    assert place_item(n1, again, 20, 4) is False
+    run_until(world, lambda: obj(host, 20, 4) == O_PHOTO)
+    slots[1].item, slots[1].count = None, 0
+    settle(world, 5000)
+    assert obj(host, 20, 4) == O_PHOTO and slots[0].item is other and any("no longer had" in n for n in g1.notes)
+    assert_clean(world)
+    print("PASS: date photos: a lost answer to a placement is repeated: hung once, paid once, with that photo")
+
+
+def test_date_photo_picker_vanishes():
+    # The host takes the frame down, the guest never hears it and comes back as a new session: the photo hangs again.
+    world = hung_photo(210)
+    host, g1, g2 = fakes(world)
+    world.net.blocked.add((0, 1))
+    swing(world.games[1].node, 10, 4)
+    run_until(world, lambda: obj(host, 10, 4) is None)
+    settle(world, 1000)
+    assert not g1.photos_given
+    world.net.blocked.discard((0, 1))
+    world.start(1)
+    world.games[1].feature = Driver(world.games[1])
+    stand(world, HOME, slots=[1])
+    g1 = world.games[1].node.fake
+    settle(world, 12000)
+    assert [picture_at(f, 10, 4) for f in (host, g1, g2)] == [MINE] * 3, "back on the wall for everyone"
+    assert not any(f.photos_given for f in (host, g1, g2))
+    swing(world.games[1].node, 10, 4)
+    settle(world, 4000)
+    assert g1.photos_given == [(ITEM_PHOTO, MINE)] and [obj(f, 10, 4) for f in (host, g1, g2)] == [None] * 3
+    assert_clean(world)
+
+    # The same session comes back after the host gave up on it: the photo is on the wall again, the late answer gives nothing.
+    world = hung_photo(211)
+    host, g1, g2 = fakes(world)
+    world.net.blocked.add((0, 1))
+    swing(world.games[1].node, 10, 4)
+    run_until(world, lambda: obj(host, 10, 4) is None)
+    world.net.blocked.add((1, 0))                            # now nothing gets through either way
+    run_until(world, lambda: obj(host, 10, 4) == O_PHOTO, 20000)
+    world.net.blocked.clear()
+    settle(world, 12000)
+    assert not g1.photos_given and [picture_at(f, 10, 4) for f in (host, g1, g2)] == [MINE] * 3
+    assert_clean(world)
+
+    # The guest has it, only its word of that is held up: hung again, and taken down once the word arrives.
+    world = hung_photo(212)
+    host, g1, g2 = fakes(world)
+    swing(world.games[1].node, 10, 4)
+    run_until(world, lambda: obj(host, 10, 4) is None)
+    world.net.blocked.add((1, 0))
+    run_until(world, lambda: len(g1.photos_given) == 1)
+    run_until(world, lambda: obj(host, 10, 4) == O_PHOTO, 20000)
+    world.net.blocked.discard((1, 0))
+    settle(world, 12000)
+    assert g1.photos_given == [(ITEM_PHOTO, MINE)] and [obj(f, 10, 4) for f in (host, g1, g2)] == [None] * 3
+    assert_clean(world)
+
+    # Something stands there by then: the host's player keeps the photo.
+    world = hung_photo(213)
+    host, g1, g2 = fakes(world)
+    world.net.blocked.add((0, 1))
+    swing(world.games[1].node, 10, 4)
+    run_until(world, lambda: obj(host, 10, 4) is None)
+    host.grids[HOME].write_node(10, 4, O_CHAIR, 0)
+    world.net.blocked.add((1, 0))
+    settle(world, 15000)
+    assert host.photos_given == [(ITEM_PHOTO, MINE)] and obj(host, 10, 4) == O_CHAIR
+    world.net.blocked.clear()
+    settle(world, 12000)
+    assert not g1.photos_given and len(host.photos_given) == 1
+    print("PASS: date photos: a guest that vanishes during a pick-up loses no photo: it hangs again (or the host keeps it), "
+          "and there is one of it whichever way the connection was cut")
+
+
+def test_date_photo_picked_up_before_its_picture_arrives():
+    for arrives in (True, False):
+        world = make_world(215 + arrives)
+        host, g1, g2 = fakes(world)
+        stand(world, HOME)
+        settle(world, 3000)
+        photo = add_photo(host, PICTURE)
+        host_place(world, ITEM_PHOTO, 10, 4).date_photo = photo.date_photo
+        if not arrives:                                      # every request for a picture is left unanswered by this host
+            world.games[0].node.interp.functions.pop("__mistrimulti_photo_queue_tick")
+            world.games[0].node.interp.builtins["__mistrimulti_photo_queue_tick"] = lambda rc: None
+        run_until(world, lambda: obj(g1, 10, 4) == O_PHOTO)
+        assert picture_at(g1, 10, 4) is None, "the frame comes before its picture"
+        swing(world.games[1].node, 10, 4)
+        run_until(world, lambda: obj(host, 10, 4) is None)
+        settle(world, 6000 if arrives else 70000)
+        if arrives:
+            assert g1.photos_given == [(ITEM_PHOTO, MINE)] and [obj(f, 10, 4) for f in (host, g1, g2)] == [None] * 3
+        else:
+            assert not g1.photos_given and picture_at(host, 10, 4) == MINE and [obj(f, 10, 4) for f in (g1, g2)] == [O_PHOTO] * 2
+        assert_clean(world)
+    print("PASS: date photos: one picked up before its picture arrived is given once it has; if it never comes the photo hangs again")
+
+
+def test_date_photo_host_saves_during_a_pick_up():
+    world = hung_photo(214)
+    host, g1, g2 = fakes(world)
+    world.net.blocked.add((0, 1))
+    swing(world.games[1].node, 10, 4)
+    run_until(world, lambda: obj(host, 10, 4) is None)
+    world.games[0].node.hook("mistrimulti_ranch_save_guard", G())
+    assert picture_at(host, 10, 4) == MINE, "the save has the photo while nobody is known to hold it"
+    world.net.blocked.discard((0, 1))
+    settle(world, 8000)
+    given = len(g1.photos_given)
+    assert given + (obj(host, 10, 4) == O_PHOTO) == 1, "one photo, on the wall or in the bag"
+    assert (obj(g1, 10, 4) == O_PHOTO) == (obj(g2, 10, 4) == O_PHOTO) == (obj(host, 10, 4) == O_PHOTO)
+    # Confirmed: a save changes nothing.
+    if not given:
+        swing(world.games[1].node, 10, 4)
+        settle(world, 4000)
+    world.games[0].node.hook("mistrimulti_ranch_save_guard", G())
+    settle(world, 2000)
+    assert len(g1.photos_given) == 1 and obj(host, 10, 4) is None
+    assert_clean(world)
+    print("PASS: date photos: a host save in the middle of a pick-up contains the photo; there is still one of it afterwards")
 
 
 def test_full_chest_taken_by_the_host_spills_once():

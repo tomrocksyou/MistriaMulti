@@ -32,12 +32,15 @@ FARM, HOME, TOWN, BARN = 0, 1, 2, 3
 LOCATION_NAMES = {FARM: "farm", HOME: "home", TOWN: "town", BARN: "barn"}
 O_BARN, O_TABLE, O_CHAIR, O_LAMP, O_APIARY = 1, 2, 3, 4, 5
 O_RUG, O_DESK, O_VASE, O_CHEST, O_FIXED = 6, 7, 8, 11, 12     # a rug, a desk things stand on, a 1x1 vase, a chest, a fixed piece
-O_TESSERAE, O_CRADLE = 14, 15
+O_PHOTO, O_TESSERAE, O_CRADLE = 13, 14, 15     # O_PHOTO: a date photo frame (is_date_photo)
 FILLER, O_SITE_BOX = 9, 10
 ITEM_HAY, ITEM_TREAT, ITEM_APPLE, ITEM_EGG, ITEM_CHAIR, ITEM_LAMP, ITEM_BP, ITEM_FLOOR_A, ITEM_FLOOR_B, \
     ITEM_WALL_A, ITEM_WALL_B, ITEM_BEE, ITEM_HONEY, ITEM_PET_TREAT, ITEM_SWORD, ITEM_MILK = range(1, 17)
 ITEM_RUG, ITEM_DESK, ITEM_VASE = 17, 18, 19
-ITEM_COUNT = 20
+ITEM_PHOTO = 20                       # a date photo (Dates.gml: DATES[date].photo_item); the picture is item.date_photo
+ITEM_COUNT = 21
+# Dates.gml: DATES[date].photo_item; NPC_PROTOTYPES[npc].date_photo_offset (npc 2 has none: not dateable)
+DATE_COUNT, NPC_COUNT = 3, 3
 USE_NONE, USE_PLACE, USE_BLUEPRINT, USE_FLOORING, USE_WALLPAPER = 0, 1, 2, 3, 4
 SMALL, LARGE = 0, 1
 CHICKEN, COW = 0, 1
@@ -101,6 +104,7 @@ def item_protos():
     protos[ITEM_RUG] = item_proto(ITEM_RUG, use=USE_PLACE, object=O_RUG)
     protos[ITEM_DESK] = item_proto(ITEM_DESK, use=USE_PLACE, object=O_DESK)
     protos[ITEM_VASE] = item_proto(ITEM_VASE, use=USE_PLACE, object=O_VASE)
+    protos[ITEM_PHOTO] = item_proto(ITEM_PHOTO, use=USE_PLACE, object=O_PHOTO)
     return protos
 
 
@@ -152,6 +156,11 @@ class Fake:
         for spec in plan.get("factories", []):
             self.add_factory(*spec)
         self.spilled = {}       # items this game threw on its own floor out of erased chests
+        # DATE_PHOTOS (Dates.gml): this game's own list; a frame's node.date_photo and an item's date_photo index it.
+        # Every game starts with the save's copy.
+        self.date_photos = A([G(photo=p[0], photo_decompressed=None, npc=p[1], timestamp=p[2], date=p[3])
+                              for p in plan.get("photos", [])])
+        self.photos_given = []  # (item id, the picture given) for every item given with a date_photo
         self.ari = self.make_ari()
         self.install(node)
 
@@ -206,7 +215,7 @@ class Fake:
         elif not self.free(grid, cells):
             return None
         node = G(object_id=o, top_left_x=x, top_left_y=y, parent_grid=grid, infusion=None, cardinal_index=r,
-                 prototype=proto, renderer=None, destructable=proto.destructable, child_grid=None)
+                 prototype=proto, renderer=None, destructable=proto.destructable, child_grid=None, date_photo=None)
         if proto.rug:
             for cx, cy in cells:
                 i = grid.try_node_index_for_cell(cx, cy)
@@ -249,6 +258,7 @@ class Fake:
             protos[O_VASE].update(can_be_child=True, size=G(x=1, y=1))
             protos[O_CHEST].update(interaction_chest=G(inventory_size=4))
             protos[O_FIXED].update(destructable=False)
+            protos[O_PHOTO].update(is_date_photo=True)
             self._node_protos = protos
         return self._node_protos
 
@@ -370,6 +380,9 @@ class Fake:
         def give_item(i, n=1):
             if isinstance(i, dict):
                 fake.given.append((i.item_id, i.get("infusion")))
+                if i.get("date_photo") is not None:
+                    e = fake.date_photos[int(i.date_photo)]
+                    fake.photos_given.append((i.item_id, (e["photo"], e["npc"], e["timestamp"], e["date"])))
                 i = i.item_id
             fake.items[int(i)] = fake.items.get(int(i), 0) + int(n)
         ari.give_item = give_item
@@ -494,6 +507,17 @@ class Fake:
         self.occupy(grid, node, cells)
         return node
 
+    sprites = None
+
+    def decompress(self, text, w, h):
+        """animation_compress's output is the game's own; here a picture is "img:" and anything else cannot be opened."""
+        if not isinstance(text, str) or not text.startswith("img:") or (w, h) != (226, 166):
+            raise gml.GmlError("animation_decompress: not a picture")
+        if self.sprites is None:
+            self.sprites = []
+        self.sprites.append(len(self.sprites) + 500)
+        return self.sprites[-1]
+
     def expand_farm(self):
         self.expanded = True
         self.node.interp.builtins["FARM_EXPANDED"] = True
@@ -511,7 +535,8 @@ class Fake:
             return make_list(self.buildings)
 
         pet_fiddle = {"ranching/misc/heart_points/pet": 4, "ranching/misc/min_heart_level_for_breeding": 2,
-                      "misc/home_variant_cost": 300}
+                      "misc/home_variant_cost": 300, "misc/date_photo_size": A([226, 166])}
+        interp_real = interp.builtins["real"]          # a number (an int64 becomes a real), as the interpreter has it
         builtins = {
             "get_buildings": get_buildings, "DYNAMIC_GRIDS": G(get=lambda i: self.dynamic.get(int(i)),
                                                               count=lambda: max(self.dynamic, default=-1) + 1), "find_animal": self.find_animal, "DAYCARE": self.daycare_list, "ANIMAL_PROTOTYPES": A(self.animal_protos),
@@ -527,7 +552,7 @@ class Fake:
             "instance_destroy": lambda i: None, "instance_exists": lambda i: False, "instance_find": lambda o, n: G(cell_select=self.cell),
             "obj_ari": "obj_ari", "create_notification": lambda t: fake.notes.append(t),
             "ANCHOR": G(wrap_for_local=lambda t: t), "clamp": lambda v, lo, hi: max(lo, min(hi, v)),
-            "real": lambda s: float(s) if "." in s else int(s), "array_contains": lambda arr, v: v in arr,
+            "real": lambda s: interp_real(s) if not isinstance(s, str) else float(s) if "." in s else int(s), "array_contains": lambda arr, v: v in arr,
             "irandom": lambda n: 0, "chance_percent": lambda p: False, "seasons": lambda s: 1000 * s, "days": lambda d: d,
             "CALENDAR": G(season=lambda: 1, day=lambda: 3), "total_days": lambda: self.day,
             "location_id_to_string": lambda i: LOCATION_NAMES[int(i)], "is_home_location": lambda i: int(i) == HOME,
@@ -542,6 +567,9 @@ class Fake:
             "erase_rug_node": self.erase_rug, "erase_object_node_by_parent": self.erase_by_parent, "find_item_prototype": self.find_item_prototype, "can_pick_node": self.can_pick_node,
             "animals_using_toy": lambda node: 0, "try_string_to_infusion": lambda s: "inf:" + s,
             "List": make_list, "quality_to_range_pattern": lambda q: 0, "RangePattern": G(One=0, OneByThree=1),
+            "DATE_PHOTOS": self.date_photos, "DATES": A([G(photo_item=ITEM_PHOTO), G(photo_item=ITEM_PHOTO), G(photo_item=None)]),
+            "NPC_PROTOTYPES": A([G(date_photo_offset=A([0, 0])), G(date_photo_offset=A([2, -4])), G(date_photo_offset=None)]),
+            "animation_decompress": self.decompress, "animation_remove": lambda spr: self.sprites.remove(spr),
             "INPUT": G(check=lambda key: False), "InputId": G(UseToolCharged=5), "ToolType": G(Axe=0, PickAxe=1, Shovel=2),
         }
         interp.builtins.update(builtins)
