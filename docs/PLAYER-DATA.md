@@ -81,6 +81,19 @@ guest asks, then sends `profile_choice {world, uid, keep, gen}` (`keep` 1 = the 
 0 = a new one) and the host answers with the record or `profile_start`. The host acts only on a choice for a question it asked this
 session (same slot, epoch and identity); anything else is ignored.
 
+### Connection drops
+
+- **The same host session comes back** (same host epoch and world): the guest resumes silently. It keeps its session, its character and
+  what it did meanwhile; there is no question and no editor, and a question or editor that was open stays open. When the drop
+  began, messages may have been lost that nobody would send again, so `mistrimulti_player_resume` repairs that once: an upload
+  without its "saved" answer is sent again with the same revision and content (the host stores it, or only acknowledges it if it
+  already has it), and an unanswered `profile_request` / `progress_request` is sent again with `again: true`, to which the host gives
+  the answer of its current state (the question, the record, or a fresh start). It also runs after an `on_gap` from the host, i.e. when only the
+  host noticed the drop. A second answer to a guest whose record is in is ignored. The host's install identity is checked again first.
+- **A new host session** (the host restarted) starts over, but a guest whose character was settled in this world continues it as with
+  Load Game. The guest is normally sent to its title screen after 2 s (`SYNC-GUESTSAVE.md`); joining again from there through **New
+  Game** is a new entry and asks, through **Load Game** it does not.
+
 ### Choosing between your characters (history)
 
 Only **a player's own** characters in **that world** are ever listed: the history is keyed by the identity and the world key, so

@@ -43,6 +43,7 @@ function mistrimulti_progress_reset_session() {
     r.progress_core_loaded = false;
     r.progress_loaded = false;
     r.progress_request = "";
+    r.progress_again = false;
     r.progress_revision = 0;
     r.progress_saved_revision = 0;
     r.progress_sigs = {};
@@ -1116,7 +1117,9 @@ function mistrimulti_progress_request(player, data) {
     // Only the player the core handshake admitted (it refuses duplicate identities and the host's own).
     if (!is_struct(core) || core.uid != data.uid || core.epoch != peer.epoch) return true;
     var session = r.progress_sessions[player];
-    if (is_struct(session) && session.epoch == peer.epoch && session.uid == data.uid) return true;
+    // Answered already; asked again after a drop that may have lost the answer, it is answered again.
+    var prior = is_struct(session) && session.epoch == peer.epoch && session.uid == data.uid ? session : undefined;
+    if (prior != undefined && (data[$ "again"] != true || prior.revision > 0 && prior.replaced)) return true;
     // A player who started a new character in this world (profile_choice) gets no progress of the old one; it stays on disk.
     var replaced = core[$ "replaced"] == true;
     var saved = replaced ? undefined : mistrimulti_progress_load(data.uid);
@@ -1305,13 +1308,32 @@ function mistrimulti_progress_checkpoint() {
     return true;
 }
 
+// Guest, after a drop (mistrimulti_player_resume): fetch the lost answer or send the unacknowledged sections again, unchanged.
+function mistrimulti_progress_resume() {
+    var r = __mistrimulti_runtime();
+    if (!r.progress_loaded) {
+        if (r.progress_request != "") {
+            r.progress_request = "";
+            r.progress_again = true;
+        }
+        return true;
+    }
+    if (r.progress_revision == r.progress_saved_revision) return true;
+    var sections = {};
+    var names = struct_get_names(r.progress_pending);
+    for (var i = 0; i < array_length(names); i++) sections[$ names[i]] = json_parse(r.progress_pending[$ names[i]]);
+    return mistrimulti_progress_send("progress_update", 0, r.epoch, r.progress_revision,
+        { v: MISTRIMULTI_PROGRESS_VERSION, uid: r.uid, world: r.world_key, sections: sections });
+}
+
 // Called every frame from the player-data tick.
 function mistrimulti_progress_tick() {
     var r = __mistrimulti_runtime();
     try {
         if (r.mode == "join") {
             if (r.progress_core_loaded && r.progress_request == "" && mistrimulti_event_can_emit(1)) {
-                if (mistrimulti_event_emit("progress_request", { world: r.world_key, uid: r.uid }, 0)) r.progress_request = r.epoch;
+                if (mistrimulti_event_emit("progress_request", { world: r.world_key, uid: r.uid,
+                    again: r[$ "progress_again"] == true }, 0)) r.progress_request = r.epoch;
             }
             if (!r.player_ready || r.character_pending || MIST.is_running()) return;
             if (get_timer() - r.progress_checkpointed >= MISTRIMULTI_PROGRESS_INTERVAL && mistrimulti_event_blobs_pending() == 0) {
