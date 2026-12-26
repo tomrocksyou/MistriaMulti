@@ -203,7 +203,8 @@ def MenuList(items):
 def test_badge_hides_over_full_screen_menus():
     """Character customization, the end of day summary and other full-screen menus own the bottom right corner."""
     names = ["Title", "Popup", "Toolbar", "Customization", "Eod", "ItemToasts", "ScreenFader", "Textbox", "Load", "Settings",
-             "Credits", "Player", "Journal", "Storage", "Store", "Crafting", "Map", "Museum", "Adoption", "SellAnimals", "Animal"]
+             "Credits", "Player", "Journal", "Storage", "Store", "Crafting", "Map", "Museum", "Adoption", "SellAnimals", "Animal",
+             "QuestLog", "Daycare"]
     menu = S(**{n: i + 1 for i, n in enumerate(names)})
     hud = {3}
     # the title screen and a world keep overlay menus open all the time (toasts, the fader): those never hide the badge
@@ -217,6 +218,25 @@ def test_badge_hides_over_full_screen_menus():
     it = gml.Interpreter({"ANCHOR": S(open_menus=MenuList(closing)), "Menu": menu, "menu_is_hud": lambda t: False})
     it.load((GML / "MistriMultiStatus.gml").read_text(encoding="utf-8"), "MistriMultiStatus.gml")
     assert it.call("mistrimulti_badge_covered") is False
+
+
+def test_badge_hides_over_the_request_board_and_other_pausing_menus():
+    """Seen at 1920x1080: the badge covered the request board's Accept button. The board is Menu.QuestLog."""
+    names = ["Title", "Toolbar", "QuestLog", "Daycare", "SomeNewMenu", "Customization", "Eod", "Textbox", "Load", "Settings",
+             "Credits", "Player", "Journal", "Storage", "Store", "Crafting", "Map", "Museum", "Adoption", "SellAnimals", "Animal"]
+    menu = S(**{n: i + 1 for i, n in enumerate(names)})
+
+    def covered(*opened):
+        items = [S(type=menu[n], free_requested=False, data=S(pause=p)) for n, p in opened]
+        it = gml.Interpreter({"ANCHOR": S(open_menus=MenuList(items)), "Menu": menu, "PauseStatus": S(EMPTY=0)})
+        it.load((GML / "MistriMultiStatus.gml").read_text(encoding="utf-8"), "MistriMultiStatus.gml")
+        return it.call("mistrimulti_badge_covered")
+
+    assert covered(("Toolbar", 0), ("QuestLog", 0)) is True      # named: hidden whatever its pause status
+    assert covered(("Toolbar", 0), ("Daycare", 0)) is True
+    assert covered(("Toolbar", 0), ("SomeNewMenu", 1)) is True   # not named, but it pauses the game
+    assert covered(("Toolbar", 0), ("SomeNewMenu", 0)) is False  # normal play: overlays leave the badge visible
+    assert covered(("Title", 1)) is False                        # the title screen keeps its badge
 
 
 def main():
