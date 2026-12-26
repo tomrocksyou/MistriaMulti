@@ -12,6 +12,12 @@ Each game had its own `REQUEST_BOARD`. A guest loaded the host's saved board, fi
 own every new day from its own quest log. Requests could be done twice (once per player), and a guest could see requests it had
 already completed.
 
+**Heart requests are personal.** `request_board.toml` has three entries gated on hearts (`tall_dark_and_mysterious`: 2 hearts with
+Balor and `repair_the_bridge` done; `becoming_junipers_guinea_pig`: Juniper 2; `the_annual_check_up`: Valen 2). All three are
+quests of `heart_quests.toml` (`QuestCategory.Heart`) that start that villager's two-heart story. They never enter the world's board
+and are never claimed: every game shows the ones its own player qualifies for (the entry's requirements read this player's hearts;
+not active or done in this player's log), after the crown offer. Each player takes and hands in their own.
+
 ## How the game does it
 
 * `create_request_board()` (`RequestBoard.gml`) runs at every new day (`NewDay.gml`, after `game.new_day` has been emitted), at a new
@@ -59,12 +65,13 @@ applies each request id exactly once (event layer):
 3. Otherwise `refused`. The claimer's game takes the quest back out of its log (`QUEST_LOG.active.remove`, both `quest_*` facts set
    to false) and shows "Another player took this request first."
 
-The uid is the requester's peer uid (or the host's own), never a field of the data. Only personal quests are claimed. A story-category
+The uid is the requester's peer uid (or the host's own), never a field of the data. Only personal quests are claimed, heart quests
+excepted (see above). A story-category
 quest on the board is shared by the story mirror (`docs/SYNC-STORY.md`), so it is never claimed. The host drops it from the board once
 its own log has it.
 
 **Showing it.** Every game rewrites its own `REQUEST_BOARD` (in place, the same `List`) to the host's board minus what this player
-already has (active or done). A guest's own new-day rebuild is overwritten. Until the host's board arrives a guest shows an empty
+already has (active or done), plus this player's own heart requests. A guest's own new-day rebuild is overwritten. Until the host's board arrives a guest shows an empty
 board. **No list is changed while a quest log menu is open**, because the menu's Accept removes by index. A request accepted in such a
 stale menu is claimed like any other and refused if somebody else was first.
 

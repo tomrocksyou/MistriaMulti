@@ -21,6 +21,11 @@
 // The quest is the taker's own (personal quests: docs/SYNC-PROGRESS.md), so completing it pays the taker once through the
 // game's own code: gold through the shared wallet, items and renown to that player.
 //
+// Heart requests (board entries whose quest is in heart_quests.toml, QuestCategory.Heart: tall_dark_and_mysterious,
+// becoming_junipers_guinea_pig, the_annual_check_up) are not the world's: each starts that villager's heart story with THIS
+// player and waits for THIS player's hearts. They never enter the world's board and are never claimed; every game adds the
+// ones its own player qualifies for (the game's own entry requirements, its own quest log) to what it shows.
+//
 // Kinds: rb_take (request {q}; q == "" only asks for the board), rb_state (host event {s, v, b}).
 
 #macro MISTRIMULTI_RB_MAX 64
@@ -45,7 +50,7 @@ function __mistrimulti_rb() {
     var b = r[$ "requests"];
     if (!is_struct(b) || b.stream != r.ev.stream) {
         b = { stream: r.ev.stream, board: undefined, v: 0, src: "", list: undefined, shown: [], ledger: undefined,
-            pending: {}, asks: {}, snaps: array_create(8, false), dirty: false, resync: false, refused: 0 };
+            pending: {}, asks: {}, snaps: array_create(8, false), dirty: false, resync: false, refused: 0, hearts: undefined };
         r.requests = b;
     }
     return b;
@@ -108,9 +113,46 @@ function __mistrimulti_rb_menu_open() {
     }
 }
 
-// Only personal quests are claimed. A story quest is the world's and every game gets it through the story mirror.
+// Only personal quests are claimed. A story quest is the world's and every game gets it through the story mirror. A heart
+// quest is each player's own and is never claimed.
 function __mistrimulti_rb_takeable(q) {
-    return __mistrimulti_rb_name(q) && mistrimulti_progress_quest_personal(q);
+    return __mistrimulti_rb_name(q) && mistrimulti_progress_quest_personal(q) && !__mistrimulti_rb_heart(q);
+}
+
+function __mistrimulti_rb_heart(q) {
+    var quest = QUESTS.get(q);
+    return quest != undefined && quest.category == QuestCategory.Heart;
+}
+
+// The heart requests of the board (non-random entries of heart quests), found once per session.
+function __mistrimulti_rb_heart_entries(b) {
+    if (b.hearts != undefined) return b.hearts;
+    var out = [];
+    if (REQUEST_BOARD_ENTRIES != undefined) {
+        var keys = REQUEST_BOARD_ENTRIES.keys();
+        for (var i = 0; i < array_length(keys); i++) {
+            var q = keys[i];
+            if (!__mistrimulti_rb_name(q) || !__mistrimulti_rb_heart(q)) continue;
+            var entry = REQUEST_BOARD_ENTRIES.get(q);
+            if (entry != undefined && entry[$ "randomly_selected"] != true) array_push(out, q);
+        }
+    }
+    b.hearts = out;
+    return out;
+}
+
+// This player's own heart requests today, as the game's create_request_board picks them: the entry's requirements (this
+// player's hearts) pass and the quest is neither active nor done in this player's log.
+function __mistrimulti_rb_own_hearts(b) {
+    var out = [];
+    var hearts = __mistrimulti_rb_heart_entries(b);
+    for (var i = 0; i < array_length(hearts); i++) {
+        var q = hearts[i];
+        if (__mistrimulti_rb_active(q) || __mistrimulti_rb_done(q)) continue;
+        var needs = REQUEST_BOARD_ENTRIES.get(q).requirements;
+        if (needs == undefined || requirements_pass(needs)) array_push(out, q);
+    }
+    return out;
 }
 
 function __mistrimulti_rb_active(q) {
@@ -218,6 +260,7 @@ function __mistrimulti_rb_filter(b, names) {
     for (var i = 0; i < array_length(names); i++) {
         var q = names[i];
         if (held[$ q] == true || __mistrimulti_rb_index(out, q) >= 0 || array_length(out) >= MISTRIMULTI_RB_MAX) continue;
+        if (__mistrimulti_rb_heart(q)) continue;    // the host's own heart request: shown in the host's game only
         if (__mistrimulti_rb_crown(q)) crown = true;
         array_push(out, q);
     }
@@ -444,12 +487,21 @@ function __mistrimulti_rb_detect(b) {
     }
 }
 
-// What this game's list shows: the world's board minus what this player already has.
+// What this game's list shows: the world's board minus what this player already has, with this player's own heart requests
+// after the crown offer (where the game's own board puts its fixed entries).
 function __mistrimulti_rb_display(b) {
     var out = [];
     for (var i = 0; i < array_length(b.board); i++) {
         var q = b.board[i];
-        if (!__mistrimulti_rb_active(q) && !__mistrimulti_rb_done(q)) array_push(out, q);
+        if (!__mistrimulti_rb_active(q) && !__mistrimulti_rb_done(q) && !__mistrimulti_rb_heart(q)) array_push(out, q);
+    }
+    var at = 0;
+    while (at < array_length(out) && __mistrimulti_rb_crown(out[at])) at++;
+    var own = __mistrimulti_rb_own_hearts(b);
+    for (var i = 0; i < array_length(own) && array_length(out) < MISTRIMULTI_RB_MAX; i++) {
+        if (__mistrimulti_rb_index(out, own[i]) >= 0) continue;
+        array_insert(out, at, own[i]);
+        at++;
     }
     return out;
 }
