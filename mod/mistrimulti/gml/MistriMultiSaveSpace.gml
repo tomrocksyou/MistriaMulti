@@ -164,6 +164,7 @@ function mistrimulti_savespace_chosen(kind, multiplayer, arg) {
         }
         return;
     }
+    mistrimulti_menu_leave_multiplayer();   // a session left from backing out after "Start playing" must not go on
     if (!mistrimulti_savespace_try_set(false)) return;
     if (kind == "new") s.orig_enter_game(arg);
     else s.orig_transition_to(Menu.Load);
@@ -172,6 +173,8 @@ function mistrimulti_savespace_chosen(kind, multiplayer, arg) {
 // The player chose to start playing (the launcher hosts, or the host's world was downloaded): switch to the multiplayer saves.
 function mistrimulti_savespace_enter(kind, arg) {
     var s = __mistrimulti_savespace();
+    s.new_world = false;                                   // nothing of a New world that was abandoned carries over
+    global.__mistrimulti_new_world_options = undefined;
     var mode_before = mistrimulti_savespace_mode();   // read before the save folder switch, kept for the session
     if (!mistrimulti_savespace_try_set(true)) {
         mistrimulti_menu_send("stop", undefined);
@@ -191,12 +194,27 @@ function mistrimulti_savespace_newest_world() {
     return Setup.save_manager.manifest.get(paths[0]);
 }
 
+// The downloaded world of this join (its game id, told by the launcher), or the newest one when nothing was told. A guest keeps
+// the worlds of every host it has played with, and the newest of those need not be the one just downloaded.
+function mistrimulti_savespace_joined_world() {
+    var id = __mistrimulti_savespace()[$ "joined_world"];
+    if (is_real(id) && id > 0) {
+        var paths = Setup.save_manager.get_saves_ordered();
+        for (var i = 0; i < array_length(paths); i++) {
+            var bundle = Setup.save_manager.manifest.get(paths[i]);
+            if (string(bundle[$ "game_ident"]) == string(id)) return bundle;
+        }
+    }
+    return mistrimulti_savespace_newest_world();
+}
+
 // New Game -> Multiplayer. A guest enters the host's world (downloaded by the manager or at game start).
 // A host with an earlier multiplayer world chooses between continuing it and starting a new one.
 function mistrimulti_savespace_enter_multiplayer(new_state) {
     var s = __mistrimulti_savespace();
     var world = mistrimulti_savespace_newest_world();
     if (mistrimulti_savespace_mode() == "join") {
+        world = mistrimulti_savespace_joined_world();
         if (world == undefined) {
             mistrimulti_savespace_try_set(false);
             mistrimulti_menu_send("stop", undefined);
@@ -400,6 +418,7 @@ function mistrimulti_title_entered(ctx) {
     s.choosing = false;
     s.choose_popup = undefined;
     s.new_world = false;
+    s.joined_world = 0;
     s.mode = "";
     s.entry = "";
     var rt = __mistrimulti_runtime();
