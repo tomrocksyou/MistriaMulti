@@ -1495,6 +1495,36 @@ def test_missed_wedding_is_held_the_next_day():
     print("PASS: a wedding a guest missed (away, or joined on the morning) is held on the next eligible morning")
 
 
+def test_guest_load_skips_the_hosts_wedding():
+    """A guest enters the host's world from the host's newest save, normally the end-of-day autosave (not manual). Game.gml
+    runs load_game (ARI.wedding_date and ARI.pending_child from the save's player file, i.e. the HOST's) and then, in the
+    same call, the room start's TAXI.arrive(), whose arrival callback runs wake_up_sequence for a non-manual save
+    (Taxi.gml enter_world). On the host's wedding morning that requests the host's wedding in the guest's game, and on the
+    host's due date a birth scene; the guest's own romance record is restored only later. save.game_loaded is emitted at the
+    top of load_game, before the files are read: on a guest the loader's player file comes without those two fields."""
+    FILESYSTEMS.clear(); ENGINES.clear()
+    for mode, kept in (("join", False), ("host", True)):
+        node = ProgressNode(5, "epoch0005", World(1, {}).clock, lambda *a: None)
+        node.rt["mode"] = mode
+        path = "C:/saves/game-777-autosave.sav"
+        player = {"name": "Host", "wedding_date": 130, "pending_child": {"utero": "ari", "due_date": 130}, "gold": 9}
+        loader = GStruct(save_path=path, vault_id=3, cannot_be_ran=False)
+        loader["load_file"] = lambda name: gml.from_json(json.loads(json.dumps(player if name == "player" else {"date": 130})))
+        node.interp.builtins["Game"] = GStruct(unique_identifier=777, load_state=GStruct(loader=loader))
+        node.call("mistrimulti_progress_game_loaded", node.data({"save_path": path}))
+        got = loader["load_file"]("player")                    # what load_game then reads (LoadGame.gml: files.player)
+        e = node.engine
+        e.calendar["time"] = 130
+        e.ari["wedding_date"], e.ari["pending_child"] = got.get("wedding_date"), got.get("pending_child")
+        e.wake_up()                                            # Taxi.gml arrival callback: wake_up_sequence
+        assert (e.calls.count("wedding") == 1) is kept, (mode, got)
+        assert (got.get("pending_child") is not None) is kept, (mode, got)
+        assert got["name"] == "Host" and got["gold"] == 9, "nothing else of the save changes"
+        assert dict(loader["load_file"]("gamedata")) == {"date": 130}
+        assert node.warnings == [], node.warnings[:3]
+    print("PASS: a guest loading the host's wedding-morning save does not play the host's wedding or birth")
+
+
 def restart_keep_engine(world, slot):
     game = world.start(slot)
     game.feature = Driver(game)
@@ -1532,6 +1562,7 @@ def main():
     test_big_record()
     test_restore_failure_is_contained()
     test_missed_wedding_is_held_the_next_day()
+    test_guest_load_skips_the_hosts_wedding()
     print("ALL PASS")
 
 
