@@ -52,5 +52,40 @@ def test_odd_animation_numbers_do_not_restart_every_frame():
     print("PASS: a base animation number that is a modifier (or the reverse) is ignored instead of restarting the ghost's animation every frame")
 
 
+def test_two_identical_swings_both_play():
+    """Two swings of the same tool one after the other: frames go out at 20 Hz and only the newest one is read, so the short
+    pause between the swings is usually never seen and both frames say "swing". The ghost must still play the second swing."""
+    peer = GStruct(room="farm", x=1, y=1, c=0, ba=BASE, ma=MODIFIER, mn=1)
+    interp, par = make(peer)
+    interp.call("mistrimulti_update_peer", 0)
+    swings = par.resets
+    interp.call("mistrimulti_update_peer", 0)                      # the same frame read again: nothing restarts
+    assert par.resets == swings, (par.resets, swings)
+    peer["mn"] = 2                                                  # the next frame: a new swing has started meanwhile
+    interp.call("mistrimulti_update_peer", 0)
+    assert par.resets == swings + 1 and par.mod == MODIFIER, ("the second swing was not played", vars(par))
+    print("PASS: a second identical swing restarts the ghost's swing")
+
+
+def test_swing_counter_of_the_local_player():
+    """The sending side counts the swings it sees at the game's frame rate (a pause of one frame is enough)."""
+    src = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="utf-8")
+    start = src.index("function mistrimulti_swing_watch")
+    body = src[start:src.index("\n}\n", start) + 3]
+    slots = [GStruct(modifier=GStruct(animation_name=None))]
+    ari = GStruct(par=GStruct(slots=GArray(slots)))
+    rt = GStruct(swing_n=0, swing_last=-1)
+    interp = gml.Interpreter({"__mistrimulti_runtime": lambda: rt, "instance_find": lambda o, i: ari, "instance_exists": lambda o: True,
+                              "obj_ari": "obj_ari"})
+    interp.load(body, "MistriMultiBoot.gml")
+    for name in (None, MODIFIER, MODIFIER, None, MODIFIER, MODIFIER, MODIFIER, None, None, MODIFIER):
+        slots[0]["modifier"]["animation_name"] = name
+        interp.call("mistrimulti_swing_watch")
+    assert rt["swing_n"] == 3, rt["swing_n"]
+    print("PASS: the local player's swings are counted at the frame rate")
+
+
 if __name__ == "__main__":
     test_odd_animation_numbers_do_not_restart_every_frame()
+    test_two_identical_swings_both_play()
+    test_swing_counter_of_the_local_player()
