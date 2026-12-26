@@ -56,6 +56,10 @@ MUTATIONS = [
     ("the entry path is not forgotten", V, '    s.mode = "";\n    s.entry = "";', '    s.mode = "";', ["test_entry_path"]),
     ("the ghost thrash is back", B, 'if (p[$ "active"] == true && mistrimulti_local_active()) mistrimulti_update_peer(i);',
      'if (p[$ "active"] == true && r[$ "room_settled"] == true) mistrimulti_update_peer(i);', ["test_no_ghosts_while_the_guest_is_not_playing"]),
+    ("a short loss of the host asks about the character again", S, '            if (r.player_signature != "") r.character_entry = "load";\n', "",
+     ["test_guest_loses_the_host_for_a_moment"]),
+    ("a lost answer to 'New character' is never asked for again", S, 'if (r[$ "character_phase"] == "keep" || r[$ "character_phase"] == "edit") {', 'if (r[$ "character_phase"] == "keep") {',
+     ["test_new_character_answer_survives_a_drop"]),
     ("the new events are not registered", S, '    mistrimulti_event_register("profile_choice", plain);\n', "", ["test_wiring"]),
     # The choice between a player's characters in a world, and the Load Game list (MistriMultiCharPicker.gml).
     ("a sixth generation is kept", K, "    return 5;", "    return 6;", ["test_history_keeps_five_generations"]),

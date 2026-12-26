@@ -1171,7 +1171,7 @@ function mistrimulti_progress_request(player, data) {
     // Only the player the core handshake admitted (it refuses duplicate identities and the host's own).
     if (!is_struct(core) || core.uid != data.uid || core.epoch != peer.epoch) return true;
     var session = r.progress_sessions[player];
-    if (is_struct(session) && session.epoch == peer.epoch && session.uid == data.uid) return true;
+    if (is_struct(session) && session.epoch == peer.epoch && session.uid == data.uid && session[$ "dropped"] == undefined) return true;
     // A player who started a new character in this world (profile_choice) gets no progress of the old one; it stays on disk.
     var replaced = core[$ "replaced"] == true;
     var saved = replaced ? undefined : mistrimulti_progress_load(data.uid);
@@ -1319,6 +1319,21 @@ function mistrimulti_progress_download(player, text, meta) {
         mmapi_warn_rate_limited("mistrimulti_progress_download", "mistrimulti", r.player_error + " " + string(e));
         return false;
     }
+}
+
+// Guest: the host had dropped this game (MistriMultiPlayerSync.gml). Ask for the record again, or send the upload that still
+// waits for its confirmation again: the host answers a revision it already stored without writing it twice.
+function mistrimulti_progress_resync() {
+    var r = __mistrimulti_runtime();
+    if (r.progress_request != "" && !r.progress_loaded) {
+        return mistrimulti_event_emit("progress_request", { world: r.world_key, uid: r.uid }, 0);
+    }
+    if (r.progress_revision == r.progress_saved_revision) return true;
+    var sections = {};
+    var names = struct_get_names(r.progress_pending);
+    for (var i = 0; i < array_length(names); i++) sections[$ names[i]] = json_parse(r.progress_pending[$ names[i]]);
+    return mistrimulti_progress_send("progress_update", 0, r.epoch, r.progress_revision,
+        { v: MISTRIMULTI_PROGRESS_VERSION, uid: r.uid, world: r.world_key, sections: sections });
 }
 
 // ---- guest checkpoint ---------------------------------------------------------------------------------------------------------

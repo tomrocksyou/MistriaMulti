@@ -427,6 +427,53 @@ def test_question_closed_without_answer_is_asked_again():
     print("PASS: a question closed without an answer is asked again; an answer to an old question is ignored")
 
 
+def test_guest_loses_the_host_for_a_moment():
+    """Only the host's packets are lost for 13 s: the host never drops the guest, the guest's game starts the handshake over."""
+    for entry in ("new", "load"):
+        world, host, alice = first_world(31, entry)
+        world.net.block(0, 1)
+        world.run(13000)
+        assert (host.rt["mask"] & 2) != 0 and (alice.rt["mask"] & 1) == 0 and alice.rt["player_ready"] is False
+        world.net.block(0, 1, False)
+        world.run(10000)
+        assert alice.question() is None, f"asked about a character it is already playing ({entry})"
+        assert alice.rt["player_ready"] is True and alice.rt["character_pending"] is False, entry
+        assert alice.engine.ari["name"] == "Alice the first" and alice.editor is None
+        no_errors(world)
+    print("PASS: a guest that lost the host for a moment is ready again with its character, without a question")
+
+
+def test_new_character_answer_survives_a_drop():
+    """The guest chose 'New character'; the host's profile_start was queued when the host dropped the guest."""
+    world, host, alice = first_world(32)
+    alice = restart(world, 1, "new")
+    run_until(world, lambda: alice.question() is not None, 30000, "the question")
+    helper = world.net.helpers[1]
+
+    def heard():
+        if 0 in helper.seen:
+            helper.seen[0] = world.clock.ms
+
+    world.net.block(0, 1)
+    alice.question().tap("New character")
+    for _ in range(2000):
+        if host.rt["player_sessions"][1]["replaced"]:
+            break
+        world.run(10, check=heard)
+    assert host.rt["player_sessions"][1]["replaced"] is True and alice.rt["player_ready"] is False
+    world.net.block(1, 0)
+    world.run(13000, check=heard)
+    assert (host.rt["mask"] & 2) == 0, "the host did not drop the guest"
+    world.net.partition(1, 0, False)
+    world.run(10000)
+    if alice.question() is not None:          # asked again is fine, waiting forever is not
+        alice.question().tap("New character")
+    finish(world, alice, "Alice the third")
+    assert host_name(host) == "Alice the third" and "Alice the first" in names_of(host)
+    no_errors(world)
+    print("PASS: a 'New character' answer retired while the host had dropped the guest is asked for again")
+
+
 def test_editor_closed_without_continue_opens_again():
     world = make_world(6)
     alice, host = world.games[1].node, world.games[0].node
@@ -1088,7 +1135,7 @@ TESTS = [test_history_keeps_five_generations, test_picker_lists_own_characters, 
          test_new_game_without_a_character_has_no_question, test_question_closed_without_answer_is_asked_again,
          test_editor_closed_without_continue_opens_again, test_invisible_editor_is_shown_and_logged,
          test_failures_are_logged_and_retried, test_record_during_editing_is_ignored, test_forged_choices_are_ignored,
-         test_entry_path, test_no_ghosts_while_the_guest_is_not_playing, test_wiring]
+         test_guest_loses_the_host_for_a_moment, test_new_character_answer_survives_a_drop, test_entry_path, test_no_ghosts_while_the_guest_is_not_playing, test_wiring]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]

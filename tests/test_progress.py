@@ -791,6 +791,76 @@ def test_gating_and_order():
     print("PASS: a guest is ready only with both records applied, in either order; the host is not gated")
 
 
+def drop_guest(world, slot=1):
+    """Only the guest's side of the link dies for 13 s: the host drops the guest (and retires what it had queued for it)
+    while the guest still hears the host, so its game never starts a new session."""
+    host, helper = world.games[0].node, world.net.helpers[slot]
+
+    def heard():
+        if 0 in helper.seen:
+            helper.seen[0] = world.clock.ms
+
+    world.net.block(slot, 0)
+    world.run(13000, check=heard)
+    assert (host.rt["mask"] & (1 << slot)) == 0, "the host did not drop the guest"
+    world.net.partition(slot, 0, False)
+    world.run(12000)
+
+
+def run_until(world, condition, what, check=None):
+    for _ in range(2000):
+        if condition():
+            return
+        world.run(10, check=check)
+    raise AssertionError(what)
+
+
+def test_progress_answers_survive_a_drop():
+    """The confirmation of a progress upload, or the progress record itself, was queued for a guest the host then dropped."""
+    world = make_world(31, guests=1)
+    host, alice = nodes(world)
+    world.run(4000)
+    wait_ready(world, alice)
+    world.run(9000)
+    revision = alice.rt["progress_saved_revision"]
+    assert revision == stored(host, ALICE)["revision"] >= 1
+
+    def heard():
+        helper = world.net.helpers[1]
+        if 0 in helper.seen:
+            helper.seen[0] = world.clock.ms
+
+    # progress_saved is lost: the host stores the upload, its confirmation never arrives.
+    alice.engine.ari["items_sold"] = GArray([0, 3, 0, 0, 0, 0])
+    run_until(world, lambda: alice.rt["progress_revision"] > revision, "no upload")
+    world.net.block(0, 1)
+    run_until(world, lambda: stored(host, ALICE)["revision"] > revision, "the upload did not arrive", heard)
+    drop_guest(world)
+    assert alice.rt["progress_saved_revision"] == alice.rt["progress_revision"], "the confirmation is lost for good: progress is never uploaded again"
+    alice.engine.ari["items_sold"] = GArray([0, 4, 0, 0, 0, 0])
+    world.run(12000)
+    assert stored(host, ALICE)["data"]["sections"]["almanac"]["sold"] == {"bread": 4}
+    saved = alice.state
+    # progress_record (a returning player) and progress_start (a new one) are lost.
+    for returning in (True, False):
+        if not returning:
+            host.fs.files.pop("data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json")
+            host.fs.files.pop("data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json.bak", None)
+        alice = restart(world, 1)
+        run_until(world, lambda: alice.rt["progress_core_loaded"], "no core record")
+        world.net.block(0, 1)
+        assert not alice.rt["progress_loaded"]
+        run_until(world, lambda: host.rt["progress_sessions"][1] is not None
+                  and host.rt["progress_sessions"][1]["epoch"] == alice.rt["epoch"], "the request did not arrive", heard)
+        assert not alice.rt["progress_loaded"]
+        drop_guest(world)
+        assert alice.rt["progress_loaded"] and alice.rt["player_ready"], ("the answer is lost for good: the guest waits forever", returning)
+        if returning:
+            assert alice.state["almanac"] == saved["almanac"]
+    no_errors(world)
+    print("PASS: a progress confirmation, record or start retired while the host had dropped the guest is repeated")
+
+
 def rejoin(world, slot, uid=None):
     """The player's game is closed and started again, possibly with another account; returns (node, new_character)."""
     if uid is not None:
@@ -1288,6 +1358,7 @@ def main():
     test_returning_guest_identities_and_slots()
     test_migration_from_core_only_record()
     test_crash_between_checkpoints()
+    test_progress_answers_survive_a_drop()
     test_damaged_host_files()
     test_interrupted_host_write()
     test_refused_and_oversized_sections()
