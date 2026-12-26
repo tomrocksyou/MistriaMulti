@@ -85,6 +85,10 @@ farm takes about a second. No node gets an added field: the game serialises ever
   saplings, a charge that only goes up, and removes only plain crops and removable fences and sprinklers. The answer lists
   the host's state of each cell, which corrects a refused prediction; a refused planting also comes back as the item to give
   back (`rf`), given once by the requester's `on_reply`.
+  A charge is sent as `["s", x, y, supply, 1]` when the guest's sprinkler was empty before (the only charge the game allows,
+  `Interact.gml`: `essence_supply <= 0`; the stone's `essence_charge` becomes the supply). If the host's sprinkler is already
+  charged (another player or the host was first), the charge is refused and the stone with that `essence_charge` comes back
+  in `rf`, so two players charging at once spend one stone, as one player in the game would.
 
 ### Host validation
 

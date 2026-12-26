@@ -369,8 +369,9 @@ function mistrimulti_farm_note_local(ls, ni) {
     var cur = node == undefined ? 0 : mistrimulti_farm_signature(node);
     if (cur == ls.sig[ni]) return;
     var was = ls.kind[ni];
+    var old = ls.sig[ni];
     mistrimulti_farm_set(ls, ni, cur, node == undefined ? -1 : object_id_to_object_category(node.object_id));
-    mistrimulti_farm_guest_change(ls, ni, was, node);
+    mistrimulti_farm_guest_change(ls, ni, was, node, old);
 }
 
 function mistrimulti_farm_erase(ls, ni) {
@@ -518,10 +519,11 @@ function mistrimulti_farm_scan(r, f, ls, budget) {
             var cur = node == undefined ? 0 : mistrimulti_farm_signature(node);
             if (cur == ls.sig[ni]) continue;
             var was = ls.kind[ni];
+            var old = ls.sig[ni];
             mistrimulti_farm_set(ls, ni, cur, node == undefined ? -1 : object_id_to_object_category(node.object_id));
             if (ls.silent) continue;
             if (host) mistrimulti_farm_publish(f, ls, ni, node);
-            else mistrimulti_farm_guest_change(ls, ni, was, node);
+            else mistrimulti_farm_guest_change(ls, ni, was, node, old);
         }
         done += to - from;
         ls.cursor = to;
@@ -803,9 +805,9 @@ function mistrimulti_farm_chunk_event(player, data, ctx) {
 
 // ---- guest: noticing its own hand-made changes ------------------------------------------------------------------------
 
-// The cell now holds node (undefined: nothing) and held a node of category was - 1 (0: nothing). Only
+// The cell now holds node (undefined: nothing) and held a node of category was - 1 (0: nothing) with signature old. Only
 // plantings, fences and removals with no yield are reported; growth and anything else is the host's to say.
-function mistrimulti_farm_guest_change(ls, ni, was, node) {
+function mistrimulti_farm_guest_change(ls, ni, was, node, old) {
     var x = ni mod ls.w;
     var y = ni div ls.w;
     var entry = undefined;
@@ -819,9 +821,15 @@ function mistrimulti_farm_guest_change(ls, ni, was, node) {
         if (gone == ObjectCategory.Grass) entry = ["c", x, y];
         else if (gone == ObjectCategory.Crop || gone == ObjectCategory.Furniture) entry = ["r", x, y];
     } else if (node != undefined && was == ObjectCategory.Furniture + 1 && object_id_to_object_category(node.object_id) == ObjectCategory.Furniture) {
-        // A furniture piece changed in place: a charged sprinkler (the host accepts a higher charge only).
+        // A furniture piece changed in place: a charged sprinkler. The fifth value says whether it was empty before (the
+        // game charges an essence machine only while its supply is 0, Interact.gml): only such a charge spent a stone.
         var supply = node[$ "essence_supply"];
-        if (is_real(supply) && supply > 0) entry = ["s", x, y, mistrimulti_farm_num(supply)];
+        if (is_real(supply) && supply > 0) {
+            node.essence_supply = 0;
+            var empty = mistrimulti_farm_signature(node);
+            node.essence_supply = supply;
+            entry = ["s", x, y, mistrimulti_farm_num(supply), empty == old ? 1 : 0];
+        }
     }
     if (entry != undefined && array_length(ls.edits) < 256) array_push(ls.edits, entry);
 }
@@ -1270,8 +1278,16 @@ function mistrimulti_farm_op_edit(f, ls, peer, data, res) {
         else if (e[0] == "r" && cat == ObjectCategory.Crop && node.ctx == 0) mistrimulti_farm_erase(ls, ni);
         else if (e[0] == "r" && cat == ObjectCategory.Furniture && node.prototype.destructable != false) mistrimulti_farm_erase(ls, ni);
         else if (e[0] == "s" && cat == ObjectCategory.Furniture && node.prototype.sprinkler != undefined && array_length(e) >= 4
-            && mistrimulti_farm_int(e[3]) && e[3] > (node[$ "essence_supply"] ?? 0) && e[3] <= 1000) {
-            node.essence_supply = e[3];
+            && mistrimulti_farm_int(e[3]) && e[3] > 0 && e[3] <= 1000) {
+            var have = node[$ "essence_supply"] ?? 0;
+            if (array_length(e) >= 5 && e[4] == 1) {
+                // A charge of an empty sprinkler. The game allows one only while the supply is 0, so a sprinkler somebody
+                // charged first (another player, the host) keeps that charge and the stone goes back to this player.
+                if (have <= 0) node.essence_supply = e[3];
+                else mistrimulti_farm_refund_stone(res, e[3]);
+            } else if (e[3] > have) {
+                node.essence_supply = e[3];
+            }
         }
         mistrimulti_farm_touch(f, ls, res, ni);
     }
@@ -1294,6 +1310,17 @@ function mistrimulti_farm_edit_add(f, ls, peer, rec, res) {
         if (item != undefined) array_push(res.rf, [item_id_to_string(item), 1]);
     }
     mistrimulti_farm_touch(f, ls, res, ni);
+}
+
+// The essence stone of a refused charge (items/other/materials.toml: every stone has its own essence_charge).
+function mistrimulti_farm_refund_stone(res, supply) {
+    if (array_length(res.rf) >= MISTRIMULTI_FARM_EDITS) return;
+    for (var i = 0; i < ItemId.LEN; i++) {
+        if (ITEM_PROTOTYPES[i][$ "essence_charge"] == supply) {
+            array_push(res.rf, [item_id_to_string(i), 1]);
+            return;
+        }
+    }
 }
 
 // The same ground rules as can_plant_seed, can_plant_sapling and can_plant_grass, on the host's own grid.
