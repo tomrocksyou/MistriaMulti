@@ -70,8 +70,9 @@ def test_two_identical_swings_both_play():
 def test_swing_counter_of_the_local_player():
     """The sending side counts the swings it sees at the game's frame rate (a pause of one frame is enough)."""
     src = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="utf-8")
-    start = src.index("function mistrimulti_swing_watch")
-    body = src[start:src.index("\n}\n", start) + 3]
+    start = src.index("function mistrimulti_local_modifier")
+    end = src.index("function mistrimulti_swing_watch")
+    body = src[start:src.index("\n}\n", end) + 3]
     slots = [GStruct(modifier=GStruct(animation_name=None))]
     ari = GStruct(par=GStruct(slots=GArray(slots)))
     rt = GStruct(swing_n=0, swing_last=-1)

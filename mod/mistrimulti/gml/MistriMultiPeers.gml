@@ -15,6 +15,7 @@ global.__mistrimulti_peer_object = object_create("obj_mistrimulti_peer", undefin
         self.opacity_max = 1;
         self.applied_look = create_default_player_animation_assets().serialize();
         self.remote_modifier = -1;
+        self.remote_swing = 0;
     },
     step: function() {
         try {
@@ -94,11 +95,15 @@ function mistrimulti_update_peer(id) {
     var modifiers = PLAYER_ANIMATION_DATABASE.modifiers;
     if (ghost.par.base_animation() != p.ba && modifiers[p.ba] == undefined) ghost.par.set_animation(p.ba);
     var modifier = is_real(p[$ "ma"]) && p.ma >= 0 && p.ma < AnimationName.LEN && modifiers[p.ma] != undefined ? p.ma : -1;
-    if (ghost.remote_modifier != modifier) {
+    // mn counts the sender's swings: two identical swings in a row send the same ma in every frame this game reads (the pause
+    // between them is shorter than a frame), so a new count restarts the swing.
+    var swing = is_real(p[$ "mn"]) ? p.mn : 0;
+    if (ghost.remote_modifier != modifier || (modifier != -1 && ghost[$ "remote_swing"] != swing)) {
         ghost.par.unset_all_modifiers();
         if (modifier != -1) ghost.par.set_animation(modifier);
         ghost.remote_modifier = modifier;
     }
+    ghost.remote_swing = swing;
     var attachment = p[$ "att"];
     if (mistrimulti_attachment_known(attachment)) {
         ghost.par.set_attachment(attachment);
