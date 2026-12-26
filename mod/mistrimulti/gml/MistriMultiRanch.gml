@@ -1128,12 +1128,28 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
         if (is_real(result[$ "val"]) && result.val != p.g) ARI.modify_gold(result.val - p.g);
         return true;
     }
-    if (is_struct(result[$ "pay"])) {
+    if (p.a == "place") __mistrimulti_ranch_place_paid(rc, result[$ "rec"], result[$ "pay"], p[$ "item"]);
+    else if (is_struct(result[$ "pay"])) {
         if (!__mistrimulti_ranch_charge(result.pay, p[$ "item"])) __mistrimulti_ranch_say("You no longer had everything for that.");
         rc.charged++;
     }
     __mistrimulti_ranch_reply_effects(rc, p, result);
     return true;
+}
+
+// Guest: the host placed a piece for this player. If the item left the bag while the request was on its way (sold, put in a
+// chest), the piece is asked back (nb: nothing is given for it); otherwise it would stand in the world for free.
+function __mistrimulti_ranch_place_paid(rc, rec, pay, item) {
+    if (!is_struct(pay)) return;
+    rc.charged++;
+    if (__mistrimulti_ranch_charge(pay, item)) return;
+    if (!is_struct(rec) || rec[$ "k"] != "f" || rec[$ "dk"] != undefined || !__mistrimulti_ranch_int(rec[$ "o"], 0, ObjectId.LEN - 1)) {
+        __mistrimulti_ranch_say("You no longer had everything for that.");
+        return;
+    }
+    var rg = NODE_PROTOTYPES[rec.o][$ "rug"] == true ? 1 : 0;
+    __mistrimulti_ranch_ask(rc, "", { a: "pick", l: rec.l, x: rec.x, y: rec.y, o: rec.o, tx: rec.x, ty: rec.y, rg: rg, nb: 1 }, {});
+    __mistrimulti_ranch_say("You no longer had it, so it was not placed.");
 }
 
 function __mistrimulti_ranch_reply_effects(rc, p, result) {
@@ -2288,9 +2304,10 @@ function __mistrimulti_ranch_pick_answer(rc, p, result, ctx) {
     }
     if (result[$ "ok"] != true) {
         var text = __mistrimulti_ranch_why(result[$ "why"]);
-        if (text != "") __mistrimulti_ranch_say(text);
+        if (text != "" && p.d[$ "nb"] != 1) __mistrimulti_ranch_say(text);
         return true;
     }
+    if (p.d[$ "nb"] == 1) return true;     // a placement taken back (__mistrimulti_ranch_place_paid): it was never paid for
     var gv = result[$ "gv"];
     if (!is_array(gv)) return true;
     for (var i = 0; i < min(array_length(gv), 16); i++) {

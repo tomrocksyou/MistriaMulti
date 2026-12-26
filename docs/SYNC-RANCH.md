@@ -55,7 +55,7 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
 | Reply lost, host restarted (`lost`) or answer forgotten (`expired`) | nothing was charged; the guest asks for a snapshot. A host that restarted from its save did not keep the action; if it did, the snapshot shows it and the item stays with the player |
 | Duplicate or retransmitted request | the layer applies it once; the cached reply is repeated, `on_reply` still runs once |
 | Two players, one animal, tile or machine | the host handles them in order; the second gets "already done" / "something is in the way" and pays nothing |
-| The player no longer has the item when the yes arrives (thrown away meanwhile) | the action stands, the player pays what is left and gets a notice. This is the one way to get something for less; closing it needs an undo request |
+| The player no longer has the item when the yes arrives (sold or put away meanwhile) | a furniture piece is asked back with a pick-up that gives nothing (`nb: 1`) and the player gets a notice. Otherwise (a date photo, a blueprint, a piece the undo cannot find, for example one put on a table or after the player left the room) the action stands and the player pays what is left: the remaining ways to get something for less |
 | The host does not answer for 10 s | the guest can try again; a late yes is still honoured |
 
 ### Reported actions: the game acts first, the host decides
