@@ -32,6 +32,8 @@ The host keeps W in its clock state (`r.clock.w`, game seconds since midnight, 6
 - A player who passed out at 2 am puts W at 2 am, even when W trailed that player's clock by a few game minutes and nobody's
   clock runs any more (seen in the real game: the host sat in an item popup while the guest played on to 2 am; W stopped
   194 game seconds short and the 2 am timeout never started).
+  Only when W is within 10 game minutes of 2 am: a day that ends early for one player (fainting, a day-ending
+  cutscene) also puts that clock at 2 am, and that stays personal; the others play on and go to bed as usual.
 - The host sends a sample `clock {d, t, r, m}` (day, W, rate in game seconds per real second, the host's minutes
   per day) when W starts or stops, every 2 s while it runs, on a new day and to every player who joins.
 - A guest extrapolates `t + r * elapsed`. A sample that arrives late (queued behind a loss) never moves the

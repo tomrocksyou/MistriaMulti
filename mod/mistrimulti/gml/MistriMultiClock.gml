@@ -19,6 +19,7 @@
 #macro MISTRIMULTI_CLOCK_SYNC 2000000        // host W sample interval while W runs (microseconds)
 #macro MISTRIMULTI_CLOCK_REPORT 3000000      // guest report interval while its clock is ahead of W
 #macro MISTRIMULTI_CLOCK_FORCE 60000000      // at 2 am the host ends the day this long after it got there
+#macro MISTRIMULTI_CLOCK_NEAR 600            // a 2 am clock moves W there only when W trails it by no more than this
 
 function mistrimulti_clock_fresh() {
     var day = total_days();
@@ -390,7 +391,10 @@ function mistrimulti_clock_host_tick(day) {
         c.run = run;
         // Someone's own clock reached 2 am (and that player passed out): the world is at 2 am, even if its time trailed
         // a little behind and nobody's clock runs any more (the host in a menu), so the 2 am timeout can start.
-        if (top >= MISTRIMULTI_CLOCK_LAST && c.w < MISTRIMULTI_CLOCK_LAST) {
+        // Only when the world is nearly there: a day that ends early for one player (fainting, a cutscene) also puts
+        // that clock at 2 am, and everybody else must not pass out with them.
+        if (top >= MISTRIMULTI_CLOCK_LAST && c.w < MISTRIMULTI_CLOCK_LAST
+            && c.w >= MISTRIMULTI_CLOCK_LAST - MISTRIMULTI_CLOCK_NEAR) {
             c.w = MISTRIMULTI_CLOCK_LAST;
             c.sent_sig = "";
         }

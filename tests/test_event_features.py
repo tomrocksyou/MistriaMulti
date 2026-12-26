@@ -826,6 +826,33 @@ def test_host_in_menu_until_2am():
     check_days(world, [2], "host menu")
     print("PASS: sleep vote: a host left in a menu cannot hold the day past the 2 am timeout")
 
+def test_early_day_end_stays_personal():
+    # A day that ends early for one player (fainting, a day-ending cutscene) puts that game's clock at 2 am (end_day,
+    # docs/SYNC-CLOCK.md). The world time must not follow: it would make everybody else pass out at once.
+    for who in (1, 0):
+        world = clock_world(36 + who, guests=2, loss=0.03, jitter=30)
+        players = nodes(world)
+        attach_warnings(world)
+        for node in players:
+            node.configure(time=12 * HOUR)
+        world.run(3000)
+        early = players[who]
+        early.clock["time"] = LAST
+        early.pass_out()
+        world.run(15000)
+        others = [n for n in players if n is not early]
+        assert [n.passouts for n in others] == [0, 0], (who, [(n.passouts, n.clock["time"]) for n in others])
+        assert all(n.clock["time"] < 14 * HOUR for n in others), (who, [n.clock["time"] for n in others])
+        assert players[0].rt["clock"]["w"] < 14 * HOUR, (who, players[0].rt["clock"]["w"])
+        assert all(n.new_days == [] for n in players), "the day ended while others were awake"
+        for node in others:
+            node.go_to_bed()
+        run_until(world, lambda: all(n.new_days == [2] and n.eod is None for n in players), 20000, "all slept")
+        world.run(2000)
+        check_days(world, [2], "early end")
+    print("PASS: sleep vote: one player's early end of day (faint) does not move the world time to 2 am")
+
+
 def test_clock_stall_scenarios():
     # 1: the host itself reaches 2 am (and passes out) while the guest sits in a menu with its clock far short of 2 am.
     world = clock_world(41, guests=1, loss=0.03, dup=0.03, jitter=30)
@@ -1069,6 +1096,7 @@ if __name__ == "__main__":
     test_sleep_disconnect_and_late_join()
     test_sleep_timeout_and_host_restart()
     test_host_in_menu_until_2am()
+    test_early_day_end_stays_personal()
     test_clock_stall_scenarios()
     test_clock_untrusted_input()
     test_shared_hearts()
