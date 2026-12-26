@@ -45,8 +45,17 @@ in the source repository.
 
 The progress record carries the rest of the personal data (personal quests, recipe and
 cosmetic unlocks, romance scene history, dating and marriage dates, children, mail, tutorials
-and other seen flags, counters, daily flags); see `docs/SYNC-PROGRESS.md` for the full list and
-what is still copied from the host's save. The two records together are a character
+and other seen flags, counters, daily flags, and the gift facts below); see `docs/SYNC-PROGRESS.md` for the full list and
+what is still copied from the host's save.
+
+**Gift facts (progress section `gifts`, added in a backward compatible way).** The game remembers some of a player's gifts only as
+world facts that dialogue reads: the number of good gifts (`good_gifts_given`), whether a hated gift was ever given
+(`has_given_any_hated_gift`) and a good birthday gift per villager (`gave_<npc>_good_birthday_gift`). They used to be in no record,
+so a guest's game had the host's copies from the world it downloaded. The section is `{ good?, hated?, birthday: { <npc>: value } }`
+with the values exactly as the game wrote them (a number or a flag); a fact that is not set is left out. Records written before the
+section existed still load unchanged: the missing section restores as a new character's (no facts set), as for every progress
+section (`mistrimulti_progress_migrate`). The record's version number did not change. An older MistriaMulti that reads a newer
+record drops the section it does not know. The two records together are a character
 checkpoint, not a complete standalone game save. Chests and shared item transfers still need
 host-controlled transactions. Client-reported progress is validated for shape and
 bounds; gameplay actions are not yet recomputed on the host. A uid (Steam ID or local id) is only a claim:

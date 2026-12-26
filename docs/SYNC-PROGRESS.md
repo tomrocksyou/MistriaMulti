@@ -118,8 +118,9 @@ The game keeps a store of named *world facts* that the dialogue and schedule dat
 rewritten by the game every morning (`T2R.update_daily`): quest facts, `had_item_*`, `cutscene_seen_*`, relationship facts,
 children facts, skill levels. The mod restores the field and then **clears the facts the daily update would only ever set**
 (for quests and cutscenes), writes `<npc>_has_met` / `<npc>_is_ex` / `<npc>_status` itself, and runs `T2R.update_daily()` once.
-Facts that cannot be derived from a field and that the data files write (date counters such as `da_<npc>_<date>`, dialogue
-progress) are personal in nature and are **not carried**: a guest starts with the host's values.
+The gift facts `good_gifts_given`, `has_given_any_hated_gift` and `gave_<npc>_good_birthday_gift` are carried in the progress
+section `gifts`. Other facts that cannot be derived from a field and that the data files write (date counters such as
+`da_<npc>_<date>`, dialogue progress) are personal in nature and are **not carried**: a guest starts with the host's values.
 
 ## Relationships and romance
 
@@ -234,6 +235,7 @@ A progress file is `{ "v": 1, "revision": n, "data": { "v": 1, "uid", "world", "
 | `counters` | `stats` (name → number), `spoken` (villager → number) |
 | `misc` | `crown_cooldown`, `artifacts`, `pinned`, `perks_off`, `renown`, `renown_rewards`, `mount`, `mines_level` |
 | `daily` | `day` plus today's flags; restored only when `day` is the current in-game day |
+| `gifts` | optionally `good` (`good_gifts_given`), optionally `hated` (`has_given_any_hated_gift`), `birthday` (villager -> `gave_<npc>_good_birthday_gift`): world facts kept as the game wrote them (number or flag), unset ones left out; a record without the section restores none set |
 | `story_rewards` | `init` (the ledger was seeded), `paid` (story quest -> level whose rewards this player has been given, 1 to 1000000, at most 2048 quests) optionally `view` (world cutscenes whose effects this player has been given but who has not watched them yet: scene -> game day, at most 64) and optionally `kit` (the first-day scenes whose starter kit this player was given, at most 16 names; missing = never given, nothing owed); see below |
 
 **`story_rewards`** is not a field of the game's save: it is the player's ledger of story-step rewards (`docs/SYNC-STORY.md`, "Rewards

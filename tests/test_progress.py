@@ -521,7 +521,7 @@ def test_sections_round_trip():
     node.rt["world_key"] = WORLD
     record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
     assert set(record["sections"]) == {"recipes", "almanac", "seen", "cosmetics", "romance", "inbox", "quests", "counters", "misc",
-                                       "daily", "story_rewards"}
+                                       "daily", "story_rewards", "gifts"}
     assert record["sections"]["story_rewards"] == {"init": True, "paid": {"story_intro": 1000000}, "view": {"dragon_day2": 4}}
     assert node.call("mistrimulti_progress_valid", node.data(record), ALICE, WORLD) is True
     # The story quest stays with the world: only the personal quests are in the record.
@@ -560,7 +560,7 @@ def test_sections_round_trip():
     other.interp.call("mistrimulti_progress_restore", other.data(stale))
     assert other.engine.ari["has_seen_treasure_level_today"] is False and other.engine.ari["has_gossiped_today"] is False
     assert list(other.engine.ari["used_object_today"]) == [False] * 4
-    print("PASS: sections: capture -> validate -> restore -> capture is exact for all 11 sections; the host's personal data is "
+    print("PASS: sections: capture -> validate -> restore -> capture is exact for all 12 sections; the host's personal data is "
           "replaced, story quests and world facts stay consistent")
 
 

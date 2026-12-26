@@ -15,7 +15,7 @@
 #macro MISTRIMULTI_PROGRESS_RETRY 2000000
 
 function mistrimulti_progress_sections() {
-    return ["recipes", "almanac", "seen", "cosmetics", "romance", "inbox", "quests", "counters", "misc", "daily", "story_rewards"];
+    return ["recipes", "almanac", "seen", "cosmetics", "romance", "inbox", "quests", "counters", "misc", "daily", "story_rewards", "gifts"];
 }
 
 function mistrimulti_progress_known(name) {
@@ -203,6 +203,7 @@ function mistrimulti_progress_capture_section(name) {
         case "misc": return mistrimulti_progress_capture_misc();
         case "daily": return mistrimulti_progress_capture_daily();
         case "story_rewards": return mistrimulti_progress_capture_story_rewards();
+        case "gifts": return mistrimulti_progress_capture_gifts();
     }
     return undefined;
 }
@@ -221,6 +222,7 @@ function mistrimulti_progress_section_valid(name, value) {
         case "misc": return mistrimulti_progress_valid_misc(value);
         case "daily": return mistrimulti_progress_valid_daily(value);
         case "story_rewards": return mistrimulti_progress_valid_story_rewards(value);
+        case "gifts": return mistrimulti_progress_valid_gifts(value);
     }
     return false;
 }
@@ -238,6 +240,7 @@ function mistrimulti_progress_restore_section(name, value) {
         case "misc": mistrimulti_progress_restore_misc(value); break;
         case "daily": mistrimulti_progress_restore_daily(value); break;
         case "story_rewards": mistrimulti_progress_restore_story_rewards(value); break;
+        case "gifts": mistrimulti_progress_restore_gifts(value); break;
     }
 }
 
@@ -257,6 +260,7 @@ function mistrimulti_progress_defaults_section(name) {
             renown_rewards: Inventory(8).serialize(), mount: undefined, mines_level: 0 };
         case "daily": return mistrimulti_progress_defaults_daily();
         case "story_rewards": return { init: false, paid: {} };
+        case "gifts": return { birthday: {} };
     }
     return undefined;
 }
@@ -901,6 +905,55 @@ function mistrimulti_progress_restore_story_rewards(v) {
     T2R.write("mm_kit", is_array(v[$ "kit"]) ? json_stringify(v.kit) : undefined);
     var view = v[$ "view"];
     T2R.write("mm_view", is_struct(view) && array_length(struct_get_names(view)) > 0 ? json_stringify(view) : undefined);
+}
+
+// ---- gifts to villagers that only world facts remember ---------------------------------------------------------------------------
+// The game counts this player's good gifts (good_gifts_given), notes whether a hated gift was ever given (has_given_any_hated_gift)
+// and a good birthday gift per villager (gave_<npc>_good_birthday_gift) as world facts that dialogue reads. They are the player's:
+// a guest's game starts with the host's from the world copy. The values are kept as the game wrote them (a number or a flag); a
+// fact that is not set is left out. A record from before this section restores a new character's (none set).
+
+function mistrimulti_progress_gift_fact(name) {
+    return "gave_" + name + "_good_birthday_gift";
+}
+
+function mistrimulti_progress_capture_gifts() {
+    var out = { birthday: {} };
+    var good = T2R.read("good_gifts_given");
+    if (good != undefined) out.good = good;
+    var hated = T2R.read("has_given_any_hated_gift");
+    if (hated != undefined) out.hated = hated;
+    for (var i = 0; i < NpcId.LEN; i++) {
+        var name = npc_id_to_string(i);
+        var given = T2R.read(mistrimulti_progress_gift_fact(name));
+        if (given != undefined) out.birthday[$ name] = given;
+    }
+    return out;
+}
+
+function mistrimulti_progress_gift_value_valid(value) {
+    return value == undefined || mistrimulti_progress_bool_valid(value) || mistrimulti_progress_real_valid(value);
+}
+
+function mistrimulti_progress_valid_gifts(v) {
+    if (!mistrimulti_progress_gift_value_valid(v[$ "good"]) || !mistrimulti_progress_gift_value_valid(v[$ "hated"])) return false;
+    var birthday = v[$ "birthday"];
+    if (!is_struct(birthday)) return false;
+    var names = struct_get_names(birthday);
+    if (array_length(names) > 256) return false;
+    for (var i = 0; i < array_length(names); i++) {
+        if (!mistrimulti_progress_text_valid(names[i], 96) || !mistrimulti_progress_gift_value_valid(birthday[$ names[i]])) return false;
+    }
+    return true;
+}
+
+function mistrimulti_progress_restore_gifts(v) {
+    T2R.write("good_gifts_given", v[$ "good"]);
+    T2R.write("has_given_any_hated_gift", v[$ "hated"]);
+    for (var i = 0; i < NpcId.LEN; i++) {
+        var name = npc_id_to_string(i);
+        T2R.write(mistrimulti_progress_gift_fact(name), v.birthday[$ name]);
+    }
 }
 
 // ---- records ------------------------------------------------------------------------------------------------------------------
