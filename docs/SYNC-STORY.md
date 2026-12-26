@@ -419,6 +419,9 @@ rule above now guarantees it for any heart event, also one a future version read
 
 ### How
 
+A heart part inside an `or` group (nested groups too, four deep) is rewritten in that group; none of the shipped gates above is
+known to use one.
+
 1. **Rewrite (once per session, from the story's data pass).** In the world readers only (every requirement alias, every world
    mod, every store's stock, every task of a *story* quest), a requirement that asks for a heart event (`SeenCutscene` of a
    `*_hearts` scene) or a heart level (`ReachedHeartLevel`) is changed in place into the game's own `or`:
@@ -586,7 +589,10 @@ makes the same for everybody (the host's date; the day ends when everybody sleep
   and this package does not use a plan that is not for its own day.
 * **Festival dates, partners, challenges and prizes** (`festival_date_partner`, `quest_artifacts`, stocks) are personal and in the
   progress record.
-* **The festival's associated quest** is excluded from the story mirror on purpose.
+* **The festival's associated quest** is excluded from the story mirror on purpose and belongs to each player: it travels in the
+  progress record. A rejoining player gets the record's state if it is today's; else, while the host's copy says the festival is
+  running (quest active, or finished today), the first task. Not verified in the game: what the game itself does with that quest
+  when a save is loaded during a festival.
 
 ## Event kinds
 

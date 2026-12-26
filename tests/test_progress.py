@@ -118,7 +118,9 @@ class Engine:
         e.quests = make_map({
             "story_intro": GStruct(category=0, tasks=make_list([1, 2])), "crown_a": GStruct(category=1, tasks=make_list([1, 2, 3])),
             "heart_a": GStruct(category=4, tasks=make_list([1, 2])), "fetch_a": GStruct(category=5, tasks=make_list([1])),
-            "fetch_b": GStruct(category=5, tasks=make_list([1, 2]))})
+            "fetch_b": GStruct(category=5, tasks=make_list([1, 2])),
+            # A festival's own quest: the calendar starts and ends it in every game (FESTIVALS below), filed under "story".
+            "fest_q": GStruct(category=0, tasks=make_list([1, 2]))})
         e.quest_log = GStruct(active=make_map(), completed=make_set(), completion_timestamps=make_map(), blackboard=make_map())
         e.renown_rewards = GStruct(serialize=lambda: GArray(slot_struct() for _ in range(8)), deserialize=lambda a: e.calls.append("rewards"))
         e.inbox = GStruct(contents=make_list())
@@ -187,6 +189,8 @@ class Engine:
     def builtins(self):
         e = self
         b = {"ARI": e.ari, "CALENDAR": e.calendar, "T2R": e.t2r, "MIST": e.mist, "NPCS": e.npcs, "GAME_STATS": e.stats,
+             "FestivalId": GStruct(LEN=1),
+             "FESTIVALS": GArray([GStruct(prototype=GStruct(associated_quest="fest_q"))]),
              "QUESTS": e.quests, "QUEST_LOG": e.quest_log, "ITEM_PROTOTYPES": e.items, "ANIMAL_PROTOTYPES": e.animals,
              "RENOWN_REWARD_INVENTORY": e.renown_rewards, "MAXIMUM_REACHED_DUNGEON_LEVEL": e.mines_level,
              "QuestCategory": GStruct(Story=0, Crown=1, TaliChallenge=2, StillwellChallenge=3, Heart=4, Fetch=5),
@@ -581,6 +585,58 @@ def test_fresh_and_defaults():
     assert state["story_rewards"] == {"init": False, "paid": {}} and "mm_paid_init" not in node.engine.facts, \
         "a new character has an empty ledger (the story sync seeds it), not the host's"
     print("PASS: fresh start: a new character gets the game's new-game defaults, none of the host's progress")
+
+
+def test_festival_quest_is_the_players_own():
+    """A guest that rejoins during a festival gets its own state of the festival's quest, not the host's copy."""
+    world = make_world(96, guests=1)
+    node = nodes(world)[1]
+    e = node.engine
+    log, today = e.quest_log, e.calendar["time"]
+
+    def host_copy(stage=None, done_at=None):
+        log["active"]["remove"]("fest_q")
+        log["completed"]["remove"]("fest_q")
+        log["completion_timestamps"]["remove"]("fest_q")
+        if stage is not None:
+            log["active"]["insert"]("fest_q", GStruct(quest=e.quests["inner"]["fest_q"], quest_name="fest_q",
+                                                      current_stage=stage, blackboard=make_map()))
+        if done_at is not None:
+            log["completed"]["insert"]("fest_q")
+            log["completion_timestamps"]["insert"]("fest_q", done_at)
+
+    def capture():
+        return node.call("mistrimulti_progress_capture_quests")
+
+    def rejoin_with(record):
+        node.call("mistrimulti_progress_restore_quests", record)
+        active = log["active"]["get"]("fest_q")
+        return (None if active is None else active["current_stage"]), log["completed"]["contains"]("fest_q")
+
+    host_copy(stage=1)
+    mine_active = capture()                       # the guest is at the second step
+    host_copy(done_at=today)
+    mine_done = capture()                         # ... or has finished it today
+    host_copy()
+    nothing = capture()                           # ... or was not there when it started
+
+    host_copy(stage=0)
+    assert rejoin_with(mine_active) == (1, False), "the guest's own step"
+    host_copy(done_at=today)
+    assert rejoin_with(mine_active) == (1, False), "the host finished it, the guest has not"
+    host_copy(stage=1)
+    assert rejoin_with(mine_done) == (None, True), "the guest's own completion"
+    host_copy(done_at=today)
+    assert rejoin_with(nothing) == (0, False), "a guest that never saw it starts at the first step"
+    host_copy(stage=1)
+    assert rejoin_with(nothing) == (0, False)
+    # No festival running in the world: a record of another day must not bring the quest back.
+    e.calendar["time"] = today + 3
+    host_copy(done_at=today)
+    assert rejoin_with(mine_active) == (None, True), "a stale active entry revived a finished festival"
+    host_copy()
+    assert rejoin_with(mine_active) == (None, False)
+    print("PASS: a festival's quest is each player's own across a rejoin")
 
 
 def valid(node, name, value):
@@ -1225,6 +1281,7 @@ def main():
     test_sections_round_trip()
     test_fresh_and_defaults()
     test_validation()
+    test_festival_quest_is_the_players_own()
     test_migration()
     test_gating_and_order()
     test_new_guest_and_deltas()
