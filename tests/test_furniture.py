@@ -1032,7 +1032,9 @@ def test_no_second_placement_of_the_same_item_while_unanswered():
     world.net.blocked.add((1, 0))          # the guest hears the host, the host does not hear the guest
     assert use_item(n1, ITEM_CHAIR, 10, 10, location=HOME) is False
     settle(world, 10800)                            # longer than the wait the guest allows one paid request
+    g1.notes.clear()
     assert use_item(n1, ITEM_CHAIR, 14, 4, location=HOME) is False
+    assert any("Still waiting" in n for n in g1.notes), "a second paid request was sent while the first is unanswered"
     world.net.blocked.discard((1, 0))
     settle(world, 20000)
     chairs = sum(1 for x, y in ((10, 10), (14, 4)) if obj(host, x, y) == O_CHAIR)
