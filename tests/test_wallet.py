@@ -578,10 +578,39 @@ def test_empty_bins_and_payments_around_the_end_of_day():
     print("PASS: an empty day end pays nothing; only the first change of a guest's end-of-day sequence is dropped")
 
 
+def test_guest_spends_while_host_lost():
+    """In the game, MistriMultiPlayerSync.gml pauses the guest's record session (player_ready false) once its helper expired the
+    host; the guest keeps playing until the connection comes back (or the 20 s grace sends it to the title). A purchase or a
+    sale in that window must still reach the pool on return: otherwise the guest's gold is reset to the pool and the item
+    bought is free (or the goods sold are gone for nothing)."""
+    world = start_world(31, jitter=20)
+    host, g1 = world.games[0], world.games[1]
+    world.net.partition(0, 1)
+    world.run(13000)
+    assert g1.node.rt["mask"] & 1 == 0, "the guest's helper expired the host"
+    g1.node.rt["player_ready"] = False             # what mistrimulti_player_data_tick does while the host is gone
+    assert spend(g1, 40)                           # bought something in a shop
+    earn(g1, 15)                                   # sold something
+    world.run(2000)
+    assert g1.node.ari_struct["gold"] == START - 25, g1.node.ari_struct["gold"]
+    world.net.partition(0, 1, False)
+    for _ in range(100):
+        world.run(200)
+        if g1.node.rt["mask"] & 1:
+            break
+    g1.node.rt["player_ready"] = True              # the same host session resumed
+    settle(world, 15000)
+    assert pool(world) == START - 25, f"the guest's purchase and sale while the host was lost did not reach the pool: {pool(world)}"
+    check_conserved(world, START, "away while paused")
+    clean(world, "away while paused")
+    print("PASS: gold a guest spends or earns while its record session is paused by a lost host reaches the pool on return")
+
+
 TESTS = [test_mirror_and_basic, test_concurrent_spending, test_exactly_once_under_faults, test_overdraw_fuzz,
          test_guest_away_and_back, test_late_joiner_snapshot, test_host_restart, test_hostile_requests, test_filter_gating,
          test_very_large_amounts, test_alone, test_bins_are_shared, test_day_end_host_first, test_day_end_guest_first,
-         test_day_end_faults_and_next_day, test_empty_bins_and_payments_around_the_end_of_day]
+         test_day_end_faults_and_next_day, test_empty_bins_and_payments_around_the_end_of_day,
+         test_guest_spends_while_host_lost]
 
 
 def main():
