@@ -692,6 +692,7 @@ function mistrimulti_menu_tick() {
                     mistrimulti_menu_fail(49);
                     return;
                 }
+                __mistrimulti_savespace().joined_world = st.dw;   // the world to enter (MistriMultiSaveSpace.gml)
                 mistrimulti_menu_log("joined " + f.ip + ", world downloaded (host world " + string(st.hw) + ", downloaded " + string(st.dw) + ")");
                 mistrimulti_menu_close_popup(f.popup);
                 f.popup = undefined;
@@ -709,6 +710,18 @@ function mistrimulti_menu_tick() {
         mmapi_log_error("mistrimulti", "Menu tick failed: " + string(e));
         mistrimulti_menu_reset(true);
     }
+}
+
+// The player chose Singleplayer. After backing out of the world choice or the Load menu a session and its runtime can still be
+// on, and no title screen comes in between to end them.
+function mistrimulti_menu_leave_multiplayer() {
+    var rt = __mistrimulti_runtime();
+    rt.enabled = false;
+    rt.initialized = false;
+    try {
+        mistrimulti_menu_poll();
+        if (mistrimulti_menu_session_running(undefined)) mistrimulti_menu_send("stop", undefined);
+    } catch (e) { mmapi_log_error("mistrimulti", "Menu: stop failed: " + string(e)); }
 }
 
 // The title screen is back (or the game started): a session that is still running is stopped, so nobody stays connected.

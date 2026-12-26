@@ -99,6 +99,7 @@ class Env:
         for name in FILES:
             self.interp.load((GML_DIR / name).read_text(encoding="utf-8"), name)
         # Engine parts of MistriMultiSaveSpace.gml are replaced by recorders; the menu only needs these three.
+        self.real_enter = self.interp.functions["mistrimulti_savespace_enter"]     # for tests of the save-space side itself
         self.interp.functions["mistrimulti_savespace_enter"] = lambda kind, arg: self.entered.append((kind, arg))
         self.interp.functions["mistrimulti_savespace_popup"] = self.savespace_popup
         # Boot parts the on-screen text uses: the runtime struct (room_settled) and the trace log
@@ -1732,13 +1733,131 @@ def test_host_silent_launcher_is_not_blamed_on_a_host():
     print("PASS: menu: a launcher that does not answer Start hosting says so, instead of 'The host did not answer'")
 
 
+# ---------------------------------------------------------------------------------------------------------------------------
+# Leaving for Singleplayer, two hosts' worlds, and the New world options.
+
+def real_space(env, worlds):
+    """The real mistrimulti_savespace_enter over a faked save folder. worlds: game ids in the order the game lists their saves."""
+    sp = env.interp.call("__mistrimulti_savespace")
+    env.interp.functions["mistrimulti_savespace_enter"] = env.real_enter
+
+    def try_set(multiplayer):
+        sp["active"] = multiplayer
+        return True
+    env.interp.functions["mistrimulti_savespace_try_set"] = try_set
+    nodes = {f"game-{w}-autosave.sav": GStruct(path=f"game-{w}-autosave.sav", game_ident=w) for w in worlds}
+    env.interp.builtins["Setup"] = GStruct(save_manager=GStruct(get_saves_ordered=lambda: GArray(list(nodes)),
+                                                                manifest=GStruct(get=lambda path: nodes[path])))
+    env.interp.builtins["LoadState"] = GStruct(Load=lambda w: ("load", w["game_ident"]))
+    return sp
+
+
+def test_singleplayer_ends_the_session():
+    # Start playing, then back out (Escape on Continue world / New world, or out of the Load menu) and choose Singleplayer.
+    for kind in ("new", "load"):
+        env = make()
+        sp = real_space(env, [7])
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+        env.launcher.script["host"] = [("hosting", 0, "host")]
+        env.begin(kind, "STATE")
+        env.tap("Host a game")
+        env.frames(20)
+        env.tap("Start hosting")
+        env.until(lambda: env.screen_text()[0] == "You are hosting")
+        env.tap("Start playing")
+        env.frames(5)
+        if kind == "new":
+            assert env.screen_text()[0] == "Multiplayer world", env.screen_text()
+            env.top().close()                                            # Escape
+        assert env.launcher.session == "host"
+        env.rt.update(enabled=True, initialized=True, mode="host")        # the mod tick started the runtime in the multiplayer space
+        if kind == "new":
+            env.new_game()
+        else:
+            env.load_game()
+        env.tap("Singleplayer")
+        env.frames(40)
+        assert sp["active"] is False
+        assert env.launcher.cmds[-1]["cmd"] == "stop" and env.launcher.session == "none", (kind, env.launcher.cmds)
+        assert env.rt["enabled"] is False and env.rt["initialized"] is False, "no multiplayer runtime in a solo world"
+    env = make()                                                         # nothing running: nothing is sent
+    real_space(env, [])
+    sp_mp_question(env)
+    env.tap("Singleplayer")
+    env.frames(40)
+    assert env.launcher.cmds == [], env.launcher.cmds
+    print("PASS: menu: choosing Singleplayer after backing out stops hosting and the multiplayer runtime")
+
+
+def test_the_downloaded_world_is_the_one_loaded():
+    # The guest has worlds from two hosts. The game lists host A's save first; the guest now joins host B.
+    for dw in (222, 111):
+        env = make()
+        real_space(env, [111, 222])
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "join"})
+        env.launcher.hosts = hosts(("100.64.0.9", "B", 0))
+        env.launcher.script["join"] = [("joining", 0, "join"), ("ready", 0, "join")]
+        env.launcher.hw = env.launcher.dw = dw
+        env.begin("new", "STATE")
+        env.tap("Join a game")
+        env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+        env.tap("100.64.0.9")
+        env.until(lambda: env.title_calls)
+        assert env.title_calls == [("enter_game", ("load", dw))], (dw, env.title_calls)
+    env = make()                                  # nothing told which world arrived: the newest, as before
+    real_space(env, [111, 222])
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "join"})
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    assert env.title_calls == [("enter_game", ("load", 111))], env.title_calls
+    print("PASS: menu: a guest with several hosts' worlds enters the one that was just downloaded")
+
+
+def test_abandoned_new_world_options():
+    for leave in ("back", "title"):               # out of the character creator, with or without the title screen reloading
+        env = make()
+        env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+        sp = real_space(env, [])
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+
+        def abandon():
+            env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+            env.tap("Shared")
+            env.frames(20)
+            env.tap("Host only")
+            if leave == "title":
+                env.interp.call("mistrimulti_title_entered", GStruct())
+
+        def hosted(folder):
+            o = env.interp.call("mistrimulti_world_options_load", folder)
+            return o["hearts"], o["build"]
+        # Another NEW world asks both questions again and takes only the new answers.
+        abandon()
+        env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+        env.tap("Own")
+        env.frames(20)
+        env.tap("Everyone")
+        assert hosted(f"{MOD}/worlds/a") == ("own", "all")
+        # A world that has no options.json yet, continued after an abandoned New world, gets the defaults and no early save.
+        for kind in ("new", "load"):
+            abandon()
+            real_space(env, [7])
+            env.interp.call("mistrimulti_savespace_enter", kind, "STATE")
+            if kind == "new":
+                env.tap("Continue world")
+            assert sp["new_world"] is False, (leave, kind)
+            assert hosted(f"{MOD}/worlds/{kind}") == ("own", "all"), (leave, kind)
+            real_space(env, [])
+    print("PASS: menu: the options of an abandoned New world never reach another world")
+
+
 ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
        test_typed_address_and_errors, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
        test_title_entered_stops_sessions, test_texts_and_keys, test_failure_never_reaches_the_game, test_badge,
        test_badge_in_world, test_badge_on_screen_is_robust, test_every_cancel_path_resets_and_can_restart, test_stuck_flags_heal_themselves,
        test_mutation_probe_cancel, test_world_check_before_entering, test_host_publishes_its_world, test_guest_notices_another_world,
        test_new_world_is_saved_early, test_only_a_new_world_is_marked, test_title_entered_forgets_the_world_state,
-       test_host_silent_launcher_is_not_blamed_on_a_host]
+       test_host_silent_launcher_is_not_blamed_on_a_host, test_singleplayer_ends_the_session,
+       test_the_downloaded_world_is_the_one_loaded, test_abandoned_new_world_options]
 
 if __name__ == "__main__":
     only = [n for n in os.environ.get("ONLY", "").split(",") if n]
