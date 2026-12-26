@@ -136,6 +136,7 @@ The host does not scan while nobody is connected; when somebody arrives it reads
 | A guest cut or removed something the host does not allow | The answer restores it. |
 | Host changed something while a guest's prediction was in flight | The ordered host stream and the answer's state both reach the guest; the later one wins. A stale queued publication of an anchor is replaced when a request touches it. |
 | A guest's local world differs for any other reason (bomb, animals, a missed event, its own day) | Found by the next digest (at most a minute, or at once after a day change, join or gap) and replaced. |
+| The guest's helper expired the host (connection lost, up to the 20 s grace of `docs/SYNC-GUESTSAVE.md`) | A harvest or an axe, pickaxe or shovel swing at a synchronised node does nothing: nothing can be asked, and a local yield would be doubled when the host's world comes back with the crop or tree still there. |
 | A host restart | The guests' outstanding requests are reported lost (`on_reply` with `lost`); the guest asks for digests. Whether the old host applied them is unknowable, so the layer never replays them. |
 
 ### Failing soft
