@@ -244,7 +244,9 @@ function mistrimulti_player_choice(player, data) {
         if (saved == undefined) return mistrimulti_event_emit("profile_error", { peer_epoch: peer.epoch, message: "The host player record needs recovery." }, player);
         session.revision = saved.revision;
         if (!mistrimulti_player_send("profile_record", player, peer.epoch, saved.revision, saved.data)) return false;
-    } else if (data.keep == 1 && saved != undefined) {
+    } else if (data.keep == 1) {
+        // The record was readable when the guest was asked. One that cannot be read now is never "start over".
+        if (saved == undefined) return mistrimulti_event_emit("profile_error", { peer_epoch: peer.epoch, message: "The host player record needs recovery." }, player);
         if (!mistrimulti_player_send("profile_record", player, peer.epoch, saved.revision, saved.data)) return false;
     } else {
         // Start over. The old records stay where they are (the new ones replace them with the first upload and the old
