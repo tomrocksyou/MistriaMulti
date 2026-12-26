@@ -511,6 +511,7 @@ function mistrimulti_progress_restore_romance(v) {
     }
     ARI.wedding_date = is_nullish(v[$ "wedding_date"]) ? undefined : v.wedding_date;
     ARI.proposal_date = is_nullish(v[$ "proposal_date"]) ? undefined : v.proposal_date;
+    mistrimulti_progress_missed_wedding();
     ARI.disable_break_ups = v.no_break_ups;
     ARI.disable_break_up_letters = v.no_break_up_letters;
     ARI.festival_date_partner = is_nullish(v[$ "festival_partner"]) ? undefined : npcs[$ v.festival_partner];
@@ -542,6 +543,29 @@ function mistrimulti_progress_restore_romance(v) {
         T2R.write(name + "_is_ex", mistrimulti_progress_listed(v.ex, name) ? true : undefined);
     }
     report_children_facts();
+}
+
+// The game holds the wedding only on waking on the wedding day (wake_up_sequence, AriUtils.gml: CALENDAR.time ==
+// ARI.wedding_date). A guest who did not play that morning, or who joined on it (the game's wake-up ran at the load, before this
+// restore), would stay engaged forever. Such a wedding is moved to the next morning the game itself would allow a wedding on
+// (date_eligible_for_wedding: no festival, banned day or birthday; its 5-14 days after the proposal window is left out, since
+// that window is over). The fiance status was restored with the core record, before this section.
+function mistrimulti_progress_missed_wedding() {
+    if (is_nullish(ARI.wedding_date) || ARI.wedding_date > CALENDAR.time || !ARI.has_fiance()) return;
+    var proposed = ARI.proposal_date;
+    var day = CALENDAR.time + days(1);
+    try {
+        for (var i = 0; i < 60; i++) {
+            ARI.proposal_date = day - days(5);
+            if (date_eligible_for_wedding(day)) break;
+            day += days(1);
+        }
+    } catch (e) {
+        day = CALENDAR.time + days(1);
+        mmapi_warn_rate_limited("mistrimulti_progress_wedding", "mistrimulti", "The wedding day could not be checked: " + string(e));
+    }
+    ARI.proposal_date = proposed;
+    ARI.wedding_date = day;
 }
 
 function mistrimulti_progress_listed(names, name) {
