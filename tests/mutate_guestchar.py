@@ -79,7 +79,11 @@ MUTATIONS = [
     ("a changed host identity is not noticed after a drop", S, "            if (!r.trust.host_verified) {\n                r.player_ready = false;", "            if (false) {\n                r.player_ready = false;",
      ["test_resume_checks_the_hosts_identity"]),
     ("a new host session asks a settled guest again", S, '            if (settled) r.character_entry = "load";\n', "",
-     ["test_dropout_then_host_restart_does_not_ask_again"]),
+     ["test_dropout_then_host_restart_does_not_ask_again", "test_guest_loses_the_host_for_a_moment"]),
+    ("a short loss of the host asks about the character again", S, ' || r.player_signature != "";', ";",
+     ["test_guest_loses_the_host_for_a_moment"]),
+    ("a lost answer to 'New character' is never asked for again", S, 'if (r[$ "character_phase"] == "keep" || r[$ "character_phase"] == "edit") {', 'if (r[$ "character_phase"] == "keep") {',
+     ["test_new_character_answer_survives_a_drop"]),
     ("the new events are not registered", S, '    mistrimulti_event_register("profile_choice", plain);\n', "", ["test_wiring"]),
     # The choice between a player's characters in a world, and the Load Game list (MistriMultiCharPicker.gml).
     ("a sixth generation is kept", K, "    return 5;", "    return 6;", ["test_history_keeps_five_generations"]),

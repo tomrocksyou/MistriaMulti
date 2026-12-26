@@ -1225,9 +1225,9 @@ function mistrimulti_progress_request(player, data) {
     // Only the player the core handshake admitted (it refuses duplicate identities and the host's own).
     if (!is_struct(core) || core.uid != data.uid || core.epoch != peer.epoch) return true;
     var session = r.progress_sessions[player];
-    // Answered already; asked again after a drop that may have lost the answer, it is answered again.
+    // Answered already; asked again after a drop that may have lost the answer (again: true, or the host had dropped it), it is answered again.
     var prior = is_struct(session) && session.epoch == peer.epoch && session.uid == data.uid ? session : undefined;
-    if (prior != undefined && (data[$ "again"] != true || prior.revision > 0 && prior.replaced)) return true;
+    if (prior != undefined && session[$ "dropped"] == undefined && (data[$ "again"] != true || prior.revision > 0 && prior.replaced)) return true;
     // A player who started a new character in this world (profile_choice) gets no progress of the old one; it stays on disk.
     var replaced = core[$ "replaced"] == true;
     var saved = replaced ? undefined : mistrimulti_progress_load(data.uid);
@@ -1375,6 +1375,21 @@ function mistrimulti_progress_download(player, text, meta) {
         mmapi_warn_rate_limited("mistrimulti_progress_download", "mistrimulti", r.player_error + " " + string(e));
         return false;
     }
+}
+
+// Guest: the host had dropped this game (MistriMultiPlayerSync.gml). Ask for the record again, or send the upload that still
+// waits for its confirmation again: the host answers a revision it already stored without writing it twice.
+function mistrimulti_progress_resync() {
+    var r = __mistrimulti_runtime();
+    if (r.progress_request != "" && !r.progress_loaded) {
+        return mistrimulti_event_emit("progress_request", { world: r.world_key, uid: r.uid }, 0);
+    }
+    if (r.progress_revision == r.progress_saved_revision) return true;
+    var sections = {};
+    var names = struct_get_names(r.progress_pending);
+    for (var i = 0; i < array_length(names); i++) sections[$ names[i]] = json_parse(r.progress_pending[$ names[i]]);
+    return mistrimulti_progress_send("progress_update", 0, r.epoch, r.progress_revision,
+        { v: MISTRIMULTI_PROGRESS_VERSION, uid: r.uid, world: r.world_key, sections: sections });
 }
 
 // ---- guest checkpoint ---------------------------------------------------------------------------------------------------------
@@ -1601,6 +1616,7 @@ function mistrimulti_commit_restore(key) {
         }
         mistrimulti_progress_member(uids[i]);
     }
+    mistrimulti_commit_restore_newcomers(commit);
     if (renoted && is_string(picked)) {
         try { mistrimulti_history_write(picked, commit); }
         catch (e) { mmapi_warn_rate_limited("mistrimulti_commit", "mistrimulti", "The commit could not note the new generation: " + string(e)); }
@@ -1630,6 +1646,42 @@ function mistrimulti_progress_host_session() {
     for (var i = 0; i < array_length(uids); i++) {
         var saved = mistrimulti_player_load(uids[i]);
         if (saved != undefined) mistrimulti_romance_apply(uids[i], saved.data.relations);
+    }
+}
+
+// ---- players who joined after a save -----------------------------------------------------------------------------------------
+// Such a player is in no commit of that save, but the reloaded chests hold again whatever they took since. What they carried
+// when the host first saw them is noted, and they get that back instead.
+
+function mistrimulti_progress_joined_path(uid) {
+    return __mistrimulti_runtime().world_path + "/players/" + string_replace_all(uid, ":", "_") + ".joined.json";
+}
+
+function mistrimulti_progress_joined(uid, data) {
+    mistrimulti_progress_member(uid);
+    var path = mistrimulti_progress_joined_path(uid);
+    if (file_exists(path)) return;
+    try {
+        save_text_file(path + ".tmp", json_stringify({ v: 1, inventory: data[$ "inventory"], armor: data[$ "armor"] }));
+        file_rename(path + ".tmp", path);
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_members", "mistrimulti", "A new player's starting items could not be noted.");
+    }
+}
+
+function mistrimulti_commit_restore_newcomers(commit) {
+    var uids = struct_get_names(__mistrimulti_runtime().progress_members);
+    for (var i = 0; i < array_length(uids); i++) {
+        if (struct_exists(commit.players, uids[i])) continue;
+        var path = mistrimulti_progress_joined_path(uids[i]);
+        var joined = file_exists(path) ? try_read_json_file(path) : undefined;
+        var core = mistrimulti_player_load(uids[i]);
+        if (core == undefined || !is_struct(joined) || !is_array(joined[$ "inventory"]) || !is_array(joined[$ "armor"])) continue;
+        core.data.inventory = joined.inventory;
+        core.data.armor = joined.armor;
+        if (!mistrimulti_player_store(uids[i], core.revision, core.data)) {
+            mmapi_warn_rate_limited("mistrimulti_commit", "mistrimulti", "A new player's items were not restored.");
+        }
     }
 }
 

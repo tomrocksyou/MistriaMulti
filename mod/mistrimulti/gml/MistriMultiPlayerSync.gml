@@ -79,8 +79,8 @@ function mistrimulti_player_data_tick() {
         if (suffix == "" || string_digits(suffix) != suffix) return;
         if (r.world_key != host.world || r.player_host_epoch != host.epoch) {
             // A new host session of the same world starts over, but a guest whose character is already in this world continues
-            // it: the question of New Game (keep mine / new character) was answered and is never asked again mid-play.
-            var settled = r.world_key == host.world && r.character_phase == "done";
+            // it (also after the host was lost for a moment): the question of New Game was answered and is never asked again mid-play.
+            var settled = (r.world_key == host.world && r.character_phase == "done") || r.player_signature != "";
             mistrimulti_player_reset_session();
             r.world_key = host.world;
             r.player_host_epoch = host.epoch;
@@ -274,7 +274,11 @@ function mistrimulti_player_peer(slot, joined, stream) {
     if (r.mode != "host") return;
     var session = r.player_sessions[slot];
     if (!is_struct(session)) return;
-    if (!joined) session.dropped = stream;
+    if (!joined) {
+        session.dropped = stream;
+        var progress = r.progress_sessions[slot];   // its progress request is answered again as well
+        if (is_struct(progress)) progress.dropped = true;
+    }
     // Only the same game session coming back; a guest that re-entered its world is a new stream and asks by itself.
     else if (session[$ "dropped"] == stream && r.peers[slot][$ "epoch"] == session.epoch) {
         mistrimulti_event_emit("profile_resync", { peer_epoch: session.epoch }, slot);
@@ -285,14 +289,16 @@ function mistrimulti_player_peer(slot, joined, stream) {
 function mistrimulti_player_resync() {
     var r = __mistrimulti_runtime();
     if (r.player_request == "" && r.player_signature == "") return true;   // nothing asked yet
-    if (r.player_signature != "" || r[$ "character_phase"] == "edit") {
+    if (!mistrimulti_progress_resync()) return false;
+    if (r.player_signature != "" || (r[$ "character_phase"] == "edit" && r[$ "progress_core_loaded"] == true)) {
         // The character is here. Losing the host switched player_ready off; an upload may still wait for its answer.
         if (r[$ "progress_core_loaded"] == true && r[$ "progress_loaded"] == true) r.player_ready = true;
         if (r.player_revision == r.player_saved_revision) return true;
         return mistrimulti_player_send("profile_update", 0, r.epoch, r.player_revision, json_parse(r.player_signature));
     }
     if (r[$ "character_phase"] == "ask") return true;
-    if (r[$ "character_phase"] == "keep") {   // the chosen character's record may be what was lost: ask from the start
+    // The answer to the choice (the chosen record, or the start of a new character) may be what was lost: ask from the start.
+    if (r[$ "character_phase"] == "keep" || r[$ "character_phase"] == "edit") {
         r.character_phase = "";
         r.character_ask = undefined;
     }
