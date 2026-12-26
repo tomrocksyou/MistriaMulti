@@ -998,6 +998,30 @@ def test_item_gone_before_the_placement_answer():
     print("PASS: an item that left the bag before the host's yes is taken out of the world again, nothing given for it")
 
 
+def test_expired_placement_answer_still_charges():
+    # The host places the chair, but its answer expires from the host's cache before the guest hears it (the event layer:
+    # "it was applied, the details are gone"). The chair stands everywhere; the guest must still pay for it.
+    world = make_world(207)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    settle(world, 3000)
+    hold(g1, ITEM_CHAIR, 1)
+    world.net.blocked.add((0, 1))                             # the answer does not come back for now
+    assert use_item(n1, ITEM_CHAIR, 10, 10, location=HOME) is False
+    run_until(world, lambda: obj(host, 10, 10) == O_CHAIR)
+    rid = n1.call("mistrimulti_ranch_debug")["busy"]
+    assert rid != ""
+    n1.interp.call("mistrimulti_ranch_reply", 0, None, G(id=rid, kind="ranch_act", mine=True, lost=False, expired=True, **{"from": 1}))
+    world.net.blocked.discard((0, 1))
+    settle(world, 10000)                                      # (the real answer arriving late is ignored)
+    chairs = sum(1 for f in (host,) if obj(f, 10, 10) == O_CHAIR)
+    assert [obj(f, 10, 10) for f in (g1, g2)] == [O_CHAIR] * 2
+    assert chairs + g1.items[ITEM_CHAIR] == 1, "one chair: %d in the world, %d in the bag" % (chairs, g1.items[ITEM_CHAIR])
+    assert_clean(world)
+    print("PASS: an expired answer to a placement the host applied still charges the item once")
+
+
 def test_no_second_placement_of_the_same_item_while_unanswered():
     world = make_world(204)
     host, g1, g2 = fakes(world)
