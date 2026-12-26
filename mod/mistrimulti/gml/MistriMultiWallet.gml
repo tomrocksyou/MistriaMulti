@@ -247,8 +247,53 @@ function mistrimulti_wallet_gap(slot, base, expected) {
 // ---- tick, persistence, diagnostics -----------------------------------------------------------------------------------
 
 // Bridge tick (20 Hz) while a world is loaded.
+// ---- story letters with gold --------------------------------------------------------------------------------------------
+
+// A letter sent once a STORY quest is done (its requirements name a completed story quest) reaches every player, since the
+// story mirror completes the quest in every game. Its purse is story gold, which the world is paid once (docs/SYNC-STORY.md,
+// "Gold is not paid again"): the host's copy keeps it, a guest's copy gives a purse of 0. In the game's data this is
+// complete_the_museum_complete (purse = 10000); letters after personal quests and the birthday letters (no purse) keep their
+// gold. The game's letter data lives for the whole process, so the original amounts are kept and put back when the game is
+// not a guest any more.
+function __mistrimulti_wallet_story_letter(letter) {
+    var needs = letter[$ "requirements"];
+    if (!is_array(needs) || array_length(needs) <= Requirement.CompletedQuest) return false;
+    var done = needs[Requirement.CompletedQuest];
+    if (!is_array(done)) return false;
+    for (var i = 0; i < array_length(done); i++) {
+        var quest = is_array(done[i]) && array_length(done[i]) > 0 ? QUESTS.get(done[i][0]) : undefined;
+        if (quest != undefined && quest.category == QuestCategory.Story) return true;
+    }
+    return false;
+}
+
+function mistrimulti_wallet_letter_purses() {
+    var r = __mistrimulti_runtime();
+    var g = global[$ "__mistrimulti_letter_purses"];
+    if (!is_struct(g)) {
+        if (LETTERS == undefined || QUESTS == undefined) return;
+        g = { guest: false, purses: [] };
+        var names = LETTERS.keys();
+        for (var i = 0; i < array_length(names); i++) {
+            var letter = LETTERS.get(names[i]);
+            if (!is_struct(letter) || letter[$ "items"] == undefined || !__mistrimulti_wallet_story_letter(letter)) continue;
+            for (var j = 0; j < letter.items.count(); j++) {
+                var item = letter.items.get(j)[$ "item"];
+                if (is_struct(item) && is_real(item[$ "gold_to_gain"]) && item.gold_to_gain > 0) array_push(g.purses, { item: item, gold: item.gold_to_gain });
+            }
+        }
+        global.__mistrimulti_letter_purses = g;
+    }
+    var guest = r.enabled && r.mode == "join";
+    if (g.guest == guest) return;
+    g.guest = guest;
+    for (var k = 0; k < array_length(g.purses); k++) g.purses[k].item.gold_to_gain = guest ? 0 : g.purses[k].gold;
+}
+
 function mistrimulti_wallet_tick() {
     var r = __mistrimulti_runtime();
+    try { mistrimulti_wallet_letter_purses(); }
+    catch (e) { mmapi_warn_rate_limited("mistrimulti_wallet_letters", "mistrimulti", "Story letter gold could not be checked: " + string(e)); }
     if (!r.enabled || ARI == undefined || !r.player_ready || r.character_pending) return;
     try {
         var w = __mistrimulti_wallet();

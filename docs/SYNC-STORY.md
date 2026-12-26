@@ -232,7 +232,10 @@ the rewards of its tasks `0..L-1` have been given; the level "done" adds the que
    given): losing one reward is better than giving it twice.
 
 **Gold is not paid again.** The wallet is one shared pool (`docs/SYNC-WALLET.md`): the step's gold went into it when a player
-handed the step in, so the other players get a gold reward of 0. What is also filtered: a reward that **starts a quest** starts it only if the quest is not a story quest (those come through the mirror,
+handed the step in, so the other players get a gold reward of 0. The same holds for a letter that a story quest sends to every
+player: `complete_the_museum_complete` (`letters.toml`, purse = 10000, after the story quest `complete_the_museum`) is the only
+letter with a purse; the host's copy pays it, a guest's copy holds a purse of 0 (`MistriMultiWallet.gml`,
+`mistrimulti_wallet_letter_purses`; any letter with a purse whose requirements name a completed story quest is treated alike). What is also filtered: a reward that **starts a quest** starts it only if the quest is not a story quest (those come through the mirror,
 and a second start would restart it) and the player has it neither active nor finished, so a step that opens a personal errand
 opens it for everybody once. A message ("Story reward: ...") is shown once per pass in which something was paid.
 
