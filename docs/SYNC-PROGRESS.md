@@ -316,7 +316,9 @@ that is reloaded later would give a player items that the reloaded world never h
    records it is about to replace to `commits/discarded.json`, then writes the committed records over the working ones. A player
    whose current character changed after the save (the commit's `hist`, the newest generation of the player's character history,
    differs; docs/PLAYER-DATA.md, "Host reloads") has that character parked in the history first, so it can still be chosen.
-   Players who joined after that save have nothing to restore and keep their records. A new world, or a save without a
+   A player who joined after that save is in no commit: they keep character and progress, but their bag and worn items go
+   back to what the host first saw (`players/<identity>.joined.json`), because the reloaded chests hold again whatever they
+   took since. A new world, or a save without a
    matching commit, restores nothing (F8 shows "Player records may be newer than this save" when commits exist but none match).
 3. The host's *own* character is inside its save file and needs no commit.
 

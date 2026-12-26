@@ -218,10 +218,12 @@ function mistrimulti_player_store(uid, revision, data) {
     if (!mistrimulti_player_valid(data, uid, r.world_key)) return false;
     var path = mistrimulti_player_path(uid);
     try {
+        var first = !file_exists(path) && !file_exists(path + ".bak");
         var old = mistrimulti_player_load(uid);
         if (old != undefined) save_text_file(path + ".bak", json_stringify(old));
         save_text_file(path + ".tmp", json_stringify({ v: 1, revision: revision, data: data }));
         file_rename(path + ".tmp", path);
+        if (first && uid != r.uid) mistrimulti_progress_joined(uid, data);
         return true;
     } catch (e) {
         r.player_error = "Player progress could not be saved on the host.";
