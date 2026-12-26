@@ -101,6 +101,7 @@ class Engine:
         self.spouse_index = None
         self.mines_level = 0
         self.letters = ["welcome", "bills", "wedding"]
+        self.banned_days = set()           # days date_eligible_for_wedding refuses (festivals, the player's birthday, ...)
         self.build(host_values)
 
     # -- construction -------------------------------------------------------------------------------------------------------
@@ -149,6 +150,7 @@ class Engine:
             has_seen_treasure_level_today=False, has_seen_ritual_level_today=False, has_seen_arena_level_today=False,
             has_gossiped_today=False, has_left_house_today=False, ate_perpetual_soup_today=False, used_object_today=bools(4))
         e.ari["spouse"] = lambda: e.spouse_index
+        e.ari["has_fiance"] = lambda: any(e.facts.get(n + "_status") == "fiance" for n in NPCS)
         e.ari["build_almanac_items_remaining"] = lambda: e.calls.append("almanac")
         e.ari["set_pinned_spell"] = lambda s: e.ari.__setitem__("pinned_spell", s)
         if host_values:
@@ -213,6 +215,8 @@ class Engine:
              "ActiveQuest": self.active_quest,
              "Child": self.child,
              "string_pos": lambda needle, text: text.find(needle) + 1,
+             "days": lambda n: n,                     # the calendar here counts in days
+             "date_eligible_for_wedding": self.wedding_day_ok,
              }
         for snake, (camel, members) in ENUMS.items():
             b[camel] = GStruct(LEN=len(members))
@@ -225,6 +229,16 @@ class Engine:
         e = self
         return GStruct(quest=quest, quest_name=name, current_stage=stage, blackboard=make_map(),
                        initialize_requirements_on_task=lambda t: e.calls.append(("task_setup", name, int(t))))
+
+    def wedding_day_ok(self, t):
+        """AriUtils.gml date_eligible_for_wedding: no festival, no banned day, not the birthday, 5 to 14 days after the proposal."""
+        p = self.ari["proposal_date"]
+        return t not in self.banned_days and p is not None and p + 5 <= t <= p + 14
+
+    def wake_up(self):
+        """AriUtils.gml wake_up_sequence: the wedding is requested only when today IS the wedding day."""
+        if self.calendar["time"] == self.ari["wedding_date"]:
+            self.calls.append("wedding")
 
     def renown_entry(self, entry):
         if entry["type"] == "museum" and entry.get("item") not in ITEMS:
@@ -1442,6 +1456,45 @@ def test_restore_failure_is_contained():
     print("PASS: a section that fails to restore is kept out of uploads; the host's copy of it survives")
 
 
+def test_missed_wedding_is_held_the_next_day():
+    """AriUtils.gml wake_up_sequence requests the wedding only when CALENDAR.time == ARI.wedding_date, on waking. A guest who
+    does not play on the wedding morning (or joins that morning: the game's wake-up runs at the load, before the record is
+    restored) would never marry and stay engaged forever. The restore moves a missed wedding to the next wedding-eligible day."""
+    FILESYSTEMS.clear(); ENGINES.clear()
+    world = make_world(1, guests=1)
+    node = world.games[1].node
+    node.engine.play()
+    node.rt["uid"], node.rt["world_key"] = ALICE, WORLD
+
+    def restore(wedding, today, status="fiance", banned=()):
+        node.engine.ari["proposal_date"], node.engine.ari["wedding_date"] = wedding - 7, wedding
+        record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
+        other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)      # the guest's game on the host's world copy
+        other.rt["uid"], other.rt["world_key"] = ALICE, WORLD
+        other.engine.calendar["time"] = today
+        other.engine.facts["cara_status"] = status                              # restored with the core record
+        other.engine.banned_days = set(banned)
+        other.interp.call("mistrimulti_progress_restore", other.data(record))
+        assert other.warnings == [], other.warnings[:3]
+        return other.engine
+
+    e = restore(110, 130)                                  # away on the wedding day
+    assert e.ari["wedding_date"] == 131, e.ari["wedding_date"]
+    assert e.ari["proposal_date"] == 103, "the proposal date stays the player's"
+    e.calendar["time"] = 131
+    e.wake_up()
+    assert e.calls.count("wedding") == 1, "the wedding is held the next morning"
+    e = restore(110, 130, banned=(131, 132))               # not on a festival day (the game's own eligibility rules)
+    assert e.ari["wedding_date"] == 133, e.ari["wedding_date"]
+    e = restore(130, 130)                                  # joined on the wedding morning: the wake-up already ran
+    assert e.ari["wedding_date"] == 131, e.ari["wedding_date"]
+    e = restore(140, 130)                                  # still to come: unchanged
+    assert e.ari["wedding_date"] == 140
+    e = restore(110, 130, status="spouse")                 # married already: unchanged
+    assert e.ari["wedding_date"] == 110
+    print("PASS: a wedding a guest missed (away, or joined on the morning) is held on the next eligible morning")
+
+
 def restart_keep_engine(world, slot):
     game = world.start(slot)
     game.feature = Driver(game)
@@ -1449,6 +1502,11 @@ def restart_keep_engine(world, slot):
 
 
 def main():
+    if len(sys.argv) > 1:
+        for name in sys.argv[1:]:
+            globals()[name]()
+        print("ALL PASS")
+        return
     test_sections_round_trip()
     test_restored_quest_task_is_set_up()
     test_fresh_and_defaults()
@@ -1473,6 +1531,7 @@ def main():
     test_spouse_registry()
     test_big_record()
     test_restore_failure_is_contained()
+    test_missed_wedding_is_held_the_next_day()
     print("ALL PASS")
 
 
