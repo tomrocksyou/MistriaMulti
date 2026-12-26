@@ -113,7 +113,9 @@ runs when gold is corrected, which the game does on every change anyway.
    broadcast (true in the scripts).
 5. `save.game_saving` runs before the game writes the save (so the host's gold in the file is the pool), and
    `save.game_loaded` runs before the host's world session starts.
-6. `r.player_ready` is true on the host before the first purchase; a gold change before that is left to the game.
+6. `r.player_ready` is true on the host before the first purchase; a gold change before that is left to the game. A guest
+   whose host is lost (record session paused, `player_ready` false) still queues its changes once it knows the pool; they are
+   sent when the host is back.
 7. Wine/Windows file rename over an existing file for the commit (the same helper as the player-record commit).
 8. The mod's `mistrimulti_commit_key` / `mistrimulti_commit_write` (MistriMultiProgress.gml) are loaded in the game; the wallet
    depends on them.

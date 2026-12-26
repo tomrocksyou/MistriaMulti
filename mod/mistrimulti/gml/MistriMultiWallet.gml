@@ -107,8 +107,11 @@ function mistrimulti_wallet_gold_delta(value, ctx) {
     var r = __mistrimulti_runtime();
     try {
         if (!r.enabled || !is_real(value) || !is_struct(ctx) || ARI == undefined || ctx[$ "player"] != ARI) return undefined;
-        if (!r.player_ready || r.character_pending) return undefined;
+        if (r.character_pending) return undefined;
         var w = __mistrimulti_wallet();
+        // A guest whose host is lost (its record session paused, player_ready false) still plays: what it spends or earns is
+        // queued and sent when the host is back, or the pool would later reset its gold (a free purchase, a sale for nothing).
+        if (!r.player_ready && (r.mode != "join" || w.known == undefined)) return undefined;
         var gold = ARI.get_gold();
         var eff = max(floor(gold + value), 0) - gold; // what the game's own set_gold will make of it
         // The first gold change of an end-of-day sequence is the shipping payout (sell_shipping_bin_items runs right after
