@@ -482,6 +482,61 @@ def scenario_slot_reuse(kind, seed=9):
     return "a different player in a reused slot starts clean and gets nothing meant for the previous one"
 
 
+def scenario_frozen_guest(kind, seed=13):
+    """A guest whose game hangs while its helper keeps it present never acknowledges again. The host's frame carries its
+    queue from the oldest unacknowledged event, so that guest must not hold the others back for good."""
+    world = World(seed, impls(kind, 3))
+    ledger = Ledger()
+    attach(world, ledger, {"all": {"until": 60000, "requests": 0.2, "pad": 300}})
+    world.run(5000)
+    world.games[2].frozen = True
+    world.run(30000)
+    host, guest = world.games[0].feature, world.games[1].feature
+    sent = len(ledger.pings_sent[host.stream()])
+    assert host.blob(20000, 1)
+    key = f"{host.stream()}#{host.blob_count - 1}"
+    world.run(10000)
+    seen = [n for n in ledger.pings_seen[(guest.stream(), host.stream())] if not isinstance(n, tuple)]
+    assert max(seen) >= sent, f"the frozen guest starves the other one: host ping {max(seen)} of {sent} arrived"
+    assert (guest.stream(), key) in ledger.blobs_seen, "a blob for the live guest waits behind the frozen one"
+    assert (0, 2, False) in ledger.peer_events, "the host still counts the frozen guest"
+    world.games[2].frozen = False
+    world.run(30000)
+    assert [j for r, p, j in ledger.peer_events if (r, p) == (0, 2)][-1], "the guest that woke up is not back"
+    full_checks(world, ledger)
+    return "a hung guest is set aside after a while; the others keep receiving; it resumes with a reported gap"
+
+
+def test_resend_cursor(impl):
+    """After a gap the outstanding requests are re-queued over several ticks: each once, not from the first one again."""
+    bench = Bench(impl, 1)
+    bench.register("count")
+    host = "0-host0000-1"
+    mine = bench.node.call("mistrimulti_events_debug")["stream"]
+
+    def host_frame(base, ack):
+        acks, streams = [0] * 8, [""] * 8
+        acks[1], streams[1] = ack, mine
+        bench.feed(0, bench.frame(0, host, base, [], acks, streams))
+
+    host_frame(1, 0)
+    for _ in range(6):
+        assert bench.node.call("mistrimulti_event_request", "count", {}) is not None
+    host_frame(1, 6)                                    # all six arrived; their answers are about to be missed
+    for _ in range(model.QUEUE_EVENTS - 2):
+        assert bench.node.call("mistrimulti_event_emit", "note", {}, -1)
+    queued = {}                                         # sequence number -> request number
+    acked = 6
+    host_frame(10, acked)                               # the gap: room for two requests only
+    for _ in range(3):
+        queued.update({e["s"]: e["d"]["n"] for e in bench.queued() if e["k"] == "~q"})
+        acked = bench.node.ev.next - 1 - (model.QUEUE_EVENTS - 2)
+        host_frame(10, acked)                           # retires the two oldest events: room for two more
+    got = [queued[s] for s in sorted(queued)]
+    assert got == [1, 2, 3, 4, 5, 6], got
+    print(f"PASS: [{impl.kind}] a resend that does not fit at once continues where it stopped")
+
+
 def test_lockstep():
     """The GML and the model publish byte-identical frames, tick by tick, through the same faulty scenarios."""
     digests = {}
@@ -514,6 +569,7 @@ def run_scenarios(kind, quick):
         ("big blob", lambda: scenario_big_blob(kind)),
         ("slot reuse", lambda: scenario_slot_reuse(kind)),
         ("unbound request", lambda: scenario_unbound_request(kind)),
+        ("frozen guest", lambda: scenario_frozen_guest(kind)),
     ]
     for name, fn in plan:
         started = time.monotonic()
@@ -559,7 +615,7 @@ def test_parity():
     macros = dict(re.findall(r"^#macro\s+MISTRIMULTI_EV_([A-Z_]+)\s+(\d+)", source, re.M))
     for name, value in macros.items():
         assert getattr(model, name) == int(value), name
-    assert len(macros) == 17
+    assert len(macros) == 18
     print(f"PASS: GML and the model define the same {len(gml_functions)} functions and {len(macros)} limits")
 
 
@@ -736,6 +792,7 @@ def main():
             test_blob_integrity(impl)
             test_ack_streams(impl)
             test_frames(impl)
+            test_resend_cursor(impl)
         run_scenarios(kind, args.quick)
 
 

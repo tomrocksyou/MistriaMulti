@@ -13,8 +13,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiRanch.gml"
 
 MUTATIONS = [
-    ("charge twice", '''        if (!__mistrimulti_ranch_charge(result.pay)) __mistrimulti_ranch_say("You no longer had everything for that.");''',
-     '''        __mistrimulti_ranch_charge(result.pay); __mistrimulti_ranch_charge(result.pay);''', ["test_feed_pays_once"]),
+    ("only 32 machines shared", '''min(FACTORIES.count(), MISTRIMULTI_RANCH_MACHINES_MAX)''', '''min(FACTORIES.count(), 32)''', ["test_many_machines"]),
+    ("villager gift held by the ranch sync", '''        if (!is_struct(node)) return undefined;''', "", ["test_villager_gift_while_unsynced"]),
+    ("charge twice", '''        if (!__mistrimulti_ranch_charge(result.pay, p[$ "item"])) __mistrimulti_ranch_say("You no longer had everything for that.");''',
+     '''        __mistrimulti_ranch_charge(result.pay, p[$ "item"]); __mistrimulti_ranch_charge(result.pay, p[$ "item"]);''', ["test_feed_pays_once"]),
     ("no sale clawback", '''        if (p.a == "sell") ARI.modify_gold(-p.g);
         else if''', '''        if (p.a == "sell") ARI.modify_gold(0);
         else if''', ["test_adopt_and_sell"]),
@@ -30,8 +32,8 @@ MUTATIONS = [
     ("pool not emptied", '''    rc.pool[$ d.b] = [];
     __mistrimulti_ranch_publish(rc, b, -1, 0);''', '''    __mistrimulti_ranch_publish(rc, b, -1, 0);''', ["test_products_pool"]),
     ("no price check on adopt", '''    var cost = animal.pricing.buy_price * animal.pricing.tier_sell_price_multipliers[variant.tier];''', '''    var cost = 1;''', ["test_adopt_and_sell"]),
-    ("placement not vetoed", '''                o: ctx.proto.object_id, r: ctx.rotation, it: use.item.item_id, inf: inf }, {});
-            return false;''', '''                o: ctx.proto.object_id, r: ctx.rotation, it: use.item.item_id, inf: inf }, {});
+    ("placement not vetoed", '''            else __mistrimulti_ranch_ask_paid(rc, ask, { item: use.item });
+            return false;''', '''            else __mistrimulti_ranch_ask_paid(rc, ask, { item: use.item });
             return undefined;''', ["test_furniture"]),
     ("hostile ids accepted", '''function __mistrimulti_ranch_int(v, lo, hi) {
     return is_real(v) && v == floor(v) && v >= lo && v <= hi;''', '''function __mistrimulti_ranch_int(v, lo, hi) {

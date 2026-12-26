@@ -1,4 +1,4 @@
-# Mines sync: shared run and floors, monsters (health and movement), rocks, chests and ladders
+# Mines sync: shared run and floors, monsters (health, movement, projectiles, children), rocks, chests and ladders
 
 `mod/mistrimulti/gml/MistriMultiDungeon.gml`, on the event layer (`docs/EVENT-LAYER.md`). Tests: `tests/test_dungeon.py`
 (about 20 s, no ports) and `tests/mutate_dungeon.py`. Nothing in this document has run in the real game yet; the logic and
@@ -36,7 +36,9 @@ still has to be checked there. The Farm package leaves the mines out on purpose 
 | Elevator, depth record | Personal. Taking the elevator starts at any floor of the run that is going on; the best depth stays in each player's own record. |
 | How long a run lives | Until nobody has been in the mines for 5 s, or the day changes. Floors keep their state meanwhile (leave and come back, other players arrive later). The next entry gets a new seed, a new itinerary and untouched floors, as in the game. |
 | Different floors | Independent: a record per (run, floor). Players on different floors never see each other (the mines' room key carries the run and floor, `mistrimulti_room_key()`). |
-| Not shared | Side rooms (treasure, ritual), fish and bugs, summons (the sap's children) and anything spawned after the floor was built. The game's own rules apply there. The arena floor **is** shared (below); the seal, priestess and Seridia rooms have nothing to share but keep the run alive. |
+| Projectiles | **Seen by everybody, real only where they were fired.** Every game puts its own monsters' projectiles in its peer frame; the others draw them as harmless pictures (section "Monster projectiles"). |
+| Monsters born on the floor | **Shared.** The sap's children are announced by the game whose copy split, added to the record by the host and spawned in every game (section "Monsters born on the floor"). |
+| Not shared | Side rooms (treasure, ritual), fish and bugs, ground patches (the shroom's hot patch, the sap's sticky patch) and items spawned after the floor was built. The game's own rules apply there. The arena floor **is** shared (below); the seal, priestess and Seridia rooms have nothing to share but keep the run alive. |
 
 ## The run
 
@@ -109,7 +111,7 @@ result to everybody: { hp } or { dead, k }
   hook reports what the copy actually lost, not what was thrown at it.
 - **Health shown elsewhere.** Every copy follows the host's health: when another player wounds the monster your copy's health
   drops (no flinch, no damage number), and it dies when the host says so.
-- Monsters spawned after the floor was captured (summons such as the sap's children) are not in the record and are not shared.
+- Monsters born after the floor was captured (the sap's children) are added to the record: see "Monsters born on the floor".
 
 ## Monster movement (authority and followers)
 
@@ -149,11 +151,85 @@ authority game (host if on the floor, else lowest slot there)      every other g
   with its own animation, from the place where it is shown, and the game's own tarball hurts that player. Nothing is sent. The
   authority's player is hurt by the authority's copy. A follower standing next to a monster the authority is chasing across
   the room therefore gets hit by a copy that is already next to it, with the normal wind-up.
-- **Not copied**: projectiles and effects (a spirit's shot, a bat's sonic boom, sap children) are created by the AI of whichever
-  game's copy fires them, so they appear where the firing copy's own AI decides. A follower's copy that is awake for the
-  follower's player fires at the follower's player.
+- **Projectiles** are created by the AI of whichever game's copy fires them (a follower's copy that is awake for the follower's
+  player fires at the follower's player) and are shown to the others as ghosts: next section.
 - **Death**: unchanged. A killed copy leaves `d.mons` and `d.ikeys`, so it is no longer moved; the killer's copy dies the
   game's way where it stands.
+
+## Monsters: what is shared, what each game does itself
+
+| Aspect | Shared? | How / where each game decides (game file:line) |
+| --- | --- | --- |
+| Health, death, killer, drops | Yes, host-owned | Every copy capped at hp - 1; the host adds up the reports (section "Monsters") |
+| Position | Yes, from the authority | Eased between 10 Hz samples on followers (`mistrimulti_dg_follow`); the species' own movement in `step` is overridden at `monster.step_end` (`par_monster.gml` line 294) |
+| Facing, state sprite, frame, hidden, z | Yes, from the authority, unless the copy is aggro on the follower's own player | Then the follower's own AI animates it (aggro: `par_monster.gml` line 243) |
+| AI and targeting | Each game's own | Every species aims at `obj_ari`, the local player (`obj_monster_bat.gml` line 98, `obj_monster_cat.gml` line 67, `obj_monster_enchantern.gml` line 191, `obj_monster_spirit.gml` line 45). Followers keep their AI running: it decides when a copy strikes the follower |
+| Melee strikes and damage to a player | Each game's own | The tarball of the copy in the hurt player's game (`obj_monster_cat.gml` line 126, `obj_monster_clod.gml` line 399) |
+| Projectiles | Seen by all, real in the firing game | Section "Monster projectiles" |
+| Ground patches, mimic bite, other effects | No | `obj_monster_shroom.gml` line 252, `obj_monster_sap.gml` line 364, `obj_monster_mimic.gml` line 122, the mite's spikes (`obj_monster_mite.gml` line 83), the sonic boom of a bat's attack (`obj_monster_bat_sonic_attack.gml` line 73): drawn only in the game whose copy made them |
+| Monsters born on the floor (sap's children) | Yes | Section "Monsters born on the floor" (`obj_monster_sap.gml` lines 482-512) |
+| Knockback and flinch from a hit | No | Applied to the struck copy only (`calculate_knockback`, e.g. `obj_monster_bat.gml` lines 489-495, `obj_monster_sap.gml` line 614); on a follower the next followed frame overrides it |
+| Status effects (venom, frozen) | Damage yes, look no | Venom's damage is reported (`monster.step_end`); the tint and the slow-down are the hit game's own |
+
+## Monster projectiles
+
+Read from the scripts: a projectile is an instance created by the species' AI (`obj_monster_spirit.gml` line 29 `generate_fireball`,
+`obj_monster_enchantern.gml` line 204, `obj_monster_clod.gml` lines 262-314 and 497, `obj_monster_bat.gml` lines 309-356). It aims at
+`obj_ari`, the local player (the spirit's fireball even turns towards `obj_ari` every step, `obj_monster_spirit_projectile.gml` line 105),
+and its tarball hurts that player only. So a projectile belongs to the game that fired it: the authority's copies fire at the
+authority's player, a follower's copy that is awake for the follower fires at the follower.
+
+```text
+every live game, every 6 ticks:  dm.q = counter, dm.p = [[id, x, y, angle, name], ...] (at most 16), dm.pn = [sprite names] (at most 8)
+every other game on the floor:   a new q from that slot -> each entry moves or creates a ghost (obj_sprite_renderer with that sprite)
+                                 an entry the newer frame no longer lists -> its ghost goes;  no new sample for 0.4 s -> it goes
+every game frame (Boot):         each ghost = last sample + its speed (from the last two samples) for at most 12 ticks,
+                                 plus what is left of the gap to where it was shown (fades over 6 ticks, so it never jumps)
+```
+
+- **Ghosts are pictures**: `obj_sprite_renderer` (the object the mite uses for its spikes) has no tarball, no receiver, no light and no
+  sound. Nobody is hurt by a ghost, and a ghost cannot be reflected or hit. What hurts a player is the projectile fired in that
+  player's own game, as before ("a monster attacking player B is resolved for B").
+- **Names, not asset ids**: the frame carries the sprite's name (`asset_to_string`), and the receiver only accepts names that start
+  with `spr_monster_` or `spr_fx_monster_` and that `try_string_to_asset` finds. Entries are checked like the monster stream (5 whole
+  numbers in range, a name index that exists); a frame with more than 16 entries or 8 names is ignored.
+- **Lists**: the projectile objects of `objects/Combat` (`obj_monster_spirit_projectile`, `obj_monster_enchantern_projectile`,
+  `obj_monster_clod_projectile`, `obj_monster_clod_bomb`, `obj_monster_bat_sonic_attack`). Ghosts are never listed, so nothing echoes.
+  A spirit's belt (the fireballs that circle it while it winds up, `obj_monster_spirit.gml` lines 194-229) is not listed either:
+  a copy that winds up for a follower's own player draws its own belt, and two belts round one spirit would look wrong. A
+  follower watching the authority being attacked sees the fireballs from the moment they are launched.
+- **Contained**: the projectile code runs in its own `try`. A failure (an object or sprite call that does not behave as read)
+  is traced (`dgshot`), and after 3 the projectiles are switched off in that game, with their ghosts; it never counts against
+  the mines' own error limit, so kills, rocks and movement go on.
+- **Budget**: at most 16 entries of 5 small integers and 8 names, about 0.8 KB, every frame of a game that has projectiles out; `q`
+  (a few bytes) always. At most 64 ghosts are drawn. The frame stays under 16 KB together with the monster stream (1.6 KB at most).
+- **Lag**: ghosts are drawn about as late as the monsters (0.1 to 0.2 s), so a shot leaves the monster where you see it.
+
+## Monsters born on the floor
+
+The sap splits when it dies: its Splitting state (`obj_monster_sap.gml` lines 428-432 and 482-512) spawns `sap_children` children at
+its own place with `spawn_monster` (line 504), sets `skip_destroy_logic` on them (line 507: they give no ladder score or kill count)
+and destroys itself. Only the killer's copy dies the game's way, so only the killer's game splits.
+
+```text
+killer's game, monster.step_end:  a monster it does not track, alive, with skip_destroy_logic set -> born here
+     key: its place, moved 1 px at a time until no living or dead monster of the floor has it (never a multiple of 8,
+          where the generator spawns); original_spawn_pos becomes that key; tracked at once (its hits are reported)
+     dg_act / add { x, y, n: species, hp } --> host: known species, place free (alive or dead), at most 200 monsters
+                                                 record += [n, x, y, hp, 1] (1: a child), rev++
+     result to everybody: { add, m, x, y, n, hp } --> every other live game: spawn_monster(x, y), skip_destroy_logic, track
+```
+
+- From then on a child is a monster of the record like any other: health pooled, one killer, followed from the authority, captured
+  with its child flag when a restarted host's floor is founded again, spawned for a game that arrives later.
+- **Ladder score**: the game removes a child without score (`skip_destroy_logic`); `mistrimulti_dg_silent_kill` now leaves the
+  score of such a monster out too, so every game's score stays equal.
+- A refused add (the place was taken in the same instant, the floor is full) leaves the child to the game that made it, unshared.
+- On the other games a child starts in its species' first state at its birth place; the leap of the birth game's children
+  (their Attack state towards a spot beside the sap) is seen there through the authority's stream only when the authority is
+  the game where the sap split.
+- The rock stack's top half (`obj_monster_rock_stack.gml` line 86) is created with the bottom one during the build and is in the
+  record from the start; monsters the game deletes on creation (a second mite or mimic, a third cat or spirit) never reach a step.
 
 ## The arena floor
 
@@ -163,8 +239,9 @@ pick ordinary monster species), and the scene `arena` only closes the ladder and
 `Game` runs `arena_end` when `instance_number(par_monster)` reaches 0. So it needs no special code: it is shared like any other floor
 (`MISTRIMULTI_DG_ARENA`, true; set it to false to leave the arena to each game). One record, shared health, one killer per monster
 (drops, xp and the kill count to that player), and since every other game removes its copy without drops, every game's last
-monster disappears together and `arena_end` runs on each game. The reward chest is a node of the record: the first player to
-open it gets what is inside (the chest is opened for the others), as with the other chests.
+monster disappears together and `arena_end` runs on each game. The reward chest is **not** in the record: every game writes
+its own (gold or silver by its own roll, kept as the trapdoor's `linked_chest`) and its own `arena_end` scene opens it, so
+each player there gets a reward of their own.
 
 ## Boss, seal and priestess floors
 
@@ -194,7 +271,7 @@ Read from the scripts (1.0.8):
 | --- | --- | --- |
 | Rock, ore (pickaxe) | No. `tool.targets` takes the cell out of the swing; the request goes out when the swing is final (charged tools: when released) | The host replays `pick_node`'s damage rules on the record (quality gate, `hp -= min(damage, hp)`). The requester then brings its node to the pre-state and runs the **game's own `pick_node`** with the swing's modifier, so drops, perks, xp and stamina are its own. Other games get the new hit points or the removal. |
 | Dig site (shovel or pickaxe) | No | One game digs; the others lose the site. |
-| Chest (press) | No. `object.interact` claims it | The first press opens it; the game's own `interact` runs for that player; the others see it open. |
+| Chest (press, sword or fire) | No. `object.interact` claims a press, `object.chest_open_guard` a slash | The first one opens it; the game's own `interact` runs for that player (the opening animation is left to finish: its end drops the loot); the others see it open. |
 | Forageable (press) | No | One game gathers it. |
 | Breakables (pots), rocks broken by bombs, anything else | Yes | The game acts; the scan (every 10 frames) sees the node gone and reports it; the host removes it from the record; the others erase it. If two games break it in the same instant both get the drops: the one case that is not exactly once. |
 
@@ -229,17 +306,19 @@ keeps a ladder at its own place (rare; the record says where the others go).
 | Kind | Direction | Content |
 | --- | --- | --- |
 | `dg_run` | host -> everyone, or one game from `on_peer` | `{ run, seed }` |
-| `dg_act` (request) | any game -> host | `o`: `here`, `man`, `hit`, `pick`, `dig`, `use`, `gone`, `lad` plus `run`, `f` (floor) and the fields of the operation. The host's own game uses the same path. |
+| `dg_act` (request) | any game -> host | `o`: `here`, `man`, `hit`, `pick`, `dig`, `use`, `gone`, `lad`, `add` plus `run`, `f` (floor) and the fields of the operation. The host's own game uses the same path. |
 | result of `dg_act` | host -> everyone | Small: `{ ok, o, run, f, v, ... }` (monster key and health or death and killer; node cell and hit points or removal; ladder place). Applied by every game that is live on that floor; kept by games that are waiting for their record. The requester's own part (the engine action) runs from its reply. |
 | `dg_snap` | host -> one game | A slice of the floor record: `{ run, f, i, n, nd, mo, h? }` |
-| peer frame `dm` | every live game, in its own frame (not an event) | `{ t, k }`, and on the authority `a: 1, m: [[sx, sy, x, y, dir, state, frame, hidden, z], ...]` (at most 40). Followers check the array length, every entry (9 whole numbers in range) and the floor key; entries naming no copy are ignored, and only the elected authority's `m` is read. |
+| peer frame `dm` | every live game, in its own frame (not an event) | `{ t, k, q }`, and on the authority `a: 1, m: [[sx, sy, x, y, dir, state, frame, hidden, z], ...]` (at most 40). Followers check the array length, every entry (9 whole numbers in range) and the floor key; entries naming no copy are ignored, and only the elected authority's `m` is read. With projectiles out: `p: [[id, x, y, angle, name index], ...]` (at most 16) and `pn: [sprite names]` (at most 8), read from every game on the floor. |
+| `add` (in `dg_act`) | the game whose sap split -> host; result to everybody | `{ x, y, n, hp }`; result `{ ok, o: "add", m, x, y, n, hp, k, v }`. Floor records hold children as `[name, x, y, hp, 1]`. |
 | `here` with `sp: true` | any game -> host (request) | `{ run, seed, f, sp: true, rj }`: this game is in a special room of the run (no record). |
 
 Every field is checked by type, whole numbers and range before use: run and seed 1 to 2^31, floor 0 to 1000, cells 0 to 4000,
 health 1 to 100000, damage 1 to 5000 per report, 50 entries per slice, known object and monster names only. The host answers
 requests only from an `active` peer that the host has placed on that floor of that run. It does **not** verify reach, the player's
 tool, or that a hit was really struck (a hostile guest can kill monsters and take rocks anywhere on a floor it is on; the same
-trust level as the rest of the player data).
+trust level as the rest of the player data). It can also add monsters to its floor with `add` (known species only, on free
+places, at most 200 monsters on a floor).
 
 ## Hooks
 
@@ -249,9 +328,11 @@ trust level as the rest of the player data).
 | `dungeon.room_build_begin`, `dungeon.floor_built` (events) | Seed the generator for the floor, then restore the game's randomness; start asking the host. |
 | `dungeon.ladder_spawn` (guard) | One ladder, in the record's place. |
 | `combat.damage` (filter) | Note the hit and cap what a copy can lose. |
-| `monster.step_end` (event) | Report the health a copy lost; on a follower, move the copy to the authority's place. Hot path: the first checks are a struct lookup and a comparison. |
+| `monster.step_end` (event) | Report the health a copy lost; on a follower, move the copy to the authority's place; announce a monster born on the floor. Hot path: the first checks are a struct lookup and a comparison. |
+| Boot's every-frame step (`mistrimulti_dungeon_step`) | Move the other games' projectile ghosts (returns at once when there are none). |
 | `tool.targets` (filter) | Take pickaxe and shovel swings at shared rocks and dig sites out of the swing and ask the host. |
 | `object.interact` (override) | Claim chest and forageable presses. |
+| `object.chest_open_guard` (guard) | Claim a chest a sword or fire would open. |
 | `game.new_day` (event) | The host starts a new run. |
 
 All are in `requires_hooks`. Considered and not used: `monster.spawn` (it could cancel or move spawns, but the spawn set is
@@ -338,6 +419,14 @@ MMAPI hook pages. In order of risk:
     `is_special_dungeon_room(room())` true, and `DUNGEON_RUNNER` stays set while inside and is `undefined` after
     `on_dungeon_exit`, which is how leaving the mines from there is noticed.
 22. JSON numbers survive `json_stringify` / `json_parse` as whole numbers; `typeof(true)` is `"bool"` after `json_parse`.
+23. **Projectile ghosts**: `with (obj_monster_spirit_projectile)` (and the four other projectile objects) lists the live projectiles;
+    `asset_to_string(sprite_index)` gives the sprite's name and `try_string_to_asset(name)` the sprite (or undefined);
+    `instance_create_depth(x, y, get_instance_depth(y), obj_sprite_renderer, { sprite_index })` draws the sprite with the default
+    draw and animates it (`image_speed` 1), and `image_angle` turns it. A clod bomb's sprite comes from its creator; if a projectile
+    has a sprite whose name has neither prefix, it is simply not shown elsewhere.
+24. **The sap's children**: `skip_destroy_logic` is set right after `spawn_monster` (line 507), before the child's first
+    `step_end`, and no other live monster has it set (the cat, mimic, mite, rock stack and spirit set it only to destroy themselves
+    at once). `original_spawn_pos` is a struct whose `x` / `y` can be written. A sapling's own config has `sap_children` 0.
 
 ## Known limitations
 
@@ -345,7 +434,14 @@ MMAPI hook pages. In order of risk:
   authority's player; the other players are not targets of the AI, so a follower can run past a monster that never turns,
   until it comes within the copy's aggro radius for the follower's own player (then the follower's copy wakes up and strikes
   from where it is shown). Monsters that the authority's player is far from are idle in the authority's game and so idle
-  everywhere, unless a follower walks up to them. Projectiles are not shared (see above).
+  everywhere, unless a follower walks up to them.
+- **Projectiles are pictures elsewhere.** A follower sees the authority's shots as ghosts that cannot hurt it; the shots that can hurt
+  it are the ones its own copies fire at it. Two players next to one spirit therefore each see two fireballs: the one aimed at them
+  (real) and the one aimed at the other (a ghost). Ground patches (the shroom's hot patch, the sap's sticky patch) and the mimic's
+  bite are not shown elsewhere.
+- **Knockback and flinch from another game's hit are not shown.** A follower's hit knocks its own copy back (`calculate_knockback`,
+  e.g. `obj_monster_bat.gml` lines 489-495), but the next followed frame puts the copy back on the authority's track, and the
+  authority's copy is never knocked back by a hit it did not take.
 - **Switching authority** (the host arrives on or leaves the floor, the authority leaves or freezes) moves the copies to the
   new authority's places: a copy that is far away eases or snaps (96 pixels) to its place.
 - **Hit feedback**: when someone else wounds a monster you see its health change (damage numbers only for your own hits) and
@@ -397,10 +493,15 @@ generator draws from the same `random_set_seed` the GML sets, so a missing or wr
 | silent authority, hostile streams | 16 malformed entries and 8 malformed frames from the authority, a non-authority's claims: nothing moves, no errors; a partitioned authority is replaced within 5 s |
 | kills while following | A follower, another follower and the authority kill under 8 % loss and duplication: exactly one drop set per monster while copies are being moved |
 | arena floor | `DungeonImpl.Enemy` floors are a shared record; every monster killed once; the floor empties on every game |
+| projectiles seen by everybody | 5 % loss: the authority's and a follower's shots are drawn by the two other games within 30 px of their track, with their sprite; nobody draws its own; an ended shot goes within 0.25 s; a game that leaves takes its ghosts along; a non-monster sprite is never sent; a volley of 30 sends at most 16 a frame |
+| hostile projectile streams | 14 malformed entries and 13 malformed frames (names of other sprites, unknown sprites, too many entries or names, no counter, another floor): no ghost, no error |
+| projectile failures stay contained | The projectile list raising in one game: after 3 failures the projectiles stop there, its ghosts go, the mines' error count stays 0 and a kill still resolves once |
+| monsters born on the floor | 8 % loss: a follower's sap splits into three children with keys of their own; every game and the record have them; a late arrival gets them; they follow the authority; four simultaneous killing blows: one drop set each, ladder scores equal and unchanged; a sap the host kills splits the same way; forged adds (unknown species, ranges, a living or a dead monster's place) refused |
+| children after a host restart | The floor re-founded by a guest keeps its children as children; the new host's game spawns them; a kill is once and scores nothing |
 | special rooms | Players inside a seal room keep the run for 12 s (longer than the empty-mine time), then go down and share the next floor; leaving the mines from a seal room is noticed; a restarted host adopts the run of a guest that is inside one |
 
-`python3 tests/mutate_dungeon.py` breaks the GML in 38 ways (a copy that may die by itself, a remote kill that pays, nobody credited,
-no seeding, no reconcile, no replay of results, a run that never ends, unchecked ranges, followers that do not move, a host that is not preferred, a frozen authority that is never replaced, an unbounded or non-rotating stream, an unshared arena, special rooms that are not announced, ...) and fails if any test still passes.
+`python3 tests/mutate_dungeon.py` breaks the GML in 59 ways (a copy that may die by itself, a remote kill that pays, nobody credited,
+no seeding, no reconcile, no replay of results, a run that never ends, unchecked ranges, followers that do not move, a host that is not preferred, a frozen authority that is never replaced, an unbounded or non-rotating stream, an unshared arena, special rooms that are not announced, ghosts that are not drawn, moved or removed, any sprite name accepted, a projectile failure that switches the mines off, births not announced, children sharing a key or scoring for the ladder, a record that forgets which monsters are children, ...) and fails if any test still passes.
 
 The tests cannot show that GameMaker runs the GML like the interpreter, that the hooks behave as assumed above, or the frame time.
 
@@ -438,6 +539,12 @@ Two instances (host and guest), the same save, both with a few perks different i
     second; monsters do not teleport more than a few steps). The host leaves again, the guest streams once more. Kill the guest's
     game with the host on the floor: the host is alone, the monsters keep going.
 17. A cave with many monsters (the arena, or a big floor): no visible stutter on the guest, no "update too large" notice (F8).
+17a. Projectiles: let a flame spirit, an enchantern, a rock clod and an essence bat attack the host while the guest watches from
+    a distance: the guest sees each shot leave the monster and fly (a little late, smoothly), and is never hurt by it; the debug
+    agent's `ghosts` counts them. Then the other way round (the guest is attacked, the host watches). A shot that hits or burns out
+    disappears on both screens.
+17b. Kill a sap (guest, then host): the children appear on both screens at the same place, move together, and each dies once;
+    the floor's ladder appears on both at the same time (`born` in the debug agent counts the children this game announced).
 18. Seal rooms (floors 20 and 40 need a deep run; use the elevator or the debug jump), the priestess's quarters and Seridia's chamber:
     stand in the room for a minute in both games, read the tablet in one; take the ladder down together; the next floor is shared
     (same layout, `my_run` equal on both). Leave the mines from inside the room and come back later: a new run.

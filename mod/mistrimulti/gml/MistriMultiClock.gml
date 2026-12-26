@@ -19,6 +19,7 @@
 #macro MISTRIMULTI_CLOCK_SYNC 2000000        // host W sample interval while W runs (microseconds)
 #macro MISTRIMULTI_CLOCK_REPORT 3000000      // guest report interval while its clock is ahead of W
 #macro MISTRIMULTI_CLOCK_FORCE 60000000      // at 2 am the host ends the day this long after it got there
+#macro MISTRIMULTI_CLOCK_NEAR 600            // a 2 am clock moves W there only when W trails it by no more than this
 
 function mistrimulti_clock_fresh() {
     var day = total_days();
@@ -83,7 +84,14 @@ function mistrimulti_clock_day_done(day) {
 // Free to start an end of day or a clock jump: no menu, cutscene, end of day or wake-up in progress.
 function mistrimulti_clock_free() {
     return !game_paused() && !MIST.is_running() && !CLOCK.time_stopped && instance_exists(obj_ari)
-        && ARI.end_of_day_sequence != true && ANCHOR.get_menu(Menu.Eod) == undefined;
+        && !mistrimulti_clock_ari_busy() && ARI.end_of_day_sequence != true && ANCHOR.get_menu(Menu.Eod) == undefined;
+}
+
+// The game is moving the player itself (waking up in bed, a scripted walk): it holds the player in PlayerState.Dummy.
+// Ending the day then pulls the room away from the game's wake-up chain, which crashes on the missing player ("property
+// access on object without an instance", AriUtils): seen on a guest that joined while the host was at its end of day.
+function mistrimulti_clock_ari_busy() {
+    try { return obj_ari.fsm.current_state_id() == PlayerState.Dummy; } catch (e) { return false; }
 }
 
 // The world time this game steers to, or undefined (another day, no host time yet, ending the day).
@@ -366,6 +374,7 @@ function mistrimulti_clock_host_tick(day) {
         var run = awake && c.local_run;
         var low = awake ? CLOCK.time : MISTRIMULTI_CLOCK_LAST + 1;
         var known = true;
+        var top = CLOCK.time;
         for (var i = 1; i < 8; i++) {
             if (!mistrimulti_clock_member(i)) continue;
             var rep = c.reports[i];
@@ -373,12 +382,22 @@ function mistrimulti_clock_host_tick(day) {
                 known = false;
                 continue;
             }
+            if (!rep.a) top = max(top, rep.t);       // a player awake at 2 am is about to pass out, not past it
             if (rep.a) {
                 run = run || rep.run;
                 low = min(low, rep.t);
             }
         }
         c.run = run;
+        // Someone's own clock reached 2 am (and that player passed out): the world is at 2 am, even if its time trailed
+        // a little behind and nobody's clock runs any more (the host in a menu), so the 2 am timeout can start.
+        // Only when the world is nearly there: a day that ends early for one player (fainting, a cutscene) also puts
+        // that clock at 2 am, and everybody else must not pass out with them.
+        if (top >= MISTRIMULTI_CLOCK_LAST && c.w < MISTRIMULTI_CLOCK_LAST
+            && c.w >= MISTRIMULTI_CLOCK_LAST - MISTRIMULTI_CLOCK_NEAR) {
+            c.w = MISTRIMULTI_CLOCK_LAST;
+            c.sent_sig = "";
+        }
         if (known && low <= MISTRIMULTI_CLOCK_LAST && low > c.w + 60) {
             c.w = low;
             c.sent_sig = "";

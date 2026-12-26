@@ -174,6 +174,7 @@ function mistrimulti_menu_error_text(code) {
         case 2: return "The network helper could not start. Another program (or a second copy of the game) may be using the multiplayer port. Close it and try again. Details: helper.log in the MistriaMulti data folder.";
         case 3: return "That address or setting is not valid. An address looks like 100.101.102.103.";
         case 4: return "The host did not answer. Check the address, that the host is playing and chose Host a game, and that you are on the same network or on Tailscale. On the host, Windows Firewall must allow mistrimulti-helper. If your host uses a room code, ask for it.";
+        case 8: return "The MistriaMulti launcher did not answer, so hosting did not start. Close the game and start it again from Steam, then choose Host a game again. If it keeps happening, Windows Firewall or an antivirus may be blocking mistrimulti-launcher or mistrimulti-helper.";
         case 5: return "That password cannot be used. It must be 1 to 64 letters, digits or punctuation marks, without spaces.";
         case 6: return "MistriaMulti could not write its settings file.";
         case 7: return "Searching for hosts is not available on this computer. Choose Type an address instead.";
@@ -659,11 +660,11 @@ function mistrimulti_menu_tick() {
         if (f.stage != "wait_host" && f.stage != "wait_scan" && f.stage != "wait_join") return;
         var st = m.status;
         if (st == undefined || !m.alive) {
-            if (now - f.since > 6000000) { mistrimulti_menu_log("launcher gone: " + m.why); mistrimulti_menu_fail(4); }
+            if (now - f.since > 6000000) { mistrimulti_menu_log("launcher gone: " + m.why); mistrimulti_menu_fail(f.stage == "wait_host" ? 8 : 4); }
             return;
         }
         if (st.seq != f.seq) {
-            if (now - f.since > 8000000) { mistrimulti_menu_log("launcher did not answer command " + string(f.seq)); mistrimulti_menu_fail(4); }
+            if (now - f.since > 8000000) { mistrimulti_menu_log("launcher did not answer command " + string(f.seq)); mistrimulti_menu_fail(f.stage == "wait_host" ? 8 : 4); }
             return;
         }
         if (f.stage == "wait_host") {
@@ -691,6 +692,7 @@ function mistrimulti_menu_tick() {
                     mistrimulti_menu_fail(49);
                     return;
                 }
+                __mistrimulti_savespace().joined_world = st.dw;   // the world to enter (MistriMultiSaveSpace.gml)
                 mistrimulti_menu_log("joined " + f.ip + ", world downloaded (host world " + string(st.hw) + ", downloaded " + string(st.dw) + ")");
                 mistrimulti_menu_close_popup(f.popup);
                 f.popup = undefined;
@@ -708,6 +710,18 @@ function mistrimulti_menu_tick() {
         mmapi_log_error("mistrimulti", "Menu tick failed: " + string(e));
         mistrimulti_menu_reset(true);
     }
+}
+
+// The player chose Singleplayer. After backing out of the world choice or the Load menu a session and its runtime can still be
+// on, and no title screen comes in between to end them.
+function mistrimulti_menu_leave_multiplayer() {
+    var rt = __mistrimulti_runtime();
+    rt.enabled = false;
+    rt.initialized = false;
+    try {
+        mistrimulti_menu_poll();
+        if (mistrimulti_menu_session_running(undefined)) mistrimulti_menu_send("stop", undefined);
+    } catch (e) { mmapi_log_error("mistrimulti", "Menu: stop failed: " + string(e)); }
 }
 
 // The title screen is back (or the game started): a session that is still running is stopped, so nobody stays connected.

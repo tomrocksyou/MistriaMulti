@@ -399,6 +399,26 @@ def test_new_game_into_a_world_with_a_character_asks():
     print("PASS: New Game into a world with a character asks (Keep mine / New character, labels under 18 characters); the old records stay until the new ones are saved and a copy is kept")
 
 
+def test_keep_mine_with_a_damaged_record_does_not_start_over():
+    # The guest is asked (its record was readable then) and answers "Keep mine"; by the time the answer arrives the host's
+    # record (and its .bak) cannot be read. "Keep mine" must not turn into "New character": the guest is told the record needs
+    # recovery, no editor opens and nothing on the host is replaced or parked.
+    world, host, alice = first_world(30)
+    alice = restart(world, 1, "new")
+    run_until(world, lambda: alice.question() is not None, 30000, "the question")
+    base = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".json"
+    for path in (base, base + ".bak"):
+        if path in host.fs.files:
+            host.fs.files[path] = "{ not json"
+    damaged = {p: host.fs.files.get(p) for p in (base, base + ".bak")}
+    alice.question().tap("Keep mine")
+    world.run(6000)
+    assert alice.editors == [] and alice.rt["character_phase"] != "edit", "Keep mine started a new character"
+    assert "needs recovery" in alice.rt["player_error"], alice.rt["player_error"]
+    assert {p: host.fs.files.get(p) for p in damaged} == damaged and slots(host) == {}, "nothing on the host changes"
+    print("PASS: Keep mine with a record that cannot be read says it needs recovery; it never starts a new character")
+
+
 def test_new_game_without_a_character_has_no_question():
     world = make_world(4)
     alice = world.games[1].node
@@ -425,6 +445,53 @@ def test_question_closed_without_answer_is_asked_again():
     old.tap("New character")
     assert stale.log("old question") and stale.rt["character_phase"] == "ask"
     print("PASS: a question closed without an answer is asked again; an answer to an old question is ignored")
+
+
+def test_guest_loses_the_host_for_a_moment():
+    """Only the host's packets are lost for 13 s: the host never drops the guest, the guest's game starts the handshake over."""
+    for entry in ("new", "load"):
+        world, host, alice = first_world(31, entry)
+        world.net.block(0, 1)
+        world.run(13000)
+        assert (host.rt["mask"] & 2) != 0 and (alice.rt["mask"] & 1) == 0 and alice.rt["player_ready"] is False
+        world.net.block(0, 1, False)
+        world.run(10000)
+        assert alice.question() is None, f"asked about a character it is already playing ({entry})"
+        assert alice.rt["player_ready"] is True and alice.rt["character_pending"] is False, entry
+        assert alice.engine.ari["name"] == "Alice the first" and alice.editor is None
+        no_errors(world)
+    print("PASS: a guest that lost the host for a moment is ready again with its character, without a question")
+
+
+def test_new_character_answer_survives_a_drop():
+    """The guest chose 'New character'; the host's profile_start was queued when the host dropped the guest."""
+    world, host, alice = first_world(32)
+    alice = restart(world, 1, "new")
+    run_until(world, lambda: alice.question() is not None, 30000, "the question")
+    helper = world.net.helpers[1]
+
+    def heard():
+        if 0 in helper.seen:
+            helper.seen[0] = world.clock.ms
+
+    world.net.block(0, 1)
+    alice.question().tap("New character")
+    for _ in range(2000):
+        if host.rt["player_sessions"][1]["replaced"]:
+            break
+        world.run(10, check=heard)
+    assert host.rt["player_sessions"][1]["replaced"] is True and alice.rt["player_ready"] is False
+    world.net.block(1, 0)
+    world.run(13000, check=heard)
+    assert (host.rt["mask"] & 2) == 0, "the host did not drop the guest"
+    world.net.partition(1, 0, False)
+    world.run(10000)
+    if alice.question() is not None:          # asked again is fine, waiting forever is not
+        alice.question().tap("New character")
+    finish(world, alice, "Alice the third")
+    assert host_name(host) == "Alice the third" and "Alice the first" in names_of(host)
+    no_errors(world)
+    print("PASS: a 'New character' answer retired while the host had dropped the guest is asked for again")
 
 
 def test_editor_closed_without_continue_opens_again():
@@ -786,6 +853,78 @@ def test_unfinished_new_character_is_not_listed_twice():
     print("PASS: leaving the editor unfinished and choosing 'New character' again does not duplicate a character in the history or the list")
 
 
+def test_same_name_same_day_is_another_character():
+    """Revisions start again for every new character: a second 'Alice' made on the first one's day had the first one's history
+    signature, so it was hidden from the list and 'New character' dropped it as a copy (it was lost)."""
+    world, host, alice = first_world(31)
+    day = alice.engine.calendar["time"]
+    alice = new_character(world, "Alice the first", 999, day)
+    first = next(iter(slots(host).values()))
+    assert first["core"]["revision"] == host_file(host, ".json")["revision"], "the collision this test is about"
+    # Both characters are offered: the current one does not hide the earlier one with the same name.
+    alice, q = ask_pick(world)
+    assert len(q.options) == 3 and q.options[0][0].endswith(", 999g") and q.options[1][0].endswith(", 0g"), [o[0] for o in q.options]
+    q.tap("New character")
+    run_until(world, lambda: alice.editor is not None, 30000, "the editor")
+    finish(world, alice, "Cy")
+    assert sorted(f["core"]["data"]["gold"] for f in slots(host).values()) == [0, 999], "the second Alice was kept"
+    no_errors(world)
+    print("PASS: a second character with the first one's name, made on the same day, is kept and listed as a character of its own")
+
+
+def reachable(host):
+    """Every character the guest can still pick: the current one and the history (not .bak, .swap or the commits)."""
+    return sorted([host_name(host)] + names_of(host))
+
+
+def test_host_reload_keeps_characters_changed_after_the_save():
+    """The host saves; the guest then picks an earlier character (or makes a new one); the host quits without saving or crashes and
+    loads that save. The commit put the saved character back as the current one and the character that was current was lost: its
+    only copies were players/<id>.json.bak (gone at the next upload) and commits/discarded.json."""
+    world, host = three_characters(41)
+    P.save_host(host)
+    assert reachable(host) == ["Alice the first", "Bea", "Cy"]
+    alice, q = ask_pick(world)
+    q.tap(option(q, "Bea"))
+    run_until(world, lambda: alice.rt["player_ready"], 30000, "Bea is current")
+    world.run(3000)
+    assert host_name(host) == "Bea"
+    host = restart(world, 0, "load")
+    P.load_host(host)
+    world.run(15000)
+    assert host_name(host) == "Cy", "the world is back at the save, and so is the current character"
+    assert "Bea" in names_of(host), ("the character chosen after the save is kept in the history", names_of(host))
+    seen, count = reachable(host), len(slots(host))
+    # Cy plays on (the record moves ahead of the commit), then loading the same save again (another crash) does not park the
+    # current character once more.
+    path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".json"
+    record = json.loads(host.fs.files[path])
+    record["revision"] += 1
+    record["data"]["gold"] = record["data"]["stats"]["gold"] = 4321
+    host.fs.files[path] = json.dumps(record)
+    host = restart(world, 0, "load")
+    P.load_host(host)
+    world.run(15000)
+    assert reachable(host) == seen and len(slots(host)) == count, (reachable(host), seen, slots(host).keys())
+    # A new character made after the save is kept the same way.
+    world, host = three_characters(42)
+    P.save_host(host)
+    new_character(world, "Dot", 400, 170)
+    host = restart(world, 0, "load")
+    P.load_host(host)
+    world.run(15000)
+    assert host_name(host) == "Cy" and "Dot" in names_of(host), (host_name(host), names_of(host))
+    # Nothing changed in the history since the save: the reload restores the current character and parks nothing.
+    world, host = three_characters(43)
+    P.save_host(host)
+    before = dict(slots(host))
+    host = restart(world, 0, "load")
+    P.load_host(host)
+    world.run(15000)
+    assert dict(slots(host)) == before and host_name(host) == "Cy"
+    print("PASS: a host reload keeps a character that became current after the save in the history (and parks it only once)")
+
+
 def test_character_of_version_045_is_in_the_history():
     world, host, alice = first_world(18)
     new_character(world, "Bea", 200, 130)
@@ -989,6 +1128,229 @@ def test_no_ghosts_while_the_guest_is_not_playing():
     print("PASS: the other players' characters are created only once this guest is playing (not while its editor or records are pending)")
 
 
+# ---- connection drops mid-play ------------------------------------------------------------------------------------------------
+
+def drop_host(world, ms=15000):
+    """The network between the host and the guest is cut long enough for the guest's helper to expire the host, then restored."""
+    world.net.partition(0, 1)
+    world.run(ms)
+    world.net.partition(0, 1, False)
+
+
+def settled_after_keep(seed):
+    """A guest who joined through New Game into a world with its character and answered 'Keep mine', now playing."""
+    world, host, alice = first_world(seed)
+    alice = restart(world, 1, "new")
+    run_until(world, lambda: alice.question() is not None, 30000, "the question")
+    alice.question().tap("Keep mine")
+    run_until(world, lambda: alice.rt["player_ready"], 30000, "the kept character is restored")
+    world.run(3000)
+    return world, host, alice
+
+
+def test_brief_dropout_resumes_silently():
+    """Seen on 0.4.17: a New Game guest who already had its character got 'You have a character here' again after a short drop."""
+    for keep in (False, True):
+        if keep:
+            world, host, alice = settled_after_keep(41)
+        else:
+            world, host, alice = first_world(40)       # entry "new", made its character during this session
+            world.run(3000)
+        asked, epoch, revision = len(alice.mcps), alice.rt["epoch"], alice.rt["player_revision"]
+        logged = len(alice.log("asked whether to keep"))
+        drop_host(world)
+        assert alice.rt["mask"] & 1 == 0, "the helper expired the host during the cut"
+        run_until(world, lambda: alice.rt["mask"] & 1 and alice.rt["player_ready"], 30000, "the guest resumes after the cut")
+        world.run(8000)
+        assert len(alice.mcps) == asked and alice.question() is None, "no character question after a brief drop of the same host session"
+        assert alice.rt["epoch"] == epoch, "the session was not started over"
+        assert alice.rt["character_pending"] is False and alice.rt["character_phase"] == "done" and alice.editor is None
+        assert alice.rt["player_revision"] >= revision and alice.engine.ari["name"] == "Alice the first"
+        # Play goes on and is still saved on the host.
+        alice.engine.ari["gold"] = 777
+        run_until(world, lambda: core_file(host, ALICE)["data"]["gold"] == 777, 20000, "progress after the drop reaches the host")
+        assert len(alice.log("asked whether to keep")) == logged, alice.log()
+        no_errors(world)
+    print("PASS: a brief drop of the same host session resumes silently: no question, no new session, play is still saved")
+
+
+def test_dropout_then_host_restart_does_not_ask_again():
+    """A genuinely new host session starts over, but a guest that already has its character in this world is not asked again."""
+    for keep in (False, True):
+        if keep:
+            world, host, alice = settled_after_keep(43)
+        else:
+            world, host, alice = first_world(42)
+            world.run(3000)
+        asked = len(alice.mcps)
+        alice.engine.ari["gold"] = 321
+        run_until(world, lambda: core_file(host, ALICE)["data"]["gold"] == 321, 20000, "the guest's gold is stored")
+        world.net.partition(0, 1)
+        world.run(12000)
+        host = restart(world, 0, "load")
+        world.net.partition(0, 1, False)
+        run_until(world, lambda: alice.rt["player_host_epoch"] == host.rt["epoch"] and alice.rt["player_ready"], 40000,
+                  "the guest joins the restarted host session")
+        world.run(8000)
+        assert len(alice.mcps) == asked and alice.question() is None, "no character question mid-play"
+        assert alice.editor is None and alice.rt["character_pending"] is False and alice.rt["character_phase"] == "done"
+        assert alice.engine.ari["name"] == "Alice the first" and alice.engine.ari["gold"] == 321, "the stored character continues"
+        no_errors(world)
+    print("PASS: a drop followed by a host restart starts a new session but never asks a guest that already has its character here")
+
+
+def cut_when(world, condition, what):
+    """Cuts the network at the very moment something happened, so that the answer to it is lost; restored after the slot expired."""
+    end = world.clock.ms + 30000
+    while not condition():
+        assert world.clock.ms < end, "timed out: " + what
+        world.run(10)
+    world.net.queue.clear()        # the packets on their way are lost with the connection
+    drop_host(world)
+
+
+def sold_on_host(host):
+    record = host_file(host, ".progress.json")
+    return record["data"]["sections"]["almanac"]["sold"].get("carrot") if record else None
+
+
+def test_saving_goes_on_when_the_drop_hides_an_answer():
+    """The host stored an upload but its 'saved' answer was lost: the guest must not wait for that answer for ever."""
+    for what in ("core", "progress"):
+        world, host, alice = first_world(44)
+        world.run(3000)
+        epoch = alice.rt["epoch"]
+        if what == "core":
+            alice.engine.ari["gold"] = 501
+            cut_when(world, lambda: core_file(host, ALICE)["data"]["gold"] == 501, "the gold is stored")
+            assert alice.rt["player_revision"] == alice.rt["player_saved_revision"] + 1, "the answer is lost"
+        else:
+            alice.engine.ari["items_sold"] = GArray([0, 0, 5, 0, 0, 0])
+            cut_when(world, lambda: sold_on_host(host) == 5, "the almanac is stored")
+            assert alice.rt["progress_revision"] == alice.rt["progress_saved_revision"] + 1, "the answer is lost"
+        run_until(world, lambda: alice.rt["player_ready"], 30000, "the guest resumes")
+        assert alice.rt["epoch"] == epoch and alice.question() is None
+        alice.engine.ari["gold"] = 502
+        alice.engine.ari["items_sold"] = GArray([0, 0, 6, 0, 0, 0])
+        run_until(world, lambda: core_file(host, ALICE)["data"]["gold"] == 502 and sold_on_host(host) == 6, 30000,
+                  f"later play is stored although a {what} answer was lost")
+        no_errors(world)
+    print("PASS: a drop that hides the host's 'saved' answer does not stop the guest's saving")
+
+
+def test_dropout_during_the_handshake():
+    """The drop hides the host's answer to the guest's first questions: they are asked again, the player is not."""
+    for stage in ("core", "progress", "kept", "new"):
+        world, host, alice = first_world(45)
+        alice.engine.ari["items_sold"] = GArray([0, 0, 3, 0, 0, 0])
+        run_until(world, lambda: sold_on_host(host) == 3, 20000, "the almanac is stored")
+        alice = restart(world, 1, "new" if stage in ("kept", "new") else "load")
+        session = lambda kind: (lambda s: s if s is not None and s["epoch"] == alice.rt["epoch"] else None)(host.rt[kind][1])
+        if stage in ("kept", "new"):
+            run_until(world, lambda: alice.question() is not None, 30000, "the question")
+            alice.question().tap("Keep mine" if stage == "kept" else "New character")
+            cut_when(world, lambda: session("player_sessions")["asking"] is False, "the host has the answer")
+            assert alice.rt["progress_core_loaded"] is False
+        elif stage == "core":
+            cut_when(world, lambda: session("player_sessions") is not None, "the host answered the request")
+            assert alice.rt["progress_core_loaded"] is False
+        else:
+            cut_when(world, lambda: session("progress_sessions") is not None, "the host answered the progress request")
+            assert alice.rt["progress_core_loaded"] is True and alice.rt["progress_loaded"] is False
+        asked = len(alice.mcps)
+        run_until(world, lambda: alice.rt["player_ready"], 30000, f"the guest gets in after a drop ({stage})")
+        world.run(3000)
+        assert len(alice.mcps) == asked and alice.question() is None, stage
+        if stage == "new":
+            finish(world, alice, "Alice the second")
+            assert host_name(host) == "Alice the second" and list(slots(host)) == [1]
+            assert alice.state["almanac"]["sold"].get("carrot") != 3
+        else:
+            assert alice.editors == [] and alice.engine.ari["name"] == "Alice the first" and alice.state["almanac"]["sold"]["carrot"] == 3
+        alice.engine.ari["gold"] = 601
+        run_until(world, lambda: core_file(host, ALICE)["data"]["gold"] == 601, 20000, "play is saved")
+        no_errors(world)
+    print("PASS: a drop during the handshake: the lost answer is fetched again, the player is not asked again")
+
+
+def test_dropout_while_the_question_or_editor_is_open():
+    world, host, alice = first_world(46)
+    alice = restart(world, 1, "new")
+    run_until(world, lambda: alice.question() is not None, 30000, "the question")
+    question = alice.question()
+    drop_host(world)
+    world.run(6000)
+    assert alice.question() is question and len(alice.mcps) == 1, "the same question stays open"
+    question.tap("New character")
+    run_until(world, lambda: alice.editor is not None and alice.editor.alpha >= 1, 30000, "the editor")
+    drop_host(world)
+    world.run(6000)
+    assert len(alice.editors) == 1 and alice.editor is not None and len(alice.mcps) == 1, "the same editor stays open"
+    finish(world, alice, "Alice the second")
+    assert host_name(host) == "Alice the second"
+    no_errors(world)
+    print("PASS: a drop while the question or the editor is open leaves it open and it still works")
+
+
+def test_drop_only_the_host_noticed():
+    """The guest hears the host again just before its own timeout: it never saw a drop, but the host had given up on it."""
+    world, host, alice = first_world(47)
+    world.run(3000)
+    alice.engine.ari["gold"] = 701
+    end = world.clock.ms + 30000
+    while core_file(host, ALICE)["data"]["gold"] != 701:
+        assert world.clock.ms < end
+        world.run(10)
+    world.net.queue.clear()
+    world.net.block(1, 0)                             # only the guest's packets are lost: it keeps hearing the host
+    world.net.block(0, 1)
+    world.run(3000)
+    world.net.block(0, 1, False)
+    world.run(12000)
+    assert host.rt["mask"] & 2 == 0 and alice.rt["mask"] & 1, "the host expired the guest, the guest saw nothing"
+    world.net.block(1, 0, False)
+    world.run(3000)
+    alice.engine.ari["gold"] = 702
+    run_until(world, lambda: core_file(host, ALICE)["data"]["gold"] == 702, 30000, "later play is stored")
+    assert alice.rt["player_ready"] and alice.question() is None
+    no_errors(world)
+    print("PASS: a drop only the host noticed: the guest sends what is unacknowledged again and keeps saving")
+
+
+def test_second_answer_changes_nothing():
+    """Both answers to a question asked twice arrive, the second one while the guest plays: it is ignored."""
+    world, host, alice = first_world(48)
+    world.run(3000)
+    old = core_file(host, ALICE)
+    alice.engine.ari["gold"] = 801
+    host.call("mistrimulti_player_send", "profile_record", 1, alice.rt["epoch"], old["revision"], host.data(old["data"]))
+    host.call("mistrimulti_event_emit", "profile_start", {"peer_epoch": alice.rt["epoch"], "uid": ALICE, "world": WORLD}, 1)
+    world.run(8000)
+    assert alice.engine.ari["gold"] == 801 and alice.rt["character_phase"] == "done" and alice.editor is None
+    assert core_file(host, ALICE)["data"]["gold"] == 801 and alice.rt["player_ready"]
+    no_errors(world)
+    print("PASS: a second answer of the handshake never takes a playing guest back")
+
+
+def test_resume_checks_the_hosts_identity():
+    world, host, alice = first_world(49)
+    world.run(3000)
+    verdict = [False]
+    alice.rt["trust"] = GStruct(host_verified=True, warning="The host's identity changed")
+    alice.rt["trust_host_ok"] = lambda: verdict[0]
+    drop_host(world)
+    world.run(5000)
+    assert alice.rt["mask"] & 1 and alice.rt["player_ready"] is False and alice.rt["player_error"] == "The host's identity changed"
+    alice.engine.ari["gold"] = 901
+    world.run(8000)
+    assert core_file(host, ALICE)["data"]["gold"] != 901, "nothing goes to a host whose identity changed"
+    verdict[0] = True                                 # F7
+    run_until(world, lambda: core_file(host, ALICE)["data"]["gold"] == 901, 20000, "accepted: play goes on and is saved")
+    assert alice.question() is None and alice.rt["player_error"] == ""
+    no_errors(world)
+    print("PASS: after a drop the host's identity is checked again before the guest resumes")
+
+
 def test_wiring():
     boot = (GML_DIR / "MistriMultiBoot.gml").read_text(encoding="utf-8")
     manifest = (ROOT / "mod/mistrimulti/manifest.toml").read_text(encoding="utf-8")
@@ -1007,14 +1369,21 @@ def test_wiring():
 TESTS = [test_history_keeps_five_generations, test_picker_lists_own_characters, test_no_list_for_a_single_character,
          test_pick_an_earlier_character_swaps, test_pick_the_current_character, test_pick_keeps_everything_when_writes_fail,
          test_swap_is_not_repeated_when_the_answer_is_retried, test_forged_generation_choices,
-         test_unfinished_new_character_is_not_listed_twice, test_character_of_version_045_is_in_the_history,
+         test_unfinished_new_character_is_not_listed_twice, test_same_name_same_day_is_another_character,
+         test_host_reload_keeps_characters_changed_after_the_save,
+         test_character_of_version_045_is_in_the_history,
          test_load_list_shows_the_guests_own_character, test_load_list_never_breaks_a_save, test_character_cache_follows_the_character,
          test_picker_wiring,
          test_new_world_starts_fresh, test_same_world_again_has_no_editor, test_new_game_into_a_world_with_a_character_asks,
+         test_keep_mine_with_a_damaged_record_does_not_start_over,
          test_new_game_without_a_character_has_no_question, test_question_closed_without_answer_is_asked_again,
          test_editor_closed_without_continue_opens_again, test_invisible_editor_is_shown_and_logged,
          test_failures_are_logged_and_retried, test_record_during_editing_is_ignored, test_forged_choices_are_ignored,
-         test_entry_path, test_no_ghosts_while_the_guest_is_not_playing, test_wiring]
+         test_entry_path, test_no_ghosts_while_the_guest_is_not_playing, test_brief_dropout_resumes_silently,
+         test_dropout_then_host_restart_does_not_ask_again, test_saving_goes_on_when_the_drop_hides_an_answer,
+         test_dropout_during_the_handshake, test_dropout_while_the_question_or_editor_is_open, test_drop_only_the_host_noticed,
+         test_second_answer_changes_nothing, test_resume_checks_the_hosts_identity,
+         test_guest_loses_the_host_for_a_moment, test_new_character_answer_survives_a_drop, test_wiring]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]

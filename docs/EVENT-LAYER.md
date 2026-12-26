@@ -83,6 +83,11 @@ event but still acknowledges it, so cumulative ACKs never stall. Three kinds are
   A sender retires event `s` once every participant has
   acknowledged `s` for this stream. On a guest, **the host is always required**, even while it is unreachable, so a
   guest never discards a request because the host was briefly away.
+- **Hung peers.** A participant whose ACK for this stream has not moved for 15 s (`STALL_TICKS`) is set aside if it is
+  in the way: the queue is three quarters full, or it holds back more than one frame's window while another participant
+  has acknowledged further (every frame carries the queue from its oldest event, so nothing newer would reach anyone).
+  It counts as left (`on_peer(slot, false, ...)`); once it has caught up it gets `on_gap` and is a participant again
+  (`on_peer(slot, true, ...)`). A guest never sets the host aside.
 - **Late joiners.** A game that sees a stream for the first time starts at that stream's base. Events retired before it
   became a participant are not delivered to it. Features that need the current state must send it from `on_peer` (see
   the guide). A host with no participants retires its events immediately.

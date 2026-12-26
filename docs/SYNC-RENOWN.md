@@ -56,7 +56,7 @@ answered yet`, so its own gain is never delivered back to it as a carrier.
 | Situation | What happens |
 | --- | --- |
 | Packet loss, duplication, reordering | The event layer retransmits and de-duplicates; each delta is applied once and answered once. |
-| Guest away longer than the 10 s expiry, then back | Its queued and in-flight requests are resent in order; anything already applied is re-answered from the host's cache, never applied twice; `on_gap`/`on_peer` ask for the total again, and the game gets the carrier for what it missed. |
+| Guest away longer than the 10 s expiry, then back | Its queued and in-flight requests are resent in order; anything already applied is re-answered from the host's cache, never applied twice; `on_gap`/`on_peer` ask for the total again, and the game gets the carrier for what it missed. No carrier is made until that answer is in: until then the host's total may already hold a gain of this guest whose own answer was lost, and it would be paid twice. |
 | Host restarts | A request in flight is reported `lost` and **dropped** (at most once across a host restart). The pool is restored from the save's commit, or the host's own renown. A guest that had applied a lost gain stays ahead. |
 | Guest re-enters the world | New session: unanswered deltas are dropped with it; it takes the pool from the host's snapshot (see Migration for its own old renown). |
 | Hostile request or state (type, fraction, range) | Refused; the pool is unchanged; a state event from a guest is ignored. |
@@ -102,8 +102,8 @@ answered yet`, so its own gain is never delivered back to it as a carrier.
 4. `QuestCategory.Story` is the category of story quests, and **the host's game pays the renown of a story quest a guest handed in**
    (the story reward mirror pushes `RenownEntry.Quest` into every game that skipped the step, the host included;
    `docs/SYNC-STORY.md`). If it does not, a guest's story-quest renown is lost: watch for a quest that gives renown.
-5. The museum is not synced yet: each player's donations are their own entries and each counts. When the museum becomes shared, its
-   sync must push the donation entry in only one game (or this file must drop the others).
+5. The museum is shared (`docs/SYNC-MUSEUM.md`): a guest's donation entry is pushed in the donor's game only (the host registers
+   the item without `donate_item_to_museum`), so each donation counts once.
 6. The rank quests `reach_..._star_town_rank` started and completed inside `set_renown` are harmless in every game. If they are story
    quests, the story sync treats the local start as the player's own step. The game starts `renown_level_to_quest(level)` without
    checking whether it is already active or done.
@@ -149,8 +149,8 @@ answered yet`, so its own gain is never delivered back to it as a carrier.
 ## Tests
 
 ```sh
-python3 tests/test_renown.py          # about 45 s: 15 scenarios, see below
-python3 tests/mutate_renown.py        # breaks the code on purpose in 26 places; each must be caught
+python3 tests/test_renown.py          # about 45 s: 16 scenarios, see below
+python3 tests/mutate_renown.py        # breaks the code on purpose in 28 places; each must be caught
 ```
 
 `test_renown.py` runs the real GML on the event layer over the lossy network simulation, with the player, entries and
@@ -158,7 +158,7 @@ python3 tests/mutate_renown.py        # breaks the code on purpose in 26 places;
 callback runs, `set_renown` giving one reward per level and a rank every 10 levels): the field report (host shipping rank-up reaches
 both guests with popups, rewards and the rank-up once); a guest's gains; three players gaining in the same moment under loss and
 duplication; a rank reached by one player; each entry kind counted once; 120 random gains and rollovers under 12-20% loss and
-duplication (one total, rewards once); a guest away beyond the expiry; joining and re-entering (new, behind, ahead, old queued
+duplication (one total, rewards once); a guest away beyond the expiry; an answer lost in an outage; joining and re-entering (new, behind, ahead, old queued
 entries); host restart with commit, stale commit, damaged commit and `.bak`; a request lost with a host restart; the guest's own
 unanswered gain; hostile requests and state; the filter's guards; carriers as derived state (one per gap, never saved, never in the
 record); a host alone.

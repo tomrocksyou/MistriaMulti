@@ -431,6 +431,32 @@ def test_guest_away_and_back():
     print("PASS: a guest away longer than the expiry: its gains apply once on return and it catches up with the others")
 
 
+def test_answer_lost_in_an_outage():
+    """The host counts a guest's gain, but the answer is lost with the connection. When the guest is back, the host's total
+    already holds the gain, before the repeated answer says so: it must not be paid to the guest a second time."""
+    world = start_world(31, jitter=20)
+    g1 = world.games[1]
+    donate(g1, 30)
+    world.net.block(0, 1)                            # the host still hears the guest, the guest hears nothing
+    roll(g1)
+    world.run(1000)
+    assert pool(world) == 150 and ari(g1)["renown"] == 150
+    world.net.partition(0, 1)                        # and then the connection is gone for longer than the 10 s expiry
+    world.run(13000)
+    world.net.partition(0, 1, False)
+    settle(world, 8000)
+    assert pool(world) == 150
+    assert not carriers(g1), f"the guest is owed its own gain again: {[entry_value(e) for e in carriers(g1)]}"
+    rollover_everyone(world)
+    check_same(world, 150, "answer lost")
+    # The guest still hears about the others' gains afterwards.
+    donate(world.games[0], 10)
+    rollover_everyone(world)
+    check_same(world, 200, "answer lost, later gain")
+    clean(world, "answer lost")
+    print("PASS: a guest whose answer was lost in an outage is not paid its own gain twice")
+
+
 def test_joining_and_rejoining():
     world = start_world(40, jitter=20)
     host, g1, g2 = (world.games[i] for i in range(3))
@@ -697,7 +723,7 @@ def test_alone():
 
 TESTS = [test_shipping_rank_up_reaches_every_player, test_guest_gain_reaches_host_and_other_guest, test_everyone_gains_at_once,
          test_rank_reached_by_one_player, test_each_kind_is_counted_once, test_exactly_once_under_faults,
-         test_guest_away_and_back, test_joining_and_rejoining, test_host_restart, test_a_lost_request_is_dropped,
+         test_guest_away_and_back, test_answer_lost_in_an_outage, test_joining_and_rejoining, test_host_restart, test_a_lost_request_is_dropped,
          test_carrier_does_not_wait_for_the_answer, test_hostile_requests_and_state, test_filter_gating, test_carriers_are_derived_state, test_alone]
 
 

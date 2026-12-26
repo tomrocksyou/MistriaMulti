@@ -59,6 +59,7 @@ function mistrimulti_initialize() {
     var bridge = string_replace_all(cfg.bridge, "\\", "/");
     if (string_lower(bridge) != string_lower(root + string(cfg.id))) { __mistrimulti_init_stop("bridge path [" + bridge + "] differs from the expected [" + root + string(cfg.id) + "]"); return; }
     r.boot_stage = "bridge directory";
+    mistrimulti_forget_session_peers();
     r.id = cfg.id;
     r.epoch = cfg.epoch;
     r.mode = cfg.mode;
@@ -94,17 +95,35 @@ function mistrimulti_initialize() {
         mmapi_debug_register_fn("mistrimulti.containers", mistrimulti_containers_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.drops", mistrimulti_drops_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.ranch", mistrimulti_ranch_debug, { mod_name: "mistrimulti" });
+        mmapi_debug_register_fn("mistrimulti.fishtrap", mistrimulti_fishtrap_debug, { mod_name: "mistrimulti" });
+        mmapi_debug_register_fn("mistrimulti.museum", mistrimulti_museum_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.guestsave", mistrimulti_guestsave_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.import_character", mistrimulti_guestsave_import, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.wallet", mistrimulti_wallet_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.renown", mistrimulti_renown_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.dungeon", mistrimulti_dungeon_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.story", mistrimulti_story_debug, { mod_name: "mistrimulti" });
+        mmapi_debug_register_fn("mistrimulti.seals", mistrimulti_seals_debug, { mod_name: "mistrimulti" });
+        mmapi_debug_register_fn("mistrimulti.requests", mistrimulti_requests_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.trust", mistrimulti_trust_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.unlock_mines", mistrimulti_devtools_unlock_mines, { mod_name: "mistrimulti" });
     }
-    mmapi_log_info("mistrimulti", "MistriaMulti 0.4.12 loaded: " + r.mode);
+    mmapi_log_info("mistrimulti", "MistriaMulti 0.4.17 loaded: " + r.mode);
     mmapi_log_flush("mistrimulti");
+}
+
+// The runtime outlives a world session (title screen, then another world in the same game process). What was heard from the
+// helper before must not count now: an old host frame would be taken for the host, and the real one for a restarted host.
+function mistrimulti_forget_session_peers() {
+    var r = __mistrimulti_runtime();
+    mistrimulti_remove_ghosts();
+    r.peers = array_create(8, undefined);
+    r.peer_epoch = array_create(8, "");
+    r.mask = 0;
+    r.last_mask = 0;
+    r.status = undefined;
+    r.status_heartbeat = -1;
+    r.status_seen_at = 0;
 }
 
 // Every synced feature registers its event kinds here (see docs/EVENT-LAYER.md).
@@ -118,11 +137,15 @@ function mistrimulti_register_events() {
     mistrimulti_containers_register_events();
     mistrimulti_drops_register_events();
     mistrimulti_ranch_register_events();
+    mistrimulti_fishtrap_register_events();
+    mistrimulti_museum_register_events();
     mistrimulti_dungeon_register_events();
     mistrimulti_progress_register_events();
     mistrimulti_wallet_register_events();
     mistrimulti_renown_register_events();
     mistrimulti_story_register_events();
+    mistrimulti_seals_register_events();
+    mistrimulti_requests_register_events();
 }
 
 function mistrimulti_room_key() {
@@ -157,17 +180,19 @@ function mistrimulti_tick() {
     if (r.ticks mod 60 == 1) {
         mistrimulti_flush_roster();
         var status_path = r.bridge + "/status.json";
-        if (file_exists(status_path)) {
-            var st = try_read_json_file(status_path);
-            if (is_struct(st) && st[$ "running"] == true && is_real(st[$ "mask"]) && is_real(st[$ "heartbeat"])) {
-                r.status = st;
-                if (st.heartbeat != r.status_heartbeat) {
-                    r.status_heartbeat = st.heartbeat;
-                    r.status_seen_at = get_timer();
-                }
-                r.mask = get_timer() - r.status_seen_at < 3000000 ? clamp(floor(st.mask), 0, 255) : 0;
-            } else { r.mask = 0; }
-        } else { r.mask = 0; }
+        var st = file_exists(status_path) ? try_read_json_file(status_path) : undefined;
+        if (is_struct(st) && st[$ "running"] == true && is_real(st[$ "mask"]) && is_real(st[$ "heartbeat"])) {
+            r.status = st;
+            if (st.heartbeat != r.status_heartbeat) {
+                r.status_heartbeat = st.heartbeat;
+                r.status_seen_at = get_timer();
+            }
+            r.mask = get_timer() - r.status_seen_at < 3000000 ? clamp(floor(st.mask), 0, 255) : 0;
+        } else if (is_struct(st) || get_timer() - r.status_seen_at >= 3000000) {
+            // A stopped helper says so. A file that could not be read this once (the helper replaces it every second) is
+            // not a disconnect: only three seconds of that are, like a heartbeat that stopped.
+            r.mask = 0;
+        }
     }
     if (r.ticks mod 900 == 1) {
         try {
@@ -182,7 +207,10 @@ function mistrimulti_tick() {
     mistrimulti_character_tick();
     mistrimulti_guestsave_tick();
     mistrimulti_drops_frame(); // every frame: the game's item pickup is checked against the host's claims
+    mistrimulti_dungeon_step(); // every frame: other players' monster projectiles move smoothly (MistriMultiDungeon.gml)
     mistrimulti_map_tick(); // keeps the other players' markers moving while the map menu is open
+    try { mistrimulti_swing_watch(); } // every frame: a pause of one frame between two swings is seen
+    catch (e) { mmapi_warn_rate_limited("mistrimulti_swing", "mistrimulti", "Swing count failed: " + string(e)); }
     if (r.ticks mod 3 != 0) return; // 20 Hz bridge; actors animate at the game frame rate.
     // A room change is settled once the location and the engine room stayed the same for a second: nothing is created
     // (other players, shared items, farm nodes) while the game is still tearing down the old room or building the new one.
@@ -211,12 +239,16 @@ function mistrimulti_tick() {
         mistrimulti_containers_tick();
         mistrimulti_drops_tick();
         mistrimulti_ranch_tick();
+        mistrimulti_fishtrap_tick();
+        mistrimulti_museum_tick();
         mistrimulti_dungeon_tick();
         mistrimulti_farm_tick();
         mistrimulti_wallet_tick();
         mistrimulti_renown_tick();
         mistrimulti_hearts_tick();
         mistrimulti_story_tick();
+        mistrimulti_seals_tick();
+        mistrimulti_requests_tick();
     } else {
         mistrimulti_remove_ghosts();
     }
@@ -231,11 +263,8 @@ function mistrimulti_tick() {
         frame.c = ari.cardinal;
         frame.ba = ari.par.base_animation() ?? AnimationName.Idle;
         frame.att = mistrimulti_attachment_name(ari.par.attachment);
-        frame.ma = -1;
-        for (var i = 0; i < array_length(ari.par.slots); i++) {
-            var ma = ari.par.slots[i].modifier.animation_name;
-            if (ma != undefined) { frame.ma = ma; break; }
-        }
+        frame.ma = mistrimulti_local_modifier(ari);
+        frame.mn = r[$ "swing_n"] ?? 0;
         frame.name = string(ARI.name);
         mistrimulti_dungeon_frame(frame);
     }
@@ -259,6 +288,25 @@ function mistrimulti_tick() {
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_tx", "mistrimulti", "Bridge write will retry.");
     }
+}
+
+// The modifier animation the local player shows (a tool swing), or -1.
+function mistrimulti_local_modifier(ari) {
+    for (var i = 0; i < array_length(ari.par.slots); i++) {
+        var ma = ari.par.slots[i].modifier.animation_name;
+        if (ma != undefined) return ma;
+    }
+    return -1;
+}
+
+// Every frame: counts the local player's swings (a modifier that starts), sent as "mn" so the others replay two identical swings.
+function mistrimulti_swing_watch() {
+    var r = __mistrimulti_runtime();
+    if (!instance_exists(obj_ari)) return;
+    var ma = mistrimulti_local_modifier(instance_find(obj_ari, 0));
+    var last = r[$ "swing_last"] ?? -1;
+    if (ma != -1 && ma != last) r.swing_n = ((r[$ "swing_n"] ?? 0) + 1) mod 1000000;
+    r.swing_last = ma;
 }
 
 // This game takes part in the world: its room settled, its character exists and is finished (a guest still in the character
@@ -379,6 +427,8 @@ function mistrimulti_show_status() {
     if (r.mode == "join" && r.player_revision > r.player_saved_revision) text += " | Saving player progress";
     var trust = mistrimulti_trust_status_text();
     if (trust != "") text += " | " + trust;
+    var build = mistrimulti_build_status_text();
+    if (build != "") text += " | " + build;
     text += mistrimulti_update_note();
     create_notification(ANCHOR.wrap_for_local(text));
 }
@@ -480,9 +530,16 @@ function mistrimulti_register() {
     // Developer command, host only (docs/DEVTOOLS.md): unlock the mines.
     var unlock_binding = mmapi_hotkey_binding_from_name("CONTROL+F6");
     if (unlock_binding != undefined) mmapi_hotkey_register_binding(unlock_binding, mistrimulti_devtools_hotkey_unlock_mines);
+    // Host: who may place, move and pick up furniture and buildings (docs/SYNC-FURNITURE.md).
+    var build_binding = mmapi_hotkey_binding_from_name("SHIFT+F6");
+    if (build_binding != undefined) mmapi_hotkey_register_binding(build_binding, mistrimulti_build_hotkey);
     mistrimulti_ranch_register_hooks();
+    mmapi_guard("input.take_press", mistrimulti_fishtrap_take_press);
+    mistrimulti_museum_register_hooks();
     mistrimulti_dungeon_register_hooks();
+    mistrimulti_seals_register_hooks();
+    mistrimulti_requests_register_hooks();
 }
 
-mmapi_mod_declare("mistrimulti", "0.4.12");
+mmapi_mod_declare("mistrimulti", "0.4.17");
 mistrimulti_register();

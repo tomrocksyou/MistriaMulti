@@ -654,6 +654,54 @@ def test_world_round_trip():
         sb.cleanup()
 
 
+def test_world_second_guest_waits():
+    """The server sends to one guest at a time. A second guest must outwait the first one's download, not give up on it."""
+    if manager is None:
+        return
+    sb = Sandbox()
+    try:
+        sb.mp.mkdir(parents=True)
+        data = os.urandom(20_000_000)          # far more than the socket buffers hold: the server stays busy until it is read
+        (sb.mp / "game-5-1.sav").write_bytes(data)
+        sb.config("mode=host\r\nport=47891\r\n")
+        proc = sb.steam(["--slow"])
+        assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists())
+        wk2, wk6 = (mmauth.world_key(os.urandom(32)) for _ in range(2))
+        bridge = sb.root / "guest-bridge"
+        bridge.mkdir()
+        (sb.mod / "bridge_0" / "world_2.key").write_bytes(wk2)
+        (sb.mod / "bridge_0" / "world_6.key").write_bytes(wk6)
+        (bridge / "world_2.key").write_bytes(wk2)
+
+        def connect():
+            s = socket.socket()
+            s.settimeout(20)
+            try:
+                s.connect(worldserver_cases.ADDRESS)
+                return s
+            except OSError:
+                s.close()
+        assert wait_for(lambda: (s := connect()) is not None and (s.close() or True), 10), "the world server never started"
+        first = connect()
+        cnonce = os.urandom(16)
+        first.sendall(mmauth.world_request(6, cnonce))
+        hnonce = mmauth.recv_exact(first, 32)[16:]
+        first.sendall(mmauth.world_proof(wk6, 6, cnonce, hnonce))
+        time.sleep(0.3)
+        dest, result = sb.root / "guest" / "saves", sb.root / "result.txt"
+        second = subprocess.Popen([str(sb.bin / "mistrimulti-manager"), "--fetch", "127.0.0.1", str(dest), str(result), str(bridge), "2"],
+                                  env=sb.env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(7)                           # a slow first guest
+        assert len(mmauth.recv_exact(first, 144 + len(data))) == 144 + len(data)
+        first.close()
+        second.wait(timeout=30)
+        assert int(result.read_text()) == 0 and (dest / "game-5-1.sav").read_bytes() == data, int(result.read_text())
+        finish(proc)
+        print("world server: a second guest waits for the first one's download instead of failing after 5 s")
+    finally:
+        sb.cleanup()
+
+
 def test_guest_refreshes_world():
     sb = Sandbox()
     try:
@@ -2147,7 +2195,7 @@ def test_update_command_fuzz():
 
 ALL = [test_host, test_time_stamps, test_helper_args, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune,
        test_configure, test_fuzz, test_discovery_responder, test_scan, test_scan_tailscale, test_world_server,
-       test_world_info, test_world_round_trip, test_guest_refreshes_world, test_helper_dies_with_launcher, test_steam_probe_and_identity,
+       test_world_info, test_world_round_trip, test_world_second_guest_waits, test_guest_refreshes_world, test_helper_dies_with_launcher, test_steam_probe_and_identity,
        test_data_dir_discovery_and_proton, test_exit_codes_and_signals,
        test_manager_host_and_steam_setup, test_manager_join, test_manager_join_interactive, test_manager_save_solo,
        test_password, test_manager_password,

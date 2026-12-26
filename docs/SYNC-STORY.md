@@ -23,7 +23,7 @@ cannot show, and [Known limitations](#known-limitations) is the honest list of w
 | Villagers: host simulation or per-game simulation? | **Per-game simulation, steered by the host.** Every game keeps simulating its villagers (the game cannot be told to stop), the host decides *which schedule each villager follows today* and samples *room and activity* every 3 seconds, and a guest swaps its villagers' schedules to match, only ever out of its player's sight. Reasons below. |
 | What does a cutscene do to the others? | It never pauses, moves, waits for or waits on anybody else. Its lasting world effects are shared once, when the scene is over, so gates and unlocks agree. **A world story scene is then played by every player themselves** (each can skip it with the game's own skip), see [Cutscenes that every player watches](#cutscenes-that-every-player-watches); a scene that cannot be shown safely is applied silently, as before. |
 | Festivals? | A festival is a function of the date, and the date is the clock package's. Nobody is held out and nobody has to enter together; there is no start to miss. See [Festivals](#festivals-and-calendar-events). |
-| Heart events? | Personal. The game plays them with throw-away actors and respawns the real villagers afterwards; nothing about a villager travels from a guest to the host, so a heart event cannot move a villager for anybody else. Their items and hearts are the watcher's alone. |
+| Heart events? | Personal. The game plays them with throw-away actors and respawns the real villagers afterwards; nothing about a villager travels from a guest to the host, so a heart event cannot move a villager for anybody else. Their items and hearts are the watcher's alone. **What a heart event or a heart level unlocks in the shared world** (Celine's flower pot, Ryis's tree, Eiland's armor stand, the Dragonsworn Glade, Balor's room, the wildberry pie, a step of "The Dragonsworn Tablet") **is unlocked for every player once one player has it**, without the event entering anybody else's history: see [Heart-gated world content](#heart-gated-world-content). |
 | Who gets the rewards of a shared story step? | **Everybody, once.** The player who hands a step in is paid by the game as always; every other game, when it is brought up to the mirror, pays the rewards of the stages it skipped, and a per-player ledger says how far each player has been paid. See [Rewards](#rewards-of-a-shared-step-for-the-players-who-did-not-do-it). |
 | Whose spouse lives at the farm? | **Every player's.** Each game moves in the spouses of the other players itself, with the game's own functions, from the host's registry of who is married to whom. See [Spouses](#spouses-of-other-players-live-at-the-farm). |
 | One flag raised by two players at once? | Every shared fact is an absolute, monotone value (a stage number, "seen", a counter), merged with max on the host. Twice is the same as once. |
@@ -40,7 +40,7 @@ equal. The tables name the game's scripts that were read.
 | Quests of category **Story** (`QuestCategory.Story`) | world, mirrored | their rewards and effects change the shared map: turn-in boxes are placed in the world grid (`initialize_requirements_on_task`), quests start follow-up quests, scenes and world gates read them (`CompletedQuest`). |
 | The quest a festival starts and ends by itself (`FESTIVALS[i].prototype.associated_quest`) | every game, not mirrored | `Festival.new_day` starts it and `Festival.end_day` finishes it in every game on the same date; mirroring it would only fight that. Found at run time from the festival data, not by name. |
 | Crown, Tali, Stillwell, Heart, Fetch quests, `manual_quest_unlocks`, the board's read marks | personal | `docs/SYNC-PROGRESS.md` |
-| `request_board` | world object | not synchronised yet (another area) |
+| `request_board` | world object | one board owned by the host ([SYNC-REQUESTS.md](SYNC-REQUESTS.md)) |
 | Quest rewards and renown | every player, once | the player who hands in is paid by the game; every other game pays the stages it skipped from the mirror ([Rewards](#rewards-of-a-shared-step-for-the-players-who-did-not-do-it)) |
 
 ### Cutscenes (`Mist.gml`, `MistRuntime.gml`, `Std.gml`)
@@ -68,8 +68,9 @@ A cutscene counts as **the world's** (`__mistrimulti_story_scene_world`) when th
   the plaza, ...) and of the aliases `BrokeFireSeal`, `SeridiaTransformed`, `SaturdayMarketUnlocked` are walked, aliases and
   `or` groups included, and every `SeenCutscene` found is a world scene.
 
-It is **personal** when it has a `romantic_choice_warning`, any `heart_level_changes`, or `test_target == MarriageAndChildren`
-(this wins over everything above), and also when it is none of the things above (the default: a scene nobody can prove to be
+It is **personal** when it has a `romantic_choice_warning`, any `heart_level_changes`, `test_target == MarriageAndChildren`, or it
+is a villager's heart event (its name ends in `_hearts`, `mistrimulti_story_heart_scene`; all 54 in the game's data do) (this wins
+over everything above), and also when it is none of the things above (the default: a scene nobody can prove to be
 the world's stays private).
 
 ### World facts (T2) and world gates
@@ -177,7 +178,9 @@ guest:  claim(up)  -> host -> merge (max) -> result to every guest      apply do
   guest appears (new session, or back after more than 10 seconds), on request (`story_sync`, which a guest sends if it has
   nothing after 10 seconds) and once per host session. A guest claims nothing before it holds the snapshot, and a guest that sees a
   *new host session* (it may have restarted from an older save) throws its mirror away and waits for that host's snapshot.
-* **Host restart.** The host's mirror is rebuilt from its own game (its save), without announcing it. Guests that are ahead of the
+* **Host restart.** The host's mirror is rebuilt from its own game (its save), without announcing it. The quests the host's own
+  game is behind the world on (held for a scene it has not watched yet) are saved beside it in the world fact `mm_story_ahead`
+  (quest -> level) and merged back first, so a step made by a guest who is away when the host loads is not lost. Guests that are ahead of the
   restored save claim the difference again, so the story the guests made after the host's last save returns. Progress made after a
   host crash is therefore not lost; the cost is that a rollback of the host's save does not roll the story back for guests who
   stay connected (they should rejoin).
@@ -228,7 +231,8 @@ the rewards of its tasks `0..L-1` have been given; the level "done" adds the que
    "done" also the quest's own rewards and the renown entry. A reward that fails is logged and **not** repeated (it might have been half
    given): losing one reward is better than giving it twice.
 
-What is filtered: a reward that **starts a quest** starts it only if the quest is not a story quest (those come through the mirror,
+**Gold is not paid again.** The wallet is one shared pool (`docs/SYNC-WALLET.md`): the step's gold went into it when a player
+handed the step in, so the other players get a gold reward of 0. What is also filtered: a reward that **starts a quest** starts it only if the quest is not a story quest (those come through the mirror,
 and a second start would restart it) and the player has it neither active nor finished, so a step that opens a personal errand
 opens it for everybody once. A message ("Story reward: ...") is shown once per pass in which something was paid.
 
@@ -334,8 +338,8 @@ a new day `npcs_on_new_day` gives a roommate the schedule `Schedules/roommate_sc
 floor; `perform_schedule_swap` puts a roommate whose schedule is "away/at home" at home with the routine `<npc>_roommate`; and
 `process_t2_action` ignores the schedule's animation, outfit, activity and routine actions for a roommate at the farm.
 
-**The registry.** The host's claim registry (`docs/SYNC-PROGRESS.md`) already derives, from every stored record and from the host's own
-relationships, who is dating, engaged to or married to whom. It now also keeps `romance_spouse` (villager -> player) for the status
+**The registry.** The host's romance registry (`docs/SYNC-PROGRESS.md`) already derives, from every stored record and from the host's own
+relationships, who is dating, engaged to or married to whom. It now also keeps `romance_spouse` (villager -> the players married to them) for the status
 "spouse" only, **one spouse per player** (the first the records name; the game has one `ARI.spouse()`), only for a villager the player
 holds in the claims. It is part of the `romance_claims` event (`spouses`), sent to every game that joins and when it changes; a guest
 accepts an entry only if the same player also holds the villager in the claims, and the list is bounded. Because the registry comes
@@ -343,7 +347,8 @@ from the stored records, **a married guest's spouse stays at the farm while the 
 marriage ends when the record says it ended.
 
 **What each game does** (`__mistrimulti_story_house_pass`, from the `game.new_day` hook and every 3 seconds, not during a cutscene or
-the end of the day). For each villager the registry lists for *another* player (and, for Juniper and Hayden, the pet), that is not a
+the end of the day). For each villager the registry lists for *another* player (several players may be married to the same
+villager: one other is enough) (and, for Juniper and Hayden, the pet), that is not a
 roommate in this game already, and that the game says can be married:
 
 * *At the start of a day* (the hook runs right after the game's `new_day`, so every villager is at the start of the day's schedule):
@@ -368,10 +373,114 @@ roommate in this game already, and that the game says can be married:
 | The guest is offline, or never joins this session | their spouse lives at the farm all the same, as long as the host has their record |
 | The marriage ends or the record is lost | the villager goes back to the village schedule (the next day at the latest) |
 | Dating or engaged | not a spouse: the villager stays in the village (the game's rule) |
-| Two players | cannot be married to the same villager (the one-partner rule is unchanged) |
+| Two players married to the same villager | each of their games treats the villager as its own spouse (the game's own code, the bed next to that player's); every other game houses the villager once; one player's divorce keeps the villager at the farm for the other; a player who marries a villager this game already houses for someone else keeps them at home (the mod no longer moves them out) |
 
-Hearts, dialogue, gifts, "talked today" and the wedding itself stay per player: only the villager's body is shared. The player's own
+Hearts, dialogue, gifts, "talked today" and the wedding itself stay per player: only the villager's body is shared. A villager this
+game housed for another player whom this game's player then marries is the game's own roommate from then on and is never moved out
+by the mod. `tests/test_romance.py` checks two players married to the same villager and that case. The player's own
 game still treats the villager as it always did (the guest's spouse is the guest's `ARI.spouse()`, the others are only housed).
+
+## Heart-gated world content
+
+**Rule (the owner's):** story or world content that waits for one player's friendship with a villager is unlocked for every player once
+**any** player qualifies. Each player's hearts, history and heart events stay their own. Romance stays personal: dating, marriage,
+romance-only scenes, festival dance acceptance and every `is_partner` / `is_best_friend` / `is_dating` gate.
+
+Code: `mod/mistrimulti/gml/MistriMultiHeartUnlocks.gml` (about 200 lines) and three guarded lines in `MistriMultiStory.gml`.
+
+### Inventory
+
+Every heart or relationship gate in the game goes through `requirements_pass` / `REQ_CHECK` (`scripts/Requirements.gml`:
+`ReachedHeartLevel` :312, `IsDating` :482, `IsPartner` :498, `IsBestFriend` :506; `SeenCutscene` :246 for heart events). Searched:
+`fiddle/*.toml`, `fiddle/quests/*.toml`, `t2/` (cutscenes, schedules, conversations) and every `requirements_pass(` call in the
+decompiled scripts and objects.
+
+| Gate | Where | World or personal |
+| --- | --- | --- |
+| Celine's flower pot, stages 0-2 (`celine_two/four/six_hearts`) | aliases `celine_plant_stage_zero/one/two`, `requirements.toml:185-193`; read by `obj_celine_pot.gml` | **world** (shared) |
+| Celine's pot, last stage (`is_partner` / `is_best_friend` celine) | `requirements.toml:194-199` | personal (romance / best friend) |
+| Ryis's stump removed, sapling planted, hawthorn grown (`ryis_four/six_hearts`), middle stage (5 hearts with Ryis) | aliases `ryis_*`, `requirements.toml:200-212`; read by `obj_ryis_tree.gml` | **world** |
+| Eiland's armor stand, stages 1-4 (`eiland_two/four/six/eight_hearts`) | aliases `eiland_armor_*`, `requirements.toml:213-224`; read by `obj_eiland_statue.gml` | **world** |
+| Dragonsworn Glade (`eiland_eight_hearts`) | alias `unlocked_dragonsworn_glade` `requirements.toml:271`, world mod `world_mod.toml:251-256` | **world** |
+| Balor's room after his eight-heart event (`balor_eight_hearts`) | world mod `balors_room_post_scene`, `world_mod.toml:268-273` | **world**, except for a player whose own quest `for_good` is active (see below) |
+| Wildberry pie at the inn (`reina_two_hearts`) | `stores.toml:890` | **world** |
+| "The Dragonsworn Tablet", step 2 (`eiland_eight_hearts` and `juniper_eight_hearts`) | `quests/story_quests.toml:887-889` | **world** (the two events may come from two players) |
+| Bath soap at Wheedle's (`is_dating_someone` + `elsie_dating_tutorial`) | `stores.toml:1489` | personal (romance) |
+| Heart quests and the letters that start them (2, 4, 6, 8 hearts), heart events themselves, `march_eight_hearts` etc. | `quests/heart_quests.toml`, `letters.toml` (104 lines), `cutscenes.toml` | personal: these *are* the relationship; sharing them would hand one player's friendship story to someone with no hearts |
+| Request-board entries at 2 hearts (`tall_dark_and_mysterious`, `becoming_junipers_guinea_pig`, `the_annual_check_up`) | `quests/request_board.toml:30-36` | personal: each starts that villager's two-heart heart quest |
+| Letters with items at 4 and 8 hearts (`adeline_4h_reward_*`, ...) | `letters.toml` | personal mail |
+| Festival dance acceptance (`basic_accept` hearts, `super_accept` `is_partner`) | `festivals.toml:130-360` | personal (romance) |
+| Achievements ("Acquaintance" and the like) | `achievements.toml` | personal |
+| Hero's ring soulbind (`adeline_eight_hearts`) | `items/other/misc.toml:544` | personal (an item bound to its owner) |
+| Proposal, engagement, dating tutorials | `npcs/*.toml`, `cutscenes.toml:1221-1411` | personal (romance) |
+| Dialogue lines that read `<npc>_heart_level`, `<npc>_is_partner` (also inside story scenes: `stone_refinery`, `dragon_tablet_pt_4`, spring festival) | `t2/` | personal: they choose the viewer's lines, they change nothing in the world. Schedules read no heart fact. |
+
+**The risk noted before this work** (that `eiland_eight_hearts`, read by a world mod, would count as a world scene and be written
+into other players' history) **was not real in the shipped data**: the two heart events a world mod reads, `eiland_eight_hearts` and
+`balor_eight_hearts`, carry a `romantic_choice_warning` (`cutscenes.toml:1162`, `:1084`), which already made them personal. The name
+rule above now guarantees it for any heart event, also one a future version reads from a world gate without the warning.
+
+### How
+
+A heart part inside an `or` group (nested groups too, four deep) is rewritten in that group; none of the shipped gates above is
+known to use one.
+
+1. **Rewrite (once per session, from the story's data pass).** In the world readers only (every requirement alias, every world
+   mod, every store's stock, every task of a *story* quest), a requirement that asks for a heart event (`SeenCutscene` of a
+   `*_hearts` scene) or a heart level (`ReachedHeartLevel`) is changed in place into the game's own `or`:
+   `[ the requirement as it was, the same with each heart part replaced by a world fact ]`. The facts are `mm_hs_<scene>` and
+   `mm_hl_<npc>_<level>`. The first branch is the game's own test: a game where nobody else plays behaves exactly as before. The
+   game reads these parsed arrays at every check (`requirements_pass`, the default alias function at `Requirements.gml:678-686`), and
+   writes into such arrays itself when it loads them (`Stores.gml`, `PROCESS_STOCK`: `stock[i] = {...}`), so an in-place change is
+   what the game sees. Left alone: a requirement that also names a romance kind (`is_dating_someone`, `is_dating`, `is_spouse`,
+   `is_partner`, `is_best_friend`, `has_spouse`, `has_fiance`, `has_best_friend`) or one the quest code consumes or counts
+   (`has_item`, `has_gold`, `supplied_items`, `shipped_*`, `defeated_monster`, `custom`: `QuestLog.gml` `progress` and
+   `fulfills_all_requirements` read those fields directly). A requirement already rewritten has no heart part left at its top
+   level, so the pass is idempotent.
+2. **Each player's share.** Every game writes a fact true when its *own* player has it (own history, own `heart_level()`), once a
+   second, just before the story pass reads its world facts. Never false.
+3. **Sharing.** The facts are world facts of the story mirror (added to `gate_facts`): shared only when they become true, merged
+   with max on the host after validation against the list, sent in the snapshot to late joiners, saved in the host's world (T2
+   facts), re-claimed by guests after a host restart from an older save. Nothing else is sent; there is no new event kind.
+
+**Balor's room.** The room has a look while his eight-heart event plays or his heart quest `for_good` is active
+(`balors_room_scene`), and another after it (`balors_room_post_scene`); both replace `Level_0_Assets` and edit the same collision
+area. The game never has both on (the quest ends with the event). So the shared branch of a world mod also requires that no other
+world mod built around the same heart event (one naming it in `scene_is_playing`) is on: a player on their own way to the event
+keeps the "before" look until their quest ends; everybody else sees the "after" look.
+
+**What players see.** The armor stand checks every frame. The flower pot and the tree pick their sprite when the room is entered
+(and when a scene raises the game's blackboard flag), and world mods are applied when a room is built: an unlock that arrives while a
+player stands in that room shows the next time they enter it. A store reads its stock when it is opened.
+
+**Debug.** `mistrimulti.story` lists the facts among `gate_facts`; `mistrimulti_heart_unlocks_debug()` returns the facts found, how
+many requirements were rewritten, how many facts this game wrote, and the last error.
+
+### Tests
+
+`python3 tests/test_heart_unlocks.py` (about 15 seconds): the real `MistriMultiStory.gml` and `MistriMultiHeartUnlocks.gml` over the
+simulated network, on `tests/story_fake.py` extended with aliases shaped like the game's (a pot with three stages, the last one
+romantic; a tree that needs 5 hearts and a planted sapling; a glade behind an eight-heart event), two world mods around one heart event
+(the "before" and "after" looks), a store with a shared item, a romance item and seasonal stock, a story quest whose step needs two
+eight-heart events and one whose step takes an item, and a heart quest. The requirements are evaluated the way `requirements_pass` does,
+on the arrays the GML rewrote. Eight scenarios: a guest's heart events and hearts unlock everything for the host and another guest,
+whose hearts, history, items and `cutscene_seen_*` facts do not move; romance, item-taking steps and heart quests stay personal; two
+players' eight-heart events open the story step; the two looks of one room are never on together; late join; 25% loss with
+duplication; host restart from an older save and with every guest away; the game's own test kept first and the rewrite idempotent
+over a new session; hostile claims (heart events, unknown facts, a relationship fact) refused.
+
+`python3 tests/mutate_heart_unlocks.py` breaks the two files in 13 ways (romance gates shared, item-taking steps rewritten, the game's
+own test dropped, `>` for `>=`, a fact written without having it, aliases / stores / story quests not rewritten, both looks of a room at
+once, hearts misread, the facts not world facts, the player's own share never written, a heart event read by a world gate made a world
+scene). All are caught.
+
+### Not done, and why
+
+* **Heart quests, their letters and the request-board entries at 2 hearts stay personal.** They are the villager's friendship story
+  (each ends in that player's heart event); unlocking them for a player with no hearts would run someone else's relationship. If the
+  owner wants them shared, the same rewrite applies to `letters` and `REQUEST_BOARD_ENTRIES` (the facts already exist for heart levels).
+* **Celine's last pot stage** follows `is_partner` / `is_best_friend` and stays personal by the rule, so two players can see different
+  last stages of one pot (one sees stage two, Celine's partner sees the romantic stage four).
 
 ## Cutscenes: the safe rule
 
@@ -386,7 +495,7 @@ game still treats the villager as it always did (the guest's spouse is the guest
 | What happens to the host's save? | The host applies the viewer's world effects to its own game, so they are saved with it. |
 | What if the viewer's game dies in the scene? | Nothing was claimed (the pass is paused during the scene); the others never saw a half-done effect. The viewer replays it. |
 | Same scene triggered in two games at once? | Both play it; the effects are idempotent (see above). |
-| Heart events and romance scenes | Private from start to end. They are not claimed, not mirrored, and the villagers they use are throw-away actors. Nothing in them reaches a villager of another game. |
+| Heart events and romance scenes | Private from start to end. They are not claimed, not mirrored, and the villagers they use are throw-away actors. Nothing in them reaches a villager of another game. What a heart event unlocks in the shared world is shared as a fact, not as the scene ([Heart-gated world content](#heart-gated-world-content)). |
 | A world scene a player never watched | They get its lasting effects and, if the scene can be shown safely, the scene itself when their own conditions start it. A scene that cannot be shown safely, and any scene older than a new character, is applied without the scene (the rule `docs/SYNC-PROGRESS.md` gives a new guest); items and baths are paid, heart changes are not; spell and mana are given. |
 | Late join while somebody is in a scene | The snapshot is only data and goes out at once, also while the host is in a scene. |
 
@@ -483,7 +592,10 @@ makes the same for everybody (the host's date; the day ends when everybody sleep
   and this package does not use a plan that is not for its own day.
 * **Festival dates, partners, challenges and prizes** (`festival_date_partner`, `quest_artifacts`, stocks) are personal and in the
   progress record.
-* **The festival's associated quest** is excluded from the story mirror on purpose.
+* **The festival's associated quest** is excluded from the story mirror on purpose and belongs to each player: it travels in the
+  progress record. A rejoining player gets the record's state if it is today's; else, while the host's copy says the festival is
+  running (quest active, or finished today), the first task. Not verified in the game: what the game itself does with that quest
+  when a save is loaded during a festival.
 
 ## Event kinds
 
@@ -510,7 +622,7 @@ and each change the game is asked to make is wrapped on its own).
   festivals, and does not touch the clock.
 * **Progress** (`docs/SYNC-PROGRESS.md`): a guest's `seen.scenes` is the player's whole history; world scenes mirrored here enter it
   like any scene and are stored with the player, so a returning guest keeps them. Story quests are excluded from the personal
-  quest section and handled here. The romance claim registry keeps its rules and gains the list of spouses ([Spouses](#spouses-of-other-players-live-at-the-farm));
+  quest section and handled here. The romance registry (several players per villager) gains the list of spouses ([Spouses](#spouses-of-other-players-live-at-the-farm));
   the section `story_rewards` carries the rewards ledger of a guest ([Rewards](#rewards-of-a-shared-step-for-the-players-who-did-not-do-it)).
 * **Farm, ranch, containers**: objects the farm package synchronises (the farm) are theirs; turn-in boxes that quests place in other
   rooms are placed by the game's own function in each game, their contents are not synchronised by this package.
@@ -557,8 +669,8 @@ baths, a second removal that erases another object, `quest_to_start` for a quest
 | held scene: in the scene when the news comes, record replaced, leaving the world | no double effect, nothing paid for a scene that is not in the history, nothing left switched on |
 
 `python3 tests/test_progress.py` adds: the section `story_rewards` (round trip including the waiting scenes, 21 malformed variants, new character's empty ledger,
-the host's ledger replaced by the player's) and the spouse registry (only marriages, one per player and per villager, told to every
-game, break-ups, restarts, a player who is away, a late joiner, a hostile `spouses` list).
+the host's ledger replaced by the player's) and the spouse registry (only marriages, one per player, several players per
+villager, told to every game, break-ups, restarts, a player who is away, a late joiner, a hostile `spouses` list).
 
 `python3 tests/mutate_story.py` breaks the GML in 44 ways and fails if any test still passes: the 20 rules of the story and the
 villagers (personal quests accepted, the story lowered, a stage that does not exist, no broadcast, no completion, boxes left, acting
@@ -782,6 +894,19 @@ applied silently, with the reason) and `stats.shown / viewed / silent`):
     reason you did not expect.
 38. **Joining late.** A returning character that joins after the scene sees it; a new character does not, and is not blocked.
 
+**Heart-gated world content** (two players; the guest has the hearts, the host does not):
+
+39. The guest watches Celine's two-heart event (or Ryis's four-heart event): the host, entering Celine's room (the eastern road),
+    sees the pot (the stump gone, the sapling); the host's own relationship screen, hearts and `cutscene_seen_celine_two_hearts`
+    are unchanged and the host can still be offered the event at their own two hearts.
+40. Eiland's armor stand in the museum changes in the host's game while the host stands there (it checks every frame).
+41. The guest watches `eiland_eight_hearts`: the glade opens in the host's game after the host next enters the deep woods; the host
+    is not given the scene. `mistrimulti.story` shows `mm_hs_eiland_eight_hearts` in the mirror's facts on both.
+42. The guest watches `reina_two_hearts`: the wildberry pie is in the inn's stock for the host.
+43. Balor's room: with the guest past his eight-heart event and the host on the quest "For Good", the host's room shows only the
+    "before" look; after the host's own event, the "after" look.
+44. Restart the host after saving: the unlocks are still there with no guest connected.
+
 ## Known limitations
 
 * **The starter kit is data-driven but its scene list is a guess from the game's own story test.** Which scene gives the first
@@ -800,7 +925,7 @@ applied silently, with the reason) and `stats.shown / viewed / silent`):
   actions (assumption 20), `Interact`, the end-of-day "can talk" flag and the pet placement on loading a save (`par_NPC`, `LoadGame`)
   only know the player's own spouse: after the world is loaded again the housed villager is put where the schedule says (the
   mod's next pass moves them in again), and a housed villager does not wake up "ready to talk" the way the player's own does.
-* **Spouses: a hostile record can marry one villager per player** (and only one who is dateable and unclaimed); the village loses
+* **Spouses: a hostile record can marry one villager per player** (and only one who is dateable); the village loses
   that villager's schedule in every game. The UDP transport does not authenticate players (see the last limitation).
 * **Spouses: the wedding, children and the spouse's gifts and dialogue stay with the player** whose spouse it is: the host's
   game shows a guest's spouse as a friend. Children (`ARI.children`) are per player and are not moved.
@@ -821,6 +946,8 @@ applied silently, with the reason) and `stats.shown / viewed / silent`):
 * **After a host crash and an older autosave**, connected guests re-assert the story they made after it. If that is not wanted (a
   deliberate rollback) the guests have to rejoin so that they load the host's world again.
 * **No notification** tells a player that the story moved because of somebody else.
+* **Heart-gated world content shows on the next room entry** for the pot, the tree and world mods (the armor stand at once), and only
+  for the readers listed in [Heart-gated world content](#heart-gated-world-content); heart quests and their letters stay personal.
 * **A held scene is only offered by the triggers the mod can read** (an area, a quest task, the night). A scene that a dialogue or an
   object starts is applied silently (the second player misses the scene itself). A scene that needs something only the first
   viewer had (an item, a time window) is applied silently after seven days.

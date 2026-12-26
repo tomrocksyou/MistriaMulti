@@ -39,7 +39,7 @@ function __mistrimulti_dr() {
     var dr = r[$ "dr"];
     if (!is_struct(dr) || dr.stream != r.ev.stream) {
         dr = { stream: r.ev.stream, table: {}, ids: [], next: 1, recs: {}, bound: {}, rids: {}, claims: {}, gives: {}, pending: 0,
-            snaps: array_create(8, undefined), room: -1, seed: 0, reseed: 0, respawn: 0, day: false };
+            snaps: array_create(8, undefined), room: -1, seed: 0, reseed: 0, respawn: 0, day: false, scene_until: -1 };
         if (r.mode == "host") dr.seed = irandom_range(1, 2147483000);
         r.dr = dr;
     }
@@ -250,6 +250,17 @@ function __mistrimulti_dr_clear(dr, keep) {
     dr.pending = 0;
 }
 
+// The same host sends its table again (this guest was out of reach): what it shares stays bound as it is. Only the entries
+// that are gone meanwhile (claimed, or a new day) go; making this game's drops private again would publish them twice.
+function __mistrimulti_dr_prune(dr, all) {
+    var keep = {};
+    for (var i = 0; i < array_length(all); i++) keep[$ string(all[i])] = true;
+    var ids = __mistrimulti_dr_copy(dr.ids);
+    for (var j = 0; j < array_length(ids); j++) {
+        if (keep[$ ids[j]] == undefined) __mistrimulti_dr_remove(dr, dr.table[$ ids[j]].id);
+    }
+}
+
 // ---- publishing what this game dropped -------------------------------------------------------------------------
 
 function __mistrimulti_dr_publish(dr, rec) {
@@ -262,10 +273,21 @@ function __mistrimulti_dr_publish(dr, rec) {
     var data = { loc: rec.loc, x: round(inst.x), y: round(inst.y), g: groups, f: "", inv: inst.thrown_by_ari == true };
     var rid = mistrimulti_event_request("item_drop", data);
     if (rid == undefined) return;
+    // A thrown item slides into a chest it touches as soon as that chest has room (obj_item.step): a shared item must not, the
+    // table would still hold it.
+    inst.thrown_by_ari = false;
     rec.state = "pub";
     rec.rid = rid;
     dr.rids[$ rid] = rec;
     dr.pending++;
+}
+
+// A cutscene is playing in this game. Every player watches the story scenes themselves (docs/SYNC-STORY.md), so an item a
+// scene leaves on the ground (the axe of the tree scene) is made in each viewer's game: sharing it would give the world one
+// copy per viewer. Items that appear during a scene, or within a second after it (scenes drop at their clean-up), stay this
+// player's own, like the scene's other rewards.
+function __mistrimulti_dr_scene() {
+    try { return MIST.is_running() == true; } catch (e) { return false; }
 }
 
 function __mistrimulti_dr_scan(dr) {
@@ -273,12 +295,14 @@ function __mistrimulti_dr_scan(dr) {
     var room = __mistrimulti_dr_room();
     var list = __mistrimulti_dr_instances();
     var alive = {};
+    if (__mistrimulti_dr_scene()) dr.scene_until = r.ticks + 60;
+    var scene_drop = r.ticks <= dr.scene_until;
     for (var i = 0; i < array_length(list); i++) {
         var inst = list[i];
         var key = string(inst);
         alive[$ key] = true;
         var rec = dr.recs[$ key];
-        if (rec == undefined) rec = __mistrimulti_dr_track(dr, inst, __mistrimulti_dr_shared(room) ? "new" : "local");
+        if (rec == undefined) rec = __mistrimulti_dr_track(dr, inst, __mistrimulti_dr_shared(room) && !scene_drop ? "new" : "local");
         if (rec.state == "new" && __mistrimulti_dr_shared(room) && r.mask != 0 && r.ticks - rec.born >= MISTRIMULTI_DR_PUBLISH_TICKS
             && dr.pending < MISTRIMULTI_DR_PENDING && inst.kill_timer == -1 && inst.mist_id == undefined) {
             __mistrimulti_dr_publish(dr, rec);
@@ -487,6 +511,12 @@ function __mistrimulti_dr_created(dr, result, ctx) {
         __mistrimulti_dr_unlost(rec);
     }
     if (rec != undefined && dr.recs[$ string(rec.inst)] == rec && instance_exists(rec.inst)) {
+        // A table sent again before this answer may have made a puppet of the entry already: the dropper's instance is the item.
+        var puppet = dr.bound[$ string(e.id)];
+        if (puppet != undefined && puppet != rec.inst) {
+            struct_remove(dr.recs, string(puppet));
+            if (instance_exists(puppet)) instance_destroy(puppet);
+        }
         rec.state = e.f != "" && e.f != __mistrimulti_runtime().uid ? "locked" : "shared";
         rec.wid = e.id;
         dr.bound[$ string(e.id)] = rec.inst;
@@ -584,8 +614,10 @@ function mistrimulti_drops_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     var dr = __mistrimulti_dr();
     if (r.mode == "host") {
-        dr.snaps[slot] = joined ? { stream: stream, ids: __mistrimulti_dr_copy(dr.ids), pos: 0, first: true } : undefined;
-    } else if (slot == 0 && joined) {
+        dr.snaps[slot] = joined ? { stream: stream, ids: undefined, pos: 0, first: true } : undefined;
+    } else if (slot == 0 && joined && dr[$ "hs"] != stream) {
+        // A joining game reads the host's frame (and in it the start of the snapshot) before on_peer runs: a table that
+        // already came from this host session is kept, only one of an earlier session is cleared.
         __mistrimulti_dr_clear(dr, true);
     }
 }
@@ -601,6 +633,8 @@ function __mistrimulti_dr_stream(dr) {
     for (var slot = 1; slot < 8 && budget > 0; slot++) {
         var s = dr.snaps[slot];
         if (!is_struct(s)) continue;
+        // Taken when the first slice leaves: an entry made later is announced after it.
+        if (s.first) s.ids = __mistrimulti_dr_copy(dr.ids);
         while (budget > 0 && (s.first || s.pos < array_length(s.ids))) {
             if (mistrimulti_event_backlog() >= 16 || !mistrimulti_event_can_emit(2)) return;
             var batch = [];
@@ -610,7 +644,13 @@ function __mistrimulti_dr_stream(dr) {
                 if (e != undefined) array_push(batch, e);
             }
             var data = { e: batch, seed: dr.seed };
-            if (s.first) data.r = true;
+            if (s.first) {
+                data.r = true;
+                data.all = [];
+                for (var a = 0; a < array_length(s.ids); a++) {
+                    if (dr.table[$ s.ids[a]] != undefined) array_push(data.all, dr.table[$ s.ids[a]].id);
+                }
+            }
             if (!mistrimulti_event_emit("item_snap", data, slot)) {
                 dr.snaps[slot] = undefined;
                 break;
@@ -627,7 +667,11 @@ function mistrimulti_drops_snap_event(player, data, ctx) {
     if (r.mode != "join" || player != 0 || !is_struct(data) || !is_array(data[$ "e"]) || array_length(data.e) > 8) return true;
     try {
         var dr = __mistrimulti_dr();
-        if (data[$ "r"] == true) __mistrimulti_dr_clear(dr, true);
+        if (data[$ "r"] == true) {
+            if (dr[$ "hs"] == r.ev.rx[0].s && is_array(data[$ "all"])) __mistrimulti_dr_prune(dr, data.all);
+            else __mistrimulti_dr_clear(dr, true);
+            dr.hs = r.ev.rx[0].s;           // the host session this table belongs to (see mistrimulti_drops_peer)
+        }
         if (is_real(data[$ "seed"])) dr.seed = data.seed;
         for (var i = 0; i < array_length(data.e); i++) {
             var e = __mistrimulti_dr_entry(data.e[i]);
@@ -745,9 +789,16 @@ function __mistrimulti_dr_seed(source) {
     dr.reseed = r.ticks + 6;
 }
 
+// The room a roll happens in, as every game names it: every mine floor is the same location, and the floors of one premade room
+// have their chests and rocks on the same cells, so the room key (which names the run and the floor there) is part of the source.
+function __mistrimulti_dr_seed_room() {
+    var key = mistrimulti_room_key();
+    return key != "" ? key : string(CURRENT_LOCATION_ID);
+}
+
 // dungeon.treasure_chest: fires before the chest's loot is rolled.
 function mistrimulti_drops_treasure(ctx) {
-    try { __mistrimulti_dr_seed("chest:" + string(CURRENT_LOCATION_ID) + ":" + string(round(ctx.x)) + "," + string(round(ctx.y))); }
+    try { __mistrimulti_dr_seed("chest:" + __mistrimulti_dr_seed_room() + ":" + string(round(ctx.x)) + "," + string(round(ctx.y))); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "Loot seed failed: " + string(e)); }
 }
 
@@ -755,7 +806,7 @@ function mistrimulti_drops_treasure(ctx) {
 function mistrimulti_drops_rock(ctx) {
     try {
         if (ctx.result != "rock" || ctx.destroyed != true || ctx.burn == true || ctx.effect_override != undefined) return;
-        __mistrimulti_dr_seed("rock:" + string(CURRENT_LOCATION_ID) + ":" + string(ctx.node.top_left_x) + "," + string(ctx.node.top_left_y));
+        __mistrimulti_dr_seed("rock:" + __mistrimulti_dr_seed_room() + ":" + string(ctx.node.top_left_x) + "," + string(ctx.node.top_left_y));
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "Loot seed failed: " + string(e));
     }

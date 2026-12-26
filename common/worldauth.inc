@@ -126,7 +126,7 @@ FN wa_client_hello
     jz .fail
     lea rcx, [wf_hdr]
     mov edx, 32
-    mov r8d, 5000
+    mov r8d, 30000          ; the host serves one guest at a time: wait out another download (under the menu's 40 s)
     call wf_recv_exact
     test eax, eax
     jz .fail

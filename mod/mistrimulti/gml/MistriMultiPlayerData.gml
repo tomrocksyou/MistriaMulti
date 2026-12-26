@@ -15,6 +15,33 @@ function mistrimulti_player_data_initialize() {
     mistrimulti_progress_initialize();
 }
 
+// The places outside ARI.inventory that hold the player's items now: a menu's cursor (InventoryMenu.hand) and the museum's
+// Donate basket, a temporary inventory whose items the player gets back when the menu closes. Only those with items in them.
+function mistrimulti_player_menu_items() {
+    var held = [];
+    var menus = ANCHOR.open_menus;
+    var donation = instance_exists(obj_museum) ? instance_find(obj_museum, 0).menu_inst : undefined;
+    for (var i = 0; i < menus.count(); i++) {
+        var menu = menus.get(i);
+        var views = [menu[$ "left_menu"], menu[$ "right_menu"], menu[$ "inventory"], menu[$ "inventory_ui"]];
+        for (var v = 0; v < array_length(views); v++) {
+            if (is_struct(views[v]) && is_struct(views[v][$ "hand"]) && !views[v].hand.is_empty()) array_push(held, views[v].hand);
+        }
+        // The ledger's other menu (View wings) is a menu_inst too, without a basket.
+        if (menu == donation && is_struct(menu[$ "left"]) && !menu.left.is_empty()) array_push(held, menu.left);
+    }
+    return held;
+}
+
+// A record taken now would be wrong, so none is taken and the host's last one stays: a menu holds items (the record would miss
+// them), or a donation is unanswered (the host may have taken the items out of the stored record; this one still has them).
+function mistrimulti_player_items_unsettled() {
+    var r = __mistrimulti_runtime();
+    var mm = r[$ "museum"];
+    if (is_struct(mm) && mm.stream == r.ev.stream && mm.pending != "") return true;
+    return array_length(mistrimulti_player_menu_items()) > 0;
+}
+
 function mistrimulti_player_capture() {
     var r = __mistrimulti_runtime();
     var stats = {};
@@ -63,7 +90,7 @@ function mistrimulti_player_valid(data, uid, world) {
     var fields = mistrimulti_player_stat_fields();
     for (var i = 0; i < array_length(fields); i++) {
         var value = data.stats[$ fields[i]];
-        if (!is_real(value) || value < 0 || value > 1000000000) return false;
+        if (!(is_real(value) || is_int64(value)) || value < 0 || value > 1000000000) return false;   // mana is an int64 after a load
     }
     if (!mistrimulti_player_inventory_valid(data[$ "inventory"], 10, 100)) return false;
     if (!mistrimulti_player_inventory_valid(data[$ "armor"], ArmorSlot.LEN, ArmorSlot.LEN)) return false;
@@ -119,6 +146,15 @@ function mistrimulti_player_restore(data) {
     for (var i = 0; i < array_length(fields); i++) ARI[$ fields[i]] = data.stats[$ fields[i]];
     ARI.mana_current = int64(data.stats.mana_current);
     ARI.mana_max = int64(data.stats.mana_max);
+    // A record from an earlier day (the host's end-of-day save commits it before this player's own new day; or the player
+    // left at night): the night has passed for this character too, so it starts the day rested, as after the game's night.
+    if (data.day != string(CALENDAR.time)) {
+        ARI.health_current = ARI.base_health;
+        ARI.stamina_current = ARI.base_stamina;
+    }
+    // The record has what an open menu holds (none was taken since): the menu must not give it back a second time.
+    var held = mistrimulti_player_menu_items();
+    for (var i = 0; i < array_length(held); i++) held[i].drain();
     ARI.inventory.deserialize(data.inventory);
     ARI.armor.deserialize(data.armor);
     mistrimulti_player_touch_inventory();
@@ -218,10 +254,12 @@ function mistrimulti_player_store(uid, revision, data) {
     if (!mistrimulti_player_valid(data, uid, r.world_key)) return false;
     var path = mistrimulti_player_path(uid);
     try {
+        var first = !file_exists(path) && !file_exists(path + ".bak");
         var old = mistrimulti_player_load(uid);
         if (old != undefined) save_text_file(path + ".bak", json_stringify(old));
         save_text_file(path + ".tmp", json_stringify({ v: 1, revision: revision, data: data }));
         file_rename(path + ".tmp", path);
+        if (first && uid != r.uid) mistrimulti_progress_joined(uid, data);
         return true;
     } catch (e) {
         r.player_error = "Player progress could not be saved on the host.";

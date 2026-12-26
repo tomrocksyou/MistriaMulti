@@ -224,8 +224,248 @@ function mmdev_save() {
     }
 }
 
+// The end-of-day summary waits for a press of "Next day" (the interact key); this presses it, for a game nobody is at.
+function mmdev_eod_next() {
+    var m = undefined;
+    try { m = ANCHOR.get_menu(Menu.Eod); } catch (e) {}
+    if (m == undefined) return __mmdev_say("eod: no end-of-day summary is open");
+    try {
+        var cb = m.next_day_button.event_callbacks.tap;
+        cb.func();
+        return __mmdev_say("eod: pressed Next day");
+    } catch (e) {
+        return __mmdev_say("eod failed: " + string(e));
+    }
+}
+
+// Puts the player at (x, y) in this room (pixels), facing south.
+function mmdev_tp(xx, yy) {
+    if (!__mmdev_in_world()) return __mmdev_say("tp: load a world first");
+    obj_ari.x = xx;
+    obj_ari.y = yy;
+    return { x: obj_ari.x, y: obj_ari.y };
+}
+
+// The monsters in this room: object, position and hit points (compared between games by the test driver).
+function mmdev_monsters() {
+    var out = [];
+    if (!__mmdev_in_world()) return out;
+    with (par_monster) {
+        array_push(out, { obj: object_get_name(object_index), x: round(x), y: round(y), hp: self[$ "hit_points"] });
+    }
+    return out;
+}
+
+// ---- driving a game nobody is at: inputs, buttons ----------------------------------------------------------------------------
+// A window in the background gets no key presses, and the runtime has no keyboard_key_press. So the dev kit writes the key's
+// state into the game's own input arrays (INPUT.raw_keyboard) on game.clock_tick, which MMAPI raises every frame from
+// CLOCK.update(), right after INPUT.begin_frame() read the real keyboard: the game then sees the press as if typed.
+
+function __mmdev_input_id(name) {
+    switch (string_lower(string(name))) {
+        case "interact": case "e": return InputId.Interact;
+        case "back": case "menu_back": case "escape": case "esc": return InputId.MenuBack;
+        case "journal": case "open_journal": return InputId.OpenJournal;
+        case "up": case "w": return InputId.Up;
+        case "down": case "s": return InputId.Down;
+        case "left": case "a": return InputId.Left;
+        case "right": case "d": return InputId.Right;
+        case "jump": case "space": return InputId.Jump;
+        case "secondary": case "q": return InputId.SecondaryInteract;
+        case "tool": case "use_tool": return InputId.UseToolCharged;
+        case "throw": case "ship": case "g": return InputId.Throw;
+        case "confirm": case "enter": return InputId.ConfirmTextInput;
+        case "map": case "m": return InputId.OpenMapMenu;
+        case "tab_right": return InputId.MenuTabRight;
+        case "tab_left": return InputId.MenuTabLeft;
+        case "1": return InputId.SelectToolbarOne;
+        case "2": return InputId.SelectToolbarTwo;
+        case "3": return InputId.SelectToolbarThree;
+        case "4": return InputId.SelectToolbarFour;
+        case "5": return InputId.SelectToolbarFive;
+        case "6": return InputId.SelectToolbarSix;
+        case "7": return InputId.SelectToolbarSeven;
+        case "8": return InputId.SelectToolbarEight;
+        case "9": return InputId.SelectToolbarNine;
+        case "0": return InputId.SelectToolbarZero;
+    }
+    return undefined;
+}
+
+// The index in INPUT.raw_keyboard of the first keyboard key bound to this input, or -1.
+function __mmdev_input_slot(input_id) {
+    var group = BINDINGS.bindings[input_id];
+    for (var i = 0; i < array_length(group); i++) {
+        var bd = group[i];
+        if (bd == undefined || bd.type != BindingType.Keyboard) continue;
+        var idx = array_index(KEYBOARD_INPUTS, bd.keycode);
+        if (idx >= 0) return idx;
+    }
+    return -1;
+}
+
+// Holds an input for `frames` frames (press on the first, release after the last): mmdev.input interact, mmdev.input left 30.
+function mmdev_input(name, frames = 2) {
+    var id = __mmdev_input_id(name);
+    if (id == undefined) return __mmdev_say("input: unknown input " + string(name));
+    var slot = __mmdev_input_slot(id);
+    if (slot < 0) return __mmdev_say("input: no keyboard key is bound to " + string(name));
+    var n = is_real(frames) ? clamp(floor(frames), 1, 600) : 2;
+    if (!is_array(global[$ "__mmdev_inputs"])) global.__mmdev_inputs = [];
+    array_push(global.__mmdev_inputs, { slot: slot, left: n, first: true });
+    return "input: " + string(name) + " for " + string(n) + " frames";
+}
+
+function __mmdev_input_tick() {
+    var q = global[$ "__mmdev_inputs"];
+    if (!is_array(q) || array_length(q) == 0) return;
+    try {
+        for (var i = array_length(q) - 1; i >= 0; i--) {
+            var k = q[i];
+            if (k.left <= 0) {
+                INPUT.raw_keyboard[k.slot] = DigitalStatus.Released;
+                array_delete(q, i, 1);
+                continue;
+            }
+            INPUT.raw_keyboard[k.slot] = k.first ? (DigitalStatus.On | DigitalStatus.Pressed) : DigitalStatus.On;
+            k.first = false;
+            k.left--;
+        }
+    } catch (e) {
+        global.__mmdev_inputs = [];
+        __mmdev_say("input failed: " + string(e));
+    }
+}
+
+function __mmdev_strings(s, depth, out) {
+    if (depth < 0 || array_length(out) > 12) return;
+    if (is_string(s)) { if (string_length(s) > 0 && string_length(s) < 120) array_push(out, s); return; }
+    if (is_array(s)) { for (var i = 0; i < min(array_length(s), 12); i++) __mmdev_strings(s[i], depth - 1, out); return; }
+    if (!is_struct(s)) return;
+    var names = variable_struct_get_names(s);
+    for (var j = 0; j < min(array_length(names), 40); j++) {
+        var v = s[$ names[j]];
+        if (!is_method(v)) __mmdev_strings(v, depth - 1, out);
+    }
+}
+
+function __mmdev_buttons(s, path, depth, out, seen) {
+    if (depth < 0 || array_length(out) > 40 || seen.n > 3000) return;
+    seen.n++;
+    if (is_array(s)) {
+        for (var i = 0; i < min(array_length(s), 40); i++) __mmdev_buttons(s[i], path + "[" + string(i) + "]", depth - 1, out, seen);
+        return;
+    }
+    if (!is_struct(s)) return;
+    var cb = s[$ "event_callbacks"];
+    if (is_struct(cb) && is_struct(cb[$ "tap"]) && is_method(cb.tap[$ "func"])) {
+        var words = [];
+        __mmdev_strings(s, 3, words);
+        array_push(out, { path: path, text: words, btn: s });
+    }
+    var names = variable_struct_get_names(s);
+    for (var j = 0; j < min(array_length(names), 60); j++) {
+        var k = names[j];
+        if (k == "parent" || k == "event_callbacks" || k == "owner" || k == "root" || k == "anchor") continue;
+        var v = s[$ k];
+        if (is_struct(v) || is_array(v)) __mmdev_buttons(v, path + "." + k, depth - 1, out, seen);
+    }
+}
+
+function __mmdev_all_buttons() {
+    var out = [];
+    var seen = { n: 0 };
+    try {
+        for (var i = 0; i < ANCHOR.open_menus.count(); i++) {
+            var m = ANCHOR.open_menus.get(i);
+            __mmdev_buttons(m, "menu" + string(i), 6, out, seen);
+        }
+    } catch (e) {}
+    return out;
+}
+
+// What is on screen: the open menus (type), the buttons in them (path and nearby text; mmdev.press presses one), a popup
+// and a scene.
+function mmdev_ui() {
+    var res = { popup: false, scene: false, paused: false, menus: [], buttons: [] };
+    try { res.popup = ANCHOR.popup_is_open(); } catch (e) {}
+    try { res.scene = MIST.is_running(); } catch (e) {}
+    try { res.paused = game_paused(); } catch (e) {}
+    try {
+        for (var i = 0; i < ANCHOR.open_menus.count(); i++) {
+            var m = ANCHOR.open_menus.get(i);
+            array_push(res.menus, { i: i, type: m[$ "type"], keys: array_length(variable_struct_get_names(m)) });
+        }
+    } catch (e) {}
+    var bs = __mmdev_all_buttons();
+    for (var b = 0; b < array_length(bs); b++) array_push(res.buttons, { n: b, path: bs[b].path, text: bs[b].text });
+    return res;
+}
+
+// Presses the button whose nearby text contains `what` (case ignored), or the button numbered `what` in mmdev.ui.
+function mmdev_press(what) {
+    var bs = __mmdev_all_buttons();
+    var pick = undefined;
+    if (is_real(what)) { if (what >= 0 && what < array_length(bs)) pick = bs[what]; }
+    else {
+        var w = string_lower(string(what));
+        for (var i = 0; i < array_length(bs) && pick == undefined; i++) {
+            for (var j = 0; j < array_length(bs[i].text); j++) {
+                if (string_pos(w, string_lower(bs[i].text[j])) > 0) { pick = bs[i]; break; }
+            }
+        }
+    }
+    if (pick == undefined) return __mmdev_say("press: no button " + string(what));
+    try {
+        pick.btn.event_callbacks.tap.func();
+        return __mmdev_say("press: pressed " + pick.path + " " + string(pick.text));
+    } catch (e) {
+        return __mmdev_say("press failed: " + string(e));
+    }
+}
+
 function __mmdev_hotkey_full_start() { mmdev_full_start(); }
 function __mmdev_hotkey_kit() { mmdev_ranch_kit(); }
+
+// The runtime type of values the mod validates (is_real is false for an int64): typeof of each, "error: ..." when it throws.
+// In a world, holding something: `python scripts/mmdev.py call mmdev.types`. Read-only.
+function mmdev_types() {
+    var probes = [
+        ["mod LocationId.Farm", function() { return LocationId.Farm; }],
+        ["mod ItemId.Seaweed", function() { return ItemId.Seaweed; }],
+        ["mod 1 << 3", function() { return 1 << 3; }],
+        ["mod 5 & 1", function() { return 5 & 1; }],
+        ["mod 7 div 2", function() { return 7 div 2; }],
+        ["is_real(int64(1))", function() { return is_real(int64(1)); }],
+        ["is_numeric(true)", function() { return is_numeric(true); }],
+        ["json 1", function() { return json_parse("[1,3000000000,1.5]")[0]; }],
+        ["json 3000000000", function() { return json_parse("[1,3000000000,1.5]")[1]; }],
+        ["json 1.5", function() { return json_parse("[1,3000000000,1.5]")[2]; }],
+        ["CALENDAR.time", function() { return CALENDAR.time; }],
+        ["GRID.location_id", function() { return GRID.location_id; }],
+        ["try_string_to_item_id", function() { return try_string_to_item_id("seaweed"); }],
+        ["string_to_location_id", function() { return string_to_location_id("farm"); }],
+        ["fiddle_get number", function() { return fiddle_get("misc/wishing_well/low_price"); }],
+        ["essence_charge", function() { return ITEM_PROTOTYPES[ItemId.EssenceStoneTiny].essence_charge; }],
+        ["T2R.read mm_paid_init", function() { return T2R.read("mm_paid_init"); }],
+        ["T2R.read a paid level", function() { var n = struct_get_names(T2R.read_world() ?? {}); for (var i = 0; i < array_length(n); i++) if (string_pos("mm_paid_", n[i]) == 1 && n[i] != "mm_paid_init") return T2R.read(n[i]); return "none"; }],
+        ["held item_id", function() { var h = ARI.held_item(); return h == undefined ? "nothing held" : h.item_id; }],
+        ["ARI.mana_max", function() { return ARI.mana_max; }],
+        ["ARI.birthday", function() { return ARI.birthday; }],
+        ["ARI.gold", function() { return ARI.gold; }],
+        ["a monster's current_state_id", function() { with (par_monster) if (variable_instance_exists(id, "fsm") && fsm != undefined) return fsm.current_state_id(); return "no monster here"; }],
+    ];
+    var out = {};
+    var text = "types:";
+    for (var i = 0; i < array_length(probes); i++) {
+        var t;
+        try { var v = probes[i][1](); t = typeof(v) + " " + string(v); } catch (e) { t = "error: " + string(e[$ "message"] ?? e); }
+        out[$ probes[i][0]] = t;
+        text += " | " + probes[i][0] + " = " + t;
+    }
+    __mmdev_say(text);
+    return out;
+}
 
 function mmdev_register() {
     if (global[$ "__mmdev_registered"] == true) return;
@@ -250,8 +490,16 @@ function mmdev_register() {
         mmapi_debug_register_fn("mmdev.save", mmdev_save, { mod_name: "mistrimulti_devkit" });
         mmapi_debug_register_fn("mmdev.drop", mmdev_drop, { mod_name: "mistrimulti_devkit", args: ["item", "count"] });
         mmapi_debug_register_fn("mmdev.items", mmdev_items, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.eod_next", mmdev_eod_next, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.tp", mmdev_tp, { mod_name: "mistrimulti_devkit", args: ["x", "y"] });
+        mmapi_debug_register_fn("mmdev.monsters", mmdev_monsters, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.input", mmdev_input, { mod_name: "mistrimulti_devkit", args: ["input", "frames"] });
+        mmapi_debug_register_fn("mmdev.ui", mmdev_ui, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.types", mmdev_types, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.press", mmdev_press, { mod_name: "mistrimulti_devkit", args: ["what"] });
+        mmapi_on("game.clock_tick", __mmdev_input_tick);
     } catch (e) {}
 }
 
-mmapi_mod_declare("mistrimulti_devkit", "0.1.0");
+mmapi_mod_declare("mistrimulti_devkit", "0.1.2");
 mmdev_register();

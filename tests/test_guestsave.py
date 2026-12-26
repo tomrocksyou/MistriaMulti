@@ -43,7 +43,7 @@ class GuestNode(P.ProgressNode):
             "__mistrimulti_savespace": lambda: self.space,
             "mistrimulti_savespace_mode": lambda: "host" if self.slot == 0 else "join",
             "create_notification": self.notes.append,
-            "ANCHOR": GStruct(wrap_for_local=lambda text: text),
+            "ANCHOR": GStruct(wrap_for_local=lambda text: text, open_menus=P.make_list()),
             "Menu": GStruct(Settings=SETTINGS, Title=1),
             "popup_creator": self.popup_creator,
             "SCREEN_FADER": GStruct(fade_out=lambda speed, fn: self.fades.append(fn)),
@@ -214,6 +214,25 @@ def test_save_attempt_sends_character():
     assert alice.call("mistrimulti_guestsave_flush") is False
     no_errors(world)
     print("PASS: a guest's save attempt flushes the character to the host at once (and coalesces repeated attempts)")
+
+
+def test_save_attempt_with_an_item_on_the_cursor():
+    world, host, alice = ready_pair(4)
+    base = core_file(host, ALICE)["data"]["gold"]
+    held = []
+    alice.interp.builtins["ANCHOR"]["open_menus"]["push"](GStruct(inventory=GStruct(hand=GStruct(is_empty=lambda: not held))))
+    held.append("lantern")
+    alice.engine.ari["gold"] = base + 7
+    alice.call("mistrimulti_guestsave_blocks", guard_ctx(alice, MP_SAVE))
+    world.run(8000)
+    assert core_file(host, ALICE)["data"]["gold"] == base, "no record while the cursor holds an item"
+    # Put back just after a checkpoint would have run: the wanted flush follows at once, not at the next 5 s tick.
+    held.clear()
+    alice.rt["player_last_checkpoint"] = alice.rt["progress_checkpointed"] = world.clock.micros()
+    world.run(1800)
+    assert core_file(host, ALICE)["data"]["gold"] == base + 7
+    no_errors(world)
+    print("PASS: a save attempt while a menu holds an item sends the character as soon as the item is back")
 
 
 # ---- leaving ------------------------------------------------------------------------------------------------------------------
@@ -571,7 +590,7 @@ def test_wiring():
     print("PASS: wiring: the real save guard blocks guests (also without a ctx) and host solo-folder saves; hooks are declared in the manifest")
 
 
-TESTS = [test_guest_save_is_vetoed, test_save_attempt_sends_character, test_final_flush_on_quit_and_return, test_goodbye_frame,
+TESTS = [test_guest_save_is_vetoed, test_save_attempt_sends_character, test_save_attempt_with_an_item_on_the_cursor, test_final_flush_on_quit_and_return, test_goodbye_frame,
          test_host_forgets_a_departed_guest, test_returning_through_another_slot_retries,
          test_host_crash_returns_guest_to_title, test_host_closes_or_restarts_the_world, test_wrong_world_is_left, test_wrong_world_gets_no_character, test_short_outage_and_waiting_guest_stay,
          test_leave_is_safe, test_export_and_import, test_import_restores_the_whole_character, test_wiring]

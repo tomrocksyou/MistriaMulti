@@ -75,6 +75,7 @@ class Driver:
 
 
 def make_world(seed, guests=2, saves=None, **faults):
+    sf.POOL.clear()
     saves = {} if saves is None else saves
     impls = {i: (lambda slot, epoch, clock, log: StoryNode(slot, epoch, clock, log, saves)) for i in range(guests + 1)}
     world = World(seed, impls, **faults)
@@ -188,6 +189,19 @@ def test_host_progress():
     assert stage_of(g1, "spring_quest") is None and stage_of(g2, "spring_quest") is None
     assert_clean(world)
     print("PASS: host progress: story steps are mirrored without rewards; personal and festival quests are not")
+
+
+def test_reward_gold_enters_the_shared_pool_once():
+    # Gold is one pool: the step's gold went into it when the player handed the step in. The players who are brought up to it
+    # get the items and the rest, not the gold again (with two more players a 10000 gold reward made 30000).
+    world = make_world(50, jitter=20)
+    wait_ready(world)
+    host, g1, g2 = nodes(world)
+    g1.fake.hand_in("arrival")                  # 10 gold and a seed
+    settle(world, 6000)
+    assert host.fake.gold == 110, host.fake.gold
+    assert [n.fake.rewards for n in (host, g2)] == [{"arrival": 1}, {"arrival": 1}], "the step is still booked as given"
+    print("PASS: story rewards: the gold of a shared step enters the shared pool once, not once per player")
 
 
 def test_guest_progress():
@@ -338,7 +352,7 @@ def test_late_join():
     assert synced(world)
     assert_converged(world, "late join")
     assert stage_of(g3, "bridge") == 0 and (5, 5) in g3.fake.boxes and g3.fake.removals == 1
-    assert g3.fake.gold == 100 and not g3.fake.rewards
+    assert not g3.fake.rewards
     assert_clean(world)
     print("PASS: late join: a game that arrives after everything happened gets the whole story at once")
 
@@ -506,7 +520,7 @@ def test_many_changes():
     assert_converged(world, "many changes")
     for g in (g1, g2):
         assert g.fake.gold == 1100 and all(g.fake.rewards.get("chapter_%03d" % i) == 1 for i in range(100)), (g.slot, g.fake.gold)
-    assert g3.fake.gold == 100 and not g3.fake.rewards, "a game that joins after the steps is not paid for them"
+    assert not g3.fake.rewards, "a game that joins after the steps is not paid for them"
     assert_clean(world)
     print("PASS: a hundred story steps at once, a full send queue and a late joiner: every game gets all of them, nothing is paid twice")
 
@@ -840,7 +854,7 @@ def test_rewards_offline_and_restart():
     host.fake.quest_start("bridge")
     settle(world, 14000)
     assert stage_of(g2, "arrival") == "done" and g2.fake.gold == 120 and g2.fake.items == {"trophy": 1} and g2.fake.renown == ["arrival"]
-    assert stage_of(g1, "arrival") == 1 and g1.fake.gold == 100, "the guest that is away has been given nothing yet"
+    assert stage_of(g1, "arrival") == 1 and not g1.fake.items, "the guest that is away has been given nothing yet"
     world.net.partition(0, 1, False)
     settle(world, 14000)
     assert stage_of(g1, "arrival") == "done"
@@ -972,14 +986,14 @@ def test_failed_reward_is_not_repeated():
     g1.interp.builtins["grant_quest_rewards"] = failing
     host.fake.hand_in("arrival")
     settle(world, 6000)
-    assert len(calls) == 1 and g1.fake.gold == 100 and stage_of(g1, "arrival") == 2
+    assert len(calls) == 1 and g1.fake.gold == 110 and stage_of(g1, "arrival") == 2
     assert any("could not be given" in w for w in world.games[1].warnings), world.games[1].warnings
     g1.interp.builtins["grant_quest_rewards"] = real
     settle(world, 10000)
-    assert len(calls) == 1 and g1.fake.gold == 100, "a reward that failed is not retried (it might have been half given)"
+    assert len(calls) == 1 and g1.fake.gold == 110, "a reward that failed is not retried (it might have been half given)"
     host.fake.hand_in("arrival")                       # the next step is paid
     settle(world, 6000)
-    assert g1.fake.gold == 110 and g1.fake.items == {"trophy": 1}
+    assert g1.fake.gold == 120 and g1.fake.items == {"trophy": 1}
     print("PASS: rewards: a reward that cannot be given is logged and not retried; the next step is paid")
 
 
@@ -992,9 +1006,9 @@ def uid(slot):
 def marry(world, owner, name, native=True):
     """The host's registry says `owner` is married to `name` (the guests got it in romance_claims); the owner's own game has the
     status fact the game's relationship code writes."""
-    nodes(world)[0].rt["romance_spouse"][name] = uid(owner)
+    nodes(world)[0].rt["romance_spouse"][name] = gml.GArray([uid(owner)])
     for n in nodes(world)[1:]:
-        n.rt["romance_spouse_view"][name] = uid(owner)
+        n.rt["romance_spouse_view"][name] = gml.GArray([uid(owner)])
     if native:
         world.games[owner].node.fake.facts[name + "_status"] = "spouse"
 
@@ -1076,8 +1090,8 @@ def test_spouse_of_an_absent_guest():
     world = make_world(53, guests=1, loss=0.05, jitter=30)
     wait_ready(world)
     host, g1 = nodes(world)
-    host.rt["romance_spouse"]["juniper"] = uid(5)       # a guest who is not in this session (a stored record says so)
-    g1.rt["romance_spouse_view"]["juniper"] = uid(5)
+    host.rt["romance_spouse"]["juniper"] = gml.GArray([uid(5)])   # a guest who is not in this session (a stored record says so)
+    g1.rt["romance_spouse_view"]["juniper"] = gml.GArray([uid(5)])
     new_day(world, ([ "s/home_day"] * NPC_COUNT,) * 2)
     for n in (host, g1):
         assert n.fake.sched[2] == ROOMMATE and n.fake.spot(2) == "bed" and n.fake.sched[3] == ROOMMATE
@@ -1090,7 +1104,7 @@ def test_spouse_of_an_absent_guest():
     # The host alone (nobody connected) does the same.
     solo = make_world(54, guests=0, loss=0.0)
     solo_host = nodes(solo)[0]
-    solo_host.rt["romance_spouse"]["hayden"] = uid(7)
+    solo_host.rt["romance_spouse"]["hayden"] = gml.GArray([uid(7)])
     new_day(solo, ([ "s/home_day"] * NPC_COUNT,))
     assert solo_host.fake.sched[4] == ROOMMATE and solo_host.fake.sched[5] == ROOMMATE and solo_host.fake.spot(4) == "bed"
     print("PASS: the spouse of a guest who is away lives at the farm all the same (also with nobody else connected)")
@@ -1167,8 +1181,9 @@ def test_bad_registry_changes_nobody():
     wait_ready(world)
     host, g1, g2 = nodes(world)
     own = g2.rt["uid"]
-    g2.rt["romance_spouse_view"].update({"nobody": uid(1), "juniper": 5, "adeline": own, "eiland": None, "hayden": ["x"]})
-    host.rt["romance_spouse"].update({"adeline": host.rt["uid"], "dozy": uid(1)})
+    g2.rt["romance_spouse_view"].update({"nobody": gml.GArray([uid(1)]), "juniper": gml.GArray([5]), "adeline": gml.GArray([own]),
+                                         "eiland": gml.GArray([uid(1)] * 65), "hayden": uid(1)})
+    host.rt["romance_spouse"].update({"adeline": gml.GArray([host.rt["uid"]]), "dozy": gml.GArray([uid(1)])})
     new_day(world, ([ "s/home_day"] * NPC_COUNT,) * 3)
     settle(world, 6000)
     assert g2.fake.sched == ["s/home_day"] * NPC_COUNT and g2.fake.swaps_done == [] and list(g2.debug()["housed"]) == []
@@ -1227,7 +1242,7 @@ def test_view_scene_is_watched_by_everybody():
             f = n.fake
             assert f.removals == 1 and f.spells == [9], "the world effects landed once"
             assert f.would_start("dragon_day2"), "the game still offers the scene"
-            assert f.items == {} and f.ari["free_baths"] == 0 and f.gold == 100, "the personal rest waits for the viewing"
+            assert f.items == {} and f.ari["free_baths"] == 0 and not f.rewards, "the personal rest waits for the viewing"
         assert held(g1) == [], "the player who watched it has nothing to watch"
         # The host sees it now (and the game's skip, which ends the scene the same way, is the other player's choice).
         play(world, 0, "dragon_day2", 3)
@@ -1235,7 +1250,7 @@ def test_view_scene_is_watched_by_everybody():
         assert views_of(host) == {"dragon_day2": 1} and held(host) == []
         assert host.fake.removals == 1, "the objects it removes are not removed twice"
         assert host.fake.items == {"scale": 1}, "a scene that gives its items once: paid once, after the viewing"
-        assert host.fake.ari["free_baths"] == 1 and host.fake.gold == 110 and host.fake.spells == [9]
+        assert host.fake.ari["free_baths"] == 1 and host.fake.rewards == {"dragon": 1} and host.fake.spells == [9]
         assert not host.fake.would_start("dragon_day2") and host.fake.scene_struct("dragon_day2").can_repeat is False
         assert stage_of(host, "dragon") == 1
         assert_held_in(g2, "dragon_day2", "dragon", 0)
@@ -1245,7 +1260,7 @@ def test_view_scene_is_watched_by_everybody():
             f = n.fake
             assert views_of(n) == {"dragon_day2": 1}, (n.slot, f.views)
             assert f.removals == 1 and f.spells == [9] and f.items == {"scale": 1} and f.ari["free_baths"] == 1, (n.slot, f.items)
-            assert f.gold == 110 and f.rewards == {"dragon": 1}, (n.slot, f.gold, f.rewards)
+            assert f.rewards == {"dragon": 1}, (n.slot, f.rewards)
             assert stage_of(n, "dragon") == 1 and held(n) == []
             assert not f.would_start("dragon_day2") and f.scene_struct("dragon_day2").can_repeat is False
             assert f.refused == []
@@ -1283,7 +1298,7 @@ def test_view_either_player_first_and_at_once():
                 f = n.fake
                 assert views_of(n) == {"dragon_day2": 1}, (order, n.slot, f.views)
                 assert f.removals == 1 and f.spells == [9] and f.items == {"scale": 1} and f.ari["free_baths"] == 1, (order, n.slot, f.items, f.removals)
-                assert f.gold == 110 and f.rewards == {"dragon": 1} and stage_of(n, "dragon") == 1, (order, n.slot, f.gold)
+                assert f.rewards == {"dragon": 1} and stage_of(n, "dragon") == 1, (order, n.slot, f.rewards)
                 assert held(n) == [] and not f.would_start("dragon_day2") and f.refused == [], (order, n.slot, held(n), f.refused)
                 assert all(v == 1 for v in f.granted.values()), f.granted
             assert_converged(world, "order %s" % (order,))
@@ -1416,7 +1431,7 @@ def test_view_quest_waiting_for_the_scene():
     settle(world, 8000)
     for n in (host, g1, g2):
         assert stage_of(n, "visions") == 2 and n.fake.items == {"vision_token": 1} and held(n) == [], (n.slot, n.fake.items)
-        assert n.fake.gold == 120 and n.fake.rewards == {"visions": 2}, (n.slot, n.fake.gold, n.fake.rewards)
+        assert n.fake.rewards == {"visions": 2}, (n.slot, n.fake.rewards)
         assert n.fake.views == {"bridge_vision": 1}
     assert_converged(world, "quest waiting for a scene")
     assert_clean(world)
@@ -1550,6 +1565,30 @@ def test_view_nobody_waits_for_ever():
     print("PASS: held scene: a scene nobody watches is given up after seven days; the quest and the gifts are released")
 
 
+def test_view_host_save_keeps_the_world_ahead_of_a_held_quest():
+    # The guest watches the dragon scene (the dragon quest 0 -> 1); the host holds the scene, so its own quest log stays at 0 while
+    # the world is at 1. The guest leaves, the host saves and loads again alone. The story step must not be lost with the hold:
+    # nobody can watch the scene to make it again (it is in the guest's history), and the host's own quest waits for it.
+    world = make_world(93, guests=1, saves=view_saves(guests=1), loss=0.05, jitter=30)
+    wait_ready(world)
+    settle(world, 3000)
+    host, g1 = nodes(world)
+    play(world, 1, "dragon_day2", 2)
+    settle(world, 6000)
+    assert held(host) == ["dragon_day2"] and stage_of(host, "dragon") == 0 and stage_of(g1, "dragon") == 1
+    world.net.partition(0, 1)                                    # the guest has left
+    world.saves[0] = host.fake.export(host.counters())          # the host saves while the scene waits
+    restart(world, 0)
+    settle(world, 8000)
+    host = nodes(world)[0]
+    assert host.debug()["ready"] and held(host) == ["dragon_day2"]
+    assert host.debug()["levels"].get("dragon") == 1, ("the world's step was lost with the host's save", host.debug()["levels"])
+    host.fake.day += 8                                           # nobody watches it: the scene is given up, the quest released
+    settle(world, 6000)
+    assert held(host) == [] and stage_of(host, "dragon") == 1, (held(host), stage_of(host, "dragon"))
+    print("PASS: held scene: the host's save keeps the world's level of a quest its own game holds back")
+
+
 def test_view_scene_already_running_when_it_arrives():
     world = make_world(91, saves=view_saves(), loss=0.05, jitter=30)
     wait_ready(world)
@@ -1566,7 +1605,7 @@ def test_view_scene_already_running_when_it_arrives():
     g2.fake.active_scene = None
     settle(world, 8000)
     assert views_of(g2) == {"dragon_day2": 1} and g2.fake.removals == 1 and g2.fake.items == {"scale": 1} and held(g2) == []
-    assert stage_of(g2, "dragon") == 1 and g2.fake.gold == 110
+    assert stage_of(g2, "dragon") == 1 and g2.fake.rewards == {"dragon": 1}
     assert_held_in(g1, "dragon_day2", "dragon", 0)
     assert_clean(world)
     print("PASS: held scene: a player already in the scene when the news arrives sees it once and gets nothing twice")

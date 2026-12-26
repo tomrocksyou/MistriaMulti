@@ -113,6 +113,7 @@ function __mistrimulti_story_reset(st) {
     st.tries = {};            // villager index -> swaps asked for today
     st.tries_day = -1;
     st.last_error = "";
+    st.ahead_text = undefined; // host: the last "mm_story_ahead" written (see __mistrimulti_story_ahead_save)
     st.stats = { claims: 0, applied: 0, scenes: 0, swaps: 0, steers: 0, refused: 0, paid: 0, homes: 0, shown: 0, viewed: 0, silent: 0 };
 }
 
@@ -167,6 +168,8 @@ function mistrimulti_story_debug() {
 // ---- registration ----------------------------------------------------------------------------------------------
 
 function mistrimulti_story_register_events() {
+    var r = __mistrimulti_runtime();
+    r.story_new_character_scenes = mistrimulti_story_new_character_scenes;
     mistrimulti_event_register("story_claim", { on_request: mistrimulti_story_claim_request, on_result: mistrimulti_story_claim_result,
         on_reply: mistrimulti_story_claim_reply });
     mistrimulti_event_register("story_delta", { on_event: mistrimulti_story_delta_event });
@@ -227,6 +230,9 @@ function __mistrimulti_story_data(st) {
         // What the host's developer command "unlock the mines" brings about (MistriMultiDevTools.gml) is a world gate too, so
         // the scenes and facts it needs are shared like any other. Guarded: an older game without it keeps the story sync on.
         try { __mistrimulti_story_scan(REQUIREMENT_ALIASES[Requirement.OpenedMines], scenes, facts, 0); } catch (e) {}
+        // Heart-gated world content (MistriMultiHeartUnlocks.gml): the facts saying "a player saw that heart event / has those
+        // hearts" are world facts. Guarded like the line above: without that file nothing changes.
+        try { var hu = mistrimulti_heart_unlocks_prepare(); for (var i = 0; i < array_length(hu); i++) facts[$ hu[i]] = true; } catch (e) {}
         st.festq = festq;
         st.gate_scenes = scenes;
         st.gate_facts = facts;
@@ -272,6 +278,12 @@ function __mistrimulti_story_quests_in(list) {
     return false;
 }
 
+// A villager's heart event ("<npc>_<n>_hearts", all 54 of them in the game's data). Never a world scene, even when a world gate
+// reads it (the Dragonsworn Glade reads eiland_eight_hearts): what it unlocks is shared as a fact (MistriMultiHeartUnlocks.gml).
+function mistrimulti_story_heart_scene(name) {
+    return is_string(name) && string_length(name) > 7 && string_copy(name, string_length(name) - 6, 7) == "_hearts";
+}
+
 // A cutscene is the world's when the game's data says that it changes the world for everybody: it is part of the main or
 // the dragon story, it removes objects or clears an area, it starts or advances a story quest, or a world gate reads it.
 // Heart events, romance scenes and everything else stay with the player who watched them (docs/SYNC-STORY.md).
@@ -285,6 +297,7 @@ function __mistrimulti_story_scene_world(st, name) {
         var c = CUTSCENES.get(name);
         var personal = c.romantic_choice_warning != undefined || array_length(c.heart_level_changes) > 0
             || c.test_target == SceneTestTarget.MarriageAndChildren;
+        if (mistrimulti_story_heart_scene(name)) personal = true;
         if (!personal) {
             ok = st.gate_scenes[$ name] == true || c.test_target == SceneTestTarget.MainStory || c.test_target == SceneTestTarget.DragonStory
                 || array_length(c.object_removals) > 0 || c.nuke != undefined
@@ -318,6 +331,7 @@ function __mistrimulti_story_local(st) {
         if (__mistrimulti_story_name(keys[i]) && __mistrimulti_story_scene_world(st, keys[i])) sc[$ keys[i]] = true;
     }
     var f = {};
+    try { mistrimulti_heart_unlocks_local(); } catch (e) {}      // this player's heart unlocks, as facts (MistriMultiHeartUnlocks.gml)
     var names = __mistrimulti_story_concat(struct_get_names(st.gate_facts), mistrimulti_story_fixed_facts());
     for (var i = 0; i < array_length(names); i++) if (T2R.read(names[i]) == true) f[$ names[i]] = true;
     return { q: q, sc: sc, f: f, k: { n: SECRET_NARROWS, b: SECRET_BEACH, t: SECRET_TOWER } };
@@ -1168,7 +1182,9 @@ function __mistrimulti_story_host_pass(st) {
     __mistrimulti_story_own_steps(st, local);
     __mistrimulti_story_views(st, local);
     if (!st.ready) {
-        // First pass of this session: the host's own game is the world as it was saved. Nobody needs a delta for it.
+        // First pass of this session: the host's own game is the world as it was saved. Nobody needs a delta for it. The quests
+        // its game held back for a scene are saved beside it ("mm_story_ahead"): the world's level of those is that one.
+        mistrimulti_story_merge(st, __mistrimulti_story_ahead_read(), true, MISTRIMULTI_STORY_LIST_MAX);
         mistrimulti_story_merge(st, __mistrimulti_story_up(st, local), false, MISTRIMULTI_STORY_LIST_MAX);
         st.ready = true;
     } else if (mistrimulti_event_can_emit(12)) {
@@ -1179,6 +1195,42 @@ function __mistrimulti_story_host_pass(st) {
     }
     __mistrimulti_story_down(st, local);
     __mistrimulti_story_rewards(st);
+    __mistrimulti_story_ahead_save(st);
+}
+
+// The host's own quest log can be behind the world: a quest held for a scene it has not watched (or a change its game refused).
+// The world's level of those quests is a world fact of the host's save ("mm_story_ahead": quest -> level), so a host that loads
+// the save while the players who made the step are away does not lose it (nobody could make it again: the scene is in their
+// history). Saved and loaded with the save, it rolls back with everything else.
+function __mistrimulti_story_ahead_save(st) {
+    if (!st.ready || !st.seen_ok) return;
+    var ahead = {};
+    var any = false;
+    var names = struct_get_names(st.q);
+    for (var i = 0; i < array_length(names); i++) {
+        if (st.q[$ names[i]] > (st.seen[$ names[i]] ?? -1)) {
+            ahead[$ names[i]] = st.q[$ names[i]];
+            any = true;
+        }
+    }
+    var text = any ? json_stringify(ahead) : "";
+    if (st[$ "ahead_text"] == text) return;
+    st.ahead_text = text;
+    T2R.write("mm_story_ahead", any ? text : undefined);
+}
+
+// The saved levels above, as a delta for the mirror (checked like a guest's claim).
+function __mistrimulti_story_ahead_read() {
+    var out = { q: [], sc: [], f: [], k: {} };
+    var text = T2R.read("mm_story_ahead");
+    if (!is_string(text)) return out;
+    var data = undefined;
+    try { data = json_parse(text); }
+    catch (e) { data = undefined; }
+    if (!is_struct(data)) return out;
+    var names = struct_get_names(data);
+    for (var i = 0; i < array_length(names) && i < MISTRIMULTI_STORY_LIST_MAX; i++) array_push(out.q, [names[i], data[$ names[i]]]);
+    return out;
 }
 
 // A delta is cut into events that fit (a name has at most 96 characters, an event at most 8 KB). Scenes go first: a game that
@@ -1280,11 +1332,22 @@ function __mistrimulti_story_reward_quest(name) {
     QUEST_LOG.start(name);
 }
 
+// A copy of a gold reward that gives nothing (the game's data stays as it is).
+function __mistrimulti_story_no_gold(reward) {
+    var copy = {};
+    var names = struct_get_names(reward);
+    for (var i = 0; i < array_length(names); i++) copy[$ names[i]] = reward[$ names[i]];
+    copy.amount = 0;
+    return copy;
+}
+
 function __mistrimulti_story_grant(rewards) {
     var out = List();
     for (var i = 0; i < rewards.count(); i++) {
         var reward = rewards.get(i);
         if (reward.type == QuestRewardType.Quest) __mistrimulti_story_reward_quest(reward.quest_name);
+        // Gold is one shared pool (docs/SYNC-WALLET.md): the step's gold went into it when a player handed the step in.
+        else if (reward.type == QuestRewardType.Gold) out.push(__mistrimulti_story_no_gold(reward));
         else out.push(reward);
     }
     grant_quest_rewards(out);
@@ -1371,8 +1434,8 @@ function __mistrimulti_story_housemates() {
     if (!is_struct(map)) return out;
     for (var i = 0; i < NpcId.LEN; i++) {
         var name = npc_id_to_string(i);
-        var owner = map[$ name];
-        if (!is_string(owner) || owner == r.uid || NPCS[i].is_roommate()) continue;
+        // Several players may be married to the same villager: the villager lives here if any of them is somebody else.
+        if (!__mistrimulti_story_married_elsewhere(map[$ name], r.uid) || NPCS[i].is_roommate()) continue;
         // Only a villager the player can marry (a stored record can say anything; the registry itself keeps one spouse a player).
         var kind = NPCS[i].prototype;
         if (is_struct(kind) && kind[$ "dateable"] == false) continue;
@@ -1381,6 +1444,13 @@ function __mistrimulti_story_housemates() {
         if (pet != undefined && !NPCS[pet].is_roommate()) array_push(out, { i: pet, pet: true });
     }
     return out;
+}
+
+// The registry lists, for a villager, the players married to them (MistriMultiProgress.gml). True when one of them is another player.
+function __mistrimulti_story_married_elsewhere(owners, me) {
+    if (!is_array(owners) || array_length(owners) > 64) return false;
+    for (var i = 0; i < array_length(owners); i++) if (is_string(owners[i]) && owners[i] != me) return true;
+    return false;
 }
 
 // The schedule the game gives its roommates today (NpcDatabase.npcs_on_new_day).
@@ -1472,9 +1542,42 @@ function __mistrimulti_story_house_pass(st, morning) {
     for (var m = 0; m < array_length(homes); m++) {
         if (listed[$ homes[m]] == true) continue;
         struct_remove(st.homes, homes[m]);
+        // This game's player married the villager (or their owner) too: the villager is the game's own roommate now and stays.
+        if (NPCS[real(homes[m])].is_roommate()) continue;
         try { __mistrimulti_story_move_out(st, real(homes[m])); }
         catch (e) { __mistrimulti_story_warn("A villager could not leave the farm house: " + string(e)); }
     }
+}
+
+// ---- a new character's romance scenes --------------------------------------------------------------------------------------------
+// A new character starts with the host's cutscene history (MistriMultiProgress.gml), because a scene the host watched has had its
+// effects on the world. A romance scene of the host (a heart event, a romantic choice, the wedding: personal in the game's data) is
+// the host's alone; a new player keeps it only if the world depends on it (a world gate reads it, or it is part of the main or dragon
+// story, removes objects, or starts or advances a story quest). Otherwise the new player would never get the villager's heart
+// events (the game does not play a seen scene again, Mist.check_cutscene_eligible), and could not date a villager the host dated.
+function __mistrimulti_story_scene_romance(st, name) {
+    if (!is_string(name) || !CUTSCENES.contains_key(name)) return false;
+    // A villager's heart event is the viewer's even when a world gate reads it (the Dragonsworn Glade, Balor's room): what it
+    // unlocks is shared as a fact (MistriMultiHeartUnlocks.gml), as the world classifier above decides.
+    if (mistrimulti_story_heart_scene(name)) return true;
+    if (st.gate_scenes[$ name] == true) return false;
+    var c = CUTSCENES.get(name);
+    if (c.romantic_choice_warning == undefined && array_length(c.heart_level_changes) == 0
+        && c.test_target != SceneTestTarget.MarriageAndChildren) return false;
+    return c.test_target != SceneTestTarget.MainStory && c.test_target != SceneTestTarget.DragonStory
+        && array_length(c.object_removals) == 0 && c.nuke == undefined && !__mistrimulti_story_quests_in(c.quest_to_start)
+        && !(is_string(c.quest_to_progress) && __mistrimulti_story_quests_in([c.quest_to_progress]));
+}
+
+// The cutscenes a new character starts with, from the host's history `names`: everything but the host's private romance scenes.
+// The whole list when the game's data could not be read.
+function mistrimulti_story_new_character_scenes(names) {
+    var st = __mistrimulti_story();
+    __mistrimulti_story_data(st);
+    if (!st.data_ok || !is_array(names)) return names;
+    var out = [];
+    for (var i = 0; i < array_length(names); i++) if (!__mistrimulti_story_scene_romance(st, names[i])) array_push(out, names[i]);
+    return out;
 }
 
 // game.new_day: every villager has just been put at the start of today's schedule by the game.

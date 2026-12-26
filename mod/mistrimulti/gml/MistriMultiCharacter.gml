@@ -16,7 +16,8 @@ function mistrimulti_valid_look(look) {
 function mistrimulti_valid_character(profile) {
     if (!is_struct(profile) || profile[$ "v"] != 1 || !mistrimulti_valid_look(profile[$ "look"])) return false;
     if (!is_string(profile[$ "name"]) || string_length(profile.name) > 64) return false;
-    if (!is_struct(profile[$ "pronouns"]) || !is_real(profile[$ "birthday"])) return false;
+    // The game's birthday is a time (days(...)): an int64, which is_real does not accept.
+    if (!is_struct(profile[$ "pronouns"]) || !(is_real(profile[$ "birthday"]) || is_int64(profile[$ "birthday"]))) return false;
     return profile.birthday >= 0 && profile.birthday < years(1);
 }
 

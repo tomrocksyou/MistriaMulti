@@ -25,6 +25,7 @@ jobs:
       - run: python3 tests/test_wallet.py
       - run: python3 tests/test_dungeon.py
       - run: python3 tests/test_story.py
+      - run: python3 tests/test_midday_join.py
       - run: python3 tests/test_trust_gml.py
       - run: python3 tests/test_compat109.py
       - run: python3 tests/test_titlemenu.py

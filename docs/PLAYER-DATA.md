@@ -8,7 +8,7 @@ A player has two records: the **core record** (this page: appearance, inventory,
 skills, friendship) and the **progress record** (recipes, almanac, mail, personal quests,
 romance and family, cosmetics, counters, daily flags). `docs/SYNC-PROGRESS.md` audits every
 field the game saves, says which part is personal and which belongs to the world, and
-describes the progress record, the host save commit and the one-partner-per-villager rule.
+describes the progress record, the host save commit and the romance registry.
 
 Files live in the game's configuration directory:
 
@@ -45,8 +45,17 @@ in the source repository.
 
 The progress record carries the rest of the personal data (personal quests, recipe and
 cosmetic unlocks, romance scene history, dating and marriage dates, children, mail, tutorials
-and other seen flags, counters, daily flags); see `docs/SYNC-PROGRESS.md` for the full list and
-what is still copied from the host's save. The two records together are a character
+and other seen flags, counters, daily flags, and the gift facts below); see `docs/SYNC-PROGRESS.md` for the full list and
+what is still copied from the host's save.
+
+**Gift facts (progress section `gifts`, added in a backward compatible way).** The game remembers some of a player's gifts only as
+world facts that dialogue reads: the number of good gifts (`good_gifts_given`), whether a hated gift was ever given
+(`has_given_any_hated_gift`) and a good birthday gift per villager (`gave_<npc>_good_birthday_gift`). They used to be in no record,
+so a guest's game had the host's copies from the world it downloaded. The section is `{ good?, hated?, birthday: { <npc>: value } }`
+with the values exactly as the game wrote them (a number or a flag); a fact that is not set is left out. Records written before the
+section existed still load unchanged: the missing section restores as a new character's (no facts set), as for every progress
+section (`mistrimulti_progress_migrate`). The record's version number did not change. An older MistriaMulti that reads a newer
+record drops the section it does not know. The two records together are a character
 checkpoint, not a complete standalone game save. Chests and shared item transfers still need
 host-controlled transactions. Client-reported progress is validated for shape and
 bounds; gameplay actions are not yet recomputed on the host. A uid (Steam ID or local id) is only a claim:
@@ -81,6 +90,23 @@ guest asks, then sends `profile_choice {world, uid, keep, gen}` (`keep` 1 = the 
 0 = a new one) and the host answers with the record or `profile_start`. The host acts only on a choice for a question it asked this
 session (same slot, epoch and identity); anything else is ignored.
 
+### Connection drops
+
+- **The same host session comes back** (same host epoch and world): the guest resumes silently. It keeps its session, its character and
+  what it did meanwhile; there is no question and no editor, and a question or editor that was open stays open. When the drop
+  began, messages may have been lost that nobody would send again, so `mistrimulti_player_resume` repairs that once: an upload
+  without its "saved" answer is sent again with the same revision and content (the host stores it, or only acknowledges it if it
+  already has it), and an unanswered `profile_request` / `progress_request` is sent again with `again: true`, to which the host gives
+  the answer of its current state (the question, the record, or a fresh start). It also runs after an `on_gap` from the host, i.e. when only the
+  host noticed the drop. A second answer to a guest whose record is in is ignored. The host's install identity is checked again first.
+- **A new host session** (the host restarted) starts over, but a guest whose character was settled in this world continues it as with
+  Load Game. The guest is normally sent to its title screen after 2 s (`SYNC-GUESTSAVE.md`); joining again from there through **New
+  Game** is a new entry and asks, through **Load Game** it does not.
+
+**Only the host noticed the drop.** When the host had dropped a guest (10 s silent, or set aside as hung), the answers queued for it were retired.
+Once the same guest session is back the host sends `profile_resync`: a guest with its character sends an unconfirmed upload again,
+a guest still waiting sends `profile_request` again (and the host builds its answer afresh).
+
 ### Choosing between your characters (history)
 
 Only **a player's own** characters in **that world** are ever listed: the history is keyed by the identity and the world key, so
@@ -92,8 +118,15 @@ neither the host's character nor another player's can appear. Code: `MistriMulti
   recent). Five generations are kept; a sixth reuses the slot of the oldest, so nothing has to be deleted. The name, day and gold
   that the question shows are read from the record, so there is no separate index to get out of step; a slot file that fails the
   records' own validation is not offered and not loaded. Two copies of the same character (the guest left the editor unfinished and
-  chose "New character" again, or a swap failed halfway) have the same signature (revisions, day, name) and are stored and offered
-  once.
+  chose "New character" again, or a swap failed halfway) have the same signature (revisions, day, name and the core record itself,
+  written with its keys in a fixed order) and are stored and offered once. The record is part of it because revisions start again
+  at 0 for every new character: a second character with the first one's name, made on the same day, used to look like a copy and
+  was dropped by the next "New character".
+- **Host reloads.** A host save commit notes, per player, the history's newest `seq` (`hist`). When the host loads that save and the
+  number differs, another character became the current one after the save ("New character" or a swap): before the committed
+  records are written back, the current character is parked in the history (it would otherwise survive only in `.bak` and
+  `commits/discarded.json`), and the commit file is updated with the new number so that loading the same save again parks nothing
+  more. Commits written before this have no `hist` and restore as before.
 - **The question.** `profile_exists` carries `chars`: the current character first (`id` 0), then the earlier ones newest first
   (`id` = slot), each `{id, name, day, gold}` (about 100 bytes each, far below the 8 KiB event limit). After **Keep mine**, a guest
   whose list has more than one entry gets a second popup (`MultipleChoicePopup`, "Your characters here") with one row per
@@ -101,7 +134,7 @@ neither the host's character nor another player's can appear. Code: `MistriMulti
   join menu's list of hosts (4 hosts + 3) in the same popup type, which is the limit assumed to fit. A guest with one character is
   not asked twice. Closing the popup without choosing asks again.
 - **The swap.** Choosing an earlier character sends `keep: 2, gen: N`. The host (`mistrimulti_history_swap`) reads and validates the
-  slot, copies the current records to `<identity>.swap.json`, applies the one-partner rule to the chosen record, stores it as the
+  slot, copies the current records to `<identity>.swap.json`, registers the chosen record's romance (nothing in it is changed), stores it as the
   current core and progress record (the usual `.bak` + temporary file + rename, with the chosen record's revision, so the guest's
   next upload continues it) and writes the former current character into the chosen slot. A failure at any step leaves every
   character in some file (the current files, the `.bak`, a slot, `swap.json`); a failure on the last step tries another slot. The
@@ -142,7 +175,7 @@ own look; the rest (farm name, play time, season and day, gold) stays the save's
   missing, damaged or foreign file leaves the entry as the game made it. Before the guest has ever played the world nothing is
   cached and the list shows the host's character, as before.
 
-Other per-player host state (the shared wallet and renown mirror, the one-partner-per-villager claims) is not rebuilt at the moment
+Other per-player host state (the shared wallet and renown mirror, the romance registry) is not rebuilt at the moment
 of the answer; it follows the new records as they upload. A replaced player's old romance claims therefore stay registered
 until the new progress record's first upload.
 
@@ -195,6 +228,13 @@ Each host save also commits copies of the players' records next to the save
 leaves a player with records from a later moment than the world (`docs/SYNC-PROGRESS.md`,
 "Host save commit").
 
+**Items held by a menu.** An item on a menu's cursor or in the museum's Donate basket is not in the
+inventory, so a record taken then would miss it. No core or progress record is taken while a menu
+holds items, or while a museum donation waits for the host's answer; the host keeps the last one,
+which has them (`mistrimulti_player_items_unsettled`). If the connection drops for a moment and the
+host sends that record again while the menu is still open, restoring it empties the cursor and the
+basket first, so the items do not come back twice.
+
 Disconnects or crashes can lose progress after the last confirmed checkpoint.
 Transfers may take longer than the checkpoint interval when peers or the network
 are waiting. The F8 status message shows pending saves and record-loading errors.
@@ -240,7 +280,7 @@ Unverified in the real game. A host and a Windows guest; read the guest's log (`
 
 `MistriMultiPlayerData.gml` captures, validates, restores and writes engine data.
 `MistriMultiProgress.gml` does the same for the progress record, commits and restores records with the host's save
-and keeps the claim registry of the one-partner rule.
+and keeps the romance registry (who is with and married to whom).
 `MistriMultiCharPicker.gml` keeps the history of a player's replaced characters on the host, swaps one back, builds the guest's
 question and keeps the guest's per-world cache for the Load Game list.
 `MistriMultiPlayerSync.gml` handles the world handshake, record transfer and save

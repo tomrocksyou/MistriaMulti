@@ -7,17 +7,34 @@
 // Shared hearts: one friendship value per villager for the whole world. The host's own villagers hold it. A guest's gain
 // (talking, gifts: the game's npc.heart_points filter) is not applied locally; it is asked of the host ("heart_add"),
 // which adds it once and sends every villager's points to everybody ("hearts"). Dating, engagement and marriage stay per
-// player (MistriMultiProgress.gml keeps one partner per villager). Heart events and romance scenes stay private.
+// player (several players may be with the same villager; MistriMultiProgress.gml). Heart events and romance scenes stay private.
+// A value a guest's game writes itself, past the filter (a heart level set by a scene), is seen as a rise above the host's last
+// value and sent as "at least this much": the host raises to it, never lowers.
 #macro MISTRIMULTI_HEARTS_MAX_ADD 5000
 
+// build: who may place, move and pick up furniture and decorations and place blueprints ("all", or "host" only; docs/SYNC-FURNITURE.md).
 function mistrimulti_world_options_default() {
-    return { v: 1, hearts: "own" };
+    return { v: 1, hearts: "own", build: "all" };
 }
 
 function mistrimulti_world_options_clean(o) {
     var out = mistrimulti_world_options_default();
     if (is_struct(o) && (o[$ "hearts"] == "own" || o[$ "hearts"] == "shared")) out.hearts = o.hearts;
+    if (is_struct(o) && is_string(o[$ "build"]) && (o.build == "all" || o.build == "host")) out.build = o.build;
     return out;
+}
+
+// Host: change one option of the world being played (stored at once; the guests see it in the next frame).
+function mistrimulti_world_options_set(name, value) {
+    var r = __mistrimulti_runtime();
+    if (r.mode != "host" || r.world_path == "") return false;
+    var opts = mistrimulti_world_options_clean(r[$ "world_opts"]);
+    opts[$ name] = value;
+    opts = mistrimulti_world_options_clean(opts);
+    r.world_opts = opts;
+    save_text_file(r.world_path + "/options.json", json_stringify(opts));
+    mmapi_log_info("mistrimulti", "World options: " + json_stringify(opts));
+    return true;
 }
 
 // Host: the options of the world just loaded. A new world takes the choices made in the New world popups.
@@ -87,12 +104,37 @@ function mistrimulti_hearts_request(player, data, ctx) {
     if (player == r.id || !is_struct(peer) || peer[$ "active"] != true || !mistrimulti_hearts_shared() || !is_struct(data)) return { ok: false };
     var n = data[$ "n"];
     var a = data[$ "a"];
-    if (!is_real(n) || n != floor(n) || n < 0 || n >= NpcId.LEN || !is_real(a) || a <= 0 || a > MISTRIMULTI_HEARTS_MAX_ADD) return { ok: false };
+    var s = data[$ "s"];
+    if (!is_real(n) || n != floor(n) || n < 0 || n >= NpcId.LEN) return { ok: false };
     var npc = NPCS[n];
-    npc.heart_points += a;
+    var old = npc.heart_level();
+    if (s != undefined) {
+        if (!is_real(s) || s <= 0 || s > 100000000) return { ok: false };
+        if (s <= npc.heart_points) return { ok: true };
+        npc.heart_points = s;
+    } else {
+        if (!is_real(a) || a <= 0 || a > MISTRIMULTI_HEARTS_MAX_ADD) return { ok: false };
+        // As Npc.add_heart_points: the filter runs before the game's own "already at the last level" check, so the guest asks anyway.
+        if (old >= 10) return { ok: true };
+        npc.heart_points += a;
+    }
     npc.report_hearts();
+    __mistrimulti_hearts_gained(n, npc, old);
     __mistrimulti_hearts().dirty = true;
     return { ok: true };
+}
+
+// What the game does after a gain (Npc.add_heart_points), for points this game did not add through it.
+function __mistrimulti_hearts_gained(i, npc, old) {
+    try {
+        if (npc.heart_level() > old) {
+            ANCHOR.get_menu(Menu.Dingaling).create_heart_dingaling(i, old);
+            refresh_achievements([Requirement.ReachedHeartLevel]);
+        }
+        T2R.write_most_liked_npc();
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_hearts", "mistrimulti", "Shared hearts failed: " + string(e));
+    }
 }
 
 function mistrimulti_hearts_peer(slot, joined, stream) {
@@ -106,24 +148,48 @@ function mistrimulti_hearts_event(player, data, ctx) {
     var p = data[$ "p"];
     if (!is_array(p) || array_length(p) != NpcId.LEN) return true;
     for (var i = 0; i < NpcId.LEN; i++) if (!is_real(p[i]) || p[i] < 0 || p[i] > 100000000) return true;
+    __mistrimulti_hearts_send_raises();     // before the host's values replace them
+    var h = __mistrimulti_hearts();
+    h.base = p;
+    h.key = __mistrimulti_hearts_session();
     for (var i = 0; i < NpcId.LEN; i++) {
         var npc = NPCS[i];
         if (npc.heart_points == p[i]) continue;
         var old = npc.heart_level();
         npc.heart_points = p[i];
         npc.report_hearts();
-        if (npc.heart_level() > old) {
-            try { ANCHOR.get_menu(Menu.Dingaling).create_heart_dingaling(i, old); } catch (e) {}
-        }
+        __mistrimulti_hearts_gained(i, npc, old);
     }
     return true;
 }
 
+// The world sessions a guest's copy of the host's values belongs to.
+function __mistrimulti_hearts_session() {
+    var ev = __mistrimulti_runtime().ev;
+    return ev.stream + "|" + ev.host_stream;
+}
+
+// Guest: values above the host's last ones were written by this game itself.
+function __mistrimulti_hearts_send_raises() {
+    var h = __mistrimulti_hearts();
+    if (h[$ "key"] != __mistrimulti_hearts_session()) return;
+    for (var i = 0; i < NpcId.LEN; i++) {
+        var points = NPCS[i].heart_points;
+        if (points <= h.base[i]) continue;
+        if (mistrimulti_event_request("heart_add", { n: i, s: points }) != undefined) h.base[i] = points;
+    }
+}
+
 // Host, every bridge tick: send the hearts when they changed (the host's own gifts too) or somebody joined.
+// Guests: send what this game wrote itself.
 function mistrimulti_hearts_tick() {
     var r = __mistrimulti_runtime();
-    if (r.mode != "host" || r.mask == 0 || !mistrimulti_hearts_shared()) return;
+    if (r.mask == 0 || !mistrimulti_hearts_shared()) return;
     try {
+        if (r.mode != "host") {
+            if ((r.mask & 1) != 0) __mistrimulti_hearts_send_raises();
+            return;
+        }
         var h = __mistrimulti_hearts();
         var p = array_create(NpcId.LEN, 0);
         for (var i = 0; i < NpcId.LEN; i++) p[i] = NPCS[i].heart_points;

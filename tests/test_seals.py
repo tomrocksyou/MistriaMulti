@@ -1,0 +1,670 @@
+"""Seal tablet offerings on the event layer, running their real GML.
+
+    python3 tests/test_seals.py [test_name ...]
+
+MistriMultiSeals.gml (with the item and player-record helpers of MistriMultiContainers.gml) runs unmodified in tests/gml_subset.py
+on top of MistriMultiEvents.gml, over the simulated helpers and lossy network of tests/event_sim.py. Only the engine is stubbed:
+SEAL_INVENTORIES and the player's inventory (the game's Inventory: add returns what did not fit, remove by item id, drain), the
+tablet instance with the game's own complete_donation (what obj_seal_tablet does: add what the recipe still needs, drop the rest,
+and when the tablet is full start the scene and the quest step, or for the priestess the quest step and her key), the seal fiddle
+data, quests and quest logs, the host's stored player records and its commit files.
+
+Players act the way the game makes them: press on the tablet (input.take_press), move items from their inventory into the tablet's
+staging inventory (the storage menu) and press Offer (the tablet's complete_donation). Every scenario checks where each item is:
+nothing created, nothing lost, the host's tablets are what every guest sees, and a tablet's ending runs once in the world.
+This checks the logic and the wiring; it does not replace the game (docs/SYNC-SEALS.md lists what has to be checked there).
+"""
+import json
+import sys
+
+from event_sim import GmlNode, World
+import gml_subset as gml
+
+NAMES = ["coral", "pearl", "ruby", "stone", "magic_key"]
+CORAL, PEARL, RUBY, STONE, KEY = range(len(NAMES))
+WATER, PRIESTESS, RUINS = 0, 1, 2
+SEALS = {WATER: {"quest": "water_quest", "stage": 1, "cutscene": "water_scene", "recipe": {CORAL: 2, PEARL: 1}},
+         PRIESTESS: {"quest": "priestess_quest", "stage": 0, "cutscene": None, "recipe": {RUBY: 1}},
+         RUINS: {"quest": "ruins_quest", "stage": 0, "cutscene": "ruins_scene", "recipe": {STONE: 1}}}
+DISK = {}           # the host's files (they survive a host restart)
+TABLET = "obj_seal_tablet"
+
+
+def item_json(i):
+    return {"item_id": NAMES[i], "inner_item": None, "gold_to_gain": None, "cosmetic": None, "animal_cosmetic": None,
+            "infusion": None, "auto_use": False, "pet_cosmetic_set_name": None, "date_photo": None}
+
+
+def make_item(i):
+    item = gml.GStruct(item_id=i, infusion=None, prototype=gml.GStruct(max_stack=99))
+    item["serialize"] = lambda: gml.from_json(item_json(i))
+    item["partial_eq"] = lambda other: other["item_id"] == i
+    return item
+
+
+def gml_list(values):
+    values = list(values)
+    return gml.GStruct(count=lambda: len(values), get=lambda k: values[int(k)])
+
+
+class Inv:
+    """The parts of the game's Inventory the code and the menus use."""
+
+    def __init__(self, size):
+        self.slots = [self.make_slot(k) for k in range(size)]
+        self.struct = gml.GStruct(size=lambda: len(self.slots), slot=lambda k: self.slots[int(k)], add=self.add,
+                                  remove=self.remove, item_id_quantity=self.quantity, drain=self.drain)
+
+    @staticmethod
+    def make_slot(index):
+        slot = gml.GStruct(item=None, count=0, updates=0, index=index)
+
+        def remove(n):
+            slot["updates"] += 1
+            slot["count"] -= n
+            if slot["count"] <= 0:
+                slot["count"], slot["item"] = 0, None
+        slot["remove"] = remove
+        return slot
+
+    def add(self, item, count=1):
+        item = make_item(int(item)) if not isinstance(item, dict) else item
+        left = int(count)
+        for want_empty in (False, True):
+            for s in self.slots:
+                if left <= 0:
+                    return 0
+                if (s["count"] == 0) != want_empty or (s["count"] and s["item"]["item_id"] != item["item_id"]):
+                    continue
+                k = min(99 - s["count"], left)
+                if k > 0:
+                    s["item"] = s["item"] or item
+                    s["count"] += k
+                    s["updates"] += 1
+                    left -= k
+        return left
+
+    def remove(self, item_id, count=1):
+        left = int(count)
+        for s in self.slots:
+            if s["item"] is not None and s["item"]["item_id"] == item_id and left > 0:
+                k = min(s["count"], left)
+                s["remove"](k)
+                left -= k
+
+    def quantity(self, item_id):
+        return sum(s["count"] for s in self.slots if s["item"] is not None and s["item"]["item_id"] == item_id)
+
+    def drain(self):
+        out = []
+        for s in self.slots:
+            out += [s["item"]] * s["count"]
+            s["remove"](s["count"])
+        return gml_list(out)
+
+    def counts(self):
+        return {i: self.quantity(i) for i in range(len(NAMES)) if self.quantity(i)}
+
+    def to_json(self):
+        return [{"required_tags": [], "item": item_json(s["item"]["item_id"]) if s["item"] else None, "count": s["count"]}
+                for s in self.slots]
+
+    def load(self, counts):
+        for s in self.slots:
+            s["remove"](s["count"])
+        for i, n in counts.items():
+            self.add(i, n)
+
+
+class SealNode(GmlNode):
+    extra_files = ("MistriMultiContainers.gml", "MistriMultiSeals.gml")
+
+    def builtins(self):
+        self.player = Inv(12)
+        self.seals = [Inv(4) for _ in SEALS]
+        self.ground = []                       # item ids dropped at this player's feet
+        self.notes = []
+        self.scenes = []                       # scenes this game started
+        self.progressed = []                   # quest steps this game took
+        self.store = {}                        # host: uid -> {"revision", "data"}
+        self.quests = {}
+        for s, d in SEALS.items():
+            q = gml.GStruct(current_stage=d["stage"], name=d["quest"])
+
+            def progress(q=q):
+                q["current_stage"] += 1
+                self.progressed.append(q["name"])
+            q["progress"] = progress
+            self.quests[d["quest"]] = q
+        self.mist = gml.GStruct(arbitrary_quest_to_progress=None,
+                                request_scene=lambda name: self.scenes.append(name))
+        self.ari_obj = gml.GStruct(x=10, y=20)
+        quests_db = {}
+        for s, d in SEALS.items():
+            items = [d["recipe"].get(i, 0) for i in range(len(NAMES))]
+            task = gml.GStruct(requirements=gml.GArray([None, gml.GArray([gml.GStruct(type=1, seal=s, items=gml.GArray(items))])]))
+            quests_db[d["quest"]] = gml.GStruct(tasks=gml_list([gml.GStruct(requirements=gml.GArray([None, None])), task]))
+
+        def fiddle(path):
+            d = SEALS[int(path.split("/")[1])]
+            out = gml.GStruct(quest=d["quest"], stage=d["stage"])
+            if d["cutscene"]:
+                out["cutscene"] = d["cutscene"]
+            return out
+
+        def drop(item, x, y):
+            self.ground.append(item if isinstance(item, int) else item["item_id"])
+
+        def read(path):
+            return gml.from_json(json.loads(DISK[path])) if path in DISK else None
+
+        def rename(a, b):
+            DISK[b] = DISK.pop(a)
+
+        def commit_write(path, commit):
+            if path in DISK:
+                DISK[path + ".bak"] = DISK[path]
+            DISK[path] = gml.to_json(commit)
+
+        def player_load(uid):
+            rec = self.store.get(uid)
+            return None if rec is None else gml.from_json(json.loads(json.dumps(rec)))
+
+        def player_store(uid, revision, data):
+            self.store[uid] = {"revision": revision, "data": json.loads(gml.to_json(data))}
+            return True
+
+        return {
+            "SEAL_INVENTORIES": gml.GArray([inv.struct for inv in self.seals]),
+            "Seal": gml.GStruct(Water=WATER, Priestess=PRIESTESS, Ruins=RUINS, LEN=len(SEALS)),
+            "ItemId": gml.GStruct(LEN=len(NAMES), SeedMagicKey=KEY), "Requirement": gml.GStruct(SuppliedItems=1),
+            "item_id_to_string": lambda i: NAMES[int(i)],
+            "try_string_to_item_id": lambda name: NAMES.index(name) if name in NAMES else None,
+            "deserialize_live_item": lambda it: make_item(NAMES.index(it["item_id"])),
+            "is_nullish": lambda v: v is None, "is_numeric": lambda v: isinstance(v, (int, float)),
+            "fiddle_get": fiddle, "format": lambda text, value: text.replace("{Seal}", str(value)),
+            "CONTENT_REGISTRY": gml.GStruct(validate_quest=lambda q: q, validate_cutscene=lambda c: c),
+            "QUESTS": gml.GStruct(get=lambda name: quests_db.get(name)),
+            "QUEST_LOG": gml.GStruct(active=gml.GStruct(get=lambda name: self.quests.get(name))),
+            "MIST": self.mist, "obj_ari": self.ari_obj, "obj_seal_tablet": TABLET, "drop_item": drop,
+            "ARI": gml.GStruct(inventory=self.player.struct, name="test"),
+            "ANCHOR": gml.GStruct(wrap_for_local=lambda t: t), "create_notification": lambda t: self.notes.append(t),
+            "CALENDAR": gml.GStruct(time=100), "file_exists": lambda p: p in DISK, "try_read_json_file": read,
+            "save_text_file": lambda p, t: DISK.__setitem__(p, t), "file_rename": rename,
+            "mistrimulti_commit_key": lambda p: str(p).replace("\\", "/").split("/")[-1],
+            "mistrimulti_commit_write": commit_write,
+            "mistrimulti_player_load": player_load, "mistrimulti_player_store": player_store,
+        }
+
+    def setup(self):
+        self.rt.update(enabled=True, uid=f"uid-{self.slot}", world_key="world_1", world_path="/w", player_last_checkpoint=1,
+                       player_sessions=gml.GArray([gml.GStruct(uid=f"uid-{i}") for i in range(8)]))
+        self.tablets = {}
+        for s in SEALS:
+            t = gml.GStruct(object_index=TABLET, seal_id=s, staging=Inv(4))
+            t["inventory"] = t["staging"].struct
+            t["complete_donation"] = self.vanilla(t)
+            self.tablets[s] = t
+
+    def vanilla(self, tablet):
+        """obj_seal_tablet.complete_donation, as the game does it."""
+        def complete_donation(menu):
+            s = tablet["seal_id"]
+            d = SEALS[s]
+            items = tablet["inventory"]["drain"]()
+            for k in range(items["count"]()):
+                item = items["get"](k)
+                if self.seals[s].quantity(item["item_id"]) < d["recipe"].get(item["item_id"], 0):
+                    self.seals[s].add(item)
+                else:
+                    self.ground.append(item["item_id"])
+            if sum(self.seals[s].counts().values()) == sum(d["recipe"].values()):
+                q = self.quests[d["quest"]]
+                if d["cutscene"]:
+                    self.scenes.append(d["cutscene"])
+                    self.mist["arbitrary_quest_to_progress"] = q
+                else:
+                    q["progress"]()
+                    self.ground.append(KEY)
+            menu["close"]()
+        return complete_donation
+
+
+class Driver:
+    def __init__(self, game):
+        self.game, self.node = game, game.node
+        self.node.interp.call("mistrimulti_seals_register_events")
+
+    def frame(self):
+        rt = self.node.rt
+        return {"epoch": rt["epoch"], "uid": rt["uid"], "world": rt["world_key"], "room": "seal", "x": 10, "y": 20}
+
+    def tick(self, now):
+        self.node.interp.call("mistrimulti_seals_tick")
+
+
+def make_world(seed, guests=2, give=None, **faults):
+    DISK.clear()
+    world = World(seed, {i: SealNode for i in range(guests + 1)}, **faults)
+    for game in world.games.values():
+        game.feature = Driver(game)
+        for i, n in (give or {CORAL: 5, PEARL: 3, RUBY: 2, STONE: 2}).items():
+            game.node.player.add(i, n)
+    for slot in range(1, guests + 1):
+        checkpoint(world, slot)
+    return world
+
+
+def start(seed, **kw):
+    world = make_world(seed, **kw)
+    world.run(3000)
+    for slot, game in world.games.items():
+        if slot:
+            assert seals_debug(game)["synced"], f"guest {slot} never received the host's tablets"
+    return world
+
+
+def seals_debug(game):
+    return game.node.interp.call("mistrimulti_seals_debug")
+
+
+def checkpoint(world, slot):
+    """The guest's player record reaches the host (MistriMultiPlayerSync.gml every few seconds)."""
+    host = world.games[0].node
+    old = host.store.get(f"uid-{slot}", {"revision": 0})
+    host.store[f"uid-{slot}"] = {"revision": old["revision"] + 1,
+                                 "data": {"inventory": world.games[slot].node.player.to_json()}}
+
+
+def record_count(world, slot, item):
+    data = world.games[0].node.store[f"uid-{slot}"]["data"]["inventory"]
+    return sum(s["count"] for s in data if s["item"] and s["item"]["item_id"] == NAMES[item])
+
+
+def press(game, s):
+    node = game.node
+    ctx = gml.GStruct(local_key="misc_local/interact", subject=node.tablets[s], input_id=6)
+    return node.interp.call("mistrimulti_seals_press", ctx)
+
+
+def offer(game, s, items):
+    """Press on the tablet, put items into its menu, press Offer. Returns False when the press was held."""
+    node = game.node
+    if press(game, s) is False:
+        return False
+    tablet = node.tablets[s]
+    for i, n in items.items():
+        assert node.player.quantity(i) >= n, "the test gives a player items it does not have"
+        node.player.remove(i, n)
+        tablet["staging"].add(i, n)
+    menu = gml.GStruct(closed=0)
+    menu["close"] = lambda: menu.__setitem__("closed", menu["closed"] + 1)
+    tablet["complete_donation"](menu)
+    assert menu["closed"] == 1, "the tablet menu was not closed"
+    assert tablet["staging"].counts() == {}, "items left in the tablet's menu"
+    return True
+
+
+def host_seal(world, s):
+    return world.games[0].node.seals[s].counts()
+
+
+def check_mirrors(world):
+    want = [world.games[0].node.seals[s].counts() for s in SEALS]
+    for slot, game in world.games.items():
+        got = [game.node.seals[s].counts() for s in SEALS]
+        assert got == want, f"game {slot} shows {got}, the host has {want}"
+
+
+def total(world, item, games=None):
+    """Every place an item can be: the host's tablets, every live player's inventory and ground."""
+    out = world.games[0].node.seals[0].quantity(item) + world.games[0].node.seals[1].quantity(item) \
+        + world.games[0].node.seals[2].quantity(item)
+    for game in (games or world.games.values()):
+        out += game.node.player.quantity(item) + game.node.ground.count(item)
+    return out
+
+
+def fires(world, s):
+    d = SEALS[s]
+    marker = d["cutscene"] or d["quest"]
+    return {slot: (g.node.scenes + g.node.progressed).count(marker) for slot, g in world.games.items()}
+
+
+def run_until(world, cond, limit, label):
+    for _ in range(limit // 100):
+        world.run(100)
+        if cond():
+            return
+    raise AssertionError("timed out: " + label)
+
+
+def settled(world):
+    return all(seals_debug(g)["offers"] == 0 or all_paid(g) for g in world.games.values()) and \
+        all(g.node.interp.call("mistrimulti_event_requests_pending") == 0 for g in world.games.values())
+
+
+def all_paid(game):
+    sl = game.node.rt["seals"]
+    return all(o["id"] is None and not o["ask"] for o in sl["offers"])
+
+
+# ---- tests ------------------------------------------------------------------------------------------------------------------
+
+def test_guest_offer_applied_once():
+    world = start(1)
+    g1 = world.games[1]
+    before = {i: total(world, i) for i in range(KEY)}
+    assert offer(g1, WATER, {CORAL: 1})
+    run_until(world, lambda: settled(world) and host_seal(world, WATER) == {CORAL: 1}, 5000, "offer applied")
+    world.run(1000)
+    assert host_seal(world, WATER) == {CORAL: 1}
+    assert g1.node.player.quantity(CORAL) == 4, g1.node.player.counts()
+    assert record_count(world, 1, CORAL) == 4, "the host did not take the item out of the guest's stored record"
+    assert g1.node.rt["player_last_checkpoint"] == 0, "no immediate checkpoint after paying"
+    check_mirrors(world)
+    assert {i: total(world, i) for i in range(KEY)} == before
+    assert fires(world, WATER) == {0: 0, 1: 0, 2: 0}
+    print("PASS: a guest's offering is applied by the host once, paid once and seen by every game")
+
+
+def test_more_than_needed_and_refusals():
+    world = start(2)
+    g1, g2 = world.games[1], world.games[2]
+    before = {i: total(world, i) for i in range(KEY)}
+    assert offer(g1, WATER, {CORAL: 3, STONE: 1})          # 2 corals needed, stone not part of the recipe
+    run_until(world, lambda: settled(world), 5000, "partial offer")
+    assert host_seal(world, WATER) == {CORAL: 2}
+    assert g1.node.player.quantity(CORAL) == 3 and g1.node.player.quantity(STONE) == 2, g1.node.player.counts()
+    assert offer(g2, WATER, {CORAL: 1})                     # nothing needed: refused, nothing taken
+    run_until(world, lambda: settled(world), 5000, "refusal")
+    assert g2.node.player.quantity(CORAL) == 5 and any("already has" in n for n in g2.node.notes), g2.node.notes
+    # The host's quest is not at the tablet's stage: refused.
+    world.games[0].node.quests["priestess_quest"]["current_stage"] = 5
+    assert offer(g2, PRIESTESS, {RUBY: 1})
+    run_until(world, lambda: settled(world), 5000, "stage refusal")
+    assert g2.node.player.quantity(RUBY) == 2 and host_seal(world, PRIESTESS) == {}
+    assert any("not taking" in n for n in g2.node.notes), g2.node.notes
+    # The ruins tablet has no offering in the game (its interaction is off): refused.
+    assert offer(g2, RUINS, {STONE: 1})
+    run_until(world, lambda: settled(world), 5000, "ruins refusal")
+    assert g2.node.player.quantity(STONE) == 2 and host_seal(world, RUINS) == {}
+    check_mirrors(world)
+    assert {i: total(world, i) for i in range(KEY)} == before
+    print("PASS: only what the tablet still needs is taken; refused offerings (full, wrong stage, ruins) cost nothing")
+
+
+def test_lossy_network():
+    for seed in range(3):
+        world = start(10 + seed, loss=0.2, dup=0.15, jitter=60)
+        before = {i: total(world, i) for i in range(KEY)}
+        for _ in range(3):
+            offer(world.games[1], WATER, {CORAL: 1})
+            offer(world.games[2], WATER, {PEARL: 1})
+            world.run(300)
+        offer(world.games[2], PRIESTESS, {RUBY: 1})
+        run_until(world, lambda: settled(world), 40000, "lossy offers")
+        world.run(2000)
+        assert host_seal(world, WATER) == {CORAL: 2, PEARL: 1}, host_seal(world, WATER)
+        assert host_seal(world, PRIESTESS) == {RUBY: 1}
+        check_mirrors(world)
+        assert {i: total(world, i) for i in range(KEY)} == before
+        assert sum(fires(world, WATER).values()) == 1 and sum(fires(world, PRIESTESS).values()) == 1, \
+            (fires(world, WATER), fires(world, PRIESTESS))
+        assert world.games[2].node.ground.count(KEY) == 1, "the priestess's key goes to the player who finished"
+    print("PASS: 20% loss, 15% duplication and jitter: every item once, the host's tablets everywhere, each ending once")
+
+
+def test_race_for_the_last_slot():
+    world = start(3)
+    host = world.games[0].node
+    host.seals[WATER].add(CORAL, 2)
+    host.seals[WATER].add(PEARL, 0)
+    world.run(2000)
+    check_mirrors(world)
+    before = {i: total(world, i) for i in range(KEY)}
+    offer(world.games[1], WATER, {PEARL: 1})
+    offer(world.games[2], WATER, {PEARL: 1})
+    run_until(world, lambda: settled(world), 8000, "race")
+    world.run(1000)
+    assert host_seal(world, WATER) == {CORAL: 2, PEARL: 1}
+    paid = {slot: 3 - world.games[slot].node.player.quantity(PEARL) for slot in (1, 2)}
+    assert sorted(paid.values()) == [0, 1], paid
+    winner = 1 if paid[1] else 2
+    f = fires(world, WATER)
+    assert f[winner] == 1 and sum(f.values()) == 1, f
+    assert {i: total(world, i) for i in range(KEY)} == before
+    check_mirrors(world)
+    print("PASS: two players race for the last slot: one is taken and finishes the tablet once, the other keeps the item")
+
+
+def test_completion_once_and_handover():
+    world = start(4)
+    g1, g2, host = world.games[1], world.games[2], world.games[0]
+    host.node.seals[WATER].add(CORAL, 2)
+    world.run(2000)
+    offer(g1, WATER, {PEARL: 1})
+    run_until(world, lambda: settled(world), 5000, "finish")
+    assert fires(world, WATER) == {0: 0, 1: 1, 2: 0}
+    assert g1.node.mist["arbitrary_quest_to_progress"] is g1.node.quests["water_quest"]
+    # While guest 1 watches its scene the tablet is full: the host's own offering does not start the ending again...
+    before = host.node.player.quantity(CORAL)
+    offer(host, WATER, {CORAL: 1})
+    assert host.node.player.quantity(CORAL) == before and fires(world, WATER)[0] == 0, host.node.notes
+    # ...and neither does another guest's.
+    offer(g2, WATER, {CORAL: 1})
+    run_until(world, lambda: settled(world), 5000, "second finisher")
+    assert fires(world, WATER) == {0: 0, 1: 1, 2: 0} and g2.node.player.quantity(CORAL) == 5
+    # Guest 1 leaves before its step reached the host: the tablet can be finished by the next player.
+    world.net.partition(0, 1)
+    world.run(12000)
+    offer(g2, WATER, {CORAL: 1})
+    run_until(world, lambda: settled(world) or seals_debug(g2)["offers"] == 0, 8000, "handover")
+    world.run(1000)
+    assert fires(world, WATER) == {0: 0, 1: 1, 2: 1}, fires(world, WATER)
+    # Once the step is in the host's quest log the tablet is closed for everyone.
+    world.net.partition(0, 1, False)
+    host.node.quests["water_quest"]["current_stage"] = 2
+    offer(g2, WATER, {CORAL: 1})
+    run_until(world, lambda: settled(world), 8000, "after the step")
+    assert fires(world, WATER)[2] == 1 and g2.node.player.quantity(CORAL) == 5
+    print("PASS: a full tablet is finished by one player; the host and others stay out; a player who leaves hands it over")
+
+
+def test_guest_away_mid_request():
+    world = start(5)
+    g1 = world.games[1]
+    world.net.block(0, 1)                 # the host's answers do not reach guest 1 for 14 s
+    offer(g1, WATER, {CORAL: 2})
+    world.run(14000)
+    assert host_seal(world, WATER) == {CORAL: 2} and g1.node.player.quantity(CORAL) == 5
+    world.net.block(0, 1, False)
+    run_until(world, lambda: settled(world), 15000, "rejoin")
+    world.run(1000)
+    assert g1.node.player.quantity(CORAL) == 3 and host_seal(world, WATER) == {CORAL: 2}
+    check_mirrors(world)
+    print("PASS: a guest away for 14 s with an answer outstanding pays once when it comes back")
+
+
+def test_guest_game_dies_mid_request():
+    world = start(6)
+    old = world.games[1]
+    world.net.block(0, 1)
+    offer(old, WATER, {CORAL: 2})
+    run_until(world, lambda: host_seal(world, WATER) == {CORAL: 2}, 5000, "host applied")
+    # The guest's game dies before the answer: it comes back from its record on the host.
+    world.net.helpers[1].alive = False
+    del world.games[1]
+    world.net.block(0, 1, False)
+    world.run(12000)
+    game = world.start(1)
+    game.feature = Driver(game)
+    for slot in game.node.player.slots:
+        slot["remove"](slot["count"])
+    record = world.games[0].node.store["uid-1"]["data"]["inventory"]
+    for s in record:
+        if s["item"]:
+            game.node.player.add(NAMES.index(s["item"]["item_id"]), s["count"])
+    world.run(5000)
+    assert game.node.player.quantity(CORAL) == 3, "duplicated or lost: " + str(game.node.player.counts())
+    assert host_seal(world, WATER) == {CORAL: 2}
+    check_mirrors(world)
+    print("PASS: a guest whose game dies mid-request reloads a record without the items the tablet took")
+
+
+def restart_host(world, saved, save_name=None):
+    """The host's game restarts from its save: tablets (and quests) as saved, the commit next to it read back."""
+    world.net.helpers[0].alive = False
+    del world.games[0]
+    world.run(500)
+    game = world.start(0)
+    game.feature = Driver(game)
+    for s, counts in saved.items():
+        game.node.seals[s].load(counts)
+    if save_name:
+        game.node.interp.call("mistrimulti_seals_game_loaded", gml.GStruct(save_path="C:/saves/" + save_name))
+    for slot in range(1, 3):
+        checkpoint(world, slot)
+    return game
+
+
+def save_host(world, name):
+    world.games[0].node.interp.call("mistrimulti_seals_game_saving", gml.GStruct(save_path="C:/saves/" + name))
+    return {s: world.games[0].node.seals[s].counts() for s in SEALS}
+
+
+def test_host_restart_lost_request():
+    world = start(7)
+    g1 = world.games[1]
+    saved = save_host(world, "slot1")
+    world.net.partition(0, 1)
+    offer(g1, WATER, {CORAL: 1})          # never reaches this host
+    world.run(1000)
+    restart_host(world, saved, "slot1")
+    world.net.partition(0, 1, False)
+    run_until(world, lambda: settled(world) and host_seal(world, WATER) == {CORAL: 1}, 20000, "asked again")
+    world.run(1000)
+    assert g1.node.player.quantity(CORAL) == 4 and host_seal(world, WATER) == {CORAL: 1}
+    check_mirrors(world)
+    print("PASS: an offer lost with a host restart is asked again and applied once by the new host")
+
+
+def test_host_restart_rolls_back():
+    world = start(8)
+    g1, g2 = world.games[1], world.games[2]
+    saved = save_host(world, "slot1")
+    offer(g1, WATER, {CORAL: 2})
+    run_until(world, lambda: settled(world), 5000, "paid")
+    assert g1.node.player.quantity(CORAL) == 3
+    # The host crashes and comes back from the save made before the offer: the new host takes the corals again.
+    restart_host(world, saved, "slot1")
+    run_until(world, lambda: settled(world) and host_seal(world, WATER) == {CORAL: 2}, 20000, "taken again")
+    world.run(1000)
+    assert g1.node.player.quantity(CORAL) == 3, g1.node.player.counts()
+    check_mirrors(world)
+    # Again, but before guest 1 asks, another player fills the slot on the new host: guest 1 gets its corals back.
+    saved = save_host(world, "slot2")
+    saved[WATER] = {}
+    restart_host(world, saved, "nothing")
+    world.games[0].node.seals[WATER].add(CORAL, 2)          # the host's own offering, in its new session
+    run_until(world, lambda: settled(world) and g1.node.player.quantity(CORAL) == 5, 20000, "given back")
+    world.run(1000)
+    assert g1.node.player.quantity(CORAL) == 5, g1.node.player.counts()
+    assert host_seal(world, WATER) == {CORAL: 2}
+    check_mirrors(world)
+    print("PASS: a host that restarts from an older save takes a paid offering again, or gives it back when the slot is full")
+
+
+def test_host_restart_from_saved_ledger():
+    world = start(9)
+    g1 = world.games[1]
+    offer(g1, WATER, {CORAL: 2})
+    run_until(world, lambda: settled(world), 5000, "paid")
+    saved = save_host(world, "slot1")
+    assert saved[WATER] == {CORAL: 2}
+    restart_host(world, saved, "slot1")
+    run_until(world, lambda: settled(world), 20000, "replayed")
+    world.run(2000)
+    assert host_seal(world, WATER) == {CORAL: 2} and g1.node.player.quantity(CORAL) == 3
+    assert world.games[0].node.rt["seals"]["stats"]["replays"] >= 1, "the ledger was not restored from the commit"
+    # A commit of another day is not used.
+    DISK.clear()
+    print("PASS: a host restarted from a save after the offer answers from its committed ledger: nothing taken twice")
+
+
+def test_join_sees_host_tablets_and_host_vanilla():
+    world = make_world(11, guests=1)
+    host = world.games[0]
+    offer(host, WATER, {CORAL: 2})              # the host's own offering is the game's
+    assert host_seal(world, WATER) == {CORAL: 2} and host.node.player.quantity(CORAL) == 3
+    world.run(3000)
+    check_mirrors(world)
+    game = world.start(2, SealNode)             # a guest that joins later
+    game.feature = Driver(game)
+    world.run(3000)
+    check_mirrors(world)
+    offer(host, WATER, {PEARL: 1})
+    assert fires(world, WATER)[0] == 1, "the host's own offering no longer finishes the tablet"
+    world.run(2000)
+    check_mirrors(world)
+    print("PASS: the host offers through the game itself; joiners and guests see the host's tablets after each change")
+
+
+def test_single_player_untouched():
+    world = make_world(12, guests=1)
+    node = world.games[1].node
+    for mode, enabled in (("join", False), ("", False), ("host", False)):
+        node.rt["mode"], node.rt["enabled"] = mode, enabled
+        assert press(world.games[1], WATER) is None
+        assert not isinstance(node.tablets[WATER]["complete_donation"], gml.Function), "patched outside multiplayer"
+    node.rt["mode"], node.rt["enabled"] = "join", True
+    ctx = gml.GStruct(local_key="misc_local/inspect", subject=node.tablets[WATER])
+    assert node.interp.call("mistrimulti_seals_press", ctx) is None
+    assert not isinstance(node.tablets[WATER]["complete_donation"], gml.Function), "patched on inspect"
+    print("PASS: single player and other presses keep the game's own tablet")
+
+
+def test_guest_held_until_synced():
+    DISK.clear()
+    world = World(13, {0: SealNode, 1: SealNode})
+    for game in world.games.values():
+        game.feature = Driver(game)
+        game.node.player.add(CORAL, 2)
+    assert press(world.games[1], WATER) is False and any("Waiting" in n for n in world.games[1].node.notes)
+    world.run(3000)
+    assert press(world.games[1], WATER) is None
+    print("PASS: a guest that has not received the host's tablets yet is held")
+
+
+def test_hostile_requests():
+    world = start(14)
+    g1 = world.games[1]
+    bad = [{"k": "x", "s": 9, "it": [{"it": item_json(CORAL), "n": 1}]},
+           {"k": "x", "s": WATER, "it": [{"it": item_json(CORAL), "n": 5000}]},
+           {"k": "x", "s": WATER, "it": [{"it": {"item_id": "nope"}, "n": 1}]},
+           {"k": "", "s": WATER, "it": [{"it": item_json(CORAL), "n": 1}]},
+           {"k": "x", "s": WATER, "it": []}, {"s": WATER}, "text"]
+    for data in bad:
+        g1.node.call("mistrimulti_event_request", "seal_offer", data)
+    world.run(4000)
+    assert host_seal(world, WATER) == {} and world.games[0].node.rt["seals"]["stats"]["rejected"] >= len(bad)
+    # A state from a guest is ignored; a malformed one from the host too.
+    g2 = world.games[2].node
+    g2.interp.call("mistrimulti_seals_state_event", 1, gml.from_json({"st": [[["coral", 2]], [], []]}), gml.GStruct())
+    g2.interp.call("mistrimulti_seals_state_event", 0, gml.from_json({"st": [[["coral", -2]], [], []]}), gml.GStruct())
+    assert g2.seals[WATER].counts() == {}
+    print("PASS: hostile requests and states are refused and change nothing")
+
+
+TESTS = [test_guest_offer_applied_once, test_more_than_needed_and_refusals, test_lossy_network, test_race_for_the_last_slot,
+         test_completion_once_and_handover, test_guest_away_mid_request, test_guest_game_dies_mid_request,
+         test_host_restart_lost_request, test_host_restart_rolls_back, test_host_restart_from_saved_ledger,
+         test_join_sees_host_tablets_and_host_vanilla, test_single_player_untouched, test_guest_held_until_synced,
+         test_hostile_requests]
+
+if __name__ == "__main__":
+    names = sys.argv[1:]
+    for t in TESTS:
+        if not names or t.__name__ in names:
+            t()
+    sys.exit(0)

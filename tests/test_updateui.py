@@ -263,6 +263,18 @@ def test_click_waits_for_the_launcher_and_gives_up():
     print("PASS: update ui: a command the launcher never picks up ends in a plain message and the button comes back")
 
 
+def test_click_then_launcher_dies_does_not_hang():
+    env = make()
+    env.frames(70)
+    env.launcher.alive = False
+    tap(env)
+    launcher_dies(env)
+    env.us += 11_000_000
+    env.frames(30)
+    assert label_text(env).startswith("The launcher did not answer"), label_text(env)
+    print("PASS: update ui: a click followed by the launcher going away does not show 'Starting the update...' forever")
+
+
 def test_stale_result_of_an_older_run_is_not_shown_as_the_new_one():
     env = make()
     env.launcher.set(us="failed", ue=5, um="Old failure", ur=4)
@@ -415,7 +427,7 @@ def test_minimum_screen_layout():
 
 
 ALL = [test_versions, test_fields_are_clean, test_label_is_always_there_and_button_follows_the_release,
-       test_click_sends_one_update_command_and_progress_is_plain_words, test_click_waits_for_the_launcher_and_gives_up,
+       test_click_sends_one_update_command_and_progress_is_plain_words, test_click_waits_for_the_launcher_and_gives_up, test_click_then_launcher_dies_does_not_hang,
        test_stale_result_of_an_older_run_is_not_shown_as_the_new_one, test_click_guards, test_where_it_shows,
        test_fallback_without_the_games_text_node, test_nothing_can_throw, test_in_world_badge_and_note, test_minimum_screen_layout]
 

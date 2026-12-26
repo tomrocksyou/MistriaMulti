@@ -812,6 +812,36 @@ def test_item_drop_and_claim():
     print("PASS: world items: published after 2 s, mirrored to every player, claimed by exactly one, private pickups need no traffic")
 
 
+def test_items_a_scene_drops_stay_with_each_viewer():
+    # Every player watches a story scene in their own game (the tree scene leaves an axe on the ground). Real game 1.0.9:
+    # each game published its axe, so the world had one axe per viewer. A scene's items stay the viewer's own.
+    world = make_world(91, jitter=30, loss=0.05)
+    settle(world, 4000)
+    host, g1 = (world.games[i].node for i in (0, 1))
+    for node in (host, g1):
+        node.scene = True
+        node.interp.builtins["MIST"] = gml.GStruct(is_running=lambda node=node: node.scene)
+    world.run(600)
+    host.drop("sword", 1, 120, 120)
+    g1.drop("sword", 1, 120, 120)
+    world.run(600)
+    for node in (host, g1):
+        node.scene = False
+    late = g1.drop("sword", 1, 130, 120)          # dropped by the scene's clean-up, just after it ended
+    world.run(4000)
+    assert table_units(world, "sword") == 0, "a scene's item was shared"
+    assert len(host.instances) == 1 and len(g1.instances) == 2, (len(host.instances), len(g1.instances))
+    assert len(world.games[2].node.instances) == 0, "a player who did not watch got a copy"
+    # The viewer picks its own copy up with no traffic, and a normal drop later is shared again.
+    g1.chase(late)
+    world.run(300)
+    assert g1.player.total("sword") == 1
+    g1.drop("potion", 2, 100, 100)
+    world.run(3500)
+    assert table_units(world, "potion") == 2
+    print("PASS: world items: what a cutscene drops stays with each viewer (no copy per viewer in the world), later drops are shared")
+
+
 def test_claim_races_under_faults():
     for seed in (91, 92, 93, 94, 95):
         world = make_world(seed, jitter=60, loss=0.12, dup=0.12)
@@ -833,6 +863,62 @@ def test_claim_races_under_faults():
         conserved(world, "coin", total, f"races {seed}")
         clean(world, f"races {seed}")
     print("PASS: 5 randomised pickup races under 12% loss/duplication: every item reaches exactly one player")
+
+
+def test_a_guest_away_keeps_one_copy_of_its_drops():
+    # A guest that was out of reach gets the host's item table again. Its own dropped items must stay what they are: the
+    # table's, not private items to publish a second time (which made two of everything it had dropped).
+    for seed, pending, claimed in ((95, False, False), (96, True, False), (97, False, True), (98, True, True)):
+        world = make_world(seed, jitter=20)
+        settle(world, 4000)
+        host, g1 = world.games[0].node, world.games[1].node
+        g1.drop("apple", 5, 100, 100)
+        if pending:                                 # cut off while the publication is still unanswered
+            for _ in range(400):
+                world.run(10)
+                if g1.rt["dr"]["pending"]:
+                    break
+            assert g1.rt["dr"]["pending"] == 1
+            world.run(100)
+        else:
+            world.run(3500)
+        world.net.partition(0, 1)
+        world.run(13000)
+        if claimed:
+            host.chase(next(iter(host.instances.values())))
+            world.run(1000)
+            assert host.player.total("apple") == 5
+        world.net.partition(0, 1, False)
+        settle(world, 15000)
+        left = 0 if claimed else 5
+        assert table_units(world, "apple") == left, (seed, table_units(world, "apple"))
+        counts = [len(game.node.instances) for game in world.games.values()]
+        assert counts == [left // 5] * 3, (seed, counts)
+        conserved(world, "apple", 5, f"away {seed}")
+        if not claimed:                             # and it is still claimed once
+            g1.chase(next(iter(g1.instances.values())))
+            settle(world, 4000)
+            assert g1.player.total("apple") == 5 and table_units(world, "apple") == 0
+            assert [len(game.node.instances) for game in world.games.values()] == [0, 0, 0]
+            conserved(world, "apple", 5, f"away claim {seed}")
+    print("PASS: a guest cut off and back keeps one copy of its drops (published, unanswered, or claimed meanwhile)")
+
+
+def test_a_thrown_shared_item_is_not_taken_by_a_chest():
+    # obj_item.step (obj_item.gml): an item the player threw goes into a chest it touches as soon as that chest has room.
+    # A shared item must not: the table would still hold it, and somebody could claim it a second time.
+    world = make_world(99, chests={A: {}}, jitter=20)
+    settle(world, 4000)
+    host, g1 = world.games[0].node, world.games[1].node
+    inst = g1.drop("apple", 5, 100, 100, thrown=True)      # the chest it lies against is full
+    world.run(4000)
+    assert table_units(world, "apple") == 5
+    if inst["thrown_by_ari"] and inst["kill_timer"] == -1:  # room is made: what the game's step then does
+        g1.inv(A).slots[0]["add"](make_item("apple"), 5)
+        g1.instances.pop(inst["uid"])
+    settle(world, 4000)
+    conserved(world, "apple", 5, "thrown")
+    print("PASS: a shared item that was thrown does not slide into a chest and stay in the table too")
 
 
 def test_day_change_and_lost_items():
@@ -1084,8 +1170,31 @@ def test_loot_seed():
     print("PASS: loot seed: every game seeds a roll from the host's seed and the source, restores randomness, new seed each day")
 
 
+def test_loot_seed_names_the_floor():
+    """Every mine floor is the same location, and floors of the same premade room put their chests and rocks on the same cells:
+    the loot roll must also follow the floor (the room key names the run and floor), or a chest gives the same loot on every
+    floor of the day."""
+    world = make_world(121, jitter=20)
+    settle(world, 4000)
+    host = world.games[0].node
+    seeds = {}
+    for key in ("Dungeon:main:r7f3", "Dungeon:main:r7f4"):
+        host.interp.builtins["mistrimulti_room_key"] = lambda key=key: key
+        host.seeds.clear()
+        host.interp.call("mistrimulti_drops_treasure", gml.GStruct(x=64, y=96))
+        host.interp.call("mistrimulti_drops_rock", gml.GStruct(result="rock", destroyed=True, burn=False, effect_override=None,
+                                                               node=gml.GStruct(top_left_x=4, top_left_y=6)))
+        seeds[key] = [s for s in host.seeds if s[0] == "seed"]
+    host.interp.builtins["mistrimulti_room_key"] = lambda: ROOM
+    a, b = seeds.values()
+    assert len(a) == 2 and len(b) == 2, seeds
+    assert a[0] != b[0], "the same chest cell on another floor rolls the same loot"
+    assert a[1] != b[1], "the same rock cell on another floor rolls the same drops"
+    print("PASS: loot seed: the same cell on another mine floor rolls other loot")
+
+
 def main():
-    if len(sys.argv) > 1:                     # python3 tests/test_containers.py test_basic test_gift
+    if len(sys.argv) > 1:                    # python3 tests/test_containers.py test_basic test_gift
         for name in sys.argv[1:]:
             globals()[name]()
         return
@@ -1100,7 +1209,10 @@ def main():
     test_host_restart()
     test_snapshot_on_join_and_open()
     test_item_drop_and_claim()
+    test_items_a_scene_drops_stay_with_each_viewer()
     test_claim_races_under_faults()
+    test_a_guest_away_keeps_one_copy_of_its_drops()
+    test_a_thrown_shared_item_is_not_taken_by_a_chest()
     test_day_change_and_lost_items()
     test_leaving_and_entering_a_room_keeps_one_copy()
     test_items_inside_a_building_are_shared()
@@ -1108,6 +1220,7 @@ def main():
     test_gift()
     test_shipping_bins_are_shared()
     test_loot_seed()
+    test_loot_seed_names_the_floor()
     test_exact_conservation_under_faults()
     print("all container tests passed")
 

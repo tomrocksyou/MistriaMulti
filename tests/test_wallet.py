@@ -396,6 +396,22 @@ def test_filter_gating():
     print("PASS: the filter ignores other players, bad values, character creation and a disabled mod, and floors like the game")
 
 
+def test_very_large_amounts():
+    # One change larger than a single request may carry (100,000,000): a guest's game still applied it, so all of it
+    # has to reach the pool, both the income and the spend.
+    world = start_world(75, jitter=20)
+    g1 = world.games[1]
+    earn(g1, 250_000_000)
+    settle(world, 3000)
+    assert pool(world) == START + 250_000_000, (pool(world), golds(world))
+    assert spend(g1, 220_000_000)
+    settle(world, 3000)
+    assert pool(world) == START + 30_000_000, (pool(world), golds(world))
+    check_conserved(world, START, "large")
+    clean(world, "large")
+    print("PASS: a change larger than one request may carry reaches the pool in full")
+
+
 def test_alone():
     world = make_world(80, guests=0)
     world.saved_gold = START
@@ -564,7 +580,7 @@ def test_empty_bins_and_payments_around_the_end_of_day():
 
 TESTS = [test_mirror_and_basic, test_concurrent_spending, test_exactly_once_under_faults, test_overdraw_fuzz,
          test_guest_away_and_back, test_late_joiner_snapshot, test_host_restart, test_hostile_requests, test_filter_gating,
-         test_alone, test_bins_are_shared, test_day_end_host_first, test_day_end_guest_first,
+         test_very_large_amounts, test_alone, test_bins_are_shared, test_day_end_host_first, test_day_end_guest_first,
          test_day_end_faults_and_next_day, test_empty_bins_and_payments_around_the_end_of_day]
 
 

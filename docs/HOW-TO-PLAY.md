@@ -40,13 +40,16 @@ Start the game from Steam as usual.
   world, friends get your world as of your last save, so sleep once first. If a friend sees "The host has started a new world but has
   not saved it yet", just sleep or save once and have them press **Join again**.
   When you start a **new** world you also choose how hearts with villagers work: each player's own (recommended) or shared.
-  Dating and marriage are always per player, and two players can't date or marry the same villager.
+  Dating and marriage are always per player, and several players may date and marry the same villager if they like: in your
+  game they are your partner, in the others' games they are a friend who lives at the farm.
 - **Join:** **Multiplayer** on the title screen (or New Game > **Multiplayer**) > **Join a game**. Pick the host from the list, or choose **Type an address** and type
   the host's `100.` address. Type the password if asked. The host's world downloads and opens.
   **A character per world:** on **New Game** you make a new character for that world in the game's character editor (your solo
   characters are never used or changed). If you already have a character in that world you are asked **Keep mine** or **New
   character**; if you have several, a list lets you pick one. On **Load Game** you carry on with the character you already have
   there, with no editor. A new character gets the same first tools and seeds a new player gets.
+- **Who may build:** a new world asks whether everyone or only the host may place, move and pick up furniture and buildings.
+  The host can switch it at any time with **Shift+F6** (F8 shows the current choice).
 - **Hosts only, for testing:** press **Ctrl+F6** in a world to unlock the mines early for everyone (see `docs/DEVTOOLS.md`).
 
 Singleplayer stays separate: choosing **Singleplayer** uses your normal saves, which multiplayer never touches.

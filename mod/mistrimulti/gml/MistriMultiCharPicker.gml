@@ -30,9 +30,35 @@ function mistrimulti_history_meta(core) {
     return { name: string(c.character.name), day: string(c.day), gold: c.stats.gold };
 }
 
-// Two copies of one character have the same signature; the character changes whenever it uploads.
+// Two copies of one character have the same signature; the character changes whenever it uploads. The core record itself is part
+// of it: revisions start again at 0 for every new character, so a second character with the same name, made on the same day, had
+// the signature of the first, and "New character" then dropped it as a copy already in the history (it was lost).
 function mistrimulti_history_sig(core, progress) {
-    return string(core.revision) + ":" + string(progress == undefined ? -1 : progress.revision) + ":" + string(core.data.day) + ":" + string(core.data.character.name);
+    return string(core.revision) + ":" + string(progress == undefined ? -1 : progress.revision) + ":" + string(core.data.day) + ":" + string(core.data.character.name)
+        + ":" + mistrimulti_history_canon(core.data);
+}
+
+// A text of a value that does not depend on the order of a struct's keys (records are compared after different file round trips).
+function mistrimulti_history_canon(v) {
+    if (is_struct(v)) {
+        var names = struct_get_names(v);
+        for (var i = 1; i < array_length(names); i++) {
+            for (var j = i; j > 0 && names[j] < names[j - 1]; j--) {
+                var held = names[j];
+                names[j] = names[j - 1];
+                names[j - 1] = held;
+            }
+        }
+        var text = "{";
+        for (var i = 0; i < array_length(names); i++) text += (i > 0 ? "," : "") + json_stringify([names[i]]) + ":" + mistrimulti_history_canon(v[$ names[i]]);
+        return text + "}";
+    }
+    if (is_array(v)) {
+        var text = "[";
+        for (var i = 0; i < array_length(v); i++) text += (i > 0 ? "," : "") + mistrimulti_history_canon(v[i]);
+        return text + "]";
+    }
+    return json_stringify([v]);
 }
 
 // A slot file that holds a complete, valid character of this identity in this world, or undefined.
@@ -69,6 +95,19 @@ function mistrimulti_history_read(uid) {
         }
     }
     return items;
+}
+
+// The highest generation number in the history (0 without one). It grows whenever another character becomes the current one
+// ("New character" or choosing an earlier one), so a host save commit can tell that the current character is not the committed one.
+function mistrimulti_history_top(uid) {
+    var top = 0;
+    for (var slot = 1; slot <= mistrimulti_history_limit(); slot++) {
+        var path = mistrimulti_history_path(uid, slot);
+        if (!file_exists(path)) continue;
+        var file = try_read_json_file(path);
+        if (is_struct(file) && is_real(file[$ "seq"])) top = max(top, file.seq);
+    }
+    return top;
 }
 
 // Puts a character into the history: into `slot`, or (slot < 0) into a free slot, else over the oldest generation.
@@ -158,7 +197,7 @@ function mistrimulti_history_swap(uid, slot) {
         if (item == undefined || core == undefined) return false;
         var progress = mistrimulti_progress_load(uid);
         mistrimulti_history_write(mistrimulti_history_base(uid) + ".swap.json", { v: 1, core: core, progress: progress });
-        // The one-partner rule applies to a character that comes back like to any record the host stores.
+        // The romance registry follows a character that comes back like any record the host stores (nothing in it is changed).
         mistrimulti_romance_arbitrate(uid, item.core.data);
         if (!mistrimulti_player_store(uid, item.core.revision, item.core.data)) return false;
         var chosen = item.progress != undefined ? item.progress

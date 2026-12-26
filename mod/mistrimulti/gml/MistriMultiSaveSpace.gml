@@ -164,6 +164,7 @@ function mistrimulti_savespace_chosen(kind, multiplayer, arg) {
         }
         return;
     }
+    mistrimulti_menu_leave_multiplayer();   // a session left from backing out after "Start playing" must not go on
     if (!mistrimulti_savespace_try_set(false)) return;
     if (kind == "new") s.orig_enter_game(arg);
     else s.orig_transition_to(Menu.Load);
@@ -172,6 +173,8 @@ function mistrimulti_savespace_chosen(kind, multiplayer, arg) {
 // The player chose to start playing (the launcher hosts, or the host's world was downloaded): switch to the multiplayer saves.
 function mistrimulti_savespace_enter(kind, arg) {
     var s = __mistrimulti_savespace();
+    s.new_world = false;                                   // nothing of a New world that was abandoned carries over
+    global.__mistrimulti_new_world_options = undefined;
     var mode_before = mistrimulti_savespace_mode();   // read before the save folder switch, kept for the session
     if (!mistrimulti_savespace_try_set(true)) {
         mistrimulti_menu_send("stop", undefined);
@@ -191,12 +194,27 @@ function mistrimulti_savespace_newest_world() {
     return Setup.save_manager.manifest.get(paths[0]);
 }
 
+// The downloaded world of this join (its game id, told by the launcher), or the newest one when nothing was told. A guest keeps
+// the worlds of every host it has played with, and the newest of those need not be the one just downloaded.
+function mistrimulti_savespace_joined_world() {
+    var id = __mistrimulti_savespace()[$ "joined_world"];
+    if (is_real(id) && id > 0) {
+        var paths = Setup.save_manager.get_saves_ordered();
+        for (var i = 0; i < array_length(paths); i++) {
+            var bundle = Setup.save_manager.manifest.get(paths[i]);
+            if (string(bundle[$ "game_ident"]) == string(id)) return bundle;
+        }
+    }
+    return mistrimulti_savespace_newest_world();
+}
+
 // New Game -> Multiplayer. A guest enters the host's world (downloaded by the manager or at game start).
 // A host with an earlier multiplayer world chooses between continuing it and starting a new one.
 function mistrimulti_savespace_enter_multiplayer(new_state) {
     var s = __mistrimulti_savespace();
     var world = mistrimulti_savespace_newest_world();
     if (mistrimulti_savespace_mode() == "join") {
+        world = mistrimulti_savespace_joined_world();
         if (world == undefined) {
             mistrimulti_savespace_try_set(false);
             mistrimulti_menu_send("stop", undefined);
@@ -231,10 +249,25 @@ function mistrimulti_world_options_ask(new_state) {
 }
 
 function mistrimulti_world_options_hearts(choice, new_state) {
+    var opts = mistrimulti_world_options_pending() ?? mistrimulti_world_options_default();
+    opts.hearts = choice;
+    mistrimulti_world_options_pending(opts);
+    mistrimulti_savespace_later(mistrimulti_world_options_ask_build, new_state);   // after this popup has closed
+}
+
+// Who may place, move and pick up furniture and buildings (MistriMultiRanch.gml; the host can change it later with SHIFT+F6).
+function mistrimulti_world_options_ask_build(new_state) {
+    var mcp = new MultipleChoicePopup("mistrimulti/opt_build_title");
+    mcp.option("mistrimulti/opt_build_all", mistrimulti_world_options_build, ["all", new_state]);
+    mcp.option("mistrimulti/opt_build_host", mistrimulti_world_options_build, ["host", new_state]);
+    mistrimulti_widen_choices(mcp);
+}
+
+function mistrimulti_world_options_build(choice, new_state) {
     var s = __mistrimulti_savespace();
     var opts = mistrimulti_world_options_pending() ?? mistrimulti_world_options_default();
     s.new_world = true;   // the host starts a NEW world: MistriMultiMenu.gml saves it early so friends can join it
-    opts.hearts = choice;
+    opts.build = choice;
     mistrimulti_world_options_pending(opts);
     mmapi_log_info("mistrimulti", "New world options: " + json_stringify(opts));
     s.orig_enter_game(new_state);
@@ -385,6 +418,7 @@ function mistrimulti_title_entered(ctx) {
     s.choosing = false;
     s.choose_popup = undefined;
     s.new_world = false;
+    s.joined_world = 0;
     s.mode = "";
     s.entry = "";
     var rt = __mistrimulti_runtime();
@@ -408,6 +442,9 @@ function mistrimulti_local_missing(value, ctx) {
         case "mistrimulti/opt_hearts_title": return "Hearts with villagers";
         case "mistrimulti/opt_hearts_own": return "Own (Recommended)";
         case "mistrimulti/opt_hearts_shared": return "Shared";
+        case "mistrimulti/opt_build_title": return "Furniture and buildings";
+        case "mistrimulti/opt_build_all": return "Everyone";
+        case "mistrimulti/opt_build_host": return "Host only";
         case "mistrimulti/no_world_title": return "No world to join yet";
         case "mistrimulti/no_world_body": return "The host's world was not found on this computer. Choose Multiplayer and Join a game again.";
         case "mistrimulti/offline_title": return "Multiplayer is offline";

@@ -21,6 +21,9 @@ Implemented:
 - Ranch sync (written against the game's scripts, not yet run in the game): animals, the farm pet, barn products, furniture,
   blueprints, new buildings, floors/wallpapers, apiaries and terrariums, farm expansion and house upgrades are host-owned;
   guests pay only when the host agrees (`docs/SYNC-RANCH.md`).
+- Furniture and decorations (`docs/SYNC-FURNITURE.md`, not yet run in the game): picking up is a host request (first player
+  wins, the item to that player once), rugs and things on tables are shared, and a world option lets the host keep placing,
+  moving and picking up furniture and buildings to itself (Shift+F6).
 - The inside of player buildings (greenhouse crops and water, furniture, machines and chests in barns, coops, the greenhouse
   and the mini museum) is shared, with buildings named by their place on the farm instead of by the game's `dyn_index`
   (`docs/SYNC-BUILDINGS.md`, not yet run in the game).
@@ -50,12 +53,12 @@ Implemented:
   downloads the host's world). No host/join step to run first (`docs/SYNC-MENU.md`; verified in the game).
 - F8 displays connection status in game.
 - Host-owned time, date and weather; the day ends once every player is asleep (`docs/SYNC-CLOCK.md`; verified in the game).
-- Mines: one shared run (same itinerary and floors for everyone), host-owned monster health with one kill and one drop set, and shared rocks, chests and ladders (`docs/SYNC-DUNGEON.md`, not yet run in the game).
+- Mines: one shared run (same itinerary and floors for everyone), host-owned monster health with one kill and one drop set, monster movement from one game per floor, monster projectiles and the sap's children seen by everybody, and shared rocks, chests and ladders (`docs/SYNC-DUNGEON.md`, not yet run in the game).
 - World story (story quests, the cutscenes and facts that open the map), villager schedules steered by the host, cutscenes as private
   viewings, festivals as a function of the shared date (`docs/SYNC-STORY.md`, not yet tried in the game).
 
-This is not feature-complete co-op. Not shared: monster movement in the mines (each player sees their own copy; health and
-kills are shared), the seal and boss rooms, villagers' exact paths and seats (room and activity agree), and story rewards
+This is not feature-complete co-op. Not shared: knockback and flinch of mines monsters hit by another player (movement,
+health, kills, projectiles and the sap's children are shared), the seal and boss rooms, villagers' exact paths and seats (room and activity agree), and story rewards
 for players who did not do the step. What has been confirmed in the real game is listed under Status above; the
 "not yet run in the game" notes in this list are kept current as features are tried.
 

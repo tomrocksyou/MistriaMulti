@@ -37,7 +37,7 @@ function __mistrimulti_renown() {
     var w = r[$ "renown"];
     if (!is_struct(w) || w.stream != r.ev.stream) {
         w = { stream: r.ev.stream, pool: undefined, dirty: false, snaps: array_create(8, false), known: undefined, queue: [],
-            pending: {}, resync: false, based: false };
+            pending: {}, resync: false, ask: undefined, based: false };
         r.renown = w;
     }
     return w;
@@ -195,9 +195,13 @@ function __mistrimulti_renown_target(w) {
 // A game that is behind the pool gets the difference as one carrier. A game that is ahead keeps its level (rewards are never
 // taken back or given twice). The first time a guest sees the pool with no renown of its own it simply starts at the pool
 // without back rewards (docs/SYNC-RENOWN.md, "Migration").
+// After missed host events (an outage) the host's total may already hold a gain whose answer was lost and is still counted as
+// unanswered here. A carrier is never taken back, so none is made until the total asked for after the outage has arrived:
+// requests are answered in order, so every older one is settled by then.
 function __mistrimulti_renown_sync(w) {
     var r = __mistrimulti_runtime();
     if (ARI == undefined || !r.player_ready || r.character_pending) return;
+    if (r.mode == "join" && (w.resync || w.ask != undefined)) return;
     var want = __mistrimulti_renown_target(w);
     if (want == undefined) return;
     var carried = __mistrimulti_renown_carried();
@@ -239,6 +243,7 @@ function __mistrimulti_renown_flush(w) {
         var ask = mistrimulti_event_request("renown_tx", { d: 0 });
         if (ask != undefined) {
             w.pending[$ ask] = 0;
+            w.ask = ask;
             w.resync = false;
         }
     }
@@ -254,6 +259,7 @@ function mistrimulti_renown_tx_result(from, result, ctx) {
     try {
         var w = __mistrimulti_renown();
         if (ctx.mine && struct_exists(w.pending, ctx.id)) struct_remove(w.pending, ctx.id);
+        if (ctx.mine && ctx.id == w.ask) w.ask = undefined;
         __mistrimulti_renown_take(w, result);
         __mistrimulti_renown_sync(w);
     } catch (e) {
@@ -269,6 +275,7 @@ function mistrimulti_renown_tx_reply(from, result, ctx) {
     try {
         var w = __mistrimulti_renown();
         if (struct_exists(w.pending, ctx.id)) struct_remove(w.pending, ctx.id);
+        if (ctx.id == w.ask) w.ask = undefined;
         if (!is_struct(result)) w.resync = true;
         __mistrimulti_renown_sync(w);
     } catch (e) {

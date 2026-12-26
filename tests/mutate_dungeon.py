@@ -13,6 +13,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiDungeon.gml"
 
 MUTATIONS = [
+    ("an int64 monster state is sent as 0", '''            is_real(st) || is_int64(st) ? clamp(floor(real(st)), 0, 63) : 0,''',
+     '''            is_real(st) ? clamp(floor(st), 0, 63) : 0,''', ["test_followers_move_with_the_authority"]),
     ("a copy may die by itself", '''        tarball.damage = max(0, min(amount, mon.hit_points - 1));''', '''        tarball.damage = tarball.damage;''',
      ["test_two_players_one_enemy", "test_loss_matrix"]),
     ("a remote kill is not silent", '''    mon.skip_destroy_logic = true;
@@ -58,6 +60,9 @@ MUTATIONS = [
     ("a stream for another floor is followed", ''' || dm[$ "k"] != d.key || !is_array(dm[$ "m"])''', ''' || !is_array(dm[$ "m"])''', ["test_silent_authority_and_hostile_streams"]),
     ("the stream is not bounded", '''    var take = min(n, MISTRIMULTI_DG_STREAM);''', '''    var take = n;''', ["test_stream_budget_and_rotation"]),
     ("the stream never rotates", '''    d.cur = n > 0 ? (d.cur + take) mod n : 0;''', '''    d.cur = 0;''', ["test_stream_budget_and_rotation"]),
+    ("a chest being opened here is forced open, so its loot is lost", '''&& rd.image_speed != 0) return;''', '''&& rd.image_speed != 0 && false) return;''', ["test_chest_opened_by_one_player_pays_out"]),
+    ("a slashed chest is not claimed", '''if (mistrimulti_dg_interact(ctx.node) == true) return false;''', '''''', ["test_slashed_chest_is_claimed"]),
+    ("the arena reward chest is part of the record", '''if (node == mistrimulti_dg_reward_chest()) return false;''', '''''', ["test_arena_reward_chest_is_left_alone"]),
     ("the arena floor is not shared", '''(level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)''', '''(level[$ "impl"] == DungeonImpl.Enemy)''', ["test_arena_floor_is_shared"]),
     ("a special room is not announced", '''    mistrimulti_dg_special_send(d, false);
 }''', '''    d.errors = d.errors;
@@ -65,6 +70,45 @@ MUTATIONS = [
     ("the host does not count players in special rooms", '''        d.at[from] = { run: d.run, f: f, sp: true };''', '''        d.errors = d.errors;''', ["test_special_rooms_keep_the_run"]),
     ("leaving the mines from a special room is not noticed", '''(DUNGEON_RUNNER == undefined || ARI == undefined) && mistrimulti_dg_leave(d)''',
      '''false''', ["test_special_rooms_keep_the_run"]),
+    # monster projectiles (ghosts) and monsters born on the floor
+    ("ghosts are never drawn", '''        var inst = mistrimulti_dg_ghost_new(e[1], e[2], sprite);''', '''        var inst = undefined;''', ["test_projectiles_are_seen_by_everybody"]),
+    ("ghosts are not moved between samples", '''            mistrimulti_dg_ghost_move(g.g, at[0], at[1], g.ang);''', '''            d.errors = d.errors;''', ["test_projectiles_are_seen_by_everybody"]),
+    ("ghosts keep their first sample", '''    g.x0 = e[1];
+    g.y0 = e[2];''', '''    d.errors = d.errors;''', ["test_projectiles_are_seen_by_everybody"]),
+    ("any sprite name is drawn", '''    return string_copy(name, 1, 12) == "spr_monster_" || string_copy(name, 1, 15) == "spr_fx_monster_";''', '''    return true;''',
+     ["test_projectiles_are_seen_by_everybody", "test_hostile_projectile_streams"]),
+    ("a shot its owner no longer lists stays", '''if (d.pg[$ keys[g]].s == i && !struct_exists(live, keys[g])) mistrimulti_dg_shot_free(d, keys[g]);''',
+     '''d.errors = d.errors;''', ["test_projectiles_are_seen_by_everybody"]),
+    ("the ghosts of a silent owner stay", '''        if (r.ticks - d.pg[$ every[a]].at > MISTRIMULTI_DG_SHOT_STALE) mistrimulti_dg_shot_free(d, every[a]);''', '''        d.errors = d.errors;''',
+     ["test_projectiles_are_seen_by_everybody"]),
+    ("the projectile list is not bounded", '''array_length(list) && array_length(out) < MISTRIMULTI_DG_SHOTS;''', '''array_length(list);''', ["test_projectiles_are_seen_by_everybody"]),
+    ("projectile entries are not checked", '''    if (!is_array(e) || array_length(e) != 5) return false;''', '''    if (!is_array(e)) return true;''', ["test_hostile_projectile_streams"]),
+    ("projectiles of another floor are drawn", ''' || dm[$ "k"] != d.key || !mistrimulti_dg_int(dm[$ "q"]''', ''' || !mistrimulti_dg_int(dm[$ "q"]''', ["test_hostile_projectile_streams"]),
+    ("a projectile failure counts against the mines", '''    } catch (e) {
+        mistrimulti_dg_shot_fault(d, e);
+    }
+}
+
+function mistrimulti_dg_shot_fault''', '''    } catch (e) {
+        mistrimulti_dg_fail(d, e);
+    }
+}
+
+function mistrimulti_dg_shot_fault''', ["test_projectile_failures_stay_contained"]),
+    ("failing projectiles are never switched off", '''    if (d.perr >= MISTRIMULTI_DG_SHOT_ERRORS) return;
+    try {''', '''    try {''', ["test_projectile_failures_stay_contained"]),
+    ("births are not announced", '''mistrimulti_dg_birth(d, mon);''', '''mon.mmdg_b = true;''', ["test_monsters_born_on_the_floor_are_shared"]),
+    ("children share one key", '''        bx++;
+        key = mistrimulti_dg_cell_key(bx, by);''', '''        break;''', ["test_monsters_born_on_the_floor_are_shared"]),
+    ("other games do not get the children", '''    var mon = spawn_monster(res.x, res.y, mid);''', '''    var mon = undefined;''', ["test_monsters_born_on_the_floor_are_shared"]),
+    ("a child removed elsewhere scores for the ladder", '''    var counted = mon.skip_destroy_logic != true;''', '''    var counted = true;''', ["test_monsters_born_on_the_floor_are_shared"]),
+    ("a copy of a child is an ordinary monster", '''    mon.skip_destroy_logic = true;
+    mon.mmdg_b = true;''', '''    mon.mmdg_b = true;''', ["test_monsters_born_on_the_floor_are_shared"]),
+    ("the record forgets which monsters are children", '''        if (m.skip_destroy_logic == true) array_push(mr, 1);''', '''        d.errors = d.errors;''', ["test_children_survive_a_host_restart"]),
+    ("a child may take a living monster's place", '''    if (struct_exists(fl.mons, key) || struct_exists(fl.gone, key)''', '''    if (struct_exists(fl.gone, key)''', ["test_monsters_born_on_the_floor_are_shared"]),
+    ("a child may take a dead monster's place", ''' || struct_exists(fl.gone, key) || array_length''', ''' || array_length''', ["test_monsters_born_on_the_floor_are_shared"]),
+    ("any species can be born", ''' || !struct_exists(mistrimulti_dg_monster_names(d), data.n)) return res;''', ''') return res;''', ["test_monsters_born_on_the_floor_are_shared"]),
+    ("an upload the host forgot waits for ever", '''(d.st == "live" || d.st == "found")''', '''d.st == "live"''', ["test_children_survive_a_host_restart"]),
     ("a restarted host is not told about special rooms", '''        mistrimulti_dg_special_send(d, true);''', '''        d.errors = d.errors;''', ["test_special_room_after_host_restart"]),
 ]
 

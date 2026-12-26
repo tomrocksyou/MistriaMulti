@@ -10,7 +10,7 @@
 // next to its "tools" text), so it sits right after it whatever its width; the button is a nine-slice child of the label with a
 // text child. If the game's node cannot be found, a plain text slot (MistriMultiHudText.gml) at a fixed place shows the label
 // without a button. Everything is guarded: a failure drops the nodes, logs once and the game goes on.
-function mistrimulti_mod_version() { return "0.4.12"; }
+function mistrimulti_mod_version() { return "0.4.17"; }
 
 // Fixed place of the fallback label (GUI pixels from the left edge), used only when the game's version text node is missing.
 function mistrimulti_updateui_fallback_x() { return 112; }
@@ -147,7 +147,13 @@ function mistrimulti_updateui_view() {
     var st = m.status;
     var up = (st != undefined) ? st[$ "upd"] : undefined;
     if (!is_struct(up) || !m.alive) {
+        if (u.pending && get_timer() - u.sent_at >= 10000000) {
+            // The launcher went away with the command unanswered: do not show "Starting the update..." forever.
+            u.pending = false;
+            u.local_error = "The launcher did not answer. Close the game and start it again from Steam";
+        }
         if (u.pending) { base.text = "Starting the update..."; base.color = mistrimulti_update_color("busy"); }
+        else if (u.local_error != "") { base.text = u.local_error; base.color = mistrimulti_update_color("bad"); }
         return base;
     }
     var v = up.ver != "" ? up.ver : up.latest;

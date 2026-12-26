@@ -63,7 +63,8 @@ The guard fails closed for a guest: with no ctx (the debug console calls it that
 
 `mistrimulti_guestsave_flush` makes the guest checkpoint now instead of at the next 5 s tick: it zeroes both checkpoint timers
 and calls the core and progress checkpoints. They send one record at a time, so if the previous upload is not acknowledged yet
-the flush is repeated by the tick as soon as it is (`flush_pending`). Nothing happens while the character is not loaded
+the flush is repeated by the tick as soon as it is (`flush_pending`). No record is taken while a menu holds items (on the cursor,
+in the museum's Donate basket) or a donation is unanswered (`docs/PLAYER-DATA.md`); the flush then follows as soon as that ends. Nothing happens while the character is not loaded
 (`player_ready`) or a cutscene runs (the existing rule of the checkpoint).
 
 ## Leaving cleanly
@@ -102,7 +103,8 @@ being torn down. So:
 | restarted | the host's world epoch or world key changed: it reloaded or started another world | 2 s | message, then title |
 | wrongworld | the host plays another world than the one this guest loaded (`r.world_mismatch`, set by `MistriMultiMenu.gml` from the world key's id and `Game.unique_identifier`); the character is never handed to such a host | 2 s | message ("The host is playing a different world than the one you downloaded ..."), then title; `docs/SYNC-MENU.md`, "Which world does a guest get?" |
 
-A return of the host inside its grace period (a short outage) cancels the state; nothing happens. A guest cannot tell "the host
+A return of the host inside its grace period (a short outage) cancels the state; the guest resumes silently (`PLAYER-DATA.md`,
+"Connection drops"). A guest cannot tell "the host
 died" from "my own connection died"; both show as `lost`.
 
 **The message** is the game's popup (`popup_creator`): "Disconnected from the host", with a body that says the character was
@@ -147,6 +149,43 @@ world key replaced by this world's), restores the character and progress like a 
 then saves the world normally to keep it. It only replaces the host's own character, does not move the world and refuses
 folders in the file name. It is experimental and has not been run in the game. Moving a character between two worlds as a *guest*
 is the same file copied into `players/` of the other world with `data.world` rewritten, and is not automated.
+
+## Joining mid-day
+
+A friend can join at any time of the day. The world it downloads is the host's **last save** (normally this morning's;
+`docs/PROTOCOL.md`, world transfer), not a live copy. Everything that changed since then reaches the joiner through each
+system's snapshot on join (`on_peer` in the event layer), also when the host played alone all morning. Within a few seconds
+of joining the guest sees the live world:
+
+| What changed since the save | Sent to a joiner by | Test (`tests/test_midday_join.py`) |
+| --- | --- | --- |
+| Crops planted, harvested, grown; trees, rocks, forage, weeds, fences, sprinklers (farm, town forage, building insides) | `MistriMultiFarm.gml` `mistrimulti_farm_peer` (digests and chunks of every location) | `test_farm` |
+| Soil and watering (farm and greenhouses) | `MistriMultiTerrain.gml` `mistrimulti_terrain_peer` -> `mistrimulti_stream_terrain` | `test_buildings.py` (late joiner) |
+| Chest, fridge and shipping bin contents | `MistriMultiContainers.gml` `mistrimulti_chest_peer` (every chest streamed) | `test_chests_and_bins` |
+| Items on the ground | `MistriMultiDrops.gml` `mistrimulti_drops_peer` (the table, with the loot seed; kept on the joiner, fixed) | `test_items_on_the_ground` |
+| Animals (bought, sold, fed, petted, hearts, products), pet, new buildings, placed furniture and blueprints, house, floors, machines | `MistriMultiRanch.gml` `mistrimulti_ranch_peer` -> `__mistrimulti_ranch_snapshot` | `test_ranch_furniture_and_animals` |
+| **Furniture and blueprint sites removed** by the host (pieces from the save too) | the same snapshot, removals first (`rc.gone`, new) | `test_ranch_furniture_and_animals`, `test_ranch_ledger_removal_reaches_a_later_save` |
+| Shared gold | `MistriMultiWallet.gml` `mistrimulti_wallet_peer` | `test_gold` |
+| Town rank (renown) | `MistriMultiRenown.gml` `mistrimulti_renown_peer` | `test_renown.py` `test_joining_and_rejoining` |
+| Story steps, world scenes, world facts, villager plans and positions, festivals cancelled | `MistriMultiStory.gml` `mistrimulti_story_peer` (snapshot blob, then `npc_plan` and `npc_pos`) | `test_story` |
+| Mines run | `MistriMultiDungeon.gml` `mistrimulti_dg_peer` (sent again if the queue was full, new); floors are asked on entering | `test_mines_run_on_join`, `test_mines_run_survives_a_full_queue_at_join` |
+| Time, date, weather forecast, sleep vote | `MistriMultiClock.gml` `mistrimulti_clock_peer` | `test_event_features.py` `test_sleep_disconnect_and_late_join` |
+| Shared hearts (world option), romance claims and spouses | `mistrimulti_hearts_peer`, `mistrimulti_romance_peer` | `test_event_features.py`, `test_story.py` |
+
+Fixed for mid-day joins (this change): the host picking up furniture or a blueprint site that was in the save was never
+told to anyone; the host now watches its own pickaxe (`tool.targets`, `mistrimulti_ranch_tool_targets`) and announces what
+disappears, and every removal of the session (also of pieces placed and saved earlier) is replayed to a joiner before the
+placements. A run of the mines that could not be sent at the join is sent again. Items on the ground: a joining game
+reads the host's first frame, which can already hold the start of the item snapshot, before its `on_peer` runs, and
+`on_peer` used to clear the table it had just received (the joiner saw no items until the next change); now only a table
+of an earlier host session is cleared.
+
+Not covered (gaps): the request board, museum donations, seal tablets, the daycare and fish traps (not shared at all; other
+work in progress); items the host dropped in a room it has since left reach a joiner only when the host goes there again;
+soil the host turned back into something other than dirt or soil;
+the romance claims snapshot is sent once (a full queue at that moment would delay it to the next change). Only the real game
+can confirm that the host's pickaxe on furniture passes through `tool.targets` and that `erase_object_node` removes it cleanly
+on a guest.
 
 ## Constants
 

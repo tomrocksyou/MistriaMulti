@@ -129,8 +129,9 @@ function mistrimulti_draw_status(resize) {
 }
 
 // True while a full-screen game menu or the dialogue box is open (character customization, the end of day summary, the inventory,
-// a shop, ...). Those put their own buttons or text in the bottom right corner (Start Game, Continue, Next Day), and the badge sat
-// on top of them. The game keeps overlay menus open all the time (toasts, the screen fader, the HUD), so only these count.
+// a shop, the town request board, ...). Those put their own buttons or text in the bottom right corner (Start Game, Continue,
+// Next Day, Accept), and the badge sat on top of them. The game keeps overlay menus open all the time (toasts, the screen fader,
+// the HUD), so only the menus named here count, and any other menu that pauses the game (the overlays do not).
 function mistrimulti_badge_covered() {
     try {
         var menus = ANCHOR.open_menus;
@@ -142,8 +143,13 @@ function mistrimulti_badge_covered() {
                 case Menu.Customization: case Menu.Eod: case Menu.Textbox: case Menu.Load: case Menu.Settings: case Menu.Credits:
                 case Menu.Player: case Menu.Journal: case Menu.Storage: case Menu.Store: case Menu.Crafting: case Menu.Map:
                 case Menu.Museum: case Menu.Adoption: case Menu.SellAnimals: case Menu.Animal:
+                case Menu.QuestLog:    // the town request board (and the challenge boards): its Accept button is bottom right
+                case Menu.Daycare:
                     return true;
             }
+            // A menu not named above that pauses the game. The title menu itself keeps the badge.
+            var data = m[$ "data"];
+            if (is_struct(data) && data[$ "pause"] != undefined && data.pause != PauseStatus.EMPTY && m.type != Menu.Title) return true;
         }
     } catch (e) {}
     return false;
