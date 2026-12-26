@@ -210,8 +210,7 @@ class Engine:
              "deserialize_renown_entry": self.renown_entry,
              "create_default_mount": lambda kind: GStruct(kind=0, variant="a", sex=0, name="Mist", cosmetic=None,
                                                           mount_mirroring_animal=None, prototype=None),
-             "ActiveQuest": lambda quest, name, stage: GStruct(quest=quest, quest_name=name, current_stage=stage,
-                                                               blackboard=make_map()),
+             "ActiveQuest": self.active_quest,
              "Child": self.child,
              "string_pos": lambda needle, text: text.find(needle) + 1,
              }
@@ -220,6 +219,12 @@ class Engine:
             b[snake + "_to_string"] = (lambda members: lambda i: members[int(i)])(members)
             b["try_string_to_" + snake] = (lambda members: lambda s: members.index(s) if s in members else None)(members)
         return b
+
+    def active_quest(self, quest, name, stage):
+        """ActiveQuest: initialize_requirements_on_task is the game's setup of a task (it places the task's turn-in box)."""
+        e = self
+        return GStruct(quest=quest, quest_name=name, current_stage=stage, blackboard=make_map(),
+                       initialize_requirements_on_task=lambda t: e.calls.append(("task_setup", name, int(t))))
 
     def renown_entry(self, entry):
         if entry["type"] == "museum" and entry.get("item") not in ITEMS:
@@ -568,6 +573,29 @@ def test_sections_round_trip():
     assert list(other.engine.ari["used_object_today"]) == [False] * 4
     print("PASS: sections: capture -> validate -> restore -> capture is exact for all 12 sections; the host's personal data is "
           "replaced, story quests and world facts stay consistent")
+
+
+def test_restored_quest_task_is_set_up():
+    """A returning guest's personal quest (a request it took from the board, a heart quest) is restored into a fresh copy of the
+    host's world, which has none of that quest's task objects: a turn-in box exists only where QUEST_LOG.start or a stage change
+    set the task up. Without the setup the quest can never be handed in, and nobody else can take the request."""
+    FILESYSTEMS.clear(); ENGINES.clear()
+    world = make_world(1, guests=1)
+    node = world.games[1].node
+    node.engine.play()                                           # fetch_b active at its first task
+    node.engine.quest_log["active"]["inner"]["fetch_b"]["current_stage"] = 1
+    node.rt["uid"], node.rt["world_key"] = ALICE, WORLD
+    record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
+    other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)   # the host's world: heart_a at task 1, no fetch_b
+    other.rt["uid"], other.rt["world_key"] = ALICE, WORLD
+    other.interp.call("mistrimulti_progress_restore", other.data(record))
+    setups = [c for c in other.engine.calls if isinstance(c, tuple) and c[0] == "task_setup"]
+    assert setups == [("task_setup", "fetch_b", 1)], setups
+    # Restoring the same record again in the same game sets nothing up twice (the task is already there).
+    other.interp.call("mistrimulti_progress_restore", other.data(record))
+    setups = [c for c in other.engine.calls if isinstance(c, tuple) and c[0] == "task_setup"]
+    assert setups == [("task_setup", "fetch_b", 1)], setups
+    print("PASS: a restored personal quest has its current task set up (turn-in box) once, in the guest's copy of the world")
 
 
 def test_fresh_and_defaults():
@@ -1422,6 +1450,7 @@ def restart_keep_engine(world, slot):
 
 def main():
     test_sections_round_trip()
+    test_restored_quest_task_is_set_up()
     test_fresh_and_defaults()
     test_validation()
     test_festival_quest_is_the_players_own()
