@@ -45,11 +45,17 @@ town rank once (`docs/SYNC-RENOWN.md`).
 5. **The donor only** (`on_reply`, once per request):
    - removes one of each taken item from its inventory;
    - queues one renown entry per item;
-   - calls the game's own `handle_donation_ui_for_results`, which shows the donation popups and, for a completed set, the
-     reward popup that gives the reward;
+   - gives the reward of a completed set at once, in the same step, so every record has either both changes or none (the
+     game gives it only when the reward popup opens, which can be much later);
+   - calls the game's own `handle_donation_ui_for_results` for the donation popups, then shows the game's reward popup, which
+     here only shows the reward;
    - refreshes the museum achievements.
 
    A refused item never left the inventory, and a notice says it was already in the museum.
+
+A menu closed without Donate gives the basket's items back to the inventory (the game drops them at the player's feet).
+While items lie in the basket, and from Donate until the host's answer, the guest's record is not taken (`docs/PLAYER-DATA.md`,
+"Items held by a menu"), so the host's stored record keeps the items, or the outcome the host wrote into it.
 
 ### Messages
 
@@ -104,7 +110,8 @@ The new file must be added to `release/latest.txt` (`sh scripts/make-release.sh`
 4. `register_item_to_museum` writes the fact `museum_donated_<item_id_to_string(item)>` (the game writes
    `format("museum_donated_{ItemId}", id)`). Clearing an item writes `undefined` to that fact.
 5. `handle_donation_ui_for_results(ListFromArray(results))` accepts the result structs `donate_item_to_museum` returns
-   (`type`, `set`, `wing`, `rewards`, `item_donated`) and pays a completed set's reward in its popup.
+   (`type`, `set`, `wing`, `item_donated`). Every result is passed as `ProgressMade`, so it pays nothing. The mod opens
+   `reward_popup` itself and adds the entry to `GAME_STATS.set_completions`.
 6. `ARI.inventory.item_id_quantity` / `remove(id, n)`, `RenownEntry.MuseumDonation(id)`, `consume_reward(entry)` and
    `LiveItem.serialize()` have the shapes read from the scripts. Museum items are plain items (counted by id).
 7. `instance_find(obj_museum, 0).menu_inst.left` is the host's open donation basket, and setting
@@ -114,8 +121,10 @@ The new file must be added to `release/latest.txt` (`sh scripts/make-release.sh`
 
 ## Known limits
 
-- A guest's checkpoint captured just before the host's answer can overwrite the host's record edit until the next checkpoint
-  (the same window as chests). A guest crash inside that window brings back the donated item.
+- The Donate button is locked while a character record is still on its way to the host (normally a moment), because that record
+  would undo the host's edit of the stored one.
+- A reward that does not fit into the guest's stored inventory cannot be written there. If the guest's game closes before the
+  host's answer reaches it, that part of the reward is lost. With the answer, what does not fit is dropped at the player's feet.
 - An item the guest throws away between the request and the answer is still donated. A warning is logged, and the guest
   keeps the renown and the reward.
 - If the host empties its basket of an item a guest just gave (the host had put it in before the lock), the game's own code

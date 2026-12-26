@@ -26,6 +26,19 @@ MUTATIONS = [
      ["test_guest_donates"]),
     ("item kept in the basket instead of going back to the player", '''        ARI.give_item(item, 1, false, false, false);''', '''        ''',
      ["test_guest_donates"]),
+    ("reward left to its popup", '''ARI.give_item(gifts.get(g), 1, false, false, false);''', '''mm.paid += 0;''',
+     ["test_reward_while_its_popup_waits"]),
+    ("reward given again by the popup", '''    popup.title.set_text_style("standard");''',
+     '''    ARI.give_item(consume_reward(done.rewards.get(0)).get(0), 1);''', ["test_reward_while_its_popup_waits"]),
+    ("the game's popup pays too", '''        array_push(results, { type: DonationResult.ProgressMade, set: found.set, wing: found.w, item_donated: id });''',
+     '''        array_push(results, { type: entries != undefined ? DonationResult.CompletedSet : DonationResult.ProgressMade, set: found.set, wing: found.w, rewards: entries, item_donated: id });''',
+     ["test_reward_while_its_popup_waits"]),
+    ("donating while a record is on its way", '''!basket.is_empty() && stored && ''', '''!basket.is_empty() && ''',
+     ["test_donate_waits_for_the_last_record"]),
+    ("cancelled items lost", '''    for (var i = 0; i < left.count(); i++) ARI.give_item(left.get(i), 1, false, false, false);''', '''''',
+     ["test_cancelled_menu_gives_items_back"]),
+    ("cancelled items on the ground", '''ARI.give_item(left.get(i), 1, false, false, false);''',
+     '''drop_item(left.get(i), obj_ari.x, obj_ari.y);''', ["test_cancelled_menu_gives_items_back"]),
     ("refused item taken too", '''    var ok = result[$ "ok"];
     var no = result[$ "no"];''', '''    var ok = result[$ "ok"];
     var no = result[$ "no"];

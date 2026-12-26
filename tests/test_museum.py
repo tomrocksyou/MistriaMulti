@@ -92,11 +92,15 @@ class MuseumFake:
         self.inv = dict(shared.get("inventory", {}).get(node.slot, {}))
         self.renown = []
         self.popups = []
+        self.reward_popups = []     # reward windows shown: their entries
+        self.popups_wait = False    # another popup is open: what is awaited does not open yet
+        self.awaiting = []
         self.notes = []
         self.dropped = []
         self.log = []
         self.mcps = []
         self.local_donations = 0
+        self.completions = A()
         self.records = {k: dict(v) for k, v in (save["records"] if save else shared.get("records", {})).items()} if node.slot == 0 else {}
         self.museum_inst = G(object_index="obj_museum", spawn_menu=self.native_spawn_menu, menu_inst=None)
         self.in_museum = True
@@ -135,14 +139,33 @@ class MuseumFake:
         return make_list([live(entry["item"]) for _ in range(entry["count"])])
 
     def handle_ui(self, results):
-        """handle_donation_ui_for_results: one popup per result; a completed set's popup gives its reward."""
+        """handle_donation_ui_for_results: one popup per result; a completed set's popup gives its reward WHEN IT OPENS."""
         for k in range(results["count"]()):
             res = results["get"](k)
             self.popups.append((res["type"], res["item_donated"]))
             if res["type"] == COMPLETED:
-                for e in range(res["rewards"]["count"]()):
-                    for it in self.consume_reward(res["rewards"]["get"](e)).data:
-                        self.give(it, 1)
+                self.await_popup(self.native_reward_popup, A([res]))
+
+    def native_reward_popup(self, res):
+        self.reward_popups.append(res["rewards"])
+        for e in range(res["rewards"]["count"]()):
+            for it in self.consume_reward(res["rewards"]["get"](e)).data:
+                self.give(it, 1)
+
+    def await_popup(self, fn, args=None):
+        """The game's await_popup: opens now, or once the open popup is closed (open_popups)."""
+        if args is None:
+            self.log.append(("await_popup", (fn,)))        # the ledger's choice again
+            return
+        self.awaiting.append((fn, args))
+        if not self.popups_wait:
+            self.open_popups()
+
+    def open_popups(self):
+        self.popups_wait = False
+        while self.awaiting:
+            fn, args = self.awaiting.pop(0)
+            fn(*args) if not isinstance(fn, gml.Function) else self.node.interp.call_value(fn, list(args), 0)
 
     # -- the game's own ledger and donation (what runs when the mod does not step in) ------------------------------
     def native_spawn_menu(self):
@@ -243,7 +266,10 @@ class MuseumFake:
             "Align": G(Center=0, BottomIn=1, LeftOut=2, Middle=3), "COMMON_LUT": 0, "CommonLutIndex": G(Dark=0),
             "spr_ui_bark_icon_museum": 1, "spr_ui_generic_museum_sub_icon": 2, "MultipleChoicePopup": self.mcp,
             "Inventory": self.basket, "drop_item": lambda it, x, y: self.dropped.append(it["item_id"]),
-            "await_popup": lambda fn: self.log.append(("await_popup", (fn,))), "obj_ari": G(x=0, y=0), "obj_museum": "obj_museum",
+            "await_popup": self.await_popup, "GAME_STATS": G(set_completions=self.completions), "total_days": lambda: 3,
+            "museum_wing_to_string": lambda w: f"wing{int(w)}",
+            "reward_popup": lambda title, text, label, entries: (self.reward_popups.append(entries), Chain(self.log, label="popup"))[1],
+            "obj_ari": G(x=0, y=0), "obj_museum": "obj_museum",
             "instance_exists": lambda obj: obj == "obj_museum" and self.in_museum, "instance_find": lambda obj, k: self.museum_inst,
             "is_numeric": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool), "ceil": lambda v: math.ceil(v),
             "is_nullish": lambda v: v is None, "deserialize_live_item": from_json_item,
@@ -407,7 +433,7 @@ def test_guest_donates():
     # Items 1, 2 and 3 complete the river set: the donor pays one of each and gets the wing's first reward, once.
     assert nz(g1.inv) == {2: 1, 20: 3, 30: 1}, g1.inv
     assert sorted(g1.renown) == [1, 2] and host.renown == [] and g2.renown == [], (g1.renown, host.renown)
-    assert [t for t, _ in g1.popups] == [PROGRESS, COMPLETED], g1.popups
+    assert g1.popups == [(PROGRESS, 1), (PROGRESS, 2)] and len(g1.reward_popups) == 1, g1.popups
     assert rewards(host) == {} and rewards(g2) == {}
     # The host wrote the outcome into the donor's stored record as well.
     assert host.records["u1"] == {2: 1, 20: 3, 30: 1}, host.records["u1"]
@@ -491,9 +517,9 @@ def test_race_two_items():
         # Neither guest's own view completed the set; the one the host applied second did, and only that one is paid.
         paid = [f for f in (g1, g2) if rewards(f)]
         assert len(paid) == 1 and rewards(paid[0]) == {30: 1}, total_rewards(world)
-        assert [t for t, _ in paid[0].popups] == [COMPLETED]
+        assert len(paid[0].popups) == 1 and len(paid[0].reward_popups) == 1
         other = g2 if paid[0] is g1 else g1
-        assert [t for t, _ in other.popups] == [PROGRESS]
+        assert len(other.popups) == 1 and other.reward_popups == []
         assert_clean(world)
     print("PASS: two guests finishing one set with different items at once: the set is paid once, to the one that completed it")
 
@@ -604,7 +630,7 @@ def test_rejoin_no_repeat_reward():
     world.games[1].node.call("mistrimulti_events_reset")
     world.run(6000)
     assert donated(g1) == [8] and debug(world, 1)["synced"]
-    assert total_rewards(world) == {32: 1} and g1.renown == [8] and g1.popups == [(COMPLETED, 8)]
+    assert total_rewards(world) == {32: 1} and g1.renown == [8] and g1.popups == [(PROGRESS, 8)] and len(g1.reward_popups) == 1
     # Another guest with the same item cannot complete the set again.
     g2.inv[8] = 1
     donate(world.games[2], [8])
@@ -678,6 +704,83 @@ def test_host_basket_race():
     print("PASS: an item in the host's own open basket is refused to guests, and an item a guest gave is locked out of it")
 
 
+def _waiting_reward(seed):
+    """The host has answered a donation that completes a set; the guest's reward popup waits behind another popup."""
+    world = make_world(seed, inventory={1: {1: 1, 2: 1}}, start=[3])
+    host, g1, _ = fakes(world)
+    g1.popups_wait = True
+    donate(world.games[1], [1, 2])
+    world.run(4000)
+    assert debug(world, 1)["pending"] == "" and donated(g1) == [1, 2, 3] and len(g1.awaiting) == 1 and g1.reward_popups == []
+    return world, host, g1
+
+
+def test_reward_while_its_popup_waits():
+    # The guest's next record replaces the host's edit, then its game closes: the popup never opens.
+    world, host, g1 = _waiting_reward(41)
+    host.records["u1"] = dict(g1.inv)
+    g1.awaiting.clear()
+    g1.inv = dict(host.records["u1"])
+    assert rewards(g1) == {30: 1}, "crash after a record: " + str(g1.inv)
+    # The same crash before that record: the host's own edit has the reward.
+    world, host, g1 = _waiting_reward(42)
+    g1.awaiting.clear()
+    g1.inv = dict(host.records["u1"])
+    assert rewards(g1) == {30: 1}, "crash before a record: " + str(g1.inv)
+    # A short outage: the record comes back into the running game, and the popup opens afterwards.
+    for recorded in (False, True):
+        world, host, g1 = _waiting_reward(43)
+        if recorded:
+            host.records["u1"] = dict(g1.inv)
+        world.games[1].node.call("mistrimulti_events_reset")
+        g1.inv = dict(host.records["u1"])
+        world.run(4000)
+        g1.open_popups()
+        assert rewards(g1) == {30: 1} and total_rewards(world) == {30: 1}, (recorded, g1.inv)
+    # Nothing goes wrong: one reward, one window, one entry in the game's statistics.
+    world, host, g1 = _waiting_reward(44)
+    g1.open_popups()
+    assert nz(g1.inv) == {30: 1} and len(g1.reward_popups) == 1 and total_rewards(world) == {30: 1}, g1.inv
+    assert [(c["set"], c["wing"], c["day"]) for c in g1.completions] == [("river", "wing0", 3)]
+    assert_clean(world)
+    print("PASS: a set's reward is received once, also when the guest crashes or reconnects while its popup is waiting")
+
+
+def test_donate_waits_for_the_last_record():
+    # A record still on its way would arrive after the host's edit and undo it: Donate stays locked until it is stored.
+    world = make_world(45, inventory={1: {1: 1}})
+    _, g1, _ = fakes(world)
+    node = world.games[1].node
+    basket = g1.basket(25)
+    basket["maximum_item_counts"][1] = 1
+    assert g1.put(basket, 1)
+    states = []
+    button = G(set_unlocked=states.append)
+    for revision, saved in ((4, 3), (4, 4)):
+        node.rt.update(player_revision=revision, player_saved_revision=saved)
+        node.call("mistrimulti_museum_donate_think", button, basket)
+    assert states == [False, True], states
+    print("PASS: Donate is locked while a character record is still on its way to the host")
+
+
+def test_cancelled_menu_gives_items_back():
+    world = make_world(95, inventory={1: {1: 1, 2: 2}})
+    host, g1, _ = fakes(world)
+    node = world.games[1].node
+    press(world.games[1])
+    node.interp.call_value(g1.museum_inst["spawn_menu"], [], 0)
+    node.interp.call_value(g1.mcps[-1]["options"][0][1], [], 0)
+    menu = g1.museum_inst["menu_inst"]
+    assert g1.put(menu["left"], 1) and g1.put(menu["left"], 2) and g1.inv == {1: 0, 2: 1}
+    node.interp.call_value(menu["on_free"], [], 0)      # closed without Donate
+    # Straight into the inventory: on the ground, a record taken before the player picks them up would miss them.
+    assert g1.inv == {1: 1, 2: 2} and g1.dropped == [], (g1.inv, g1.dropped)
+    world.run(3000)
+    assert donated(host) == [] and debug(world, 0)["applied"] == 0 and g1.inv == {1: 1, 2: 2}
+    assert_clean(world)
+    print("PASS: a donation menu closed without donating gives every item back to the inventory once")
+
+
 def test_expired_answer_is_claimed():
     world = make_world(81, inventory={1: {1: 1, 2: 1, 3: 1, 20: 1}})
     host, g1, g2 = fakes(world)
@@ -704,7 +807,7 @@ def test_expired_answer_is_claimed():
     print("PASS: a donation whose answer expired is claimed from the host once: items given up, reward and renown paid once")
 
 
-TESTS = [test_int64_item_ids, test_expired_answer_is_claimed, test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
+TESTS = [test_int64_item_ids, test_cancelled_menu_gives_items_back, test_reward_while_its_popup_waits, test_donate_waits_for_the_last_record, test_expired_answer_is_claimed, test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
          test_guest_drops_mid_request, test_host_restart, test_rejoin_no_repeat_reward, test_host_and_single_player_unchanged,
          test_host_basket_race]
 

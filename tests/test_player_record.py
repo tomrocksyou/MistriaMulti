@@ -8,7 +8,9 @@ the character check (MistriMultiCharacter.gml, tested elsewhere) is stubbed to a
 exercised by the opt-in live test tests/test_player_data.py.
 """
 import copy
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import gml_subset as gml
 from gml_subset import GArray, GStruct
@@ -89,6 +91,186 @@ def test_refused_records():
     print("PASS: records with skills over their cap, wrong perk or spell tables, bad stats, inventory, armor or relations are refused")
 
 
+# ---- an item held by a menu is not in ARI.inventory: no record may be taken then ---------------------------------------------
+
+SYNC = GML.with_name("MistriMultiPlayerSync.gml")
+PROGRESS = GML.with_name("MistriMultiProgress.gml")
+
+
+class Bag:
+    """An engine Inventory: only what the snapshot and the menus need."""
+    def __init__(self, *names, size=10):
+        self.names = list(names)
+        self.struct = GStruct(serialize=lambda: gml.from_json([slot(n, 1) for n in self.names] + [slot() for _ in range(size - len(self.names))]),
+                              is_empty=lambda: not self.names, drain=self.drain, size=lambda: size, slot=lambda i: GStruct(updates=0),
+                              deserialize=self.deserialize)
+
+    def drain(self):
+        out = list(self.names)
+        self.names.clear()
+        return out
+
+    def deserialize(self, slots):
+        self.names[:] = [s["item"]["item_id"] for s in slots if s["item"] is not None]
+
+
+def holding_game():
+    """A guest with a hoe and a stone lantern, running the real checkpoint functions. Returns (interp, state)."""
+    st = SimpleNamespace(sent=[], menus=[], ledger=None, bag=Bag("hoe", "lantern"), rewards=Bag("ring"))
+    it = interp()
+    rt = GStruct(mode="join", player_ready=True, character_pending=False, player_revision=0, player_saved_revision=0,
+                 player_signature="", uid=UID, world_key=WORLD, epoch="e", player_error="", progress_loaded=True,
+                 progress_revision=0, progress_saved_revision=0, progress_locked=GStruct(), progress_sigs=GStruct())
+    st.rt = rt
+    ari = GStruct(name="A", birthday=1, pronouns=GStruct(), inventory=st.bag.struct, armor=Bag(size=ARMOR).struct, skill_xp=GArray([0] * SKILLS),
+                  perks=GArray([False] * PERKS), spells_learned=GArray([False] * SPELLS),
+                  animation_assets=lambda: GStruct(serialize=lambda: GStruct()))
+    keys = GStruct(keys=lambda: GArray([]))
+    npc = GStruct(heart_points=0, gift_flag=False, talk_flag=False, times_spoken_today=0, gifts_given=keys, known_gift_preferences=keys)
+    listing = lambda items: GStruct(count=lambda: len(items), get=lambda i: items[int(i)])
+    it.builtins.update({
+        "ARI": ari, "NPCS": GArray([npc] * NPCS), "T2R": GStruct(read=lambda k: None), "CALENDAR": GStruct(time=5),
+        "npc_id_to_string": str, "ANCHOR": GStruct(open_menus=listing(st.menus)), "obj_museum": "obj_museum",
+        "instance_exists": lambda o: st.ledger is not None, "instance_find": lambda o, n: st.ledger,
+        "string_byte_length": lambda s: len(s.encode()), "clone_value": copy.deepcopy,
+    })
+    it.load(SYNC.read_text(), SYNC.name)
+    it.load(PROGRESS.read_text(), PROGRESS.name)
+    it.load("""
+        function __mistrimulti_runtime() { return RT; }
+        function mistrimulti_charcache_remember() {}
+        function mistrimulti_player_send(kind, target, peer_epoch, revision, data) { SENT(json_stringify(data)); return true; }
+        function mistrimulti_progress_sections() { return ["misc"]; }
+        function mistrimulti_progress_capture_section(name) { return { renown_rewards: REWARDS.serialize() }; }
+        function mistrimulti_progress_send(kind, target, peer_epoch, revision, data) { SENT(json_stringify(data)); return true; }
+    """, "stub")
+    it.builtins.update({"RT": rt, "SENT": st.sent.append, "REWARDS": st.rewards.struct})
+    return it, st
+
+
+def checkpoints(it, st):
+    """Both checkpoints, each with no upload in flight; returns what they sent."""
+    before = len(st.sent)
+    st.rt["player_saved_revision"] = st.rt["player_revision"]
+    st.rt["progress_saved_revision"] = st.rt["progress_revision"]
+    it.call("mistrimulti_player_checkpoint")
+    it.call("mistrimulti_progress_checkpoint")
+    return st.sent[before:]
+
+
+def storage_menu(left, hand):
+    side = GStruct(hand=hand.struct)
+    return GStruct(left=left.struct, left_menu=side, right_menu=side)
+
+
+def test_no_record_while_a_menu_holds_items():
+    cases = {
+        "the museum's Donate basket": lambda st, held: (storage_menu(held, Bag()), True),
+        "the cursor in a chest, shipping bin or machine menu": lambda st, held: (storage_menu(Bag(), held), False),
+        "the cursor in the backpack": lambda st, held: (GStruct(inventory=GStruct(hand=held.struct)), False),
+        "the cursor in the renown chest": lambda st, held: (GStruct(inventory_ui=GStruct(hand=held.struct)), False),
+    }
+    for label, make in cases.items():
+        it, st = holding_game()
+        assert len(checkpoints(it, st)) == 2, "the first records are taken with no menu open"
+        held = Bag()
+        menu, is_basket = make(st, held)
+        st.menus.append(menu)
+        if is_basket:
+            st.ledger = GStruct(menu_inst=menu)
+        # The item leaves the backpack (or the reward inventory) for the menu.
+        st.bag.names.remove("lantern")
+        st.rewards.names.remove("ring")
+        held.names.append("lantern")
+        sent = checkpoints(it, st)
+        assert sent == [], label + ": a record was taken without the item: " + str(sent)
+        assert st.rt["player_revision"] == 1 and st.rt["progress_revision"] == 1, label
+        # Put back: the next checkpoint records as usual.
+        held.names.clear()
+        st.bag.names.append("turnip")
+        st.menus.clear()
+        assert len(checkpoints(it, st)) == 2, label + ": records resume"
+    print("PASS: no character record is taken while the museum basket or a menu's cursor holds an item")
+
+
+def test_menus_holding_nothing_do_not_stop_records():
+    it, st = holding_game()
+    chest = storage_menu(Bag("turnip"), Bag())            # a chest with things in it: they are the chest's
+    st.menus.extend([chest, GStruct(inventory=Bag("x").struct)])   # a menu whose `inventory` is no InventoryMenu
+    st.ledger = GStruct(menu_inst=storage_menu(Bag("lantern"), Bag()))   # a basket that is not open any more
+    assert len(checkpoints(it, st)) == 2
+    print("PASS: an empty cursor, a chest's contents and a closed donation menu do not stop the records")
+
+
+def test_view_wings_menu_does_not_stop_records():
+    it, st = holding_game()
+    wings = GStruct(type=9)                # the ledger's other option: the game's MuseumMenu has no `left`
+    st.menus.append(wings)
+    st.ledger = GStruct(menu_inst=wings)
+    assert len(checkpoints(it, st)) == 2
+    print("PASS: looking at the museum's wings does not stop the records")
+
+
+def test_no_record_while_a_donation_is_unanswered():
+    it, st = holding_game()
+    assert len(checkpoints(it, st)) == 2
+    # Donate was pressed: the items are back in the backpack, and the host may already have taken them out of the stored record.
+    st.rt.update(ev=GStruct(stream="s1"), museum=GStruct(stream="s1", pending="7"))
+    st.bag.names.append("turnip")
+    st.rewards.names.clear()
+    assert checkpoints(it, st) == [], "this record would put a donated item back into the host's stored record"
+    st.rt["museum"]["pending"] = ""        # answered
+    assert len(checkpoints(it, st)) == 2
+    st.bag.names.append("ring")
+    st.rewards.names.append("ring")
+    st.rt["museum"].update(pending="8", stream="s0")     # left over from an earlier session: it will never be answered
+    assert len(checkpoints(it, st)) == 2
+    print("PASS: no character record is taken between a donation and the host's answer")
+
+
+def restorable(it, st):
+    """What mistrimulti_player_restore needs of the engine on top of holding_game()."""
+    ari = it.builtins["ARI"]
+    ari.update(presets=GStruct(set=lambda i, p: None), preset_index_selected=0, deserialize_pronouns=lambda p: None)
+    for npc in it.builtins["NPCS"]:
+        npc.update(report_hearts=lambda: None, report_relationship=lambda: None)
+    it.builtins["T2R"]["write"] = lambda k, v: None
+    it.builtins.update({"player_animation_assets_deserialize": lambda look: GStruct(), "build_obj_ari_par_from": lambda p: None,
+                        "local_set_pronouns": lambda p: None, "HashSetFromArray": lambda a: a, "int64": lambda v: v})
+    it.load("function mistrimulti_hearts_shared() { return false; } function mistrimulti_progress_core_ready() {}", "restore stub")
+
+
+def test_restore_while_a_menu_holds_items():
+    """The connection drops for a moment while the menu is open: the host sends its record again, and that has the item."""
+    for label, basket in (("the Donate basket", True), ("the cursor", False)):
+        it, st = holding_game()
+        restorable(it, st)
+        for field in it.call("mistrimulti_player_stat_fields"):
+            it.builtins["ARI"][field] = 10
+        st.bag.names[:] = ["hoe", "turnip"]
+        record_text = checkpoints(it, st)[0]
+        held = Bag()
+        menu = storage_menu(held, Bag()) if basket else storage_menu(Bag("hoe"), held)
+        st.menus.append(menu)
+        if basket:
+            st.ledger = GStruct(menu_inst=menu)
+        st.bag.names.remove("turnip")
+        held.names.append("turnip")
+        assert checkpoints(it, st) == []
+        assert it.call("mistrimulti_player_restore", gml.from_json(json.loads(record_text))) is True, label
+        # The menu closes and gives back what it still holds.
+        st.bag.names.extend(held.drain())
+        assert sorted(st.bag.names) == ["hoe", "turnip"], label + ": " + str(st.bag.names)
+        if not basket:
+            assert menu["left"]["is_empty"]() is False, "a chest's own contents are not touched"
+    print("PASS: a record restored while a menu holds items neither loses nor duplicates them")
+
+
 if __name__ == "__main__":
     test_valid_record()
     test_refused_records()
+    test_no_record_while_a_menu_holds_items()
+    test_menus_holding_nothing_do_not_stop_records()
+    test_view_wings_menu_does_not_stop_records()
+    test_no_record_while_a_donation_is_unanswered()
+    test_restore_while_a_menu_holds_items()
