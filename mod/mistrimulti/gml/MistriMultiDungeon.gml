@@ -1825,11 +1825,22 @@ function mistrimulti_dg_tool_targets(value, ctx) {
     }
 }
 
-// object.interact: opening a chest or picking a forageable is asked of the host first.
+// object.interact: opening a chest or picking a forageable is asked of the host first. While this game is still waiting for
+// the record of a shared floor it is refused: the record would not know it was opened, and another player could open it again.
 function mistrimulti_dg_interact(node) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
-    if (!mistrimulti_dg_gate(d)) return undefined;
+    if (!mistrimulti_dg_gate(d)) {
+        if (!r.enabled || !mistrimulti_dg_ok(d) || d.f < 0 || d.st == "live" || d.bypass != 0) return undefined;
+        try {
+            var wcat = object_id_to_object_category(node.object_id);
+            if (((wcat == ObjectCategory.Breakable && node.prototype[$ "chest"] != undefined) || wcat == ObjectCategory.Crop)
+                && mistrimulti_dg_syncable(node)) return true;
+        } catch (e) {
+            mistrimulti_dg_fail(d, e);
+        }
+        return undefined;
+    }
     try {
         var cat = object_id_to_object_category(node.object_id);
         var chest = cat == ObjectCategory.Breakable && node.prototype[$ "chest"] != undefined;
