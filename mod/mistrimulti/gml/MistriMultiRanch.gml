@@ -110,6 +110,7 @@ function __mistrimulti_ranch_reset(rc) {
     rc.inflight = {};         // duplicate guard for reported actions
     rc.redo = {};             // guest: reported actions the host never decided (connection cut), asked again
     rc.unresolved = [];       // guest: sales whose answer was lost (decided by the next snapshot)
+    rc.unsure = [];           // guest: placements whose answer expired (applied, paid when the snapshot shows them) { d, item, until }
     rc.deferred = {};         // guest: building records for buildings that do not exist yet
     rc.retry = [];            // guest: structures that could not be placed yet
     rc.applied = [];          // guest: placements applied for the current host session { rec, node, grid }
@@ -596,6 +597,7 @@ function __mistrimulti_ranch_session(rc) {
     rc.pool = {};
     rc.inflight = {};
     if (!first) rc.redo = {};     // another host session: what the old one never decided is not asked again
+    rc.unsure = [];
     rc.busy = "";
     rc.photo_out = undefined;     // the photo is still in the bag
     rc.photo_wants = [];
@@ -1109,6 +1111,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     if (ctx.lost || ctx.expired || !is_struct(result)) {
         // The host restarted or forgot the answer: nothing was charged. A sale is decided by the next snapshot.
         if (p.a == "sell") array_push(rc.unresolved, { i: p.i, g: p.g });
+        else if (ctx.expired && p.a == "place" && (p.d[$ "t"] == "f" || p.d[$ "t"] == "b")) __mistrimulti_ranch_unsure_add(rc, p);
         else if (p.a != "pet" && p.a != "rename" && p.a != "move" && p.a != "collect" && p.a != "world") __mistrimulti_ranch_say("The host did not confirm that.");
         mistrimulti_event_emit("ranch_resync", {}, 0);
         return true;
@@ -1128,12 +1131,48 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
         if (is_real(result[$ "val"]) && result.val != p.g) ARI.modify_gold(result.val - p.g);
         return true;
     }
-    if (is_struct(result[$ "pay"])) {
+    if (p.a == "place") __mistrimulti_ranch_place_paid(rc, result[$ "rec"], result[$ "pay"], p[$ "item"]);
+    else if (is_struct(result[$ "pay"])) {
         if (!__mistrimulti_ranch_charge(result.pay, p[$ "item"])) __mistrimulti_ranch_say("You no longer had everything for that.");
         rc.charged++;
     }
     __mistrimulti_ranch_reply_effects(rc, p, result);
     return true;
+}
+
+// Guest: a placement the host applied whose answer expired from its cache (docs/EVENT-LAYER.md). Whether it was a yes is not
+// known yet: the piece arriving in the host's state (the snapshot asked for below) is the yes, and it is paid then, once.
+function __mistrimulti_ranch_unsure_add(rc, p) {
+    for (var i = array_length(rc.unsure) - 1; i >= 0; i--) if (rc.n > rc.unsure[i].until) array_delete(rc.unsure, i, 1);
+    if (array_length(rc.unsure) < 16) array_push(rc.unsure, { d: p.d, item: p[$ "item"], until: rc.n + 1200 });
+}
+
+function __mistrimulti_ranch_unsure_check(rc, rec) {
+    for (var i = array_length(rc.unsure) - 1; i >= 0; i--) {
+        var u = rc.unsure[i];
+        var d = u.d;
+        if (rc.n > u.until || string(rec.l) != string(d.l) || rec.k != d.t) continue;
+        if (rec.k == "f" && (rec.x != d.x || rec.y != d.y || rec.o != d.o)) continue;
+        if (rec.k == "b" && (rec.x != (d.x div 2) * 2 || rec.y != (d.y div 2) * 2 || rec.bp != d.bp)) continue;
+        array_delete(rc.unsure, i, 1);
+        __mistrimulti_ranch_place_paid(rc, rec, __mistrimulti_ranch_pay_item(d.it), u.item);
+        return;
+    }
+}
+
+// Guest: the host placed a piece for this player. If the item left the bag while the request was on its way (sold, put in a
+// chest), the piece is asked back (nb: nothing is given for it); otherwise it would stand in the world for free.
+function __mistrimulti_ranch_place_paid(rc, rec, pay, item) {
+    if (!is_struct(pay)) return;
+    rc.charged++;
+    if (__mistrimulti_ranch_charge(pay, item)) return;
+    if (!is_struct(rec) || rec[$ "k"] != "f" || rec[$ "dk"] != undefined || !__mistrimulti_ranch_int(rec[$ "o"], 0, ObjectId.LEN - 1)) {
+        __mistrimulti_ranch_say("You no longer had everything for that.");
+        return;
+    }
+    var rg = NODE_PROTOTYPES[rec.o][$ "rug"] == true ? 1 : 0;
+    __mistrimulti_ranch_ask(rc, "", { a: "pick", l: rec.l, x: rec.x, y: rec.y, o: rec.o, tx: rec.x, ty: rec.y, rg: rg, nb: 1 }, {});
+    __mistrimulti_ranch_say("You no longer had it, so it was not placed.");
 }
 
 function __mistrimulti_ranch_reply_effects(rc, p, result) {
@@ -1699,6 +1738,7 @@ function __mistrimulti_ranch_apply_placement(rc, rec) {
         return;
     }
     if (!__mistrimulti_ranch_rec_valid(rec)) return;
+    if (array_length(rc.unsure) > 0) __mistrimulti_ranch_unsure_check(rc, rec);
     if (!__mistrimulti_ranch_place_local(rec) && array_length(rc.retry) < 64) array_push(rc.retry, { rec: rec, until: rc.n + 600 });
 }
 
@@ -1749,8 +1789,10 @@ function __mistrimulti_ranch_revert_applied(rc) {
             var e = rc.applied[i];
             if (e.node == undefined || !__mistrimulti_ranch_node_alive(e)) continue;
             if (e.rec.k == "f" && __mistrimulti_furn_is_rug(e.node)) erase_rug_node(e.grid, e.grid.try_node_index_for_cell(e.node.top_left_x, e.node.top_left_y));
-            else if (e.rec.k == "f") erase_object_node(e.grid, e.grid.try_node_index_for_cell(e.node.top_left_x, e.node.top_left_y));
-            else remove_blueprint_from_location(e.grid, e.rec.x, e.rec.y, e.rec.bp);
+            else if (e.rec.k == "f") {
+                __mistrimulti_furn_empty_chests(e.node);       // a copy of the host's chest: what was in it is not this game's
+                erase_object_node(e.grid, e.grid.try_node_index_for_cell(e.node.top_left_x, e.node.top_left_y));
+            } else remove_blueprint_from_location(e.grid, e.rec.x, e.rec.y, e.rec.bp);
         }
     } catch (err) {
         __mistrimulti_ranch_warn("Shared placements could not be taken back: " + string(err));
@@ -2286,9 +2328,10 @@ function __mistrimulti_ranch_pick_answer(rc, p, result, ctx) {
     }
     if (result[$ "ok"] != true) {
         var text = __mistrimulti_ranch_why(result[$ "why"]);
-        if (text != "") __mistrimulti_ranch_say(text);
+        if (text != "" && p.d[$ "nb"] != 1) __mistrimulti_ranch_say(text);
         return true;
     }
+    if (p.d[$ "nb"] == 1) return true;     // a placement taken back (__mistrimulti_ranch_place_paid): it was never paid for
     var gv = result[$ "gv"];
     if (!is_array(gv)) return true;
     for (var i = 0; i < min(array_length(gv), 16); i++) {

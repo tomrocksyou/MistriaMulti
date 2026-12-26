@@ -15,7 +15,7 @@ import test_ranch as tr
 from test_ranch import Driver, assert_clean, fakes, hold, make_world, settle, use_item
 from gml_subset import Int64
 from ranch_fake import (G, make_list, FARM, HOME, ITEM_CHAIR, ITEM_LAMP, ITEM_RUG, ITEM_DESK, ITEM_VASE, ITEM_BP, ITEM_FLOOR_A,
-                        O_CHAIR, O_LAMP, O_RUG, O_DESK, O_VASE, O_CHEST, O_FIXED, O_PHOTO, ITEM_PHOTO)
+                        O_CHAIR, O_LAMP, O_RUG, O_DESK, O_VASE, O_CHEST, O_FIXED, O_PHOTO, ITEM_PHOTO, ITEM_TREAT)
 
 PICKAXE = G(item=G(prototype=G(tool_type=1, quality=0)), range_pattern=0)
 
@@ -951,6 +951,77 @@ def test_full_chest_taken_by_the_host_spills_once():
     print("PASS: a full chest the host picks up spills its contents once, not once more in every guest's game")
 
 
+def test_host_restart_takes_back_a_new_full_chest_without_spilling():
+    # The host places a chest in this session and fills it (containers are synced: every copy is full). It restarts from a
+    # save without the chest: each guest takes its copy back. Erasing a full chest throws its contents out
+    # (erase_object_node_data); a guest's copy must not, or every guest's game gets the host's things once more.
+    world = make_world(205)
+    host, g1, g2 = fakes(world)
+    for f in (host, g1, g2):
+        f.protos[ITEM_TREAT].update(use=1, object=O_CHEST)     # a chest item (no other test places ITEM_TREAT)
+    stand(world, HOME)
+    settle(world, 3000)
+    host_place(world, ITEM_TREAT, 6, 2)
+    settle(world, 4000)
+    assert [obj(f, 6, 2) for f in (host, g1, g2)] == [O_CHEST] * 3
+    for f in (host, g1, g2):
+        f.grids[HOME].node_parent[f.grids[HOME].try_node_index_for_cell(6, 2)].contents[ITEM_LAMP] = 3
+    world.start(0)                                            # restarted from a save without the chest
+    world.games[0].feature = Driver(world.games[0])
+    stand(world, HOME, slots=[0])
+    for f in fakes(world):
+        f.protos[ITEM_TREAT].update(use=1, object=O_CHEST)
+    settle(world, 15000)
+    assert [obj(f, 6, 2) for f in (g1, g2)] == [None] * 2, "the chest the host no longer has is taken back"
+    spilled = [f.spilled.get(ITEM_LAMP, 0) for f in (g1, g2)]
+    assert spilled == [0, 0], "a guest's copy of the chest threw the host's things out: " + str(spilled)
+    assert_clean(world)
+    print("PASS: a host restart takes back a chest placed in the old session without spilling its contents in guests' games")
+
+
+def test_item_gone_before_the_placement_answer():
+    # The guest asks to place a chair, then sells it (or puts it in a chest) before the host's yes arrives. The yes cannot
+    # charge it: the chair must not stay in the world for free.
+    world = make_world(206)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    settle(world, 3000)
+    hold(g1, ITEM_CHAIR, 1)
+    assert use_item(n1, ITEM_CHAIR, 10, 10, location=HOME) is False
+    g1.items[ITEM_CHAIR] = 0                                  # sold while the request is on its way
+    settle(world, 8000)
+    placed = [obj(f, 10, 10) for f in (host, g1, g2)]
+    assert placed == [None] * 3, "a chair that was sold before the answer stayed in the world: " + str(placed)
+    assert g1.items.get(ITEM_CHAIR, 0) == 0, "and none is given back for it"
+    assert_clean(world)
+    print("PASS: an item that left the bag before the host's yes is taken out of the world again, nothing given for it")
+
+
+def test_expired_placement_answer_still_charges():
+    # The host places the chair, but its answer expires from the host's cache before the guest hears it (the event layer:
+    # "it was applied, the details are gone"). The chair stands everywhere; the guest must still pay for it.
+    world = make_world(207)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    settle(world, 3000)
+    hold(g1, ITEM_CHAIR, 1)
+    world.net.blocked.add((0, 1))                             # the answer does not come back for now
+    assert use_item(n1, ITEM_CHAIR, 10, 10, location=HOME) is False
+    run_until(world, lambda: obj(host, 10, 10) == O_CHAIR)
+    rid = n1.call("mistrimulti_ranch_debug")["busy"]
+    assert rid != ""
+    n1.interp.call("mistrimulti_ranch_reply", 0, None, G(id=rid, kind="ranch_act", mine=True, lost=False, expired=True, **{"from": 1}))
+    world.net.blocked.discard((0, 1))
+    settle(world, 10000)                                      # (the real answer arriving late is ignored)
+    chairs = sum(1 for f in (host,) if obj(f, 10, 10) == O_CHAIR)
+    assert [obj(f, 10, 10) for f in (g1, g2)] == [O_CHAIR] * 2
+    assert chairs + g1.items[ITEM_CHAIR] == 1, "one chair: %d in the world, %d in the bag" % (chairs, g1.items[ITEM_CHAIR])
+    assert_clean(world)
+    print("PASS: an expired answer to a placement the host applied still charges the item once")
+
+
 def test_no_second_placement_of_the_same_item_while_unanswered():
     world = make_world(204)
     host, g1, g2 = fakes(world)
@@ -961,7 +1032,9 @@ def test_no_second_placement_of_the_same_item_while_unanswered():
     world.net.blocked.add((1, 0))          # the guest hears the host, the host does not hear the guest
     assert use_item(n1, ITEM_CHAIR, 10, 10, location=HOME) is False
     settle(world, 10800)                            # longer than the wait the guest allows one paid request
+    g1.notes.clear()
     assert use_item(n1, ITEM_CHAIR, 14, 4, location=HOME) is False
+    assert any("Still waiting" in n for n in g1.notes), "a second paid request was sent while the first is unanswered"
     world.net.blocked.discard((1, 0))
     settle(world, 20000)
     chairs = sum(1 for x, y in ((10, 10), (14, 4)) if obj(host, x, y) == O_CHAIR)

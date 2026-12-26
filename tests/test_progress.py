@@ -525,7 +525,7 @@ def test_sections_round_trip():
     node.rt["world_key"] = WORLD
     record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
     assert set(record["sections"]) == {"recipes", "almanac", "seen", "cosmetics", "romance", "inbox", "quests", "counters", "misc",
-                                       "daily", "story_rewards"}
+                                       "daily", "story_rewards", "gifts"}
     assert record["sections"]["story_rewards"] == {"init": True, "paid": {"story_intro": 1000000}, "view": {"dragon_day2": 4}}
     assert node.call("mistrimulti_progress_valid", node.data(record), ALICE, WORLD) is True
     # The story quest stays with the world: only the personal quests are in the record.
@@ -564,7 +564,7 @@ def test_sections_round_trip():
     other.interp.call("mistrimulti_progress_restore", other.data(stale))
     assert other.engine.ari["has_seen_treasure_level_today"] is False and other.engine.ari["has_gossiped_today"] is False
     assert list(other.engine.ari["used_object_today"]) == [False] * 4
-    print("PASS: sections: capture -> validate -> restore -> capture is exact for all 11 sections; the host's personal data is "
+    print("PASS: sections: capture -> validate -> restore -> capture is exact for all 12 sections; the host's personal data is "
           "replaced, story quests and world facts stay consistent")
 
 
@@ -832,6 +832,48 @@ def test_returning_guest_identities_and_slots():
     assert creating is False and steam3.state["almanac"]["sold"] == {"carrot": 2}
     no_errors(world)
     print("PASS: reconnect: records restored without a new character; another account or a slot change never mixes records")
+
+
+GIFT_FACTS_HOST = {"good_gifts_given": 10, "has_given_any_hated_gift": True, "gave_alice_good_birthday_gift": True}
+
+
+def test_gift_facts_are_the_players():
+    """The world facts the game keeps about a player's gifts (how many good gifts, whether a hated one was ever given, a good
+    birthday gift to each villager) are the player's: a returning guest gets its own, never the host's from the world copy."""
+    original = Engine.host_progress
+
+    def with_gift_facts(self):
+        original(self)
+        self.facts.update(GIFT_FACTS_HOST)
+    Engine.host_progress = with_gift_facts
+    try:
+        world = make_world(31, guests=1)
+        host, alice = nodes(world)
+        world.run(4000)
+        assert wait_ready(world, alice) is True
+        f = alice.engine.facts
+        for key in GIFT_FACTS_HOST:
+            assert key not in f, "a new character has given no gifts: " + key
+        f.update({"good_gifts_given": 2, "gave_bob_good_birthday_gift": True})
+        alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])       # something else changes too (a checkpoint is sent)
+        world.run(12000)
+        alice2, creating = rejoin(world, 1)
+        assert creating is False
+        f2 = alice2.engine.facts
+        got = {k: f2.get(k) for k in ("good_gifts_given", "has_given_any_hated_gift", "gave_alice_good_birthday_gift", "gave_bob_good_birthday_gift")}
+        assert got == {"good_gifts_given": 2, "has_given_any_hated_gift": None, "gave_alice_good_birthday_gift": None,
+                       "gave_bob_good_birthday_gift": True}, "the guest has the host's gift facts: " + str(got)
+        # A record written before these facts were carried still loads (the facts are then a new character's).
+        path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json"
+        old = json.loads(host.fs.files[path])
+        old["data"]["sections"].pop("gifts", None)
+        host.fs.files[path] = json.dumps(old)
+        alice3, creating = rejoin(world, 1)
+        assert creating is False and alice3.engine.facts.get("good_gifts_given") is None and alice3.state["almanac"]["sold"] == {"bread": 1}
+        no_errors(world)
+    finally:
+        Engine.host_progress = original
+    print("PASS: gift facts (good gifts, hated gift, good birthday gifts) are carried in the player's record; an older record still loads")
 
 
 def test_migration_from_core_only_record():
@@ -1287,6 +1329,7 @@ def main():
     test_gating_and_order()
     test_new_guest_and_deltas()
     test_returning_guest_identities_and_slots()
+    test_gift_facts_are_the_players()
     test_migration_from_core_only_record()
     test_crash_between_checkpoints()
     test_damaged_host_files()

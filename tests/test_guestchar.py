@@ -399,6 +399,26 @@ def test_new_game_into_a_world_with_a_character_asks():
     print("PASS: New Game into a world with a character asks (Keep mine / New character, labels under 18 characters); the old records stay until the new ones are saved and a copy is kept")
 
 
+def test_keep_mine_with_a_damaged_record_does_not_start_over():
+    # The guest is asked (its record was readable then) and answers "Keep mine"; by the time the answer arrives the host's
+    # record (and its .bak) cannot be read. "Keep mine" must not turn into "New character": the guest is told the record needs
+    # recovery, no editor opens and nothing on the host is replaced or parked.
+    world, host, alice = first_world(30)
+    alice = restart(world, 1, "new")
+    run_until(world, lambda: alice.question() is not None, 30000, "the question")
+    base = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".json"
+    for path in (base, base + ".bak"):
+        if path in host.fs.files:
+            host.fs.files[path] = "{ not json"
+    damaged = {p: host.fs.files.get(p) for p in (base, base + ".bak")}
+    alice.question().tap("Keep mine")
+    world.run(6000)
+    assert alice.editors == [] and alice.rt["character_phase"] != "edit", "Keep mine started a new character"
+    assert "needs recovery" in alice.rt["player_error"], alice.rt["player_error"]
+    assert {p: host.fs.files.get(p) for p in damaged} == damaged and slots(host) == {}, "nothing on the host changes"
+    print("PASS: Keep mine with a record that cannot be read says it needs recovery; it never starts a new character")
+
+
 def test_new_game_without_a_character_has_no_question():
     world = make_world(4)
     alice = world.games[1].node
@@ -1308,6 +1328,7 @@ TESTS = [test_history_keeps_five_generations, test_picker_lists_own_characters, 
          test_load_list_shows_the_guests_own_character, test_load_list_never_breaks_a_save, test_character_cache_follows_the_character,
          test_picker_wiring,
          test_new_world_starts_fresh, test_same_world_again_has_no_editor, test_new_game_into_a_world_with_a_character_asks,
+         test_keep_mine_with_a_damaged_record_does_not_start_over,
          test_new_game_without_a_character_has_no_question, test_question_closed_without_answer_is_asked_again,
          test_editor_closed_without_continue_opens_again, test_invisible_editor_is_shown_and_logged,
          test_failures_are_logged_and_retried, test_record_during_editing_is_ignored, test_forged_choices_are_ignored,

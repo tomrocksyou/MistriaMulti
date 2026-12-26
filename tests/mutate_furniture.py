@@ -15,8 +15,11 @@ GML = ROOT / "mod/mistrimulti/gml"
 R, H = "MistriMultiRanch.gml", "MistriMultiHearts.gml"
 
 MUTATIONS = [
-    ("placement charged by item id only", R, [('''__mistrimulti_ranch_charge(result.pay, p[$ "item"]))''', '''__mistrimulti_ranch_charge(result.pay))''')],
+    ("placement charged by item id only", R, [('''__mistrimulti_ranch_charge(pay, item))''', '''__mistrimulti_ranch_charge(pay))''')],
      ["test_placing_takes_the_very_item_placed"]),
+    ("a piece whose item was sold meanwhile stays placed", R, [('''    __mistrimulti_ranch_ask(rc, "", { a: "pick", l: rec.l''', '''    if (false) __mistrimulti_ranch_ask(rc, "", { a: "pick", l: rec.l''')],
+     ["test_item_gone_before_the_placement_answer"]),
+    ("a piece taken back is given to the bag", R, [('''    if (p.d[$ "nb"] == 1) return true;''', "")], ["test_item_gone_before_the_placement_answer"]),
     ('photo placed without its picture', R, [('if (__mistrimulti_photo_has(use.item)) __mistrimulti_photo_place', 'if (false) __mistrimulti_photo_place')],
      ['test_date_photo_placed_by_a_guest_keeps_its_picture']),
     ('photo that left the bag still asked for', R, [('else if (ARI.inventory.slot_with_item(o.item) == undefined) say', 'else if (false) say')],
