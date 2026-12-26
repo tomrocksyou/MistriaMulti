@@ -128,7 +128,7 @@ slot. When a guest sends `profile_request` with a uid, `MistriMultiTrust.gml` de
 2. uid already **bound** to this fingerprint: admitted.
 3. uid unbound and **no record** exists: bound to this fingerprint (first use wins).
 4. uid bound to **another** fingerprint, or unbound but a **record exists** (made before bindings): the guest gets
-   "needs the host's approval (code XXXXXXXX)" and nothing else; the host sees a notification.
+   "needs the host's approval (code XXXXXXXX)" (on screen once, and in F8) and nothing else; the host sees a notification.
 
 The host presses **F7** to approve the oldest open request (the binding moves to the new fingerprint and the guest
 receives its record at once) or **Shift+F7** to refuse and ban that install. Uploads of a record are stored only while the
@@ -264,7 +264,7 @@ Run this when you change the helper, the launcher or `MistriMultiTrust.gml`, or 
 3. From another machine on the same network run `nc -u HOST PORT` and type junk; nothing appears in the game and F8 is
    unchanged. (Optional: a UDP fuzzer; the helper must keep running and the friends must stay connected.)
 4. A friend's second computer (different install) joins with the same Steam ID: it is told to wait for the host's
-   approval and receives nothing; the host sees the notification, **F7** approves (check the code first); Shift+F7 refuses
+   approval (a notification on its screen) and receives nothing; the host sees the notification, **F7** approves (check the code first); Shift+F7 refuses
    and bans.
 5. Reinstall check: delete `install.key` on a friend's machine, rejoin: the host is asked to approve; restore the file:
    no approval is needed.
