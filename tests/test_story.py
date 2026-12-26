@@ -1565,6 +1565,30 @@ def test_view_nobody_waits_for_ever():
     print("PASS: held scene: a scene nobody watches is given up after seven days; the quest and the gifts are released")
 
 
+def test_view_host_save_keeps_the_world_ahead_of_a_held_quest():
+    # The guest watches the dragon scene (the dragon quest 0 -> 1); the host holds the scene, so its own quest log stays at 0 while
+    # the world is at 1. The guest leaves, the host saves and loads again alone. The story step must not be lost with the hold:
+    # nobody can watch the scene to make it again (it is in the guest's history), and the host's own quest waits for it.
+    world = make_world(93, guests=1, saves=view_saves(guests=1), loss=0.05, jitter=30)
+    wait_ready(world)
+    settle(world, 3000)
+    host, g1 = nodes(world)
+    play(world, 1, "dragon_day2", 2)
+    settle(world, 6000)
+    assert held(host) == ["dragon_day2"] and stage_of(host, "dragon") == 0 and stage_of(g1, "dragon") == 1
+    world.net.partition(0, 1)                                    # the guest has left
+    world.saves[0] = host.fake.export(host.counters())          # the host saves while the scene waits
+    restart(world, 0)
+    settle(world, 8000)
+    host = nodes(world)[0]
+    assert host.debug()["ready"] and held(host) == ["dragon_day2"]
+    assert host.debug()["levels"].get("dragon") == 1, ("the world's step was lost with the host's save", host.debug()["levels"])
+    host.fake.day += 8                                           # nobody watches it: the scene is given up, the quest released
+    settle(world, 6000)
+    assert held(host) == [] and stage_of(host, "dragon") == 1, (held(host), stage_of(host, "dragon"))
+    print("PASS: held scene: the host's save keeps the world's level of a quest its own game holds back")
+
+
 def test_view_scene_already_running_when_it_arrives():
     world = make_world(91, saves=view_saves(), loss=0.05, jitter=30)
     wait_ready(world)
