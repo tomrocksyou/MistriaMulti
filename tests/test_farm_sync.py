@@ -58,7 +58,10 @@ OBJECTS = [
 ]
 OBJ_ID = {name: i for i, (name, _c, _f) in enumerate(OBJECTS)}
 ITEMS = ["axe", "axe_gold", "pickaxe", "pickaxe_gold", "shovel", "turnip", "strawberry", "mushroom", "berry", "wood",
-         "stone_item", "ore_item", "artifact", "fruit", "seed_turnip", "sapling_oak", "fence_item"]
+         "stone_item", "ore_item", "artifact", "fruit", "seed_turnip", "sapling_oak", "fence_item",
+         "essence_stone_small", "essence_stone"]
+# fiddle items/other/materials.toml: essence stones charge 1, 5, 10, 20 or 40 days (`essence_charge`), all different.
+CHARGE = {"essence_stone_small": 5, "essence_stone": 10}
 ITEM_ID = {name: i for i, name in enumerate(ITEMS)}
 
 
@@ -99,6 +102,8 @@ for _i, _name in enumerate(ITEMS):
         _p.update(use=2, sapling=OBJ_ID["oak"])
     if _name == "fence_item":
         _p.update(object=OBJ_ID["fence"])
+    if _name in CHARGE:
+        _p.update(essence_charge=CHARGE[_name])
     ITEM_PROTOS.append(_p)
 
 
@@ -1115,7 +1120,67 @@ def test_bulk():
     print(f"PASS: {n} new weeds and a mass removal on the host converge within the event budgets (frames <= 16 KB)")
 
 
+def charge(game, stone, x=10, y=0):
+    """Interact.gml: a held essence stone charges an essence machine only while its essence_supply <= 0; the stone is
+    popped from the inventory and the supply SET to the stone's essence_charge."""
+    e = game.node.engine
+    node = e.at(0, x, y)
+    if node["essence_supply"] > 0 or e.inventory.get(stone, 0) <= 0:
+        return False
+    e.inventory[stone] -= 1
+    node["essence_supply"] = CHARGE[stone]
+    return True
+
+
+def test_sprinkler_charged_twice():
+    """In the game a charged sprinkler cannot be charged (Interact.gml checks essence_supply <= 0), so one stone is spent
+    per charge. Two players charging the same sprinkler at once must not both lose a stone for one charge."""
+    for seed, pair in ((41, (1, 2)), (42, (0, 1)), (43, (2, 0))):
+        world = setup_world(seed, jitter=40)
+        host = world.games[0].node
+        world.run(5000)
+        for i in (1, 2):
+            place(world.games[i], 9, 1)
+        a, b = (world.games[i] for i in pair)
+        a.node.engine.inventory["essence_stone_small"] = 1
+        b.node.engine.inventory["essence_stone"] = 1
+        assert charge(a, "essence_stone_small") and charge(b, "essence_stone")   # each game saw an empty sprinkler
+        world.run(6000)
+        left = a.node.engine.inventory["essence_stone_small"] + b.node.engine.inventory["essence_stone"]
+        assert left == 1, (seed, a.node.engine.inventory, b.node.engine.inventory)
+        supply = host.engine.at(0, 10, 0)["essence_supply"]
+        kept = "essence_stone_small" if a.node.engine.inventory["essence_stone_small"] == 0 else "essence_stone"
+        assert supply == CHARGE[kept], (seed, supply, kept)
+        assert_same(world, f"sprinkler race {seed}")
+        assert_clean(world)
+    # One guest alone charges, its supply runs down over the days, and it is charged again: nothing is given back.
+    world = setup_world(44, jitter=20)
+    world.run(5000)
+    g1 = world.games[1]
+    place(g1, 9, 1)
+    g1.node.engine.inventory["essence_stone_small"] = 2
+    assert charge(g1, "essence_stone_small")
+    world.run(4000)
+    for game in world.games.values():
+        game.node.engine.at(0, 10, 0)["essence_supply"] = 4      # EndDay.gml takes one a day in every game
+    world.run(4000)
+    for game in world.games.values():
+        game.node.engine.at(0, 10, 0)["essence_supply"] = 0
+    world.run(4000)
+    assert charge(g1, "essence_stone_small")
+    world.run(5000)
+    assert g1.node.engine.inventory["essence_stone_small"] == 0 and world.games[0].node.engine.at(0, 10, 0)["essence_supply"] == 5
+    assert_same(world, "recharge")
+    assert_clean(world)
+    print("PASS: a sprinkler two players charge at once takes one stone; the other player gets theirs back")
+
+
 if __name__ == "__main__":
+    import sys as _sys
+    if len(_sys.argv) > 1:
+        for _name in _sys.argv[1:]:
+            globals()[_name]()
+        raise SystemExit(0)
     test_int64_enums()
     test_shake_keeps_ripening()
     test_reset_locations_are_synced()
@@ -1131,3 +1196,4 @@ if __name__ == "__main__":
     test_rejoin_and_gap()
     test_hostile_input()
     test_bulk()
+    test_sprinkler_charged_twice()
