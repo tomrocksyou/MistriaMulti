@@ -789,9 +789,16 @@ function __mistrimulti_dr_seed(source) {
     dr.reseed = r.ticks + 6;
 }
 
+// The room a roll happens in, as every game names it: every mine floor is the same location, and the floors of one premade room
+// have their chests and rocks on the same cells, so the room key (which names the run and the floor there) is part of the source.
+function __mistrimulti_dr_seed_room() {
+    var key = mistrimulti_room_key();
+    return key != "" ? key : string(CURRENT_LOCATION_ID);
+}
+
 // dungeon.treasure_chest: fires before the chest's loot is rolled.
 function mistrimulti_drops_treasure(ctx) {
-    try { __mistrimulti_dr_seed("chest:" + string(CURRENT_LOCATION_ID) + ":" + string(round(ctx.x)) + "," + string(round(ctx.y))); }
+    try { __mistrimulti_dr_seed("chest:" + __mistrimulti_dr_seed_room() + ":" + string(round(ctx.x)) + "," + string(round(ctx.y))); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "Loot seed failed: " + string(e)); }
 }
 
@@ -799,7 +806,7 @@ function mistrimulti_drops_treasure(ctx) {
 function mistrimulti_drops_rock(ctx) {
     try {
         if (ctx.result != "rock" || ctx.destroyed != true || ctx.burn == true || ctx.effect_override != undefined) return;
-        __mistrimulti_dr_seed("rock:" + string(CURRENT_LOCATION_ID) + ":" + string(ctx.node.top_left_x) + "," + string(ctx.node.top_left_y));
+        __mistrimulti_dr_seed("rock:" + __mistrimulti_dr_seed_room() + ":" + string(ctx.node.top_left_x) + "," + string(ctx.node.top_left_y));
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "Loot seed failed: " + string(e));
     }
