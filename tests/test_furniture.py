@@ -15,7 +15,7 @@ import test_ranch as tr
 from test_ranch import Driver, assert_clean, fakes, hold, make_world, settle, use_item
 from gml_subset import Int64
 from ranch_fake import (G, make_list, FARM, HOME, ITEM_CHAIR, ITEM_LAMP, ITEM_RUG, ITEM_DESK, ITEM_VASE, ITEM_BP, ITEM_FLOOR_A,
-                        O_CHAIR, O_LAMP, O_RUG, O_DESK, O_VASE, O_CHEST, O_FIXED, O_PHOTO, ITEM_PHOTO)
+                        O_CHAIR, O_LAMP, O_RUG, O_DESK, O_VASE, O_CHEST, O_FIXED, O_PHOTO, ITEM_PHOTO, ITEM_TREAT)
 
 PICKAXE = G(item=G(prototype=G(tool_type=1, quality=0)), range_pattern=0)
 
@@ -949,6 +949,34 @@ def test_full_chest_taken_by_the_host_spills_once():
     assert spilled == [3, 0, 0], "only the host's game throws the contents out: " + str(spilled)
     assert_clean(world)
     print("PASS: a full chest the host picks up spills its contents once, not once more in every guest's game")
+
+
+def test_host_restart_takes_back_a_new_full_chest_without_spilling():
+    # The host places a chest in this session and fills it (containers are synced: every copy is full). It restarts from a
+    # save without the chest: each guest takes its copy back. Erasing a full chest throws its contents out
+    # (erase_object_node_data); a guest's copy must not, or every guest's game gets the host's things once more.
+    world = make_world(205)
+    host, g1, g2 = fakes(world)
+    for f in (host, g1, g2):
+        f.protos[ITEM_TREAT].update(use=1, object=O_CHEST)     # a chest item (no other test places ITEM_TREAT)
+    stand(world, HOME)
+    settle(world, 3000)
+    host_place(world, ITEM_TREAT, 6, 2)
+    settle(world, 4000)
+    assert [obj(f, 6, 2) for f in (host, g1, g2)] == [O_CHEST] * 3
+    for f in (host, g1, g2):
+        f.grids[HOME].node_parent[f.grids[HOME].try_node_index_for_cell(6, 2)].contents[ITEM_LAMP] = 3
+    world.start(0)                                            # restarted from a save without the chest
+    world.games[0].feature = Driver(world.games[0])
+    stand(world, HOME, slots=[0])
+    for f in fakes(world):
+        f.protos[ITEM_TREAT].update(use=1, object=O_CHEST)
+    settle(world, 15000)
+    assert [obj(f, 6, 2) for f in (g1, g2)] == [None] * 2, "the chest the host no longer has is taken back"
+    spilled = [f.spilled.get(ITEM_LAMP, 0) for f in (g1, g2)]
+    assert spilled == [0, 0], "a guest's copy of the chest threw the host's things out: " + str(spilled)
+    assert_clean(world)
+    print("PASS: a host restart takes back a chest placed in the old session without spilling its contents in guests' games")
 
 
 def test_no_second_placement_of_the_same_item_while_unanswered():
