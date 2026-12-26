@@ -19,6 +19,9 @@ BASIC = ["test_view_scene_is_watched_by_everybody"]
 
 # name, [(old, new), ...], tests that must fail
 MUTATIONS = [
+    ("the host's save forgets the world's level of a quest its game holds back",
+     [("        mistrimulti_story_merge(st, __mistrimulti_story_ahead_read(), true, MISTRIMULTI_STORY_LIST_MAX);\n", "")],
+     ["test_view_host_save_keeps_the_world_ahead_of_a_held_quest"]),
     ("every new world scene is applied silently, as before",
      [("            var shown = __mistrimulti_story_view_wanted(st, names[i], local) != undefined;", "            var shown = false;")],
      BASIC + ["test_view_either_player_first_and_at_once"]),
