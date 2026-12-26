@@ -715,6 +715,22 @@ def test_machine():
     print("PASS: machines: the request is state of the host, the reward is paid to one player once")
 
 
+def test_many_machines():
+    """A big farm has more than 32 apiaries and terrariums: every one of them is the host's, not only the first ones."""
+    spots = [(2 + 4 * (i % 12), 2 + 4 * (i // 12)) for i in range(48)]
+    world = make_world(45, guests=1, plan=dict(PLAN, factories=spots), loss=0.05, jitter=30)
+    host, g1 = fakes(world)
+    settle(world, 4000)
+    assert len(host.factories.data) == len(g1.factories.data) == 48
+    for machine in host.factories.data:
+        machine.production_request, machine.production_tier, machine.day_count = ITEM_APPLE, 0, 2
+    settle(world, 6000)
+    wrong = [i for i, m in enumerate(g1.factories.data) if (m.production_request, m.day_count) != (ITEM_APPLE, 2)]
+    assert not wrong, f"machines the guest never heard about: {wrong}"
+    assert_clean(world)
+    print("PASS: a farm with 48 machines: the guest has the host's request for every one")
+
+
 def test_villager_gift_while_unsynced():
     """The game's "give item" key is a villager's gift too (par_NPC): the ranch holds a guest's machine press until the
     host's ranch state arrived, never the gift."""
