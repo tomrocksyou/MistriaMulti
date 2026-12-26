@@ -590,10 +590,38 @@ def test_wiring():
     print("PASS: wiring: the real save guard blocks guests (also without a ctx) and host solo-folder saves; hooks are declared in the manifest")
 
 
+def test_refused_guest_is_told():
+    """The host refuses the guest's character (the same identity as the host, an install that needs the host's approval, a
+    record that needs recovery, ...). The guest's game gets no character and nobody sees it: it must say why on screen, once,
+    not only in the F8 status. A transient 'already connected' that the guest retries by itself is not shown."""
+    world = make_world(14, guests=1, host_uid=ALICE)          # the same identity (e.g. Steam account) on both computers
+    alice = world.games[1].node
+    world.run(10000)
+    assert alice.rt["player_ready"] is False and alice.rt["player_error"] == "The host is already using this player identity."
+    told = [n for n in alice.notes if "already using this player identity" in n]
+    assert len(told) == 1, f"the refused guest was not told on screen (once): {alice.notes}"
+    world.run(10000)
+    assert len([n for n in alice.notes if "already using this player identity" in n]) == 1, "told once, not every answer"
+    # Coming back through another slot while the old one is still counted is retried silently.
+    world, host, alice = ready_pair(15)
+    crash_game(world, 1)
+    other = restart(world, 2, ALICE)
+    seen_busy = False
+    for _ in range(300):
+        world.run(100)
+        seen_busy = seen_busy or other.rt["player_error"] == BUSY
+        if other.rt["player_ready"]:
+            break
+    assert seen_busy and other.rt["player_ready"]
+    assert not any(BUSY in n for n in other.notes), other.notes
+    print("PASS: a guest whose character the host refuses is told why on screen, once; a retried 'already connected' is silent")
+
+
 TESTS = [test_guest_save_is_vetoed, test_save_attempt_sends_character, test_save_attempt_with_an_item_on_the_cursor, test_final_flush_on_quit_and_return, test_goodbye_frame,
          test_host_forgets_a_departed_guest, test_returning_through_another_slot_retries,
          test_host_crash_returns_guest_to_title, test_host_closes_or_restarts_the_world, test_wrong_world_is_left, test_wrong_world_gets_no_character, test_short_outage_and_waiting_guest_stay,
-         test_leave_is_safe, test_export_and_import, test_import_restores_the_whole_character, test_wiring]
+         test_leave_is_safe, test_export_and_import, test_import_restores_the_whole_character, test_wiring,
+         test_refused_guest_is_told]
 
 
 def main():
