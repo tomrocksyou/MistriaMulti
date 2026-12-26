@@ -25,6 +25,29 @@ VALUE = {"apple": 10, "bread": 25, "sword": 100, "coin": 1, "potion": 40}
 DISK = {}                      # the host's files (they survive a host restart)
 START = 500                    # the host's gold in its save
 A, B, C = (10, 10), (20, 10), (30, 10)
+# letters.toml: the only letter with a purse is complete_the_museum_complete (purse = 10000, sent once the story quest
+# complete_the_museum is done). The other two are made up to check the rule: a purse after a personal quest, and one with no
+# quest at all (like the birthday letters, which carry items only).
+STORY_QUESTS = {"complete_the_museum"}
+REQ_COMPLETED_QUEST, REQ_LEN = 3, 8
+LETTER_PURSES = {"complete_the_museum_complete": (10000, "complete_the_museum"), "crown_bonus": (300, "crown_quest_a"),
+                 "birthday_gift": (50, None)}
+
+
+def make_letters():
+    """Inbox.gml load_letters(): name -> { items: List of { item, count, listing }, requirements: parse_requirements(...) };
+    a purse is a LiveItem(ItemId.Purse) with gold_to_gain = the letter's purse."""
+    letters = {}
+    for name, (gold, quest) in LETTER_PURSES.items():
+        purse = gml.GStruct(item_id=99, gold_to_gain=gold)
+        entries = [gml.GStruct(item=purse, count=1, listing=None), gml.GStruct(item=7, count=1, listing=None)]
+        items = gml.GStruct(count=lambda e=entries: len(e), get=lambda i, e=entries: e[int(i)])
+        req = gml.GArray([None] * REQ_LEN)
+        if quest is not None:
+            req[REQ_COMPLETED_QUEST] = gml.GArray([gml.GArray([quest, 0])])
+        letters[name] = gml.GStruct(name=name, items=items, requirements=req, entries=entries)
+    return gml.GStruct(keys=lambda: gml.GArray(letters), get=lambda k: letters.get(k), contains_key=lambda k: k in letters,
+                       inner=letters)
 
 
 class WalletNode(ContainerNode):
@@ -64,7 +87,11 @@ class WalletNode(ContainerNode):
         def rename(a, b):
             DISK[b] = DISK.pop(a)
 
+        self.letters = make_letters()
         out.update({
+            "LETTERS": self.letters, "Requirement": gml.GStruct(CompletedQuest=REQ_COMPLETED_QUEST, LEN=REQ_LEN),
+            "QUESTS": gml.GStruct(get=lambda q: gml.GStruct(category=0 if q in STORY_QUESTS else 1) if isinstance(q, str) else None),
+            "QuestCategory": gml.GStruct(Story=0, Crown=1),
             "CALENDAR": self.calendar, "file_exists": lambda p: p in DISK, "try_read_json_file": read,
             "save_text_file": lambda p, t: DISK.__setitem__(p, t), "file_rename": rename,
             "string": lambda v: str(v) if isinstance(v, (int, str)) else gml.gml_string(v),
@@ -425,6 +452,42 @@ def test_alone():
     print("PASS: a host with nobody connected keeps the pool exactly like the game's own gold")
 
 
+def take_letter(game, name):
+    """The mail menu's "take items" (InboxMenu.gml: ARI.give_item of each entry), then the player opens the purse
+    (AriFsm.gml: ARI.modify_gold(live_item.gold_to_gain))."""
+    for entry in game.node.letters["inner"][name]["entries"]:
+        item = entry["item"]
+        if isinstance(item, dict) and item.get("gold_to_gain") is not None and item["gold_to_gain"] != 0:
+            earn(game, item["gold_to_gain"])
+
+
+def test_story_letter_purse_paid_once():
+    """complete_the_museum_complete reaches every player once the story quest is done (its requirement reads the quest log the
+    story mirror brings up to date). Its 10000 purse is story gold: it goes into the shared pool once, not once per player."""
+    world = start_world(90, jitter=20)
+    host, g1, g2 = world.games[0], world.games[1], world.games[2]
+    for game in (g1, g2, host):                   # the guests open theirs first
+        take_letter(game, "complete_the_museum_complete")
+        settle(world, 1500)
+    assert pool(world) == START + 10000, pool(world)
+    # Personal letters (a purse after a personal quest, or none) are each player's own gold, as before.
+    for game in (g1, host):
+        take_letter(game, "crown_bonus")
+        take_letter(game, "birthday_gift")
+    settle(world, 1500)
+    assert pool(world) == START + 10000 + 2 * 350, pool(world)
+    check_conserved(world, START, "letters")
+    clean(world, "letters")
+    # Offline, the same game data pays the purse again (a guest session does not change the host's game for good).
+    alone = make_world(91, guests=0)
+    alone.saved_gold = START
+    settle(alone, 1000)
+    take_letter(alone.games[0], "complete_the_museum_complete")
+    settle(alone, 1000)
+    assert pool(alone) == START + 10000
+    print("PASS: the museum letter's 10000 purse goes into the shared pool once; personal letters pay each player")
+
+
 # ---- shipping bins ----------------------------------------------------------------------------------------------------
 
 def end_of_day(game):
@@ -581,7 +644,7 @@ def test_empty_bins_and_payments_around_the_end_of_day():
 TESTS = [test_mirror_and_basic, test_concurrent_spending, test_exactly_once_under_faults, test_overdraw_fuzz,
          test_guest_away_and_back, test_late_joiner_snapshot, test_host_restart, test_hostile_requests, test_filter_gating,
          test_very_large_amounts, test_alone, test_bins_are_shared, test_day_end_host_first, test_day_end_guest_first,
-         test_day_end_faults_and_next_day, test_empty_bins_and_payments_around_the_end_of_day]
+         test_day_end_faults_and_next_day, test_empty_bins_and_payments_around_the_end_of_day, test_story_letter_purse_paid_once]
 
 
 def main():
