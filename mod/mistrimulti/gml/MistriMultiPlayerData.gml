@@ -146,6 +146,12 @@ function mistrimulti_player_restore(data) {
     for (var i = 0; i < array_length(fields); i++) ARI[$ fields[i]] = data.stats[$ fields[i]];
     ARI.mana_current = int64(data.stats.mana_current);
     ARI.mana_max = int64(data.stats.mana_max);
+    // A record from an earlier day (the host's end-of-day save commits it before this player's own new day; or the player
+    // left at night): the night has passed for this character too, so it starts the day rested, as after the game's night.
+    if (data.day != string(CALENDAR.time)) {
+        ARI.health_current = ARI.base_health;
+        ARI.stamina_current = ARI.base_stamina;
+    }
     // The record has what an open menu holds (none was taken since): the menu must not give it back a second time.
     var held = mistrimulti_player_menu_items();
     for (var i = 0; i < array_length(held); i++) held[i].drain();
