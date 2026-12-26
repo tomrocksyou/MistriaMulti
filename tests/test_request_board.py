@@ -24,16 +24,21 @@ import gml_subset as gml
 from test_event_features import FeatureNode
 
 DISK = {}                       # the host's files (players' progress records; they survive a restart)
-STORY, CROWN_CAT, FETCH = 0, 1, 2
+STORY, CROWN_CAT, FETCH, HEART = 0, 1, 2, 3
 RANDOM = ["fetch_" + c for c in "abcdefghijkl"]
 ALWAYS = ["always_1", "always_2"]
 CROWNS = ["crown_1", "crown_2", "crown_3"]
 STORY_Q = "story_board"
+# request_board.toml: tall_dark_and_mysterious (balor 2 hearts), becoming_junipers_guinea_pig (juniper 2), the_annual_check_up
+# (valen 2) are entries of heart_quests.toml (QuestCategory.Heart), each the start of that villager's two-heart story.
+HEARTS = {"tall_dark_and_mysterious": "balor", "becoming_junipers_guinea_pig": "juniper", "the_annual_check_up": "valen"}
 PER_DAY = 8                     # fiddle misc/fetch_quests_per_day: the game stops when the whole board has this many
 QUESTLOG_MENU = 11
 
 
 def category(name):
+    if name in HEARTS:
+        return HEART
     if name == STORY_Q or str(name).startswith("story"):
         return STORY
     if str(name) in CROWNS:
@@ -70,6 +75,7 @@ class RbNode(FeatureNode):
         self.facts = {}
         self.paid = []                  # quests this game paid its player for
         self.notes = []
+        self.hearts = set()             # villagers this player has two hearts with
         self.menu_open = False
         self.menu_items = []            # what an open board menu shows (the list as it was when it opened)
         ari = gml.GStruct(name="test", crown_cooldown=0)
@@ -98,10 +104,11 @@ class RbNode(FeatureNode):
             "ARI": ari, "QUEST_LOG": gml.GStruct(active=active, completed=completed), "T2R": t2r,
             "REQUEST_BOARD": make_list(), "ListFromArray": lambda a: make_list(a),
             "QUESTS": gml.GStruct(get=lambda n: gml.GStruct(category=category(n)) if isinstance(n, str) and (
-                n in RANDOM or n in ALWAYS or n in CROWNS or n == STORY_Q) else None),
-            "QuestCategory": gml.GStruct(Story=STORY),
+                n in RANDOM or n in ALWAYS or n in CROWNS or n == STORY_Q or n in HEARTS) else None),
+            "QuestCategory": gml.GStruct(Story=STORY, Crown=CROWN_CAT, Fetch=FETCH, Heart=HEART),
             "CROWN_QUESTS": gml.GArray(gml.GStruct(quest=q, requirements=None) for q in CROWNS),
-            "requirements_pass": lambda req: True,
+            "REQUEST_BOARD_ENTRIES": node.entries_map(),
+            "requirements_pass": node.requirements_pass,
             "ANCHOR": gml.GStruct(get_menu=get_menu, wrap_for_local=lambda t: t),
             "Menu": gml.GStruct(QuestLog=QUESTLOG_MENU, Dingaling=7),
             "create_notification": lambda t: node.notes.append(t),
@@ -112,6 +119,20 @@ class RbNode(FeatureNode):
             "is_nullish": lambda v: v is None,
         })
         return out
+
+    def entries_map(self):
+        """RequestBoard.gml load_request_board_entries(): quest -> { randomly_selected, requirements } (a Map)."""
+        entries = {q: gml.GStruct(randomly_selected=False, requirements=gml.GStruct()) for q in ALWAYS + CROWNS + [STORY_Q]}
+        entries.update({q: gml.GStruct(randomly_selected=True, requirements=gml.GStruct()) for q in RANDOM})
+        entries.update({q: gml.GStruct(randomly_selected=False, requirements=gml.GStruct(reached_heart_level=npc))
+                        for q, npc in HEARTS.items()})
+        return gml.GStruct(keys=lambda: gml.GArray(entries), get=lambda k: entries.get(k),
+                           contains_key=lambda k: k in entries)
+
+    def requirements_pass(self, req):
+        """The game's requirements_pass: reached_heart_level reads THIS player's hearts."""
+        npc = req.get("reached_heart_level") if isinstance(req, dict) else None
+        return npc is None or npc in self.hearts
 
     def setup(self):
         super().setup()
@@ -141,7 +162,7 @@ class RbNode(FeatureNode):
             offer = CROWNS[0] if last is None else (CROWNS[last + 1] if last + 1 < len(CROWNS) else None)
             if offer is not None and offer not in self.active:
                 requests.append(offer)
-        requests += ALWAYS + [STORY_Q]
+        requests += ALWAYS + [STORY_Q] + [q for q, npc in HEARTS.items() if npc in self.hearts]
         if day >= 1:
             pool = list(RANDOM)
             random.Random(seed + day).shuffle(pool)
@@ -334,13 +355,25 @@ def check(world, label, settled=True):
     board = host_board(world)
     for q in board:
         assert q not in allq or not owners(world, q), f"{label}: {q} on the board but held by {owners(world, q)}"
+    for q in board:
+        assert category(q) != HEART, f"{label}: heart request {q} on the world's board"
     for g in games:
-        want = [q for q in board if not g.node.held(q)]
+        want = expected_board(g.node, board)
         assert g.node.board_names() == want, f"{label}: game {g.slot} shows {g.node.board_names()}, board {board}"
         if g.slot != 0:
             assert list(g.node.rt["requests"]["board"]) == board, (label, g.slot)
         debug = g.node.call("mistrimulti_requests_debug")
         assert list(debug["pending"]) == [], (label, g.slot, debug)
+
+
+def expected_board(node, board):
+    """The world's board minus what this player holds, with this player's own heart requests after the crown offer."""
+    shared = [q for q in board if not node.held(q) and category(q) != HEART]
+    own = [q for q, npc in HEARTS.items() if npc in node.hearts and not node.held(q)]
+    at = 0
+    while at < len(shared) and shared[at] in CROWNS:
+        at += 1
+    return shared[:at] + own + shared[at:]
 
 
 def clean(world, label):
@@ -350,7 +383,7 @@ def clean(world, label):
 
 
 def takeable(world):
-    return [q for q in host_board(world) if category(q) != STORY]
+    return [q for q in host_board(world) if category(q) not in (STORY, HEART)]
 
 
 # ---- scenarios -------------------------------------------------------------------------------------------------------
@@ -632,10 +665,51 @@ def test_alone():
     print("PASS: a host with nobody connected keeps the game's own board behaviour")
 
 
+def test_heart_requests_are_personal():
+    """Heart quests are each player's own: a player sees the heart requests of their own hearts, taking one takes it from
+    nobody else, and nobody needs the host to have the hearts (docs/SYNC-STORY.md, "Heart-gated world content")."""
+    world = make_world(18, jitter=20)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    host.hearts = {"juniper"}
+    g1.hearts = {"balor", "juniper"}
+    g2.hearts = set()
+    new_day(world, 2)
+    assert "tall_dark_and_mysterious" in g1.board_names(), g1.board_names()     # the host has no hearts with Balor
+    assert "tall_dark_and_mysterious" not in host.board_names() and "tall_dark_and_mysterious" not in g2.board_names()
+    assert "becoming_junipers_guinea_pig" in host.board_names() and "becoming_junipers_guinea_pig" in g1.board_names()
+    assert "becoming_junipers_guinea_pig" not in g2.board_names()
+    check(world, "hearts shown")
+    g1.accept("becoming_junipers_guinea_pig")
+    settle(world)
+    assert "becoming_junipers_guinea_pig" in host.board_names(), "another player's heart quest is not taken from the host"
+    host.accept("becoming_junipers_guinea_pig")
+    g1.accept("tall_dark_and_mysterious")
+    settle(world, 5000)
+    assert owners(world, "becoming_junipers_guinea_pig") == [0, 1], owners(world, "becoming_junipers_guinea_pig")
+    assert g1.notes == [] and host.notes == [], (g1.notes, host.notes)
+    assert "mm_board_taken" not in host.facts or "becoming_junipers_guinea_pig" not in json.loads(host.facts["mm_board_taken"])
+    g2.hearts = {"balor", "valen"}                       # g2 reaches two hearts later: its own heart requests appear
+    new_day(world, 3)
+    assert "tall_dark_and_mysterious" in g2.board_names() and "the_annual_check_up" in g2.board_names(), g2.board_names()
+    assert "the_annual_check_up" not in host.board_names()
+    g2.accept("tall_dark_and_mysterious")
+    settle(world)
+    assert sorted(owners(world, "tall_dark_and_mysterious")) == [1, 2] and g2.notes == []
+    for q in HEARTS:                                      # each player hands in their own and is paid for their own
+        for g in (host, g1, g2):
+            if q in g.active:
+                assert g.complete(q)
+    settle(world)
+    assert [g.paid.count("becoming_junipers_guinea_pig") for g in (host, g1, g2)] == [1, 1, 0]
+    for g in world.games.values():
+        assert g.node.call("mistrimulti_events_debug")["errors"] == 0 and g.warnings == [], (g.slot, g.warnings[:3])
+    print("PASS: heart requests are personal: each player sees those of their own hearts, and one player taking one takes it from nobody")
+
+
 TESTS = [test_one_board_for_everyone, test_accept_takes_it_off_every_board_and_pays_once, test_two_accept_at_once,
          test_random_play_under_faults, test_guest_away_and_back, test_guest_drops_with_a_request, test_host_restart,
          test_stale_menu_never_breaks_the_list, test_crown_chain_for_the_world, test_story_quest_on_the_board, test_hostile_claims,
-         test_alone]
+         test_alone, test_heart_requests_are_personal]
 
 
 def main():
