@@ -402,7 +402,8 @@ def test_a_frame_never_names_the_character_instance_or_its_look():
         destroyed.append(x)
 
     def instance_create_depth(x, y, depth, kind):
-        ghost = GStruct(target_x=x, target_y=y, z=0, remote_modifier=-1, remote_swing=0, applied_look=GStruct(assets=GArray()))
+        ghost = GStruct(target_x=x, target_y=y, z=0, remote_modifier=-1, remote_swing=0, applied_look=GStruct(assets=GArray()),
+                        shadow=GStruct(x=x, y=y, depth=0, alpha=1.0, animation="spr_npc_shadow"))   # its create event's shadow
         ghost["par"] = GStruct(cardinal=0, base_animation=lambda: 0, set_cardinal=lambda c: None, set_animation=lambda a: None,
                                unset_all_modifiers=lambda: None, set_attachment=lambda a: None, remove_attachment=lambda: None,
                                remove_asset=lambda name: None)
@@ -467,7 +468,8 @@ def test_a_frame_with_a_number_that_is_not_a_number_is_ignored():
     received = []
 
     def instance_create_depth(x, y, depth, kind):
-        ghost = GStruct(target_x=x, target_y=y, z=0, remote_modifier=-1, remote_swing=0)
+        ghost = GStruct(target_x=x, target_y=y, z=0, remote_modifier=-1, remote_swing=0,
+                        shadow=GStruct(x=x, y=y, depth=0, alpha=1.0, animation="spr_npc_shadow"))   # its create event's shadow
         ghost["par"] = GStruct(cardinal=0, base_animation=lambda: 0, set_cardinal=lambda c: None, set_animation=lambda a: None,
                                unset_all_modifiers=lambda: None, set_attachment=lambda a: None, remove_attachment=lambda: None)
         return ghost
