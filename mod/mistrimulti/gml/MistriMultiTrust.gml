@@ -403,7 +403,7 @@ function mistrimulti_trust_status_text() {
     if (why == 1) return "The host refused the join: wrong or missing password.";
     if (why == 2) return "The host has banned this install.";
     if (why == 3) return "That player slot is in use by someone else.";
-    if (why == 4) return "The host cannot take another identity.";
+    if (why == 4) return "The host's key store is full. The host can close the game and delete trust_keys.txt in mod_data/mistrimulti; friends keep their characters.";
     if (why == 6) return "The host needs a password. Set it in the launcher configuration.";
     return "The host refused the join.";
 }
