@@ -307,10 +307,13 @@ function mistrimulti_local_modifier(ari) {
 // (set_base_hold_on_last_frame: the cast rod while waiting for a bite, fainting, a charged hoe). hs: what it holds in its hands
 // (par.held_sprite: an item over its head, the seed bag while sowing, bait), by the name of the game's sprite. mt: the mount it
 // rides, as obj_ari's mount_per_frame draws it: the sprites of its four layers, the LUT and its column, the frame, the shadow and
-// how far the rider sits from its usual place.
+// how far the rider sits from its usual place. al: how visible it is, when not fully: blinking after a hit, the teleport
+// (par.alpha), 0 once its end of day began (obj_ari draws nothing then).
 function mistrimulti_local_pose(ari, frame) {
     frame.fz = ari.par_anim_spd == 0 || (non_cutscene_pause() && ANCHOR.get_menu(Menu.Textbox) == undefined) ? 1 : 0;
     frame.bh = ari.par.slots[AnimationSlot.BaseArmLeft].base.end_behavior == PlayerAnimationEndBehavior.HoldLastFrame ? 1 : 0;
+    var alpha = ARI.end_of_day_sequence == true ? 0 : round(ari.par.alpha * 20) / 20;
+    if (alpha != 1) frame.al = alpha;
     if (ari.is_mounted()) {
         var sprites = ARI.mount.active_sprites();
         frame.mt = [mistrimulti_sprite_name(sprites.base_sprite), mistrimulti_sprite_name(sprites.base_cosmetic),

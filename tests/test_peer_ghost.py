@@ -28,7 +28,7 @@ class Par:
 
 def make(peer):
     par = Par()
-    ghost = GStruct(par=None, remote_modifier=-1, target_x=0, target_y=0, z=0)
+    ghost = GStruct(par=None, remote_modifier=-1, target_x=0, target_y=0, z=0, shadow=GStruct(alpha=1.0))
     ghost["par"] = GStruct(cardinal=0, base_animation=lambda: par.base, set_cardinal=lambda c: None,
                            set_animation=par.set_animation, unset_all_modifiers=lambda: setattr(par, "mod", None),
                            set_attachment=lambda a: None, remove_attachment=lambda: None)
@@ -188,10 +188,11 @@ def local_pose(state):
         body += part[:part.index("\n}\n") + 3]
     interp = gml.Interpreter({"non_cutscene_pause": lambda: state["pause"], "Menu": GStruct(Textbox=7),
                               "ANCHOR": GStruct(get_menu=lambda kind: state["textbox"] if kind == 7 else None),
-                              "AnimationSlot": GStruct(BaseArmLeft=1), "PlayerAnimationEndBehavior": GStruct(Normal=0, Loop=1, HoldLastFrame=2)})
+                              "AnimationSlot": GStruct(BaseArmLeft=1), "PlayerAnimationEndBehavior": GStruct(Normal=0, Loop=1, HoldLastFrame=2),
+                              "ARI": GStruct(end_of_day_sequence=False), "round": lambda v: int(v + 0.5)})
     interp.load(body, "MistriMultiBoot.gml")
-    ari = GStruct(par_anim_spd=FRAME, par=GStruct(slots=GArray([None, GStruct(base=GStruct(end_behavior=1)), None]), held_sprite=None),
-                  is_mounted=lambda: False)
+    ari = GStruct(par_anim_spd=FRAME, par=GStruct(slots=GArray([None, GStruct(base=GStruct(end_behavior=1)), None]), held_sprite=None,
+                                                  alpha=1.0), is_mounted=lambda: False)
     return interp, ari
 
 
@@ -322,7 +323,7 @@ def test_local_pose_sends_the_mount():
                       shadow=205)
     mounted = {"on": False}
     interp.builtins.update({"asset_to_string": lambda sprite: names.get(sprite, ""), "real": float,
-                            "ARI": GStruct(mount=GStruct(active_sprites=lambda: sprites))})
+                            "ARI": GStruct(mount=GStruct(active_sprites=lambda: sprites), end_of_day_sequence=False)})
     ari.update(is_mounted=lambda: mounted["on"], mount_main=GStruct(animation_frame=2),
                par_offset=GStruct(x=-38, y=-79), default_par_offset=GStruct(x=-40, y=-70))
     frame = GStruct()

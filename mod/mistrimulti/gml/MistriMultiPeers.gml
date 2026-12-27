@@ -51,7 +51,7 @@ global.__mistrimulti_peer_object = object_create("obj_mistrimulti_peer", undefin
     },
     draw: function(draw_x, draw_y, frame_alpha) {
         try {
-        // frame_alpha controls interpolation; par.alpha must stay at 1.
+        // frame_alpha controls interpolation; par.alpha is the other game's (1 unless it blinks or hides its player).
         if (global[$ "__mistrimulti_debug_on"] == true) {
             self.draw_count++;
             self.opacity_min = min(self.opacity_min, self.par.alpha);
@@ -127,6 +127,10 @@ function mistrimulti_update_peer(id) {
         if (hold) ghost.par.set_base_hold_on_last_frame(); else ghost.par.set_base_loop();
         ghost.remote_hold = hold;
     }
+    // As visible as its own game draws it: blinking after a hit, gone in the teleport and at its end of day.
+    var alpha = is_real(p[$ "al"]) ? clamp(p.al, 0, 1) : 1;
+    ghost.par.alpha = alpha;
+    ghost.shadow.alpha = alpha;
     try { mistrimulti_peer_held(ghost, p[$ "hs"]); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_ghost_held", "mistrimulti", "Other player's held item failed: " + string(e)); }
     try { mistrimulti_peer_mount(ghost, p[$ "mt"]); }
