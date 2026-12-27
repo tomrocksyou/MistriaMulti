@@ -102,7 +102,12 @@ transfer for a guest it **also edits that guest's stored player record** (`mistr
 the record's inventory, puts are removed from it. The guest's next checkpoint replaces the record with its live inventory,
 which says the same. The guest also asks for an immediate checkpoint after a pickup grant. A guest crash before its checkpoint
 therefore reloads a record that already agrees with the chest. The same is done for world item claims, gifts and drops that
-come out of an inventory. Remaining windows (unverified, see below): a checkpoint that was captured just before the guest
+come out of an inventory. A checkpoint taken after the move but before the host applied it (a throw is published 2 s later; a
+chest edit waits while another request is in flight) already has the change, so the host's edit counts it twice, and a
+checkpoint only uploads a record that changed. Found in the tests: a guest who threw items and then quit came back with them
+missing a second time; a take was doubled. So every answer that says the host applied a move of this guest (a chest
+transaction, a drop or gift, also an expired one) makes the guest send its record once more even if it did not change
+(`mistrimulti_player_record_edited`, MistriMultiPlayerSync.gml); that upload leaves after the host's edit. Remaining windows (unverified, see below): a checkpoint that was captured just before the guest
 applied a reply and reaches the host afterwards overwrites the host's edit until the next checkpoint (sub-second plus the
 checkpoint interval); an item the player consumes, trashes or drops from the hand between the take and a refusal cannot be
 taken back (a warning is logged and the difference remains); a **host** crash rolls the chests back to its last save while
