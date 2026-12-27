@@ -530,17 +530,18 @@ def test_full_key_store(env):
     bind([entries[0][0].hex(), entries[1][0].hex()], separators=(",", ":"))       # the game's compact trust.json
     host.start()
     friend = Wire(host.port, 1, install_key=friend_ik)                           # 2: connected, no character yet
-    assert friend.join() == "ok", "a stored install joins a full store"
+    assert friend.join(timeout=8) == "ok", "a stored install joins a full store"
     friend.state({"active": True, "id": 1})
     newcomer = new_wire(host, 2)
-    got = newcomer.join()
+    got = newcomer.join(timeout=8)                                               # (a join that writes the store)
     assert got == "ok", f"a full store must make room for a new friend: {got}"
     fps = stored()
     want = [e[0].hex() for e in entries[:3]] + [e[0].hex() for e in entries[4:]] + [newcomer.guest.fp.hex()]
     assert fps == want, "the oldest unbound install that is not connected (entry 3) is the one dropped"
     friend.state({"active": True, "id": 1})
     back = Wire(host.port, 3, install_key=dropped_ik)
-    assert back.join() == "ok", "a dropped install registers again"
+    got = back.join(timeout=8)
+    assert got == "ok", f"a dropped install registers again: {got}"
     assert host.auth(3)["fp"] == entries[3][0].hex() and stored()[-1] == entries[3][0].hex() and entries[4][0].hex() not in stored()
     for wire in (friend, newcomer, back):
         wire.close()
@@ -549,7 +550,7 @@ def test_full_key_store(env):
     bind(stored(), indent=1)                                                      # every stored install has a character
     host.start()
     late = new_wire(host, 4)
-    assert late.join() == ("reject", mmauth.REJECT_FULL), "a bound install is never dropped"
+    assert late.join(timeout=8) == ("reject", mmauth.REJECT_FULL), "a bound install is never dropped"
     late.close()
     host.stop()
     assert host.keys_file.read_text() == full, "a refusal changes nothing"
@@ -557,7 +558,7 @@ def test_full_key_store(env):
     trust.mkdir()                                                                 # exists but cannot be read: unsure, keep all
     host.start()
     late = new_wire(host, 5)
-    assert late.join() == ("reject", mmauth.REJECT_FULL), "an unreadable trust.json drops nothing"
+    assert late.join(timeout=8) == ("reject", mmauth.REJECT_FULL), "an unreadable trust.json drops nothing"
     late.close()
     host.stop()
     assert host.keys_file.read_text() == full
@@ -565,7 +566,7 @@ def test_full_key_store(env):
     before = stored()
     host.start()
     late = new_wire(host, 6)
-    assert late.join() == "ok" and stored() == before[1:] + [late.guest.fp.hex()], "without trust.json the oldest install makes room"
+    assert late.join(timeout=8) == "ok" and stored() == before[1:] + [late.guest.fp.hex()], "without trust.json the oldest install makes room"
     late.close()
     host.stop()
     passed("full key store: the oldest unbound, unconnected install makes room; bound ones are kept; unsure means refuse")
