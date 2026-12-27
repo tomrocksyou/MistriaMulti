@@ -599,7 +599,15 @@ function __mistrimulti_ev_lag() {
             }
             continue;
         }
-        if (ack != ev.ack_seen[p] || ack >= ev.next - 1) {
+        // The count runs only while this peer is the one holding the queue back: nobody this game waits for is
+        // further behind, and on a guest the host (never set aside) is ahead of it. Waiting behind a slower peer,
+        // or seeing every ACK stand still because this game's own link is bad, is not hanging.
+        var low = ev.next - 1;
+        for (var k = 0; k < 8; k++) {
+            if (k != p && __mistrimulti_ev_live(k)) low = min(low, __mistrimulti_ev_ack_of(k));
+        }
+        var holding = ack <= low && (r.id == 0 || ack < __mistrimulti_ev_ack_of(0));
+        if (ack != ev.ack_seen[p] || ack >= ev.next - 1 || !holding) {
             ev.ack_seen[p] = ack;
             ev.ack_at[p] = r.ticks;
             continue;
