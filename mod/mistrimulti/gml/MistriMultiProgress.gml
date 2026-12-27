@@ -1628,7 +1628,7 @@ function mistrimulti_progress_game_loaded(ctx) {
 // start's TAXI.arrive(), whose arrival callback runs wake_up_sequence for a non-manual save (Taxi.gml enter_world). On the
 // host's wedding morning that would play the host's wedding in the guest's game (ending the guest's day), on the host's due
 // date a birth, and on the morning after the host's wedding hand the guest the host's wedding photo (ARI.quest_artifacts
-// "wedding_photo_index", stored by the wedding scene, Mist.gml). This event comes at the top of load_game, before the files are
+// "wedding_photo_index", stored by the wedding scene, Mist.gml, and taken at the next waking: the host's wedding-night autosave still holds it). This event comes at the top of load_game, before the files are
 // read, so the loader's player file is given without those; the guest's own values come with its romance record
 // (mistrimulti_progress_restore_romance) and its misc record (the quest artifacts).
 function mistrimulti_progress_guest_load(ctx) {

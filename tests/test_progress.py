@@ -236,9 +236,14 @@ class Engine:
         return t not in self.banned_days and p is not None and p + 5 <= t <= p + 14
 
     def wake_up(self):
-        """AriUtils.gml wake_up_sequence: the wedding is requested only when today IS the wedding day."""
+        """AriUtils.gml wake_up_sequence: the wedding is requested only when today IS the wedding day (and the morning ends
+        there); otherwise the waking chain ends by handing over a wedding photo the wedding scene noted (try_take of
+        "wedding_photo_index" in ARI.quest_artifacts: a photo item and the photo popup, spawn_date_photo)."""
         if self.calendar["time"] == self.ari["wedding_date"]:
             self.calls.append("wedding")
+            return
+        if self.ari["quest_artifacts"]["inner"].pop("wedding_photo_index", None) is not None:
+            self.calls.append("wedding_photo")
 
     def renown_entry(self, entry):
         if entry["type"] == "museum" and entry.get("item") not in ITEMS:
@@ -1651,6 +1656,35 @@ def test_guest_load_skips_the_hosts_wedding_photo():
     print("PASS: a guest loading the save of the morning after the host's wedding is not given the host's wedding photo")
 
 
+def test_guest_load_skips_the_hosts_wedding_photo_at_the_next_wake_up():
+    """The wedding scene notes the photo in ARI.quest_artifacts (Mist.gml, scene "wedding": wedding_photo_index) and the game
+    hands it over at the NEXT wake_up_sequence (AriUtils.gml: try_take, the photo item and its popup). The host's day ends after
+    the wedding; that night's autosave (EodMenu.end_sequence: new_day, save_game, only then wake_up_sequence) still holds the
+    note. A guest who joins the next morning loads that save and wakes up with the host's artifacts (its own come with its
+    record, later): the host's wedding photo pops up on the guest's screen and the photo goes into the guest's bag."""
+    FILESYSTEMS.clear(); ENGINES.clear()
+    for mode, kept in (("join", False), ("host", True)):
+        node = ProgressNode(5, "epoch0005", World(1, {}).clock, lambda *a: None)
+        node.rt["mode"] = mode
+        path = "C:/saves/game-777-autosave.sav"
+        player = {"name": "Host", "wedding_date": 129, "pending_child": None,
+                  "quest_artifacts": {"wedding_photo_index": 4, "festival": {"last_tier": 2, "last_score": 40}}}
+        loader = GStruct(save_path=path, vault_id=3, cannot_be_ran=False)
+        loader["load_file"] = lambda name: gml.from_json(json.loads(json.dumps(player if name == "player" else {"date": 130})))
+        node.interp.builtins["Game"] = GStruct(unique_identifier=777, load_state=GStruct(loader=loader))
+        node.call("mistrimulti_progress_game_loaded", node.data({"save_path": path}))
+        got = loader["load_file"]("player")                    # LoadGame.gml: ARI.quest_artifacts = MapWrap(files.player.quest_artifacts)
+        e = node.engine
+        e.calendar["time"] = 130                               # the morning after the wedding
+        e.ari["wedding_date"] = got.get("wedding_date")
+        e.ari["quest_artifacts"] = make_map(dict(got["quest_artifacts"]))
+        e.wake_up()
+        assert (e.calls.count("wedding_photo") == 1) is kept, (mode, got)
+        assert got["quest_artifacts"]["festival"]["last_tier"] == 2, "the other artifacts of the save stay"
+        assert node.warnings == [], node.warnings[:3]
+    print("PASS: a guest loading the host's wedding-night save is not handed the host's wedding photo")
+
+
 def restart_keep_engine(world, slot):
     game = world.start(slot)
     game.feature = Driver(game)
@@ -1692,6 +1726,7 @@ def main():
     test_missed_wedding_is_held_the_next_day()
     test_guest_load_skips_the_hosts_wedding()
     test_guest_load_skips_the_hosts_wedding_photo()
+    test_guest_load_skips_the_hosts_wedding_photo_at_the_next_wake_up()
     print("ALL PASS")
 
 

@@ -1487,7 +1487,7 @@ def test_only_a_new_world_is_marked():
     env.interp.functions["mistrimulti_world_options_default"] = lambda: GStruct(hearts="own")
     env.interp.functions["mistrimulti_world_options_pending"] = lambda *a: GStruct(hearts="own")
     sp = env.interp.call("__mistrimulti_savespace")
-    env.interp.functions["mistrimulti_savespace_newest_world"] = lambda: GStruct(path="old")
+    env.interp.functions["mistrimulti_savespace_own_world"] = lambda: GStruct(path="old")
     env.interp.builtins["LoadState"] = GStruct(Load=lambda w: ("load", w["path"]))
     env.interp.call("mistrimulti_savespace_host_choice", True, "STATE")             # Continue world
     assert sp["new_world"] is False and env.title_calls == [("enter_game", ("load", "old"))], (sp["new_world"], env.title_calls)
@@ -1837,6 +1837,128 @@ def test_the_downloaded_world_is_the_one_loaded():
     print("PASS: menu: a guest with several hosts' worlds enters the one that was just downloaded")
 
 
+def test_continue_world_is_the_hosts_own():
+    # This player joined a friend's world (222, downloaded into the same multiplayer/saves folder and played as a guest, so the
+    # character cache names it) after playing its own world (111). The friend's save is the newer one (the game orders saves by
+    # info.last_played, written by the friend's game). Continue world must continue 111: 222's save holds the friend's character.
+    env = make()
+    real_space(env, [222, 111])
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+    env.files[f"{MOD}/characters/worlds.json"] = json.dumps({"v": 1, "worlds": {"222": "steam_76561190000000002_222"}})
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    assert env.screen_text()[0] == "Multiplayer world", env.screen_text()
+    env.tap("Continue world")
+    assert env.title_calls == [("enter_game", ("load", 111))], env.title_calls
+    # Only friends' worlds in the folder: nothing of this player's own to continue, so a new world is set up.
+    env = make()
+    env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+    real_space(env, [222])
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+    env.files[f"{MOD}/characters/worlds.json"] = json.dumps({"v": 1, "worlds": {"222": "steam_76561190000000002_222"}})
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    assert env.screen_text()[0] == "Hearts with villagers" and env.title_calls == [], (env.screen_text(), env.title_calls)
+    # A damaged character cache changes nothing: the newest world, as before.
+    env = make()
+    real_space(env, [222, 111])
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+    env.files[f"{MOD}/characters/worlds.json"] = "{broken"
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    env.tap("Continue world")
+    assert env.title_calls == [("enter_game", ("load", 222))], env.title_calls
+    print("PASS: menu: Continue world continues the host's own world, never a friend's world downloaded to join it")
+
+
+def versioned_space(env, version, mode):
+    """One downloaded world (game id 111) whose save info says which game version wrote it, and a running session."""
+    sp = real_space(env, [111])
+    bundle = env.interp.builtins["Setup"]["save_manager"]["manifest"]["get"]("game-111-autosave.sav")
+    major, minor, patch = version
+    bundle["info"] = GStruct(version=GStruct(major=major, minor=minor, patch=patch))
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": mode})
+    env.launcher.script[mode] = [("ready" if mode == "join" else "hosting", 0, mode)]
+    env.interp.call("mistrimulti_menu_send", mode, GStruct(host="100.64.0.9") if mode == "join" else None)
+    env.frames(40)
+    assert env.launcher.session == mode
+    return sp, bundle
+
+
+def test_guest_with_another_game_version_is_told():
+    # The game is 1.0.6 here (Env's GAME_VERSION). The host's world was saved by 1.0.9: the game itself would refuse it with
+    # "Invalid Save" ("there is an issue with this save"), and patch a save of an older version in place and play it.
+    for version in ((1, 0, 9), (1, 0, 5)):
+        env = make()
+        sp, bundle = versioned_space(env, version, "join")
+        env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+        assert env.title_calls == [], ("the game was not asked to load another version's world", version, env.title_calls)
+        title, body, _ = env.screen_text()
+        shown = "%d.%d.%d" % version
+        assert shown in body and "1.0.6" in body and "same game version" in body, (title, body)
+        env.frames(40)
+        assert env.launcher.cmds[-1]["cmd"] == "stop" and env.launcher.session == "none", env.launcher.cmds
+        assert sp["active"] is False, "back in the solo save space"
+        # The same refusal through Load Game > Multiplayer (the guest picks the world in the game's Load menu).
+        env = make()
+        sp, bundle = versioned_space(env, version, "join")
+        env.interp.call("mistrimulti_savespace_enter", "load", None)
+        state = GStruct(type=2, game_ident=111, loader=GStruct(load_file=lambda name: bundle["info"] if name == "info" else None))
+        env.interp.call("mistrimulti_title_enter_game", state)
+        assert env.title_calls == [("transition_to", 3)], env.title_calls
+        assert shown in env.screen_text()[1], env.screen_text()
+        env.frames(40)
+        assert env.launcher.session == "none", env.launcher.cmds
+    # The same version enters; a host loading an older save of its own is the game's business (it patches it, as in solo).
+    env = make()
+    versioned_space(env, (1, 0, 6), "join")
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    assert env.title_calls == [("enter_game", ("load", 111))], env.title_calls
+    env = make()
+    sp, bundle = versioned_space(env, (1, 0, 5), "host")
+    sp["active"] = True
+    state = GStruct(type=2, game_ident=111, loader=GStruct(load_file=lambda name: bundle["info"] if name == "info" else None))
+    env.interp.call("mistrimulti_title_enter_game", state)
+    assert env.title_calls == [("enter_game", state)], env.title_calls
+    print("PASS: menu: a guest whose game version differs from the host's world is told so in plain words and the join ends")
+
+
+def test_guest_load_menu_enters_only_the_downloaded_world():
+    # Load Game > Multiplayer > Join: the launcher downloaded the host's newest save of world 111 (dw) and the game's Load menu
+    # opens. It lists every multiplayer save: an older copy of the same world (an earlier download of a manual save: the game
+    # names each manual save with a new random number, Interact.gml) and another host's world 222. Either one would be loaded
+    # in full: 222 is then left after 2 s as "a different world ... (it may have started a new world)", which is not the reason;
+    # the older copy has the same game id, so nothing notices it and the guest plays days behind the host.
+    env = make()
+    sp = real_space(env, [])
+    order = ["game-111-autosave.sav", "game-222-autosave.sav", "game-111-5555.sav"]
+    bundles = {}
+    for path in order:
+        ident = int(path.split("-")[1])
+        loader = GStruct(save_path=path, load_file=lambda name, f=("Sunny" if ident == 111 else "Other"):
+                         GStruct(farm_name=f) if name == "header" else (GStruct(version="1.0.6") if name == "info" else None))
+        bundles[path] = GStruct(game_ident=ident, loader=loader, info=GStruct())
+    env.interp.builtins["Setup"] = GStruct(save_manager=GStruct(get_saves_ordered=lambda: GArray(order),
+                                                                manifest=GStruct(get=lambda path: bundles[path])))
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "join"})
+    env.interp.call("mistrimulti_savespace_enter", "load", None)
+    sp["joined_world"] = 111                                   # the menu notes the downloaded world (status dw)
+
+    def tap(path):
+        b = bundles[path]
+        env.interp.call("mistrimulti_title_enter_game", GStruct(type=2, game_ident=b["game_ident"], loader=b["loader"]))
+    for wrong in ("game-222-autosave.sav", "game-111-5555.sav"):
+        tap(wrong)
+        assert env.title_calls == [("transition_to", 3)], (wrong, env.title_calls)
+        title, body, _ = env.screen_text()
+        assert "Sunny" in body, (wrong, title, body)
+        env.top().close()                                      # its Cancel (or Escape): back in the Load menu
+    tap("game-111-autosave.sav")
+    assert env.title_calls[-1][0] == "enter_game" and env.title_calls[-1][1]["loader"]["save_path"] == "game-111-autosave.sav", env.title_calls
+    # Nothing told which world arrived (an older launcher): any world, as before.
+    sp["joined_world"] = 0
+    tap("game-222-autosave.sav")
+    assert env.title_calls[-1][1]["game_ident"] == 222, env.title_calls
+    print("PASS: menu: a guest's Load menu enters only the world just downloaded from the host, and names it otherwise")
+
+
 def test_abandoned_new_world_options():
     for leave in ("back", "title"):               # out of the character creator, with or without the title screen reloading
         env = make()
@@ -1882,7 +2004,9 @@ ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel,
        test_mutation_probe_cancel, test_world_check_before_entering, test_host_publishes_its_world, test_guest_notices_another_world,
        test_new_world_is_saved_early, test_only_a_new_world_is_marked, test_title_entered_forgets_the_world_state,
        test_host_silent_launcher_is_not_blamed_on_a_host, test_singleplayer_ends_the_session,
-       test_the_downloaded_world_is_the_one_loaded, test_abandoned_new_world_options]
+       test_the_downloaded_world_is_the_one_loaded, test_continue_world_is_the_hosts_own, test_guest_with_another_game_version_is_told,
+       test_guest_load_menu_enters_only_the_downloaded_world,
+       test_abandoned_new_world_options]
 
 if __name__ == "__main__":
     only = [n for n in os.environ.get("ONLY", "").split(",") if n]
