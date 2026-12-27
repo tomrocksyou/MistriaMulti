@@ -540,11 +540,11 @@ class DungeonNode(GmlNode):
 class Driver:
     """What MistriMultiBoot.gml does for this feature each bridge tick, and the peer fields the host validates.
 
-    With `settle`, also Boot's room settling: after the room key or the engine room changed, the game is not `active` for 60
-    ticks; meanwhile its frame says so (requests queued by hooks during the change travel in such frames), carries no `dm`,
-    and Boot does not call the mines tick."""
+    With `settle` (the default), also Boot's room settling: after the room key or the engine room changed, the game is not
+    `active` for 60 ticks; meanwhile its frame says so (requests queued by hooks during the change travel in such frames),
+    carries no `dm`, and Boot does not call the mines tick."""
 
-    def __init__(self, game, settle=False):
+    def __init__(self, game, settle=True):
         self.game, self.node = game, game.node
         self.settle = settle
         self.room_seen, self.room_seen_at, self.active = None, 0, True
@@ -569,7 +569,7 @@ class Driver:
         self.node.call("mistrimulti_dungeon_step")          # Boot calls it every game frame
 
 
-def make_world(seed, guests=2, perks=(), settle=False, **faults):
+def make_world(seed, guests=2, perks=(), settle=True, **faults):
     world = World(seed, {i: DungeonNode for i in range(guests + 1)}, **faults)
     for slot, game in world.games.items():
         game.feature = Driver(game, settle)
@@ -1665,10 +1665,10 @@ def test_special_rooms_keep_the_run():
 def test_special_room_after_host_restart():
     # With Boot's room settling (the guest's frames) the guest often sees the new host a moment before the host sees the guest:
     # the host then gets the guest's announcement in the same tick in which the event layer reports the guest as joined
-    # (on_peer comes after the frame's events were delivered), and joining must not wipe it. Several timings, so that both
-    # orders happen.
-    for wait in (1000, 1500, 2000):
-        world = make_world(49, guests=1, jitter=20, settle=True)
+    # (on_peer comes after the frame's events were delivered), and joining must not wipe it. Several timings (and a new host
+    # with or without its own settling), so that both orders happen.
+    for wait, settle in ((1000, False), (1500, False), (2000, True), (2500, True)):
+        world = make_world(49, guests=1, jitter=20)
         host, g1 = nodes(world)
         far(world)
         floor_with(world, (0, 1))
@@ -1680,10 +1680,10 @@ def test_special_room_after_host_restart():
         # the new host (nobody has used it yet) adopts that run.
         world.start(0)
         game = world.games[0]
-        game.feature = Driver(game)
+        game.feature = Driver(game, settle=settle)
         world.run(9000)
         host = world.games[0].node
-        assert dg(host)["run"] == run, (wait, dg(host)["run"], run)
+        assert dg(host)["run"] == run, (wait, settle, dg(host)["run"], run)
         assert dg(host)["at"][1] is not None and dg(host)["at"][1]["sp"] is True, (wait, dg(host)["at"][1])
         world.run(12000)
         assert dg(host)["run"] == run, ("the run survives while a guest stays in the seal room", wait)
@@ -1728,7 +1728,7 @@ def test_presence_during_room_changes():
     those frames: leaving a floor for a side room, and arriving in a seal room."""
     # A guest takes the elevator straight into a seal room while the host mines on; the host leaves: the run lives on for
     # the guest, who later goes down and shares the next floor with the host.
-    world = make_world(51, guests=1, jitter=20, settle=True)
+    world = make_world(51, guests=1, jitter=20)
     host, g1 = nodes(world)
     far(world)
     go(world, 0, 2, ms=300)

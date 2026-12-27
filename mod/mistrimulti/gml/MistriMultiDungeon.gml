@@ -278,16 +278,19 @@ function mistrimulti_dg_new_day(ctx) {
     mistrimulti_dg_new_run(d);
 }
 
-// The host sends the run to a game that joined, and forgets where a game that left was.
+// The host sends the run to a game that joined, and forgets where a game that left was. Only a leave forgets: the event layer
+// reports a join after it delivered the frame's events, so the joiner's first "here" (a guest inside the mines that sees a
+// restarted host, or comes back after an outage) may already have been answered in the same tick.
 function mistrimulti_dg_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
     if (r.mode == "host") {
-        if (slot > 0 && slot < 8) {
+        if (slot > 0 && slot < 8 && !joined) {
             d.at[slot] = undefined;
             for (var i = array_length(d.snaps) - 1; i >= 0; i--) if (d.snaps[i].slot == slot) array_delete(d.snaps, i, 1);
+        } else if (slot > 0 && slot < 8) {
             // A full send queue at the moment of the join must not leave the joiner without the run: it then goes to everyone.
-            if (joined && d.run != 0 && !mistrimulti_event_emit("dg_run", { run: d.run, seed: d.seed }, slot)) d.dirty = true;
+            if (d.run != 0 && !mistrimulti_event_emit("dg_run", { run: d.run, seed: d.seed }, slot)) d.dirty = true;
         }
     } else if (slot == 0 && joined) {
         // A new host: it knows nothing of this floor. Ask again; it adopts our run if nobody has used its own.
