@@ -40,7 +40,11 @@ ridden animal is local to the player doing it.
 Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors, wallpapers, handing an item to a machine.
 
 1. The guest's press is vetoed (`input.take_press`, `items.use_guard`, `furniture.place_guard`, or the adoption menu's
-   purchase method). Nothing is taken from the player.
+   purchase method). Nothing is taken from the player. A breeding treat first plays the game's own conversation with Caldarus
+   (`obj_player_animal`, "misc_local/feed": the same lines, picked from the guest's copy of the animals as the game picks them,
+   for example "needs two hearts"), and the request is sent only when the player says yes, as the game uses the treat up only
+   then. Before this the treat was asked at once, with no chance to say no (`test_breeding_treat_asks_first`). If the
+   conversation cannot be shown the request is sent at once, as before.
 2. The guest sends one `ranch_act` request, with what and where, never a price. One paid request at a time
    (`busy`), so the same held item cannot be promised twice.
 3. The host validates against its own state and the game's data (the animal exists and is not fed, the tile is free, the
@@ -292,7 +296,7 @@ a site from the save removed at the host's crafting table (`test_site_from_the_s
 while the host is inside (`test_house_upgrade_bought_while_the_host_is_inside`), the expansion while the host is on the farm
 (`test_expansion_bought_while_the_host_is_on_the_farm`),
 room rules, the single-player no-op, and hostile requests and records (about forty malformed requests, bad and forged
-state: no change and no exception). `python3 tests/mutate_ranch.py` breaks 30 rules of the GML in turn (charge twice,
+state: no change and no exception). `python3 tests/mutate_ranch.py` breaks 32 rules of the GML in turn (charge twice,
 no refund, no veto, no price check, no room check, no beads, the guest's perks ignored, a rename, a cosmetic or a festival ribbon not reported, ...)
 and requires the tests to notice each one.
 What the tests cannot show is the real game: everything they run against is the faked part.
