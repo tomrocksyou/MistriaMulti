@@ -23,7 +23,7 @@
 
 function mistrimulti_clock_fresh() {
     var day = total_days();
-    return { owner: ARI, frames: 0, others: 0, local_run: false, step: 86400 / (MINUTES_PER_DAY * 3600),
+    return { owner: ARI, frames: 0, others: 0, local_run: false, w_at: 0,
         day: day, w: CLOCK.time, run: false, cap_at: 0, sent_sig: "", sent_at: 0, weather_sig: "",
         reports: array_create(8, undefined), votes: array_create(8, undefined), seen: array_create(8, ""),
         joined: array_create(8, false), adv: day - 1, vote: undefined, vote_sig: "",
@@ -123,10 +123,9 @@ function mistrimulti_clock_time_advance(value, clock) {
     if (!r.enabled || ARI == undefined || !is_struct(r.clock) || r.clock.owner != ARI) return undefined;
     var c = r.clock;
     c.local_run = value > 0;
-    if (c.local_run) c.step = value; // GAME_SECONDS_PER_FRAME, also needed while this game is paused
     if (r.mode == "host") {
+        c.w_at = mistrimulti_clock_advance(c);
         if (c.others == 0) return undefined; // alone: the host's own clock is the world clock
-        if (c.run) c.w = min(c.w + c.step, MISTRIMULTI_CLOCK_LAST);
     }
     if (value <= 0) return undefined;
     var target = mistrimulti_clock_target();
@@ -349,6 +348,16 @@ function mistrimulti_clock_host_day() {
     c.run = false;
     c.cap_at = 0;
     c.adv = max(c.adv, day - 1);
+}
+
+// World time runs in real time at the host's day speed, as the guests extrapolate it, not per host frame: a long host frame
+// (a room load) or a host below 60 fps would otherwise leave every guest's clock ahead for the rest of the day. Returns the
+// timer of this advance (0 while world time stands still).
+function mistrimulti_clock_advance(c) {
+    if (c.others == 0 || !c.run) return 0;
+    var now = get_timer();
+    if (c.w_at != 0) c.w = min(c.w + (now - c.w_at) / 1000000 * 86400 / (MINUTES_PER_DAY * 60), MISTRIMULTI_CLOCK_LAST);
+    return now;
 }
 
 function mistrimulti_clock_sample() {
