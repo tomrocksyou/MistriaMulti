@@ -46,6 +46,9 @@ MUTATIONS = [
      '''if (sl.offers[i].id''', ["test_player_record.py"]),
     ("a seal offering of an earlier session stops the records", D, '''if (is_struct(sl) && sl.stream == r.ev.stream) {''',
      '''if (is_struct(sl)) {''', ["test_player_record.py"]),
+    ("an item this game does not know refuses the record", D, '''try_string_to_item_id(s.item.item_id) ?? ItemId.UnknownItem;
+        if (s.count < 1''', '''try_string_to_item_id(s.item.item_id);
+        if (id == undefined || s.count < 1''', ["test_player_record.py"]),
     ("the progress record ignores the menus", P, '''    if (mistrimulti_player_items_unsettled()) return false;''', '''''', ["test_player_record.py"]),
     ("any menu flushes", G, ''' || ctx[$ "kind"] != Menu.Settings) return;''', ''') return;''', ["test_final_flush_on_quit_and_return"]),
     ("settings menu does not flush", G, '''        __mistrimulti_guestsave().export_now = true;

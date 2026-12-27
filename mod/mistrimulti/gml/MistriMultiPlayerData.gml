@@ -89,8 +89,10 @@ function mistrimulti_player_inventory_valid(slots, minimum, maximum) {
         if (!is_real(s[$ "count"]) || s.count < 0 || s.count != floor(s.count)) return false;
         if (is_nullish(s[$ "item"])) { if (s.count != 0) return false; continue; }
         if (!is_struct(s.item) || !is_string(s.item[$ "item_id"])) return false;
-        var id = try_string_to_item_id(s.item.item_id);
-        if (id == undefined || s.count < 1 || s.count > ITEM_PROTOTYPES[id].max_stack) return false;
+        // An item this game does not know (renamed or removed by an update, another mod's) is kept: the game's loader makes it
+        // ItemId.UnknownItem (LiveItem.gml deserialize_live_item, string_to_item_id_or_unknown) instead of refusing the save.
+        var id = try_string_to_item_id(s.item.item_id) ?? ItemId.UnknownItem;
+        if (s.count < 1 || s.count > ITEM_PROTOTYPES[id].max_stack) return false;
     }
     return true;
 }
