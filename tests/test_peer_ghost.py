@@ -95,7 +95,7 @@ SPRITES = {"spr_ui_item_crop_turnip": 101, "spr_seed_bag": 102, "obj_ari": 3,   
 class Renderable(GStruct):
     """What create_renderable gives an object: one sprite drawn at its own place and depth (obj_ari's mount layers)."""
     def __init__(self, animation=None):
-        super().__init__(animation=animation, animation_frame=0, x=0, y=0, x_scale=1, depth=0, depth_sub_offset=0, alpha=1.0,
+        super().__init__(animation=animation, animation_frame=0, speed=1.0, x=0, y=0, x_scale=1, depth=0, depth_sub_offset=0, alpha=1.0,
                          draw_kind="normal", lut=None, teleported=0)
         self["set_lut"] = lambda texture, index: self.update(lut=texture)
         self["set_draw_kind"] = lambda kind, u, v, index: self.update(draw_kind=(kind, u, v, index))
@@ -182,13 +182,16 @@ def test_ghost_of_a_player_in_a_menu_stands_still():
 
 def local_pose(state):
     """mistrimulti_local_pose (MistriMultiBoot.gml) with the game state in `state`, and the local character it reads."""
-    body = BOOT[BOOT.index("function mistrimulti_local_pose"):]
-    body = body[:body.index("\n}\n") + 3]
+    body = ""
+    for name in ("mistrimulti_local_pose", "mistrimulti_sprite_name"):
+        part = BOOT[BOOT.index("function " + name + "("):]
+        body += part[:part.index("\n}\n") + 3]
     interp = gml.Interpreter({"non_cutscene_pause": lambda: state["pause"], "Menu": GStruct(Textbox=7),
                               "ANCHOR": GStruct(get_menu=lambda kind: state["textbox"] if kind == 7 else None),
                               "AnimationSlot": GStruct(BaseArmLeft=1), "PlayerAnimationEndBehavior": GStruct(Normal=0, Loop=1, HoldLastFrame=2)})
     interp.load(body, "MistriMultiBoot.gml")
-    ari = GStruct(par_anim_spd=FRAME, par=GStruct(slots=GArray([None, GStruct(base=GStruct(end_behavior=1)), None]), held_sprite=None))
+    ari = GStruct(par_anim_spd=FRAME, par=GStruct(slots=GArray([None, GStruct(base=GStruct(end_behavior=1)), None]), held_sprite=None),
+                  is_mounted=lambda: False)
     return interp, ari
 
 
@@ -290,6 +293,7 @@ def test_ghost_rides_its_players_mount():
     main, cosmetics, top, top_cosmetics = layers
     assert (main["animation"], cosmetics["animation"], top["animation"], top_cosmetics["animation"]) == (201, 203, 202, None)
     assert main["animation_frame"] == 2 and top["animation_frame"] == 2 and cosmetics["animation_frame"] == 2
+    assert all(l["speed"] == 0 for l in layers) and all(l["teleported"] == 1 for l in layers)   # the frames are the rider's game's
     assert main["lut"] == 204 and main["draw_kind"] == ("animal", 0.25, 0.5, 3) and top["draw_kind"] == ("animal", 0.25, 0.5, 3)
     assert [l["depth_sub_offset"] for l in layers[:3]] == [65, 64, -64], [l["depth_sub_offset"] for l in layers]
     assert all(l["x_scale"] == -1 for l in layers[:3])                         # facing west

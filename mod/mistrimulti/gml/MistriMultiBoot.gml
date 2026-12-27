@@ -305,16 +305,31 @@ function mistrimulti_local_modifier(ari) {
 // the game stops it in a pausing menu or a window without focus (obj_ari step_begin, but not in a textbox), and during a tool
 // charge or the fishing windup (par_anim_spd 0). bh: 1 while its base animation stays on its last frame instead of starting over
 // (set_base_hold_on_last_frame: the cast rod while waiting for a bite, fainting, a charged hoe). hs: what it holds in its hands
-// (par.held_sprite: an item over its head, the seed bag while sowing, bait), by the name of the game's sprite.
+// (par.held_sprite: an item over its head, the seed bag while sowing, bait), by the name of the game's sprite. mt: the mount it
+// rides, as obj_ari's mount_per_frame draws it: the sprites of its four layers, the LUT and its column, the frame, the shadow and
+// how far the rider sits from its usual place.
 function mistrimulti_local_pose(ari, frame) {
     frame.fz = ari.par_anim_spd == 0 || (non_cutscene_pause() && ANCHOR.get_menu(Menu.Textbox) == undefined) ? 1 : 0;
     frame.bh = ari.par.slots[AnimationSlot.BaseArmLeft].base.end_behavior == PlayerAnimationEndBehavior.HoldLastFrame ? 1 : 0;
+    if (ari.is_mounted()) {
+        var sprites = ARI.mount.active_sprites();
+        frame.mt = [mistrimulti_sprite_name(sprites.base_sprite), mistrimulti_sprite_name(sprites.base_cosmetic),
+            mistrimulti_sprite_name(sprites.top_sprite), mistrimulti_sprite_name(sprites.top_cosmetic),
+            mistrimulti_sprite_name(sprites.lut == undefined ? undefined : sprites.lut_texture), real(sprites.lut_index ?? 0),
+            ari.mount_main.animation_frame, mistrimulti_sprite_name(sprites.shadow),
+            ari.par_offset.x - ari.default_par_offset.x, ari.par_offset.y - ari.default_par_offset.y];
+    }
     var held = ari.par[$ "held_sprite"];
     if (held == undefined) return;
-    var name = asset_to_string(held.sprite_index);
-    if (is_string(name) && string_length(name) <= 64 && string_copy(name, 1, 4) == "spr_") {
-        frame.hs = [name, held.image_index, held.x_offset, held.y_offset, held.flipped_x_offset, held.flips ? 1 : 0];
-    }
+    var name = mistrimulti_sprite_name(held.sprite_index);
+    if (name != "") frame.hs = [name, held.image_index, held.x_offset, held.y_offset, held.flipped_x_offset, held.flips ? 1 : 0];
+}
+
+// The name of one of the game's sprites ("spr_..."), as the others look it up; "" for none.
+function mistrimulti_sprite_name(sprite) {
+    if (sprite == undefined) return "";
+    var name = asset_to_string(sprite);
+    return is_string(name) && string_length(name) <= 64 && string_copy(name, 1, 4) == "spr_" ? name : "";
 }
 
 // Every frame: counts the local player's swings (a modifier that starts), sent as "mn" so the others replay two identical swings.
