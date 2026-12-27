@@ -156,7 +156,11 @@ broadcast (`hearts`), and a guest's own record no longer restores hearts. Relati
 events stay per player (several players may still date and marry the same villager). Options are stored in
 `worlds/<world>/options.json` on the host and sent in the host's frame (`o`). Code: `MistriMultiHearts.gml`; tests:
 `test_event_features.py` (`test_shared_hearts`, `test_own_hearts`). A value a guest's game writes past that filter (a heart level set
-by a cutscene) is noticed as a rise above the host's last value and shared too; a value lowered that way is not.
+by a cutscene) is noticed as a rise above the host's last value and shared too; a value lowered that way is not. The host keeps
+such a value within the game's heart table (at most the last level's points, `npc_heart_level_to_points(10)`; up to 0.4.18 it took
+anything up to 100000000), but not to one level per step: a scene may set two levels at once (`break_fire_seal`: Caldarus 4 -> 6,
+Seridia 2 -> 4) (`test_shared_hearts_set_stays_in_the_heart_table`). A gain (`a`) may still be up to 5000 points, so a modified
+guest can raise a villager to 10 hearts with one request either way (`docs/SECURITY.md`: what the protocol allows is not protected).
 
 ### Same villager (decided)
 
