@@ -966,10 +966,11 @@ function mistrimulti_farm_new_day(ctx) {
 
 // ---- guest: gating actions with a yield ---------------------------------------------------------------------------------
 
-// The hooks below act only on a guest that has a host, in a synchronised location.
+// The hooks below act only on a guest, in a synchronised location. While its host is lost (the helper expired it; the guest
+// is sent to the title after a grace, or the connection comes back) they still hold the action back: nothing can be asked, and
+// a local yield would be doubled when the host's world comes back with the crop or the tree still there.
 function mistrimulti_farm_gate(r, f) {
-    return r.enabled && r.mode == "join" && (r.mask & 1) != 0 && f.bypass == 0 && mistrimulti_farm_ok(f)
-        && GRID != undefined;
+    return r.enabled && r.mode == "join" && f.bypass == 0 && mistrimulti_farm_ok(f) && GRID != undefined;
 }
 
 // Which request the tool use on this cell becomes, or "" when the engine may handle it.
@@ -1027,6 +1028,7 @@ function mistrimulti_farm_tool_targets(value, ctx) {
                 continue;
             }
             taken = true;
+            if ((r.mask & 1) == 0) continue;   // no host: the swing hits nothing
             if (released && asked < MISTRIMULTI_FARM_EDITS && mistrimulti_farm_ask(f, kind, ls, cell.x, cell.y, ctx)) asked++;
         }
         return taken ? keep : undefined;
@@ -1056,6 +1058,7 @@ function mistrimulti_farm_interact(node) {
         if (cat != ObjectCategory.Crop && cat != ObjectCategory.Bush && cat != ObjectCategory.Tree) return undefined;
         var ls = mistrimulti_farm_loc_here();
         if (ls == undefined || !mistrimulti_farm_current(ls) || !can_interact(node)) return undefined;
+        if ((r.mask & 1) == 0) return true;   // no host: nothing is harvested until it is back
         var key = string(ls.ref) + ":" + string(node.top_left_x) + ":" + string(node.top_left_y);
         var last = f.press[$ key];
         if (last == undefined || r.ticks - last >= MISTRIMULTI_FARM_PRESS) {

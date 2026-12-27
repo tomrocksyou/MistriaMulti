@@ -235,7 +235,8 @@ function mistrimulti_guestsave_watch_host(g) {
 function mistrimulti_guestsave_retry(g) {
     var r = __mistrimulti_runtime();
     if (r.player_ready) { g.retries = 0; return; }
-    if (r.player_error != MISTRIMULTI_GUESTSAVE_BUSY || g.retries >= MISTRIMULTI_GUESTSAVE_RETRIES) return;
+    if (r.player_error != MISTRIMULTI_GUESTSAVE_BUSY) return;
+    if (g.retries >= MISTRIMULTI_GUESTSAVE_RETRIES) { mistrimulti_player_tell(MISTRIMULTI_GUESTSAVE_BUSY); return; }
     var now = get_timer();
     if (now - g.retry_at < MISTRIMULTI_GUESTSAVE_RETRY_GAP) return;
     g.retry_at = now;

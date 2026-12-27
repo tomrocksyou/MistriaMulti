@@ -295,7 +295,7 @@ keeps a ladder at its own place (rare; the record says where the others go).
 | The same player comes back in the same run | Joins the run that is going on (the seed is the same, so the itinerary is the same); reconciles with the record: broken rocks stay broken, dead monsters stay dead, hurt monsters stay hurt. |
 | Everybody has left | After 5 s the run ends and the host sends a new one; the next entry gets other floors. |
 | The host leaves the mines, or goes to bed | Nothing changes: the record is in memory, and the host's own game is just another player. |
-| A guest cut off from the host | The grace period is 5 s; then the floor is unshared in that game (monsters become killable by themselves again). A short loss only delays results. On return (`on_gap`) the game asks for the record again. |
+| A guest cut off from the host | The grace period is 5 s (counted every frame by `mistrimulti_dungeon_step`: the bridge tick of the features stops while the guest's record session is paused); then the floor is unshared in that game (monsters become killable by themselves again). A short loss only delays results. On return (`on_gap`) the game asks for the record again. |
 | The host game restarts | It knows nothing. Guests inside the mines see the new host (`on_peer`) and ask again with `rj`: a host nobody has used yet **adopts the run** the guests are in, the first of them founds each floor from what its room holds *now* (the dead stay dead), and the others reconcile. Requests in flight are reported lost by the event layer and are not replayed. |
 | A guest game restarts | A new event stream; it is a new player (a late arrival). |
 | The day changes | The host starts a new run. |

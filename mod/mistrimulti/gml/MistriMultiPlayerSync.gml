@@ -10,6 +10,7 @@ function mistrimulti_player_reset_session() {
     r.player_resume = false;
     r.player_sessions = array_create(8, undefined);
     r.player_error = "";
+    r.player_told = "";
     if (is_struct(r[$ "trust"])) r.trust.host_verified = false;
     mistrimulti_progress_reset_session();
     r.epoch += "_" + string(get_timer());
@@ -306,6 +307,15 @@ function mistrimulti_player_resync() {
         intent: r[$ "character_entry"] ?? "load" }, 0);
 }
 
+// Guest: a refusal of the host, on screen once per session and text (the F8 status line keeps showing it).
+function mistrimulti_player_tell(text) {
+    var r = __mistrimulti_runtime();
+    if (r[$ "player_told"] == text) return;
+    r.player_told = text;
+    mmapi_log_warn("mistrimulti", "The host refused the character: " + text);
+    try { create_notification(ANCHOR.wrap_for_local("Multiplayer: " + text)); } catch (e) { }
+}
+
 // profile_request (guest -> host) and the host's answers (targeted at one guest by the event layer).
 function mistrimulti_player_event(player, data, ctx) {
     var r = __mistrimulti_runtime();
@@ -329,6 +339,9 @@ function mistrimulti_player_event(player, data, ctx) {
         } else if (kind == "profile_error") {
             r.player_error = string(data[$ "message"]);
             mistrimulti_charpicker_failed(r);
+            // Refused: no character, nobody sees this player. Say why on screen (an "already connected" is retried first,
+            // MistriMultiGuestSave.gml tells it if that does not help).
+            if (r.player_error != "This player identity is already connected.") mistrimulti_player_tell(r.player_error);
         } else if (kind == "profile_saved" && data[$ "world"] == r.world_key && data[$ "revision"] == r.player_revision) {
             r.player_saved_revision = r.player_revision;
             r.player_error = "";

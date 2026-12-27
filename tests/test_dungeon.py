@@ -1914,6 +1914,41 @@ def test_children_survive_a_host_restart():
     print("PASS: children are re-founded as children by a restarted host's floor and still die once with no ladder score")
 
 
+def test_lost_host_unshares_the_floor_in_the_real_tick():
+    """MistriMultiBoot.gml runs mistrimulti_dungeon_tick only while the game takes part in the world (mistrimulti_local_active),
+    and MistriMultiPlayerSync.gml pauses a guest's record session (player_ready false) as soon as its helper expired the host.
+    The floor must still stop being shared after the grace period then: otherwise a guest whose connection dropped mid-fight
+    cannot kill a monster for the 20 s until it is sent to the title, while the monsters keep hitting it."""
+    world = make_world(24, guests=1)
+    host, g1 = nodes(world)
+    for slot in (0, 1):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1))
+    game = world.games[1]
+
+    def boot_tick(now):
+        node = game.node
+        if node.rt["mask"] & 1 == 0:
+            node.rt["player_ready"] = False        # mistrimulti_player_data_tick: the host is gone
+        if node.rt.get("player_ready", True):     # mistrimulti_local_active: the feature ticks
+            node.call("mistrimulti_dungeon_tick")
+        node.mine.frame()
+        node.mine.move_shots()
+        node.call("mistrimulti_dungeon_step")      # every game frame, active or not
+
+    game.feature.tick = boot_tick
+    world.net.partition(0, 1)
+    world.run(19000)
+    assert g1.rt["mask"] & 1 == 0, "the guest's helper expired the host"
+    assert dg(g1)["st"] == "off" and dg(g1)["f"] == -1, ("the floor is still shared without a host", dg(g1)["st"], dg(g1)["f"])
+    if g1.mine.monsters:
+        mon = next(m for m in g1.mine.monsters if m.alive)
+        g1.mine.strike(mon, 99)
+        g1.mine.frame()
+        assert not mon.alive, "a monster dies by the game's own rules again"
+    print("PASS: a guest that lost its host mid-floor plays the floor on the game's own rules after the grace, with the real tick gating")
+
+
 TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
          test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_different_rooms_are_not_shared, test_hostile_input,
@@ -1922,7 +1957,7 @@ TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_tw
          test_arena_floor_is_shared, test_special_rooms_keep_the_run, test_special_room_after_host_restart,
          test_projectiles_are_seen_by_everybody, test_hostile_projectile_streams, test_projectile_failures_stay_contained,
          test_monsters_born_on_the_floor_are_shared,
-         test_children_survive_a_host_restart]
+         test_children_survive_a_host_restart, test_lost_host_unshares_the_floor_in_the_real_tick]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]

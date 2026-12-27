@@ -1736,11 +1736,27 @@ function mistrimulti_dg_shots_clear(d) {
     d.pnames = [];
 }
 
+// Every game frame. A guest whose host is lost stops taking part in the world (MistriMultiBoot.gml runs the bridge tick of the
+// features, mistrimulti_dg_client_tick included, only while mistrimulti_local_active, which needs the record session that
+// MistriMultiPlayerSync.gml pauses), so the grace before its floor is unshared is counted here as well: otherwise its monsters
+// could not die until it is sent to the title, while they keep hitting it.
+function mistrimulti_dg_lost_step(r, d) {
+    if (!r.enabled || r.mode != "join" || d.f < 0 || mistrimulti_dg_online(r)) { d.lost_at = -1; return; }
+    var now = get_timer();
+    if ((d[$ "lost_at"] ?? -1) < 0) { d.lost_at = now; return; }
+    if (now - d.lost_at <= MISTRIMULTI_DG_OFFLINE * 50000) return;     // MISTRIMULTI_DG_OFFLINE counts bridge ticks (20 a second)
+    d.lost_at = -1;
+    try { mistrimulti_dg_unsync(d); }
+    catch (e) { mistrimulti_dg_fail(d, e); }
+}
+
 // Every game frame (Boot calls it before the 20 Hz bridge tick): the ghosts move smoothly between samples.
 function mistrimulti_dungeon_step() {
     var r = __mistrimulti_runtime();
     var d = r[$ "dg"];
-    if (!is_struct(d) || d.pn == 0 || d.perr >= MISTRIMULTI_DG_SHOT_ERRORS) return;
+    if (!is_struct(d)) return;
+    mistrimulti_dg_lost_step(r, d);
+    if (d.pn == 0 || d.perr >= MISTRIMULTI_DG_SHOT_ERRORS) return;
     try {
         var keys = struct_get_names(d.pg);
         for (var i = 0; i < array_length(keys); i++) {
