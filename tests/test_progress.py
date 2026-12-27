@@ -1604,7 +1604,7 @@ def test_guest_load_skips_the_hosts_wedding_photo():
         artifacts = make_map(got["quest_artifacts"])           # ARI.quest_artifacts = MapWrap(files.player.quest_artifacts)
         photo = artifacts["get"]("wedding_photo_index")        # the wake-up's try_take
         assert (photo is not None) is kept, (mode, dict(artifacts["inner"]))
-        assert artifacts["get"]("festival") == {"last_tier": 2} and got["name"] == "Host" and got["gold"] == 9, \
+        assert dict(artifacts["get"]("festival")) == {"last_tier": 2} and got["name"] == "Host" and got["gold"] == 9, \
             "nothing else of the save changes"
         assert node.warnings == [], node.warnings[:3]
     print("PASS: a guest loading the save of the morning after the host's wedding is not given the host's wedding photo")
