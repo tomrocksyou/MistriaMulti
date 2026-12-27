@@ -54,7 +54,13 @@ The host's launcher serves the newest multiplayer save over TCP 7775 to joined p
 launcher downloads it into the guest's `multiplayer/saves` folder right after the host accepted the join (menu) or as the game
 starts (`launcher.cfg`); **Join selected** in the managers only saves the join settings. On a guest,
 **New Game -> Multiplayer** then loads that world (`LoadState.Load`) instead of creating a new one. A host with an earlier
-multiplayer world is asked whether to continue it or start a new one. The world is a copy as of the host's last save, so the
+multiplayer world is asked whether to continue it or start a new one. **Continue world** continues the newest world of the host's *own*
+(`mistrimulti_savespace_own_world`): the worlds of other hosts this player joined are downloaded into the same folder and are
+often newer (the game orders saves by `info.last_played`, which the other host's game wrote), and such a save holds the other
+host's character. A world this player has played as a guest is listed in the character cache (`characters/worlds.json`,
+`docs/PLAYER-DATA.md`) and is skipped; with only such worlds in the folder the host goes straight to the New world questions.
+A downloaded world in which this player never got a character is not in the cache and is not told apart (test:
+`tests/test_menu.py` `test_continue_world_is_the_hosts_own`). Load Game > Multiplayer still lists every world. The world is a copy as of the host's last save, so the
 host should save (sleep) before friends join; live state beyond terrain and players is not synchronised yet.
 
 ## Known side effects / still to do
