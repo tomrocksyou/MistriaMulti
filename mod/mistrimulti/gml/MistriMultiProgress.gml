@@ -249,7 +249,7 @@ function mistrimulti_progress_defaults_section(name) {
     switch (name) {
         case "recipes": return mistrimulti_progress_defaults_recipes();
         case "almanac": return { acquired: [], sold: {}, killed: {}, legendary: [], bans: [] };
-        case "seen": return { tutorials: [], scenes: mistrimulti_progress_new_scenes() };
+        case "seen": return { tutorials: [], scenes: mistrimulti_progress_new_scenes(), steps_checked: 1 };
         case "cosmetics": return mistrimulti_progress_defaults_cosmetics();
         case "romance": return { dates: [], history: [], wedding_date: undefined, proposal_date: undefined, no_break_ups: false,
             no_break_up_letters: false, festival_partner: undefined, pending_child: undefined, children: [], met: [], ex: [] };
@@ -337,15 +337,24 @@ function mistrimulti_progress_restore_almanac(v) {
 
 // ---- tutorials and cutscenes seen (romance scene history included) -------------------------------------------------------------
 
+// steps_checked: the record went through the check of the romance steps below (a new character's is born with it). The game
+// knows nothing of it: the restore keeps it in the runtime, so every later capture carries it on.
 function mistrimulti_progress_capture_seen() {
-    return { tutorials: serialize_array_bool(ARI.tutorials_seen, tutorial_to_string), scenes: MIST.scene_history.keys() };
+    var r = __mistrimulti_runtime();
+    var out = { tutorials: serialize_array_bool(ARI.tutorials_seen, tutorial_to_string), scenes: MIST.scene_history.keys() };
+    if (r[$ "progress_steps_checked"] != undefined) out.steps_checked = r.progress_steps_checked;
+    return out;
 }
 
 function mistrimulti_progress_valid_seen(v) {
+    var checked = v[$ "steps_checked"];
+    if (checked != undefined && !(is_real(checked) && checked == floor(checked) && checked >= 1 && checked <= 1000)) return false;
     return mistrimulti_progress_names_valid(v[$ "tutorials"], 1024) && mistrimulti_progress_names_valid(v[$ "scenes"], 8192);
 }
 
 function mistrimulti_progress_restore_seen(v) {
+    var r = __mistrimulti_runtime();
+    r.progress_steps_checked = v[$ "steps_checked"];
     ARI.tutorials_seen = mistrimulti_progress_flags(v.tutorials, Tutorial.LEN, tutorial_to_string);
     var old = MIST.scene_history.keys();
     MIST.scene_history = HashSetFromArray(v.scenes);
@@ -354,6 +363,106 @@ function mistrimulti_progress_restore_seen(v) {
         if (!MIST.scene_history.contains(old[i])) T2R.write("cutscene_seen_" + old[i], undefined);
     }
     for (var i = 0; i < array_length(v.scenes); i++) T2R.write("cutscene_seen_" + v.scenes[i], 1.0);
+}
+
+// The romance steps a guest may have inherited from the host. A guest made before the new-character filter knew them
+// (MistriMultiStory.gml, __mistrimulti_story_asks_romance) started with the host's viewing of the engagement tutorial, Elsie's
+// dating tutorial and the family planning dream: one-time scenes that ask about the player's own romance, and the only source of
+// the engagement ring recipe scroll, the first date items and the Mystical Feather (cutscenes.toml). The seen record replaces
+// the game's history on every rejoin, so such a guest could never propose nor have a child. For each: the items the scene
+// gives (and the ring the scroll leads to), the recipe and dates they unlock, and whether an engagement or marriage (proposing
+// takes the ring) or a child or a stork visit asked for (the feather was given) shows the player had the scene.
+function mistrimulti_progress_romance_steps() {
+    return [{ scene: "engagement_tutorial", items: ["engagement_ring_recipe_scroll", "engagement_ring"], recipes: ["engagement_ring"],
+            dates: [], engaged: true, family: false },
+        { scene: "elsie_dating_tutorial", items: ["inn_menu", "picnic_set"], recipes: [], dates: ["inn_meal", "deep_woods_picnic"],
+            engaged: false, family: false },
+        { scene: "great_bird_0", items: ["mystical_feather"], recipes: [], dates: [], engaged: false, family: true }];
+}
+
+// Does a player's record (progress sections, core record) show anything a romance step gives? In doubt the scene stays.
+function mistrimulti_progress_step_watched(step, sections, core) {
+    var romance = sections.romance;
+    var bags = [core[$ "inventory"], core[$ "armor"]];
+    for (var i = 0; i < array_length(step.items); i++) {
+        if (mistrimulti_progress_listed(sections.almanac.acquired, step.items[i])) return true;
+        for (var b = 0; b < array_length(bags); b++) {
+            if (!is_array(bags[b])) continue;
+            for (var s = 0; s < array_length(bags[b]); s++) {
+                var slot = bags[b][s];
+                if (is_struct(slot) && is_struct(slot[$ "item"]) && slot.item[$ "item_id"] == step.items[i]) return true;
+            }
+        }
+    }
+    for (var i = 0; i < array_length(step.recipes); i++) {
+        if (mistrimulti_progress_listed(sections.recipes.unlocks, step.recipes[i])
+            || mistrimulti_progress_listed(sections.recipes.created, step.recipes[i])) return true;
+    }
+    for (var i = 0; i < array_length(step.dates); i++) if (mistrimulti_progress_listed(romance.dates, step.dates[i])) return true;
+    if (step.engaged) {
+        if (!is_nullish(romance[$ "proposal_date"]) || !is_nullish(romance[$ "wedding_date"])) return true;
+        var relations = core[$ "relations"];
+        if (is_array(relations)) {
+            for (var i = 0; i < array_length(relations); i++) {
+                var p = relations[i];
+                if (is_struct(p) && (p[$ "status"] == "fiance" || p[$ "status"] == "spouse")) return true;
+            }
+        }
+    }
+    if (step.family) {
+        if (array_length(romance.children) > 0 || !is_nullish(romance[$ "pending_child"])) return true;
+        var facts = romance[$ "facts"];
+        if (is_struct(facts) && facts[$ "pending_stork_visit"] == true) return true;
+    }
+    return false;
+}
+
+// Host, before a guest's stored record is sent: takes the romance steps the guest inherited out of its seen record, once (the
+// record is then marked steps_checked; a new character's is born with the mark), and only a step the record shows nothing of.
+// The record as it was is first added to players/<id>.progress.json.steps (every copy this ever made). Never the host's own
+// character; a record without the evidence (no core record, a section missing) is left as it is and looked at next time.
+function mistrimulti_progress_repair_steps(uid, saved) {
+    var r = __mistrimulti_runtime();
+    if (r.mode != "host" || uid == r.uid || !is_struct(saved)) return saved;
+    var sections = saved.data.sections;
+    var seen = sections[$ "seen"];
+    if (!is_struct(seen) || seen[$ "steps_checked"] != undefined) return saved;
+    if (!is_struct(sections[$ "almanac"]) || !is_struct(sections[$ "recipes"]) || !is_struct(sections[$ "romance"])) return saved;
+    var core = mistrimulti_player_load(uid);
+    if (core == undefined) return saved;
+    var steps = mistrimulti_progress_romance_steps();
+    var dropped = [];
+    for (var i = 0; i < array_length(steps); i++) {
+        if (mistrimulti_progress_listed(seen.scenes, steps[i].scene) && !mistrimulti_progress_step_watched(steps[i], sections, core.data)) {
+            array_push(dropped, steps[i].scene);
+        }
+    }
+    var scenes = [];
+    for (var i = 0; i < array_length(seen.scenes); i++) {
+        if (!mistrimulti_progress_listed(dropped, seen.scenes[i])) array_push(scenes, seen.scenes[i]);
+    }
+    var kept = {};
+    var names = struct_get_names(sections);
+    for (var i = 0; i < array_length(names); i++) kept[$ names[i]] = sections[$ names[i]];
+    kept.seen = { tutorials: seen.tutorials, scenes: scenes, steps_checked: 1 };
+    var data = { v: saved.data.v, uid: saved.data.uid, world: saved.data.world, sections: kept };
+    var path = mistrimulti_progress_path(uid) + ".steps";
+    try {
+        var old = file_exists(path) ? try_read_json_file(path) : undefined;
+        var copies = is_struct(old) && is_array(old[$ "copies"]) ? old.copies : [];
+        if (array_length(copies) >= 8) array_delete(copies, 1, 1);     // the first copy (the oldest record) always stays
+        array_push(copies, { dropped: dropped, record: saved });
+        save_text_file(path + ".tmp", json_stringify({ v: 1, copies: copies }));
+        file_rename(path + ".tmp", path);
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_progress_steps", "mistrimulti", "A player record could not be copied, so its romance steps stay: " + string(e));
+        return saved;
+    }
+    if (!mistrimulti_progress_store(uid, saved.revision, data)) return saved;
+    if (array_length(dropped) > 0) {
+        mmapi_log_info("mistrimulti", "Romance steps inherited from the host taken out of " + uid + "'s history: " + json_stringify(dropped));
+    }
+    return { v: saved.v, revision: saved.revision, data: data };
 }
 
 // ---- cosmetics and music ------------------------------------------------------------------------------------------------------
@@ -1307,6 +1416,10 @@ function mistrimulti_progress_request(player, data) {
     var path = mistrimulti_progress_path(data.uid);
     if (!replaced && saved == undefined && (file_exists(path) || file_exists(path + ".bak"))) {
         return mistrimulti_event_emit("progress_error", { peer_epoch: peer.epoch, message: "The host progress record needs recovery." }, player);
+    }
+    if (saved != undefined) {
+        try { saved = mistrimulti_progress_repair_steps(data.uid, saved); }
+        catch (e) { mmapi_warn_rate_limited("mistrimulti_progress_steps", "mistrimulti", "The romance steps of a record could not be checked: " + string(e)); }
     }
     var success = saved == undefined
         ? mistrimulti_event_emit("progress_start", { peer_epoch: peer.epoch, uid: data.uid, world: r.world_key }, player)
