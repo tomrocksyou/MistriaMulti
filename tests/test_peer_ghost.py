@@ -88,7 +88,18 @@ def test_swing_counter_of_the_local_player():
 
 
 FRAME = 0.016666667     # the game's FRAME_TIME: one step of an animation at the normal speed
-SPRITES = {"spr_ui_item_crop_turnip": 101, "spr_seed_bag": 102, "obj_ari": 3}     # what try_string_to_asset finds
+SPRITES = {"spr_ui_item_crop_turnip": 101, "spr_seed_bag": 102, "obj_ari": 3,      # what try_string_to_asset finds
+           "spr_horse_run_base": 201, "spr_horse_run_top": 202, "spr_horse_saddle": 203, "spr_horse_lut": 204, "spr_horse_shadow": 205}
+
+
+class Renderable(GStruct):
+    """What create_renderable gives an object: one sprite drawn at its own place and depth (obj_ari's mount layers)."""
+    def __init__(self, animation=None):
+        super().__init__(animation=animation, animation_frame=0, x=0, y=0, x_scale=1, depth=0, depth_sub_offset=0, alpha=1.0,
+                         draw_kind="normal", lut=None, teleported=0)
+        self["set_lut"] = lambda texture, index: self.update(lut=texture)
+        self["set_draw_kind"] = lambda kind, u, v, index: self.update(draw_kind=(kind, u, v, index))
+        self["teleport"] = lambda: self.update(teleported=self["teleported"] + 1)
 BOOT = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="utf-8")
 
 
@@ -124,20 +135,21 @@ def make_ghost(peer):
     par = FullPar()
     look = GStruct(serialize=lambda: GStruct(assets=GArray()), apply_to_par=lambda p: None)
     builtins = {"object_create": lambda name, parent, ev: events.update(ev) or "obj_mistrimulti_peer",
-                "PlayerAnimationRuntime": lambda: par.s, "Cardinal": GStruct(South=0), "AnimationName": GStruct(Idle=0, LEN=20),
-                "create_default_player_animation_assets": lambda: look, "fiddle_deserialize_vec2": lambda v: GStruct(x=0, y=0),
+                "PlayerAnimationRuntime": lambda: par.s, "Cardinal": GStruct(South=0, West=3), "AnimationName": GStruct(Idle=0, LEN=20),
+                "create_default_player_animation_assets": lambda: look, "fiddle_deserialize_vec2": lambda v: GStruct(x=-40, y=-70),
                 "fiddle_get": lambda key: GStruct(par=GStruct(offset=None)), "spr_npc_shadow": "spr_npc_shadow",
                 "point_distance": lambda x1, y1, x2, y2: ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5,
                 "lerp": lambda a, b, t: a + (b - a) * t, "get_instance_depth": lambda y: -y, "clamp": lambda v, a, b: max(a, min(b, v)),
                 "mmapi_warn_rate_limited": lambda key, mod, text: warnings.append(text), "mistrimulti_trace": lambda *a: None,
                 "PLAYER_ANIMATION_DATABASE": GStruct(modifiers=GArray([None] * 7 + [GStruct()] + [None] * 12)),
                 "__mistrimulti_runtime": lambda: rt, "mistrimulti_room_key": lambda: "farm", "instance_exists": lambda o: True,
-                "try_string_to_asset": lambda name: SPRITES.get(name), "abs": abs}
+                "try_string_to_asset": lambda name: SPRITES.get(name), "abs": abs,
+                "DrawKind": GStruct(Normal="normal", Animal="animal"), "sprite_get_uvs": lambda sprite, index: GArray([0.25, 0.5, 0.75, 1.0])}
     interp = gml.Interpreter(builtins)
     interp.warnings = warnings
     for node in interp.load(SRC, "MistriMultiPeers.gml"):
         if node[0] != "function": interp.exec(node, {})
-    ghost = GStruct(x=peer["x"], y=peer["y"], depth=0, create_renderable=lambda *a: GStruct(x=0, y=0, depth=0, alpha=1.0))
+    ghost = GStruct(x=peer["x"], y=peer["y"], depth=0, create_renderable=lambda *a: Renderable(*a))
 
     def run(event):
         fn = events[event]
@@ -263,6 +275,62 @@ def test_local_pose_sends_what_the_player_holds():
     print("PASS: a game sends the sprite its character holds, by name")
 
 
+def test_ghost_rides_its_players_mount():
+    """A player on the horse (or the giant chicken): the game draws the mount in four layers around the rider (obj_ari
+    mount_per_frame: mount_main and mount_cosmetics behind, mount_top and mount_top_cosmetics in front, coloured by the variant's
+    LUT), raises the rider onto its back (par_offset + the animation's player_offsets) and gives it the mount's shadow. The ghost
+    played the riding animation on the ground with no mount under it."""
+    mount = GArray(["spr_horse_run_base", "spr_horse_saddle", "spr_horse_run_top", "", "spr_horse_lut", 3, 2, "spr_horse_shadow", 2, -9])
+    peer = GStruct(room="farm", x=100, y=50, z=0, c=3, ba=BASE, ma=-1, mt=mount)
+    interp, ghost, par, step = make_ghost(peer)
+    interp.call("mistrimulti_update_peer", 0)
+    step()
+    layers = [ghost.get(k) for k in ("mount_main", "mount_cosmetics", "mount_top", "mount_top_cosmetics")]
+    assert all(isinstance(l, Renderable) for l in layers), "the ghost rides an invisible mount"
+    main, cosmetics, top, top_cosmetics = layers
+    assert (main["animation"], cosmetics["animation"], top["animation"], top_cosmetics["animation"]) == (201, 203, 202, None)
+    assert main["animation_frame"] == 2 and top["animation_frame"] == 2 and cosmetics["animation_frame"] == 2
+    assert main["lut"] == 204 and main["draw_kind"] == ("animal", 0.25, 0.5, 3) and top["draw_kind"] == ("animal", 0.25, 0.5, 3)
+    assert [l["depth_sub_offset"] for l in layers[:3]] == [65, 64, -64], [l["depth_sub_offset"] for l in layers]
+    assert all(l["x_scale"] == -1 for l in layers[:3])                         # facing west
+    assert ghost["shadow"]["animation"] == 205
+    assert (ghost["par_offset"]["x"], ghost["par_offset"]["y"]) == (-38, -79), ghost["par_offset"]
+    peer["x"] = 110
+    for _ in range(40): step()
+    assert all(l["x"] == ghost["x"] and l["y"] == ghost["y"] and l["depth"] == ghost["depth"] for l in layers[:3]), \
+        "the mount stays behind while its rider moves"
+    del peer["mt"]                                                  # got off
+    interp.call("mistrimulti_update_peer", 0)
+    assert all(l["animation"] is None for l in layers), [l["animation"] for l in layers]
+    assert ghost["shadow"]["animation"] == "spr_npc_shadow" and (ghost["par_offset"]["x"], ghost["par_offset"]["y"]) == (-40, -70)
+    for hostile in (GArray(["obj_ari", "", "", "", "", 0, 0, "", 0, 0]), GArray(["spr_horse_run_base"]), "spr_horse_run_base",
+                    GArray(["spr_horse_run_base", "", "", "", "", 0, 1e9, "", 0, 0])):
+        peer["mt"] = hostile
+        interp.call("mistrimulti_update_peer", 0)
+        assert all(l["animation"] is None for l in layers) and not interp.warnings, (hostile, interp.warnings)
+    print("PASS: the ghost of a rider has its mount under it (four layers, the LUT, the shadow, the raised rider), gone when it gets off")
+
+
+def test_local_pose_sends_the_mount():
+    interp, ari = local_pose({"pause": False, "textbox": None})
+    names = {201: "spr_horse_run_base", 202: "spr_horse_run_top", 203: "spr_horse_saddle", 204: "spr_horse_lut", 205: "spr_horse_shadow"}
+    sprites = GStruct(base_sprite=201, top_sprite=202, base_cosmetic=203, top_cosmetic=None, lut=204, lut_texture=204, lut_index="3",
+                      shadow=205)
+    mounted = {"on": False}
+    interp.builtins.update({"asset_to_string": lambda sprite: names.get(sprite, ""), "real": float,
+                            "ARI": GStruct(mount=GStruct(active_sprites=lambda: sprites))})
+    ari.update(is_mounted=lambda: mounted["on"], mount_main=GStruct(animation_frame=2),
+               par_offset=GStruct(x=-38, y=-79), default_par_offset=GStruct(x=-40, y=-70))
+    frame = GStruct()
+    interp.call("mistrimulti_local_pose", ari, frame)
+    assert "mt" not in frame, frame
+    mounted["on"] = True
+    interp.call("mistrimulti_local_pose", ari, frame)
+    assert list(frame["mt"]) == ["spr_horse_run_base", "spr_horse_saddle", "spr_horse_run_top", "", "spr_horse_lut", 3, 2,
+                                 "spr_horse_shadow", 2, -9], frame["mt"]
+    print("PASS: a game sends the mount its character rides (sprites by name, LUT, frame, shadow, the rider's offset)")
+
+
 if __name__ == "__main__":
     test_odd_animation_numbers_do_not_restart_every_frame()
     test_two_identical_swings_both_play()
@@ -273,3 +341,5 @@ if __name__ == "__main__":
     test_local_pose_sends_a_held_animation()
     test_ghost_holds_what_its_player_holds()
     test_local_pose_sends_what_the_player_holds()
+    test_ghost_rides_its_players_mount()
+    test_local_pose_sends_the_mount()
