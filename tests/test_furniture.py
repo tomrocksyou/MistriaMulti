@@ -511,8 +511,14 @@ def test_refusals_and_hostile_requests():
            {"a": "pick"}, dict(base, o=[O_CHAIR])]
     for payload in bad:
         n2.call("mistrimulti_event_request", "ranch_act", payload)
+    # Forged take-backs (nb: 1, the undo of a placement, which names the piece itself): a piece the game would not let go stays,
+    # and so does one behind a table path that is not there.
+    for payload in (dict(base, x=2, y=2, o=O_FIXED, tx=2, ty=2, nb=1), dict(base, nb=1, p=[[14, 2]]), dict(base, nb=1, p="x"),
+                    dict(base, nb=1, p=[[1, 2, 3]]), dict(base, nb=1, tx=0, ty=0, p=[[14, 2]])):
+        n2.call("mistrimulti_event_request", "ranch_act", payload)
     settle(world, 4000)
     assert obj(host, 14, 2) == O_CHAIR and obj(g1, 14, 2) == O_CHAIR and g2.items.get(ITEM_CHAIR, 0) == 0
+    assert obj(host, 2, 2) == O_FIXED and obj(g1, 2, 2) == O_FIXED, "a forged take-back removed a piece the game would not let go"
     # Forged removal records (only the host's are read, and they are checked): no change, no error.
     for rec in ({"k": "f", "l": HOME, "x": 14, "y": 2, "o": O_CHAIR, "tx": 14, "ty": 2, "p": [[14, 2]]},
                 {"k": "f", "l": HOME, "x": 14, "y": 2, "o": O_CHAIR, "tx": 14, "ty": 2, "p": "x"},
