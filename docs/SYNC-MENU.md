@@ -78,7 +78,7 @@ Written by the mod as `cmd.tmp`, then renamed. `key=value` lines, LF or CRLF, at
 | --- | --- |
 | `seq` | 1..999999; the launcher applies a command only when `seq` differs from the last one it applied. The mod starts from a clock-based number so a restart of the mod cannot reuse one |
 | `cmd` | `host`, `join`, `scan`, `stop`, and (title screen Update button, `docs/SYNC-UPDATE.md`) `update` and `update_cancel`; anything else only moves `seq` |
-| `host` | join: the host's IPv4 address (`a.b.c.d`) |
+| `host` | join: the host's IPv4 address (`a.b.c.d`), in plain decimal: the mod sends a typed `192.168.001.020` as `192.168.1.20`, because the helper reads each part as decimal but the Windows launcher's world download (`inet_addr`) reads a leading zero as octal (`020` = 16), so a zero-padded address joined one computer and downloaded from another (error 41; `tests/test_menu.py::test_typed_address_with_leading_zeros`) |
 | `port` | optional, 1..65535, default 7777 (the game port of the host: the scan reports it) |
 | `password` | optional, 1..64 printable ASCII characters, no spaces |
 | `room` | optional, 8 hex digits (hosts with a custom room code; default `4d495354`) |
@@ -136,16 +136,18 @@ Rewritten after every change and at least once a second:
 | 5 | the password cannot be written to the helper's configuration |
 | 6 | `control.json` could not be written |
 | 7 | (Windows) scanning is not available: `MistriMulti.exe` is not next to the launcher |
+| 8 | (mod only) the host's own launcher did not answer Start hosting (no heartbeat for 4 s, or the command not taken within 8 s) |
+| 9 | (mod only) the same for a guest: its own launcher did not answer the search or the join, or stopped beating while it waited. It used to read as 4, "The host did not answer ... On the host, Windows Firewall ...", which sent the player to check the host when the fix is to restart the game (`tests/test_menu.py::test_guest_silent_launcher_is_not_blamed_on_the_host`) |
 | 21 | wrong password |
 | 22 | the host blocked this computer |
-| 23 | the player number is already used on the host (the launcher picks another one on the next try) |
+| 23 | the player number is already used on the host: another guest has it, or this install's last session still holds another one (`.busy` in `helper/include/auth.inc`). The launcher picks another one on each try, so the mod tries again by itself (up to 6 times, "Connecting..." stays on screen) before it shows the words; **Try again** then joins the same host with the same password, without a new search (`tests/test_menu.py::test_slot_in_use_is_retried_without_starting_over`) |
 | 24 | the host's game is full |
 | 26 | the host needs a password and none was sent |
 | 41..47 | world download: 41 cannot connect (port 7775), 42 the host has no saved world yet, 43 invalid reply, 44 checksum mismatch, 45 cannot write, 46 out of memory, 47 refused (no joined session, wrong proof, or a host from an older release) |
 | 48 | world download: the host plays a world it has not saved yet (nothing downloadable is that world) |
 | 49 | (mod only) the world that arrived is not the world the host plays now (`hw != dw`) |
 
-(21..26 are `20 +` the helper's reject reason in its `status.json`; 40.. are `40 +` the `world_fetch` result; 49 is made by the mod.)
+(21..26 are `20 +` the helper's reject reason in its `status.json`; 40.. are `40 +` the `world_fetch` result; 8, 9 and 49 are made by the mod.)
 
 ## What a command does
 
@@ -225,6 +227,19 @@ and the New Game wrapper (`mistrimulti_title_enter_game`) ignores the button whi
 - **Singleplayer ends it too.** After Start playing, Escape on "Continue world / New world" (or backing out of the Load menu) leaves the
   session running with no title screen in between. Choosing Singleplayer then sends `stop` and switches the multiplayer runtime off
   (`mistrimulti_menu_leave_multiplayer`). Starting to host or join again also forgets the choices of an abandoned New world.
+- **The other role works too.** The save space kept the role of the session that was left (`s.mode`), and `mistrimulti_savespace_mode` prefers it while the multiplayer space is on, so taking the other role next without the title screen used it: a guest who had hosted was asked Continue world / New world (and loaded its own world, or made a new one, as a guest), and a host who had joined entered the downloaded friend's world as its host, without the question. `mistrimulti_savespace_enter` now forgets the kept role and reads the launcher's `control.json` for every Start playing (`tests/test_menu.py::test_switching_role_without_the_title_screen`).
+
+## Continue world is the host's own world
+
+`multiplayer/saves` holds both the worlds this player hosts and the worlds of friends it joined: the launcher downloads a host's world
+there under the host's own file name (`game-<id>-...sav`), and the game lists saves by `info.last_played`, newest first
+(`SaveManager.get_saves_ordered`). "Continue world" used to take the newest save, so a player who had joined a friend who saved later
+than this player last played its own world continued **the friend's world**, as the friend's character, and hosted it to others.
+Now `mistrimulti_savespace_host_world` skips every game id that the guest side remembered in `characters/worlds.json` (written when a
+guest plays in a host's world, `MistriMultiCharPicker.gml`); a player whose folder has only friends' worlds goes straight to the New world
+questions. A guest's entry is unchanged (it takes the world just downloaded). Not covered: a world that was downloaded but never played in
+(no `characters/worlds.json` entry) still counts as the newest; Load Game > Multiplayer > Host still lists every world in the folder.
+Test: `tests/test_menu.py::test_continue_world_is_never_a_friends_world`.
 
 ## Which world does a guest get? (finding 2 of the 0.4.5 real-game test)
 

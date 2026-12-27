@@ -175,7 +175,10 @@ function mistrimulti_savespace_enter(kind, arg) {
     var s = __mistrimulti_savespace();
     s.new_world = false;                                   // nothing of a New world that was abandoned carries over
     global.__mistrimulti_new_world_options = undefined;
-    var mode_before = mistrimulti_savespace_mode();   // read before the save folder switch, kept for the session
+    // The role of THIS session, from control.json: a session that was left without the title screen (Escape on Continue world, Back
+    // out of the Load menu) kept the multiplayer space on and its own role, and the player may now have taken the other one.
+    s.mode = "";
+    var mode_before = mistrimulti_savespace_mode();   // kept for the session
     if (!mistrimulti_savespace_try_set(true)) {
         mistrimulti_menu_send("stop", undefined);
         mistrimulti_savespace_popup("mistrimulti/offline_title", "mistrimulti/menu_failed_body");
@@ -194,17 +197,23 @@ function mistrimulti_savespace_newest_world() {
     return Setup.save_manager.manifest.get(paths[0]);
 }
 
-// The newest world of this player's own, for Continue world. The worlds of the hosts this player joined are downloaded into the
-// same folder and can be newer (the game orders saves by the host's last save); such a save holds the other host's character. A
-// world this player has played as a guest is in the character cache (characters/worlds.json, MistriMultiCharPicker.gml) and skipped.
-function mistrimulti_savespace_own_world() {
-    var index = mistrimulti_data_dir() + "/characters/worlds.json";
-    var cache = file_exists(index) ? try_read_json_file(index) : undefined;
-    var joined = is_struct(cache) && is_struct(cache[$ "worlds"]) ? cache.worlds : {};
+// The newest world of this player's own, for Continue world, or undefined. The folder also holds the worlds of friends this player
+// joined (the launcher downloads a host's world there, and the game lists saves by last_played), so the newest save can be a friend's
+// world, whose save holds the friend's character. Those are the game ids the guest side remembered in characters/worlds.json
+// (MistriMultiCharPicker.gml); they are skipped. A damaged list skips nothing (the newest world, as before).
+function mistrimulti_savespace_host_world() {
+    var joined = {};
+    try {
+        var path = mistrimulti_data_dir() + "/characters/worlds.json";
+        var index = file_exists(path) ? try_read_json_file(path) : undefined;
+        if (is_struct(index) && is_struct(index[$ "worlds"])) joined = index.worlds;
+    } catch (e) { mmapi_log_error("mistrimulti", "The list of joined worlds cannot be read: " + string(e)); }
     var paths = Setup.save_manager.get_saves_ordered();
     for (var i = 0; i < array_length(paths); i++) {
         var bundle = Setup.save_manager.manifest.get(paths[i]);
-        if (!is_string(joined[$ string(bundle[$ "game_ident"])])) return bundle;
+        var key = joined[$ string(bundle[$ "game_ident"])];
+        if (is_string(key) && key != "") continue;
+        return bundle;
     }
     return undefined;
 }
@@ -261,10 +270,10 @@ function mistrimulti_savespace_hosts_save(load_state) {
 }
 
 // New Game -> Multiplayer. A guest enters the host's world (downloaded by the manager or at game start).
-// A host with an earlier multiplayer world chooses between continuing it and starting a new one.
+// A host with an earlier multiplayer world of its own chooses between continuing it and starting a new one.
 function mistrimulti_savespace_enter_multiplayer(new_state) {
     var s = __mistrimulti_savespace();
-    var world = mistrimulti_savespace_own_world();
+    var world = undefined;
     if (mistrimulti_savespace_mode() == "join") {
         world = mistrimulti_savespace_joined_world();
         if (world == undefined) {
@@ -277,6 +286,7 @@ function mistrimulti_savespace_enter_multiplayer(new_state) {
         s.orig_enter_game(LoadState.Load(world));
         return;
     }
+    world = mistrimulti_savespace_host_world();
     if (world == undefined) { mistrimulti_world_options_ask(new_state); return; }
     var mcp = new MultipleChoicePopup("mistrimulti/host_world");
     mcp.option("mistrimulti/continue_world", mistrimulti_savespace_host_choice, [true, new_state]);
@@ -286,7 +296,7 @@ function mistrimulti_savespace_enter_multiplayer(new_state) {
 
 function mistrimulti_savespace_host_choice(continue_world, new_state) {
     var s = __mistrimulti_savespace();
-    var world = mistrimulti_savespace_own_world();
+    var world = mistrimulti_savespace_host_world();
     if (continue_world && world != undefined) s.orig_enter_game(LoadState.Load(world));
     else mistrimulti_savespace_later(mistrimulti_world_options_ask, new_state);   // after this popup has closed
 }

@@ -51,6 +51,20 @@ function mistrimulti_menu_valid_ip(text) {
     return parts == 4 && digits > 0;
 }
 
+// A valid address in plain decimal: "192.168.001.020" -> "192.168.1.20". The helper reads every part as a decimal number, but the
+// Windows launcher's world download (inet_addr) reads a part with a leading zero as octal ("020" is 16): a zero-padded address would
+// join one computer and download the world from another.
+function mistrimulti_menu_plain_ip(text) {
+    var out = "";
+    var value = 0;
+    for (var i = 1; i <= string_length(text); i++) {
+        var c = ord(string_char_at(text, i));
+        if (c == 46) { out += string(value) + "."; value = 0; }
+        else value = value * 10 + (c - 48);
+    }
+    return out + string(value);
+}
+
 function mistrimulti_menu_valid_room(text) {
     if (!is_string(text) || string_length(text) != 8) return false;
     for (var i = 1; i <= 8; i++) {
@@ -175,6 +189,7 @@ function mistrimulti_menu_error_text(code) {
         case 3: return "That address or setting is not valid. An address looks like 100.101.102.103.";
         case 4: return "The host did not answer. Check the address, that the host is playing and chose Host a game, and that you are on the same network or on Tailscale. On the host, Windows Firewall must allow mistrimulti-helper. If your host uses a room code, ask for it.";
         case 8: return "The MistriaMulti launcher did not answer, so hosting did not start. Close the game and start it again from Steam, then choose Host a game again. If it keeps happening, Windows Firewall or an antivirus may be blocking mistrimulti-launcher or mistrimulti-helper.";
+        case 9: return "The MistriaMulti launcher on this computer stopped answering. Close the game and start it again from Steam, then choose Join a game again. If it keeps happening, Windows Firewall or an antivirus may be blocking mistrimulti-launcher or mistrimulti-helper.";
         case 5: return "That password cannot be used. It must be 1 to 64 letters, digits or punctuation marks, without spaces.";
         case 6: return "MistriaMulti could not write its settings file.";
         case 7: return "Searching for hosts is not available on this computer. Choose Type an address instead.";
@@ -272,7 +287,7 @@ function mistrimulti_menu_begin(kind, arg) {
     m.flow = {
         kind: kind, arg: arg, role: "", stage: "", next: "", next_arg: "", pause: 0, since: get_timer(), seq: 0, popup: undefined,
         input: undefined, input_kind: "", input_got: false, input_closed: 0, hosts: [], pass: "", room: "", ip: "", port: 7777,
-        scan_before: 0, wait_text: "", err: 0, note: "", idle: 0,
+        scan_before: 0, wait_text: "", err: 0, note: "", idle: 0, slot_tries: 0,
     };
     __mistrimulti_savespace().choosing = true;
     mistrimulti_menu_ui("choose");
@@ -524,11 +539,17 @@ function mistrimulti_menu_join(ip, port) {
     var f = __mistrimulti_menu().flow;
     f.ip = ip;
     f.port = port;
-    var fields = { host: ip, port: string(port) };
+    f.slot_tries = 0;
+    mistrimulti_menu_join_send(f);
+    mistrimulti_menu_wait("Connecting to " + ip + "..." + MISTRIMULTI_FIREWALL_HINT, "wait_join");
+}
+
+// The join command for the host in f (address, port, password, room code).
+function mistrimulti_menu_join_send(f) {
+    var fields = { host: f.ip, port: string(f.port) };
     if (f.pass != "") fields.password = f.pass;
     if (f.room != "") fields.room = f.room;
     f.seq = mistrimulti_menu_send("join", fields);
-    mistrimulti_menu_wait("Connecting to " + ip + "..." + MISTRIMULTI_FIREWALL_HINT, "wait_join");
 }
 
 function mistrimulti_menu_pick_host(index) {
@@ -556,6 +577,7 @@ function mistrimulti_menu_input_done(text, kind) {
         if (kind == "ip" || kind == "room") text = string_replace_all(text, " ", "");     // a password is taken exactly as typed
         if (kind == "ip") {
             if (!mistrimulti_menu_valid_ip(text)) { f.err = 3; mistrimulti_menu_show_later("error", false); return; }
+            text = mistrimulti_menu_plain_ip(text);
             f.ip = text;
             f.port = 7777;
             f.pass = "";
@@ -586,7 +608,7 @@ function mistrimulti_menu_retry() {
         var f = mistrimulti_menu_popup_gone();
         if (f == undefined) return;
         if (f.err == 26 || f.err == 21) { f.input_kind = "password"; mistrimulti_menu_show_later("input", false); return; }
-        if ((f.err == 48 || f.err == 49) && f.role == "join" && mistrimulti_menu_valid_ip(f.ip)) { mistrimulti_menu_join(f.ip, f.port); return; }   // press Join again
+        if ((f.err == 48 || f.err == 49 || f.err == 23) && f.role == "join" && mistrimulti_menu_valid_ip(f.ip)) { mistrimulti_menu_join(f.ip, f.port); return; }   // press Join again
         if (f.role == "host") { mistrimulti_menu_show_later("host", false); return; }
         if (f.err == 3 || f.err == 5) { f.input_kind = f.input_kind == "" ? "ip" : f.input_kind; mistrimulti_menu_show_later("input", false); return; }
         mistrimulti_menu_scan();
@@ -660,11 +682,11 @@ function mistrimulti_menu_tick() {
         if (f.stage != "wait_host" && f.stage != "wait_scan" && f.stage != "wait_join") return;
         var st = m.status;
         if (st == undefined || !m.alive) {
-            if (now - f.since > 6000000) { mistrimulti_menu_log("launcher gone: " + m.why); mistrimulti_menu_fail(f.stage == "wait_host" ? 8 : 4); }
+            if (now - f.since > 6000000) { mistrimulti_menu_log("launcher gone: " + m.why); mistrimulti_menu_fail(f.stage == "wait_host" ? 8 : 9); }
             return;
         }
         if (st.seq != f.seq) {
-            if (now - f.since > 8000000) { mistrimulti_menu_log("launcher did not answer command " + string(f.seq)); mistrimulti_menu_fail(f.stage == "wait_host" ? 8 : 4); }
+            if (now - f.since > 8000000) { mistrimulti_menu_log("launcher did not answer command " + string(f.seq)); mistrimulti_menu_fail(f.stage == "wait_host" ? 8 : 9); }
             return;
         }
         if (f.stage == "wait_host") {
@@ -700,6 +722,15 @@ function mistrimulti_menu_tick() {
                 f.pause = 12;
                 f.next = "play";
             } else if (st.state == "error") {
+                // The host refused the player number the launcher picked (another guest has it, or this install's last session still
+                // does); the launcher picks another one on each try. Try again quietly, the "Connecting..." screen stays.
+                if (st.err == 23 && f.slot_tries < 6) {
+                    f.slot_tries++;
+                    mistrimulti_menu_log("player number in use on " + f.ip + ": trying another one (" + string(f.slot_tries) + ")");
+                    f.since = now;
+                    mistrimulti_menu_join_send(f);
+                    return;
+                }
                 if (st.err == 26 || st.err == 21) f.input_kind = "password";
                 mistrimulti_menu_fail(st.err);
             } else if (now - f.since > 90000000) {

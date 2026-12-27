@@ -562,12 +562,95 @@ def test_typed_address_and_errors():
     seqs = [c["seq"] for c in env.launcher.cmds]
     assert len(set(seqs)) == len(seqs) and len(seqs) >= 4, seqs
     # every error code has words (and an unknown one still says something)
-    for code in (1, 2, 3, 4, 5, 6, 7, 8, 21, 22, 23, 24, 26, 41, 42, 43, 44, 45, 46, 47, 99):
+    for code in (1, 2, 3, 4, 5, 6, 7, 8, 9, 21, 22, 23, 24, 26, 41, 42, 43, 44, 45, 46, 47, 99):
         text = env.interp.call("mistrimulti_menu_error_text", code)
         assert len(text) > 20 and "None" not in text, (code, text)
     assert "sleep in bed" in env.interp.call("mistrimulti_menu_error_text", 42)
     assert "port" in env.interp.call("mistrimulti_menu_error_text", 41)
     print("PASS: menu: typed addresses are validated, a missing or wrong password is asked for again, every error has plain words")
+
+
+def test_typed_address_with_leading_zeros():
+    # A player types the host's address zero-padded. The launcher gives it to two readers: the helper (parse_ip, helper/include/core.inc)
+    # reads each part as a decimal number, the Windows launcher's world download (launcher/menu.inc, sv_join_step) uses inet_addr, which
+    # reads a part with a leading zero as octal: "020" is 16. The handshake reached 192.168.1.20 and the download went to 192.168.1.16
+    # (error 41, "the host's firewall may block port 7775"). The address must reach the launcher in the one form both read alike.
+    import socket
+    for typed, plain in (("192.168.001.020", "192.168.1.20"), ("100.064.000.007", "100.64.0.7"), (" 010.0.0.08 ", "10.0.0.8")):
+        env = make()
+        env.launcher.script["join"] = [("joining", 0, "join"), ("ready", 0, "join")]
+        env.begin()
+        env.tap("Join a game")
+        env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+        env.tap("Type an address")
+        env.frames(30)
+        env.type(typed)
+        env.until(lambda: env.entered)
+        host = [c for c in env.launcher.cmds if c["cmd"] == "join"][-1]["host"]
+        assert host == plain, (typed, host)
+        assert socket.inet_ntoa(socket.inet_aton(host)) == host, host     # inet_addr reads it as the helper does
+    print("PASS: menu: a zero-padded typed address is sent as plain decimal, so the handshake and the world download reach the same host")
+
+
+class JoinAnswers(dict):
+    """The launcher's answers to each join command in turn (FakeLauncher.script gives every command of a kind the same answer)."""
+
+    def __init__(self, script, answers):
+        super().__init__(script)
+        self.answers = answers
+
+    def get(self, key, default=None):
+        if key == "join" and self.answers:
+            return self.answers.pop(0)
+        return dict.get(self, key, default)
+
+
+def test_slot_in_use_is_retried_without_starting_over():
+    # The guest's launcher picks a player number at random (launcher/menu.inc, sv_join); the host refuses one that another guest has, or
+    # any other number while this install's last session still holds one (helper/include/auth.inc, ".busy"): error 23. The launcher picks
+    # another number on the next try. With two or three friends already in, that happens often; the player must not have to look for
+    # the host, pick it and type its password again for it.
+    env = make()
+    env.launcher.hosts = hosts(("192.168.1.30", "PC", 2))
+    env.launcher.script = JoinAnswers(env.launcher.script, [[("error", 23, "none")], [("error", 23, "none")],
+                                                            [("joining", 0, "join"), ("ready", 0, "join")]])
+    env.begin()
+    env.tap("Join a game")
+    env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+    env.tap("PC")
+    env.frames(30)
+    env.type("tops3cret")
+    asked = []
+    for _ in range(1500):
+        env.frames()
+        if env.entered:
+            break
+        top = env.open_screens()[-1] if env.open_screens() else None
+        if top is not None and (top.kind == "input" or "in use" in env.local(top.body or "")):
+            asked.append(env.screen_text())
+            break
+    assert env.entered and not asked, ("the guest had to start over after error 23", asked)
+    joins = [c for c in env.launcher.cmds if c["cmd"] == "join"]
+    assert len(joins) == 3 and all(j["host"] == "192.168.1.30" and j["password"] == "tops3cret" for j in joins), joins
+    assert [c["cmd"] for c in env.launcher.cmds].count("scan") == 1, env.launcher.cmds
+    # A host that keeps refusing: after a few tries the words come, and Try again joins the same host again with the same password.
+    env = make()
+    env.launcher.hosts = hosts(("192.168.1.30", "PC", 2))
+    env.launcher.script = JoinAnswers(env.launcher.script, [[("error", 23, "none")]] * 20)
+    env.begin()
+    env.tap("Join a game")
+    env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+    env.tap("PC")
+    env.frames(30)
+    env.type("tops3cret")
+    env.until(lambda: "in use" in env.screen_text()[1], 4000)
+    n = len([c for c in env.launcher.cmds if c["cmd"] == "join"])
+    assert 2 <= n <= 8, n
+    env.tap("Try again")
+    env.frames(30)
+    last = env.launcher.cmds[-1]
+    assert last["cmd"] == "join" and last["host"] == "192.168.1.30" and last["password"] == "tops3cret", env.launcher.cmds[-3:]
+    print("PASS: menu: a player number in use on the host is tried again by itself; Try again rejoins the same host with the same password")
 
 
 def test_cancel_and_timeouts():
@@ -589,7 +672,7 @@ def test_cancel_and_timeouts():
     env.begin()
     env.tap("Join a game")
     env.launcher.alive = False
-    env.until(lambda: env.open_screens() and "host did not answer" in env.screen_text()[1], 2000)
+    env.until(lambda: env.open_screens() and "launcher on this computer stopped answering" in env.screen_text()[1], 2000)
     # a download that never ends
     env = make()
     env.launcher.hosts = hosts(("100.64.0.9", "DECK", 0))
@@ -1487,7 +1570,7 @@ def test_only_a_new_world_is_marked():
     env.interp.functions["mistrimulti_world_options_default"] = lambda: GStruct(hearts="own")
     env.interp.functions["mistrimulti_world_options_pending"] = lambda *a: GStruct(hearts="own")
     sp = env.interp.call("__mistrimulti_savespace")
-    env.interp.functions["mistrimulti_savespace_own_world"] = lambda: GStruct(path="old")
+    env.interp.functions["mistrimulti_savespace_host_world"] = lambda: GStruct(path="old")
     env.interp.builtins["LoadState"] = GStruct(Load=lambda w: ("load", w["path"]))
     env.interp.call("mistrimulti_savespace_host_choice", True, "STATE")             # Continue world
     assert sp["new_world"] is False and env.title_calls == [("enter_game", ("load", "old"))], (sp["new_world"], env.title_calls)
@@ -1758,6 +1841,36 @@ def test_host_silent_launcher_is_not_blamed_on_a_host():
     print("PASS: menu: a launcher that does not answer Start hosting says so, instead of 'The host did not answer'")
 
 
+def test_guest_silent_launcher_is_not_blamed_on_the_host():
+    # The same for a guest: its own launcher never picks up the scan or the join (or stops beating). No host was asked yet; the guest
+    # must not be sent to check the host's address and firewall, but told that its launcher did not answer.
+    for stage in ("scan", "join"):
+        for silent in ("slow", "dead"):
+            env = make()
+            env.launcher.hosts = hosts(("100.64.0.9", "DECK", 0))
+            env.begin()
+
+            def go_silent():
+                if silent == "slow":
+                    env.launcher.consume_every = 10 ** 9
+                else:
+                    env.launcher.alive = False
+            if stage == "scan":
+                go_silent()
+                env.tap("Join a game")
+                waiting = "Looking for hosts"
+            else:
+                env.tap("Join a game")
+                env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+                go_silent()
+                env.tap("DECK")
+                waiting = "Connecting"
+            env.until(lambda: env.open_screens() and env.screen_text()[0] == "Multiplayer" and waiting not in env.screen_text()[1], 2000)
+            body = env.screen_text()[1]
+            assert "host did not answer" not in body and "launcher" in body.lower(), (stage, silent, body)
+    print("PASS: menu: a launcher that does not answer a guest's search or join says so, instead of 'The host did not answer'")
+
+
 # ---------------------------------------------------------------------------------------------------------------------------
 # Leaving for Singleplayer, two hosts' worlds, and the New world options.
 
@@ -1959,6 +2072,106 @@ def test_guest_load_menu_enters_only_the_downloaded_world():
     print("PASS: menu: a guest's Load menu enters only the world just downloaded from the host, and names it otherwise")
 
 
+def test_switching_role_without_the_title_screen():
+    # Start playing, then back out (Escape on Continue world / New world, or out of the Load menu): the multiplayer save space stays on
+    # and no title screen comes in between. The player now chooses Multiplayer again and takes the OTHER role. The session's role is
+    # the one the launcher just wrote in control.json, not the one remembered from the session that was left.
+    for kind in ("new", "load"):
+        # host first, then join: the guest must enter the world it downloaded, never be asked Continue world / New world
+        env = make()
+        env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+        real_space(env, [111, 222])
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+        env.launcher.script["host"] = [("hosting", 0, "host")]
+        env.begin(kind, "STATE")
+        env.tap("Host a game")
+        env.frames(20)
+        env.tap("Start hosting")
+        env.until(lambda: env.screen_text()[0] == "You are hosting")
+        env.tap("Start playing")
+        env.frames(5)
+        if kind == "new":
+            assert env.screen_text()[0] == "Multiplayer world", env.screen_text()
+            env.top().close()                                         # Escape
+        env.title_calls.clear()
+        env.launcher.hosts = hosts(("100.64.0.9", "FRIEND", 0))
+        env.launcher.script["join"] = [("joining", 0, "join"), ("ready", 0, "join")]
+        env.launcher.hw = env.launcher.dw = 222
+        sp_mp_question(env)
+        env.tap("Multiplayer")
+        env.tap("Join a game")
+        env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "join"})    # the launcher's join writes it
+        env.tap("FRIEND")
+        env.until(lambda: env.title_calls or (env.open_screens() and env.screen_text()[0] == "Multiplayer world"))
+        assert env.title_calls == [("enter_game", ("load", 222))], (kind, "a guest was treated as the host", env.title_calls,
+                                                                     env.screen_text() if env.open_screens() else None)
+        # join first, then host: the host is asked Continue world / New world and continues its own world, not the downloaded one
+        env = make()
+        env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+        real_space(env, [222, 111])
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "join"})
+        env.files[f"{MOD}/characters/worlds.json"] = json.dumps({"v": 1, "worlds": {"222": "steam_76561198000000002_222"}})
+        env.launcher.hosts = hosts(("100.64.0.9", "FRIEND", 0))
+        env.launcher.script["join"] = [("joining", 0, "join"), ("ready", 0, "join")]
+        env.launcher.hw = env.launcher.dw = 222
+        env.begin("load", None)
+        env.tap("Join a game")
+        env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+        env.tap("FRIEND")
+        env.until(lambda: env.title_calls)
+        assert env.title_calls == [("transition_to", 3)], env.title_calls       # the Load menu; the player backs out of it
+        env.title_calls.clear()
+        env.launcher.script["host"] = [("hosting", 0, "host")]
+        sp_mp_question(env)
+        env.tap("Multiplayer")
+        env.tap("Host a game")
+        env.frames(20)
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})    # the launcher's host writes it
+        env.tap("Start hosting")
+        env.until(lambda: env.screen_text()[0] == "You are hosting")
+        env.tap("Start playing")
+        env.frames(5)
+        assert env.title_calls == [] and env.screen_text()[0] == "Multiplayer world", (kind, "a host was treated as a guest", env.title_calls)
+        env.tap("Continue world")
+        assert env.title_calls == [("enter_game", ("load", 111))], env.title_calls
+    print("PASS: menu: after backing out without the title screen, the role taken next is the launcher's new one (guest enters, host chooses)")
+
+
+def test_continue_world_is_never_a_friends_world():
+    # This computer hosts world 111 and has joined a friend's world 222. Both saves sit in multiplayer/saves (the launcher downloads
+    # a host's world there, under the host's own file name) and the game lists saves by info.last_played, newest first
+    # (SaveManager.get_saves_ordered): the friend saved last, so the friend's world comes first. The guest side remembered it in
+    # characters/worlds.json (MistriMultiCharPicker.gml) when it played there.
+    friend = json.dumps({"v": 1, "worlds": {"222": "steam_76561198000000002_222"}})
+    env = make()
+    env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+    real_space(env, [222, 111])
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+    env.files[f"{MOD}/characters/worlds.json"] = friend
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    assert env.screen_text()[0] == "Multiplayer world", env.screen_text()
+    env.tap("Continue world")
+    assert env.title_calls == [("enter_game", ("load", 111))], ("Continue world must continue the host's own world", env.title_calls)
+    # Only a friend's world in the folder: nothing of this player's own to continue, so the New world questions come at once.
+    env = make()
+    env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+    real_space(env, [222])
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+    env.files[f"{MOD}/characters/worlds.json"] = friend
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    assert env.screen_text()[0] == "Hearts with villagers" and env.title_calls == [], (env.screen_text(), env.title_calls)
+    # A guest still enters the friend's world it just downloaded.
+    env = make()
+    real_space(env, [222, 111])
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "join"})
+    env.files[f"{MOD}/characters/worlds.json"] = friend
+    env.interp.call("__mistrimulti_savespace")["joined_world"] = 222
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    assert env.title_calls == [("enter_game", ("load", 222))], env.title_calls
+    print("PASS: menu: Continue world continues the host's own world, never a friend's world downloaded as a guest")
+
+
 def test_abandoned_new_world_options():
     for leave in ("back", "title"):               # out of the character creator, with or without the title screen reloading
         env = make()
@@ -1998,7 +2211,8 @@ def test_abandoned_new_world_options():
 
 
 ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
-       test_typed_address_and_errors, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
+       test_typed_address_and_errors, test_typed_address_with_leading_zeros,
+       test_slot_in_use_is_retried_without_starting_over, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
        test_title_entered_stops_sessions, test_title_entered_stops_a_busy_host, test_texts_and_keys, test_failure_never_reaches_the_game, test_badge,
        test_badge_in_world, test_badge_on_screen_is_robust, test_every_cancel_path_resets_and_can_restart, test_stuck_flags_heal_themselves,
        test_mutation_probe_cancel, test_world_check_before_entering, test_host_publishes_its_world, test_guest_notices_another_world,
@@ -2006,6 +2220,7 @@ ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel,
        test_host_silent_launcher_is_not_blamed_on_a_host, test_singleplayer_ends_the_session,
        test_the_downloaded_world_is_the_one_loaded, test_continue_world_is_the_hosts_own, test_guest_with_another_game_version_is_told,
        test_guest_load_menu_enters_only_the_downloaded_world,
+       test_guest_silent_launcher_is_not_blamed_on_the_host, test_switching_role_without_the_title_screen, test_continue_world_is_never_a_friends_world,
        test_abandoned_new_world_options]
 
 if __name__ == "__main__":
