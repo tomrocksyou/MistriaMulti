@@ -592,6 +592,67 @@ def test_typed_address_with_leading_zeros():
     print("PASS: menu: a zero-padded typed address is sent as plain decimal, so the handshake and the world download reach the same host")
 
 
+class JoinAnswers(dict):
+    """The launcher's answers to each join command in turn (FakeLauncher.script gives every command of a kind the same answer)."""
+
+    def __init__(self, script, answers):
+        super().__init__(script)
+        self.answers = answers
+
+    def get(self, key, default=None):
+        if key == "join" and self.answers:
+            return self.answers.pop(0)
+        return dict.get(self, key, default)
+
+
+def test_slot_in_use_is_retried_without_starting_over():
+    # The guest's launcher picks a player number at random (launcher/menu.inc, sv_join); the host refuses one that another guest has, or
+    # any other number while this install's last session still holds one (helper/include/auth.inc, ".busy"): error 23. The launcher picks
+    # another number on the next try. With two or three friends already in, that happens often; the player must not have to look for
+    # the host, pick it and type its password again for it.
+    env = make()
+    env.launcher.hosts = hosts(("192.168.1.30", "PC", 2))
+    env.launcher.script = JoinAnswers(env.launcher.script, [[("error", 23, "none")], [("error", 23, "none")],
+                                                            [("joining", 0, "join"), ("ready", 0, "join")]])
+    env.begin()
+    env.tap("Join a game")
+    env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+    env.tap("PC")
+    env.frames(30)
+    env.type("tops3cret")
+    asked = []
+    for _ in range(1500):
+        env.frames()
+        if env.entered:
+            break
+        top = env.open_screens()[-1] if env.open_screens() else None
+        if top is not None and (top.kind == "input" or "in use" in env.local(top.body or "")):
+            asked.append(env.screen_text())
+            break
+    assert env.entered and not asked, ("the guest had to start over after error 23", asked)
+    joins = [c for c in env.launcher.cmds if c["cmd"] == "join"]
+    assert len(joins) == 3 and all(j["host"] == "192.168.1.30" and j["password"] == "tops3cret" for j in joins), joins
+    assert [c["cmd"] for c in env.launcher.cmds].count("scan") == 1, env.launcher.cmds
+    # A host that keeps refusing: after a few tries the words come, and Try again joins the same host again with the same password.
+    env = make()
+    env.launcher.hosts = hosts(("192.168.1.30", "PC", 2))
+    env.launcher.script = JoinAnswers(env.launcher.script, [[("error", 23, "none")]] * 20)
+    env.begin()
+    env.tap("Join a game")
+    env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+    env.tap("PC")
+    env.frames(30)
+    env.type("tops3cret")
+    env.until(lambda: "in use" in env.screen_text()[1], 4000)
+    n = len([c for c in env.launcher.cmds if c["cmd"] == "join"])
+    assert 2 <= n <= 8, n
+    env.tap("Try again")
+    env.frames(30)
+    last = env.launcher.cmds[-1]
+    assert last["cmd"] == "join" and last["host"] == "192.168.1.30" and last["password"] == "tops3cret", env.launcher.cmds[-3:]
+    print("PASS: menu: a player number in use on the host is tried again by itself; Try again rejoins the same host with the same password")
+
+
 def test_cancel_and_timeouts():
     # cancelling the wait sends stop
     env = make()
@@ -1932,7 +1993,8 @@ def test_abandoned_new_world_options():
 
 
 ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
-       test_typed_address_and_errors, test_typed_address_with_leading_zeros, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
+       test_typed_address_and_errors, test_typed_address_with_leading_zeros,
+       test_slot_in_use_is_retried_without_starting_over, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
        test_title_entered_stops_sessions, test_title_entered_stops_a_busy_host, test_texts_and_keys, test_failure_never_reaches_the_game, test_badge,
        test_badge_in_world, test_badge_on_screen_is_robust, test_every_cancel_path_resets_and_can_restart, test_stuck_flags_heal_themselves,
        test_mutation_probe_cancel, test_world_check_before_entering, test_host_publishes_its_world, test_guest_notices_another_world,
