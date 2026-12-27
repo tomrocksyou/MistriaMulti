@@ -152,6 +152,9 @@ it. Every `obj_item` instance is a puppet of an entry, or a private item that no
    item (bound to an entry, or published and waiting for its answer) that stored copy is taken out again as soon as the
    instance is seen gone, matched by that list, so it comes back only as the entry's puppet. Without this every exit and
    return made a new entry of every shared item (found in the game: the table filled up with copies in a few days).
+   A publication whose answer expired (the host has the entry, the dropper never learned its id) also takes out the
+   stored copy of a dropper that left the room meanwhile; it published that copy again when the player came back, two of
+   the item (`test_an_expired_drop_answer_after_leaving_the_room_keeps_one_copy`).
    Private items keep the game's own behaviour.
 6. **Save**: `game.save_guard` on the host removes the puppets for the moment of the save (the game would store them as lost
    items too) and respawns them half a second later.
