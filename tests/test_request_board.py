@@ -537,16 +537,18 @@ def test_guest_drops_with_a_request():
     world.games[1].feature.checkpoints = False             # it crashes before its next checkpoint
     q = takeable(world)[0]
     g1.accept(q)
+    fixed = next(x for x in ALWAYS if x != q)              # a fixed request: the host's game builds it again every day
+    g1.accept(fixed)
     settle(world, 2000)
-    assert q not in host_board(world)
+    assert q not in host_board(world) and fixed not in host_board(world)
     world.net.helpers[1].alive = False
     del world.games[1]
     settle(world, 12000)                                    # dropped
     new_day(world, 2)
-    assert q not in host_board(world), "a request a dropped player took stays theirs"
+    assert q not in host_board(world) and fixed not in host_board(world), "a request a dropped player took stays theirs"
     g1 = rejoin_guest(world, 1).node
     settle(world, 5000)
-    assert q in g1.active, "the host wrote the taken request into the player's record"
+    assert q in g1.active and fixed in g1.active, "the host wrote the taken request into the player's record"
     assert g1.notes == []
     check(world, "rejoin")
     assert g1.complete(q)

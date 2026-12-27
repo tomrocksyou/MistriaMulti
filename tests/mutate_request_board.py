@@ -14,7 +14,8 @@ RB = ROOT / "mod/mistrimulti/gml/MistriMultiRequests.gml"
 
 MUTATIONS = [
     ("the rebuild keeps requests players hold", "        if (held[$ q] == true || __mistrimulti_rb_index(out, q) >= 0",
-     "        if (__mistrimulti_rb_index(out, q) >= 0", ["test_one_board_for_everyone", "test_accept_takes_it_off_every_board_and_pays_once"]),
+     "        if (__mistrimulti_rb_index(out, q) >= 0", ["test_one_board_for_everyone", "test_accept_takes_it_off_every_board_and_pays_once",
+                                                       "test_guest_drops_with_a_request"]),
     ("stored records are not read for the held set", "        if (members[m] == r.uid) continue;", "        continue;",
      ["test_one_board_for_everyone", "test_guest_drops_with_a_request"]),
     ("the ledger is not written", "    ledger[$ q] = uid;\n    T2R.write", "    T2R.write", ["test_accept_takes_it_off_every_board_and_pays_once", "test_host_restart"]),
