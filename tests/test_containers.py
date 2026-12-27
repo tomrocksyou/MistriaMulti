@@ -128,6 +128,7 @@ class ContainerNode(FeatureNode):
         self.instances = {}               # uid -> Inst (obj_item)
         self.next_uid = 1
         self.notes = []
+        self.menus = {}                   # Menu value -> the open menu (only the crafting menu is modelled)
         self.overflow = []
         self.lost = []                    # grid.lost_items pushes
         self.seeds = []
@@ -173,7 +174,8 @@ class ContainerNode(FeatureNode):
             "ARI": ari, "obj_ari": self.ari, "obj_item": "obj_item", "GRID": grid,
             "GRIDS": gml.GArray([grid]), "STORAGE_NODES": gml.GStruct(count=lambda: len(self.chest_list),
                                                                        get=lambda i: self.chest_list[int(i)]),
-            "ANCHOR": gml.GStruct(get_menu=lambda t: None, wrap_for_local=lambda s: s), "Menu": gml.GStruct(Storage=1),
+            "ANCHOR": gml.GStruct(get_menu=lambda t: self.menus.get(int(t)), wrap_for_local=lambda s: s),
+            "Menu": gml.GStruct(Storage=1, Crafting=2),
             "deserialize_live_item": live_from_json, "try_string_to_item_id": lambda s: NAMES.index(s) if s in NAMES else None,
             "is_nullish": lambda v: v is None, "abs": abs, "round": lambda v: int(math.floor(v + 0.5)),
             "instance_exists": lambda x: x is self.ari or (isinstance(x, Inst) and x["uid"] in self.instances),
@@ -427,6 +429,17 @@ def ui_take(game, xy, index, n):
     chest["remove"](n)
     assert game.node.player.add(item, n) == 0
     return n
+
+
+def craft(game, uses, makes):
+    """The game's crafting menu (CraftingMenu.gml): it is open while the sequence plays; run_post_sequence then pays with
+    pay_component_costs (Recipe.gml), which takes from the player's inventory first and then from EVERY chest whose
+    `use_in_crafting` is on, wherever that chest is (STORAGE_NODES holds the chests of all places), and gives the result.
+    uses: [(chest xy, slot, n)]; makes: (name, n)."""
+    game.node.menus[2] = gml.GStruct(name="crafting")
+    for xy, index, n in uses:
+        game.node.inv(xy).slots[index]["remove"](n)
+    assert game.node.player.add(make_item(makes[0]), makes[1]) == 0
 
 
 def ui_put(game, xy, index, name, n):
@@ -1168,6 +1181,32 @@ def test_shipping_bins_are_shared():
     print("PASS: shipping bins are host-owned and synced like chests: any player puts in and takes back")
 
 
+def test_crafting_takes_from_a_chest_elsewhere():
+    # Crafting uses what is in the chests of every place (Recipe.gml, maximum_fulfillment_for_component and
+    # pay_component_costs walk all of STORAGE_NODES; a chest's "Crafting Storage" switch is on by default, Furniture.gml):
+    # a guest cooking in the farmhouse or forging at the blacksmith takes the ingredients from a chest on the farm. That take
+    # must reach the host's chest, or the chest keeps the ingredients and the player keeps the dish as well.
+    world = make_world(141, chests={A: {0: ("apple", 10)}}, loss=0.05, jitter=30)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    settle(world, 4000)
+    world.games[1].feature.room = "town:undefined"          # at the blacksmith's anvil in town
+    craft(world.games[1], [(A, 0, 4)], ("bread", 1))
+    settle(world, 5000)
+    assert g1.player.total("bread") == 1
+    assert host.inv(A).contents() == {0: ("apple", None, 6)}, f"the ingredients came back into the chest: {host.inv(A).contents()}"
+    converged(world, "crafting from afar")
+    conserved(world, "apple", 6, "crafting from afar")
+    clean(world, "crafting from afar")
+    # Away from the crafting menu, a take from a chest in another place is still refused (no menu can reach it).
+    g1.menus.clear()
+    ui_take(world.games[1], A, 0, 2)
+    settle(world, 5000)
+    assert host.inv(A).contents() == {0: ("apple", None, 6)} and g1.player.total("apple") == 0
+    converged(world, "take from afar")
+    clean(world, "take from afar")
+    print("PASS: crafting on a guest takes its ingredients from a chest in another place once; a menu take from afar is refused")
+
+
 M = (40, 4)     # an apiary on the farm
 
 
@@ -1272,6 +1311,7 @@ def main():
     test_gift()
     test_shipping_bins_are_shared()
     test_machine_contents_are_shared()
+    test_crafting_takes_from_a_chest_elsewhere()
     test_loot_seed()
     test_loot_seed_names_the_floor()
     test_exact_conservation_under_faults()
