@@ -512,6 +512,52 @@ def test_sale_with_lost_answer():
     print("PASS: a sale whose answer is lost is decided by the restarted host's state: gold taken back, animal restored")
 
 
+def _expire_sale(seed, refuse):
+    """A guest sells a cow; the host applies the sale but its answer is evicted from its cache (docs/EVENT-LAYER.md: on_reply with
+    expired: "it was applied, the details are gone"), as after large chest or pick-up results on a bad connection."""
+    world = make_world(seed, loss=0.0)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    if refuse:
+        host.find_animal(1002).is_incubating = True      # the host refuses the sale: it is expecting
+    gold = g1.gold
+    world.net.block(0, 1)                                # the answer does not come back for now
+    a = g1.find_animal(1002)
+    value = a.sell_value()
+    a.stable.deregister(a)
+    g1.gold += value
+    world.run(1500)
+    assert (host.find_animal(1002) is None) != refuse, "the host decided the sale"
+    gnode = world.games[1].node
+    rc = gnode.interp.call("__mistrimulti_ranch")
+    rids = [k for k in rc["pending"].keys() if rc["pending"][k]["a"] == "sell"]
+    assert len(rids) == 1, dict(rc["pending"])
+    gnode.interp.call("mistrimulti_ranch_reply", 0, None, G(id=rids[0], kind="ranch_act", lost=False, expired=True, mine=True))
+    world.net.block(0, 1, False)
+    settle(world, 8000)                                  # (the real answer arriving late is ignored)
+    return world, gold, value
+
+
+def test_sale_with_expired_answer():
+    # Applied and agreed: the sale stands once. It used to be taken for a host restart: the gold went back at once (the sold cow
+    # was still in what the guest knew of the host) and the sale was asked again, refused as gone, and taken back a second time.
+    for seed in (6, 7):
+        world, gold, value = _expire_sale(seed, refuse=False)
+        host, g1, g2 = fakes(world)
+        assert g1.gold == gold + value, ("the sale stood on the host: the seller keeps its gold", seed, g1.gold, gold, value)
+        assert g1.find_animal(1002) is None and host.find_animal(1002) is None
+        assert_same_animals(world, "expired sale")
+        assert_clean(world)
+    # Applied and refused (the cow is expecting): the host's state decides, the gold is taken back once and the cow comes back.
+    world, gold, value = _expire_sale(8, refuse=True)
+    host, g1, g2 = fakes(world)
+    assert g1.gold == gold, ("the host kept the cow: the sale's gold goes back once", g1.gold, gold, value)
+    assert g1.find_animal(1002) is not None and host.find_animal(1002) is not None
+    assert_same_animals(world, "expired refused sale")
+    assert_clean(world)
+    print("PASS: a sale whose answer expired from the host's cache is decided by the host's state: kept once, or taken back once")
+
+
 def test_products_pool():
     world = make_world(7, loss=0.05, jitter=30)
     host, g1, g2 = fakes(world)
