@@ -50,7 +50,7 @@ MUTATIONS = [
     ("guest takes data from any address", CORE, "    cmp rax, [host_address]\n    jne .bad\n    lea rdx, [g_sk]", "    cmp rax, [host_address]\n    nop\n    nop\n    lea rdx, [g_sk]",
      "helper", ["test_guest_join"]),
     ("bad password opens the room", AUTH, "    cmp dword [pass_len], -1\n    je .badpass", "    cmp dword [pass_len], -1\n    nop\n    nop", "helper", ["test_config"]),
-    ("unchecked argument", CORE, "    mov ecx, 5\n    call pl_arg\n    test rax, rax                  ; an argument that cannot be converted is invalid, never a null pointer\n    jz .bad\n    mov r13, rax",
+    ("unchecked argument", CORE, "    mov ecx, 5\n    call pl_arg\n    test rax, rax\n    jz .bad\n    mov r13, rax",
      "    mov ecx, 5\n    call pl_arg\n    mov r13, rax", "helper-windows", ["test_config"]),
     ("launcher forgets the password", LAUNCHER, "    cmp byte [a_pass], 0\n    je .nopass\n    lea rcx, [t_auth_pass]", "    cmp byte [a_pass], 0\n    jmp .nopass\n    lea rcx, [t_auth_pass]",
      "launcher", ["test_password"]),
