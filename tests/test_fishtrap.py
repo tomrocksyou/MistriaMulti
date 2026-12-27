@@ -466,6 +466,41 @@ def test_guest_drop_mid_request():
     print("PASS: a guest away for 14 s, or restarting its game, in the middle of a request: applied once, paid once, nothing lost")
 
 
+def test_old_answer_after_outage():
+    """A guest's answer that the host gives again after an outage describes the trap as it was then. Found by reading: the
+    re-sent answer carried the old state, which overwrote the host's newer trap on that guest (an empty trap it could not open)."""
+    world = start_world(12, jitter=10)
+    host, g1, g2 = games(world)
+    host.node.held = BAIT_C
+    press(host, "misc_local/add_bait")
+    settle(world, 1500)
+    advance(world, DAY)
+    world.net.block(0, 1)                                                # the answer is cut off ...
+    assert press(g1, "misc_local/open") is False
+    world.run(300)                                                       # ... the host empties the trap for g1 ...
+    assert host.node.trap() == (None, None)
+    world.net.partition(0, 1)                                            # ... and g1 is gone for 14 s
+    world.run(14000)
+    g2.node.held = BAIT_R                                                # meanwhile the trap is baited again
+    assert press(g2, "misc_local/add_bait") is False
+    world.run(2000)
+    assert host.node.trap() == (5000 + DAY, "rare"), host.node.trap()
+    world.net.partition(0, 1, False)
+    settle(world, 6000)
+    assert g1.node.sounds.count("SoundEffects/Tools/FishingRodRetract") == 1, "the yield was not given once"
+    yield_ok(sorted((i, n) for i, n in g1.node.inv.items() if i in YIELD_ITEMS), "common")
+    check_same(world, "old answer")
+    check_records(world, "old answer")
+    # The trap works for g1: when it is ready, g1 can open it.
+    advance(world, DAY)
+    assert press(g1, "misc_local/open") is False, "g1 is not offered the trap it sees baited on the host"
+    settle(world)
+    assert host.node.trap() == (None, None) and g1.node.sounds.count("SoundEffects/Tools/FishingRodRetract") == 2
+    check_same(world, "old answer, open again")
+    clean(world, "old answer")
+    print("PASS: an answer given again after an outage does not bring back the trap as it was when the request was made")
+
+
 def test_host_restart():
     world = start_world(6, loss=0.05, jitter=10)
     host, g1, g2 = games(world)
@@ -666,7 +701,7 @@ def test_int64_item_ids():
 
 
 TESTS = [test_int64_item_ids, test_int64_clock, test_guest_baits_host_applies_once, test_refusal_costs_nothing, test_open_by_guest_and_by_host, test_two_players_race,
-         test_lossy_rounds, test_guest_drop_mid_request, test_host_restart, test_expired_answer_is_claimed,
+         test_lossy_rounds, test_guest_drop_mid_request, test_old_answer_after_outage, test_host_restart, test_expired_answer_is_claimed,
          test_hostile_requests_and_state, test_host_and_single_player_untouched, test_waiting_for_host]
 
 
