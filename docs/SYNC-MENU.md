@@ -227,6 +227,7 @@ and the New Game wrapper (`mistrimulti_title_enter_game`) ignores the button whi
 - **Singleplayer ends it too.** After Start playing, Escape on "Continue world / New world" (or backing out of the Load menu) leaves the
   session running with no title screen in between. Choosing Singleplayer then sends `stop` and switches the multiplayer runtime off
   (`mistrimulti_menu_leave_multiplayer`). Starting to host or join again also forgets the choices of an abandoned New world.
+- **The other role works too.** The save space kept the role of the session that was left (`s.mode`), and `mistrimulti_savespace_mode` prefers it while the multiplayer space is on, so taking the other role next without the title screen used it: a guest who had hosted was asked Continue world / New world (and loaded its own world, or made a new one, as a guest), and a host who had joined entered the downloaded friend's world as its host, without the question. `mistrimulti_savespace_enter` now forgets the kept role and reads the launcher's `control.json` for every Start playing (`tests/test_menu.py::test_switching_role_without_the_title_screen`).
 
 ## Continue world is the host's own world
 
