@@ -1895,6 +1895,45 @@ def test_guest_with_another_game_version_is_told():
     print("PASS: menu: a guest whose game version differs from the host's world is told so in plain words and the join ends")
 
 
+def test_guest_load_menu_enters_only_the_downloaded_world():
+    # Load Game > Multiplayer > Join: the launcher downloaded the host's newest save of world 111 (dw) and the game's Load menu
+    # opens. It lists every multiplayer save: an older copy of the same world (an earlier download of a manual save: the game
+    # names each manual save with a new random number, Interact.gml) and another host's world 222. Either one would be loaded
+    # in full: 222 is then left after 2 s as "a different world ... (it may have started a new world)", which is not the reason;
+    # the older copy has the same game id, so nothing notices it and the guest plays days behind the host.
+    env = make()
+    sp = real_space(env, [])
+    order = ["game-111-autosave.sav", "game-222-autosave.sav", "game-111-5555.sav"]
+    bundles = {}
+    for path in order:
+        ident = int(path.split("-")[1])
+        loader = GStruct(save_path=path, load_file=lambda name, f=("Sunny" if ident == 111 else "Other"):
+                         GStruct(farm_name=f) if name == "header" else (GStruct(version="1.0.6") if name == "info" else None))
+        bundles[path] = GStruct(game_ident=ident, loader=loader, info=GStruct())
+    env.interp.builtins["Setup"] = GStruct(save_manager=GStruct(get_saves_ordered=lambda: GArray(order),
+                                                                manifest=GStruct(get=lambda path: bundles[path])))
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "join"})
+    env.interp.call("mistrimulti_savespace_enter", "load", None)
+    sp["joined_world"] = 111                                   # the menu notes the downloaded world (status dw)
+
+    def tap(path):
+        b = bundles[path]
+        env.interp.call("mistrimulti_title_enter_game", GStruct(type=2, game_ident=b["game_ident"], loader=b["loader"]))
+    for wrong in ("game-222-autosave.sav", "game-111-5555.sav"):
+        tap(wrong)
+        assert env.title_calls == [("transition_to", 3)], (wrong, env.title_calls)
+        title, body, _ = env.screen_text()
+        assert "Sunny" in body, (wrong, title, body)
+        env.top().close()                                      # its Cancel (or Escape): back in the Load menu
+    tap("game-111-autosave.sav")
+    assert env.title_calls[-1][0] == "enter_game" and env.title_calls[-1][1]["loader"]["save_path"] == "game-111-autosave.sav", env.title_calls
+    # Nothing told which world arrived (an older launcher): any world, as before.
+    sp["joined_world"] = 0
+    tap("game-222-autosave.sav")
+    assert env.title_calls[-1][1]["game_ident"] == 222, env.title_calls
+    print("PASS: menu: a guest's Load menu enters only the world just downloaded from the host, and names it otherwise")
+
+
 def test_abandoned_new_world_options():
     for leave in ("back", "title"):               # out of the character creator, with or without the title screen reloading
         env = make()
@@ -1941,6 +1980,7 @@ ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel,
        test_new_world_is_saved_early, test_only_a_new_world_is_marked, test_title_entered_forgets_the_world_state,
        test_host_silent_launcher_is_not_blamed_on_a_host, test_singleplayer_ends_the_session,
        test_the_downloaded_world_is_the_one_loaded, test_continue_world_is_the_hosts_own, test_guest_with_another_game_version_is_told,
+       test_guest_load_menu_enters_only_the_downloaded_world,
        test_abandoned_new_world_options]
 
 if __name__ == "__main__":
