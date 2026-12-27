@@ -72,10 +72,14 @@ def make_prototypes():
         if "size" in f:
             p["size"] = vec(f["size"], f["size"])
         if cat == "Crop":
+            # Crops.gml: one sprite per stage (the last stage is the last of day_to_stage); `seasons` is one flag per season.
             p.update(harvest=ITEM_ID[f["harvest"]], count=f["count"], max_stage=f["max_stage"], managed_regrow_days=2,
-                     post_harvest_day_to_stage=S(get=lambda i, m=f["max_stage"]: m - 1) if f["regrow"] else None)
+                     post_harvest_day_to_stage=S(get=lambda i, m=f["max_stage"]: m - 1) if f["regrow"] else None,
+                     sprites=gml.GArray([0] * (f["max_stage"] + 1)), seasons=gml.GArray(f.get("seasons", [True] * 4)))
         elif cat == "Tree":
-            p.update(minimum_quality=f["minimum_quality"], stump_id=OBJ_ID[f["stump_id"]], hp=f["hp"])
+            # Trees.gml: tree_node_new_day sets hitpoints to max_hitpoints.get(stage).
+            p.update(minimum_quality=f["minimum_quality"], stump_id=OBJ_ID[f["stump_id"]], hp=f["hp"],
+                     max_hitpoints=S(get=lambda i, hp=f["hp"]: hp[int(i)], count=lambda hp=f["hp"]: len(hp)))
             p.update(fruit_data=S(harvest=ITEM_ID["fruit"], positions=gml.GArray([0, 1])))     # two of them
         elif cat in ("Stump", "Rock"):
             p.update(minimum_quality=f["minimum_quality"], hp=f["hp"])
@@ -377,7 +381,8 @@ class Engine:
             "LOCATIONS": gml.GArray([S(forageables=0, dig_sites=0, serializable=True), S(forageables=3, dig_sites=1, serializable=True),
                                   S(forageables=2, dig_sites=0, serializable=True)]),
             "location_id_to_string": lambda i: ["farm", "town"][i],
-            "ObjectCategory": S(CAT), "ObjectId": S(DigSite=OBJ_ID["dig_site"], DigSiteDestroyed=OBJ_ID["dig_site_destroyed"]),
+            "ObjectCategory": S(CAT), "ObjectId": S(DigSite=OBJ_ID["dig_site"], DigSiteDestroyed=OBJ_ID["dig_site_destroyed"],
+                                                    GrassSmall=OBJ_ID["grass_small"], GrassMedium=OBJ_ID["grass_medium"], GrassLarge=-7),
             "NODE_PROTOTYPES": PROTOS, "ITEM_PROTOTYPES": ITEM_PROTOS, "ToolType": S(TOOL), "QualityId": S(LEN=6),
             "TerrainKind": S(Ground=1), "GroundKind": S(GROUND), "TileFlag": S(Placeable=1),
             "CropFlag": S(CROP), "ItemId": S(LEN=len(ITEMS)), "ItemUse": S(PlantSeed=1, PlantSapling=2),
@@ -1200,6 +1205,59 @@ def test_no_local_yield_while_the_host_is_lost():
     print("PASS: while the host is lost a guest's harvest and swings at synchronised nodes give no local yield")
 
 
+def test_guest_growth_spell():
+    """Spells.gml, Spell.Growth: a guest's spell grows what is around the player where it stands: level_up_crop moves a crop one
+    stage per ding until it is ripe, level_up_tree a sapling one stage (tree_node_new_day gives it that stage's hitpoints),
+    level_up_bush makes a bush ready to pick, level_up_grass makes a weed the next size with the same look. The guest spent its
+    mana on the shared farm: the growth must reach the host and the other guests, and the digests must not take it back."""
+    world = setup_world(46, loss=0.05, dup=0.03, jitter=40)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    for game in world.games.values():
+        game.node.engine.at(0, 12, 0)["day_count"] = 1          # the bush was picked yesterday
+    world.run(5000)
+    assert_same(world, "initial")
+    place(world.games[1], 8, 10)
+    e = g1.engine
+    turnip = e.at(0, 4, 6)
+    assert turnip["stage"] == 2
+    for stage in (3, 4):                                         # one ding per stage, 27 frames apart
+        turnip.update(stage=stage, day_count=stage)
+        world.run(450)
+    e.at(0, 12, 14).update(stage=1, day_count=2, hitpoints=PROTOS[OBJ_ID["oak"]].hp[1])
+    e.at(0, 12, 0)["day_count"] = 3
+    weed = next(n for n in e.grids[0].nodes() if n["object_id"] == OBJ_ID["grass_small"] and 3 <= n["top_left_y"] <= 5
+                and abs(n["top_left_x"] - 8) <= 6)
+    wx, wy = weed["top_left_x"], weed["top_left_y"]
+    look = {k: weed[k] for k in ("variant_idx", "offset_x", "offset_y", "stunt_growth")}
+    e.grids[0].erase(weed)
+    e.grids[0].write(wx, wy, OBJ_ID["grass_medium"]).update(look)
+    world.run(5000)
+    for i in (1, 2):                                             # the minute's digests (asking at once stands in for the timer)
+        world.games[i].node.rt["farm"]["hello"] = True
+    world.run(6000)
+    for who, g in (("host", host), ("guest 1", g1), ("guest 2", g2)):
+        ge = g.engine
+        assert ge.at(0, 4, 6)["stage"] == 4, (who, "the spell's crop", ge.at(0, 4, 6)["stage"])
+        assert ge.at(0, 12, 14)["stage"] == 1 and ge.at(0, 12, 14)["hitpoints"] == 3, (who, "the spell's sapling")
+        assert ge.at(0, 12, 0)["day_count"] == 3, (who, "the spell's bush")
+        assert ge.at(0, wx, wy)["object_id"] == OBJ_ID["grass_medium"], (who, "the spell's weed")
+    assert_same(world, "growth spell")
+    # Only growth is taken: a crop made younger or given other flags, a stage past the last, a bush past its regrow days,
+    # a sapling with the hitpoints of another stage and anything out of reach are refused and put back.
+    before = view(host)
+    g1.call("mistrimulti_event_request", "farm_act", {"a": "edit", "l": 0, "e": [
+        ["w", ["turnip", 2, 6, 0, 1, 1, 0, -1]], ["w", ["turnip", 4, 6, CROP["NO_HARVEST"], 4, 4, 0, -1]],
+        ["w", ["strawberry", 6, 6, 0, 9, 9, 0, -1]], ["w", ["berry_bush", 12, 0, 40]],
+        ["w", ["oak", 12, 14, 2, 4, 1, 0, 0, round(host.engine.at(0, 12, 14)["variant_idx"] * 100)]],
+        ["w", ["turnip", 8, 8, 0, 4, 4, 0, -1]], ["w", ["stone", 16, 2, 1, 0]]]})
+    world.run(4000)
+    assert view(host) == before, "a forged growth changed the host's farm"
+    assert_same(world, "forged growth")
+    assert_clean(world)
+    print("PASS: a guest's growth spell (crops, sapling, bush, weed) reaches the host and everyone and stays; "
+          "anything but growth is refused")
+
+
 if __name__ == "__main__":
     import sys as _sys
     if len(_sys.argv) > 1:
@@ -1223,3 +1281,4 @@ if __name__ == "__main__":
     test_bulk()
     test_sprinkler_charged_twice()
     test_no_local_yield_while_the_host_is_lost()
+    test_guest_growth_spell()
