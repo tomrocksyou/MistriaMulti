@@ -122,7 +122,9 @@ The gift facts `good_gifts_given`, `has_given_any_hated_gift` and `gave_<npc>_go
 section `gifts`. The wedding and family facts `wedding_flower_color`, `wedding_cake_flavor`, `wedding_dinner_dish` (the choices
 the wedding scene shows, `setup_room.gml`), `post_10h_progression` (how far the wedding planning talks have come) and
 `pending_stork_visit` (a child asked for; the stork dream `great_bird_1` plays at a night only while it is true, and the talk has
-already taken the Mystical Feather) are carried in the progress section `romance` (`facts`). Other facts that cannot be derived
+already taken the Mystical Feather) and `disabled_break_up_content` (the break-up choice the proposal writes, `AriUtils.gml`
+`process_proposal`; the exes' break-up letters in `letters.toml` and talks in `break_up.c.toml` need it false) are carried in
+the progress section `romance` (`facts`). Other facts that cannot be derived
 from a field and that the data files write (date counters such as `da_<npc>_<date>`, dialogue progress) are personal in nature and
 are **not carried**: a guest starts with the host's values.
 
@@ -411,7 +413,7 @@ being able to run either. Each of these must be confirmed in the game (the check
 `python3 tests/test_progress.py` (about 3 minutes) runs the real GML of the progress, player-sync, player-data (storage) and
 identity files over the event layer and its simulated network, with only the game faked: every section round trip, defaults,
 validation of 43 malformed sections and records, migration, readiness gating, a new guest, delta uploads, returning guests in
-other slots and accounts, gift facts and the wedding and family facts (a new character has none of the host's, a returning guest
+other slots and accounts, gift facts and the wedding, family and break-up facts (a new character has none of the host's, a returning guest
 gets its own, an older record loads), a core-only record, crash between checkpoints, damaged/foreign/newer records, an interrupted host write,
 refused and oversized sections, protocol abuse and replays, the flush, the save commit and rollback (including restarts, missing,
 damaged and foreign commits, two generations), the spouse
@@ -457,7 +459,8 @@ Use two game installs (or one plus the `tests/test_live_game.py` peer), a host w
 9. **Children / pending child** of a guest survive a rejoin; `report_children_facts` shows the right facts. A guest who gave the
    Mystical Feather to their spouse (family planning) and rejoins before sleeping still gets the stork dream that night. A guest
    who chose flowers, cake and dinner in the wedding planning talks and rejoins before the wedding sees those at the wedding (not
-   the host's), and a new guest of a married host gets the planning talks once engaged.
+   the host's), and a new guest of a married host gets the planning talks once engaged. A guest who proposed with break-up
+   letters turned off and rejoins gets no break-up letter from its exes the next morning.
 10. **Host save commit.** Guests play; the host sleeps (autosave). Check `commits/game-<id>-autosave_sav.json` exists and holds the
     guests' records. Let a guest gain items, then kill the host game without saving and load that autosave: the guest returns to the
     committed state, and `commits/discarded.json` holds the newer one. Repeat with a manual slot.

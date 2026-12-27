@@ -438,11 +438,12 @@ function mistrimulti_progress_defaults_cosmetics() {
 // World facts the game's data writes about this player's own wedding and family (t2 wedding_planning.c.toml,
 // family_planning.c.toml): the flowers, cake and dinner the wedding scene shows (setup_room.gml), the step the wedding planning
 // talks have reached, and the stork visit asked for (great_bird_1, which starts the child, plays at a night only while it is
-// true; the talk has already taken the Mystical Feather). A guest's world copy holds the host's. Kept as the game wrote them.
-// [name, the value a new game starts with (t2.meta.toml)].
+// true; the talk has already taken the Mystical Feather). Also the break-up choice the proposal writes (AriUtils.gml
+// process_proposal: disabled_break_up_content, which the exes' break-up letters and talks need false). A guest's world copy
+// holds the host's. Kept as the game wrote them. [name, the value a new game starts with (t2.meta.toml)].
 function mistrimulti_progress_romance_facts() {
     return [["wedding_flower_color", undefined], ["wedding_cake_flavor", undefined], ["wedding_dinner_dish", undefined],
-        ["post_10h_progression", false], ["pending_stork_visit", false]];
+        ["post_10h_progression", false], ["pending_stork_visit", false], ["disabled_break_up_content", false]];
 }
 
 function mistrimulti_progress_capture_romance() {
