@@ -330,8 +330,9 @@ barn. `python3 tests/mutate_buildings.py` breaks 16 rules and fails if any test 
 `python3 tests/test_dungeon.py` (about 20 s, no ports) runs the real mines GML on the event layer: one run seed for the
 itinerary and floors, the floor record and reconciliation, simultaneous kills (one killer, one drop set), pooled monster
 health and venom, rocks, chests and dig sites claimed once, one ladder, floors apart, leave and rejoin, host away and host
-restart, joins during fights, 15-25 % loss and a partition, hostile data. `python3 tests/mutate_dungeon.py` breaks the GML in 21
-ways and fails if any test still passes.
+restart, joins during fights, 15-25 % loss and a partition, hostile data, the host's new day with a guest inside, presence in seal
+and side rooms during room changes (frames not active for a second), a host whose mines switched off, the hold before a floor
+is live. `python3 tests/mutate_dungeon.py` breaks the GML in 72 ways and fails if any test still passes.
 
 ## Ranch checks
 

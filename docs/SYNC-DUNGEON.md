@@ -34,7 +34,7 @@ still has to be checked there. The Farm package leaves the mines out on purpose 
 | Rocks, ore, chests, forageables, dig sites | **Host-owned, like the Farm package's nodes.** A swing or press that would yield something is asked of the host first; one game gets the yield. Hit points are pooled. Anything else that disappears (a bomb, a sword on a pot) is reported afterwards and removed everywhere. |
 | Ladder | One per floor, in the place the first game that earned it put it (the host's record). |
 | Elevator, depth record | Personal. Taking the elevator starts at any floor of the run that is going on; the best depth stays in each player's own record. |
-| How long a run lives | Until nobody has been in the mines for 5 s, or the day changes. Floors keep their state meanwhile (leave and come back, other players arrive later). The next entry gets a new seed, a new itinerary and untouched floors, as in the game. |
+| How long a run lives | Until nobody has been in the mines for 5 s, or the day changes (unless a guest is inside already). Floors keep their state meanwhile (leave and come back, other players arrive later). The next entry gets a new seed, a new itinerary and untouched floors, as in the game. |
 | Different floors | Independent: a record per (run, floor). Players on different floors never see each other (the mines' room key carries the run and floor, `mistrimulti_room_key()`). |
 | Projectiles | **Seen by everybody, real only where they were fired.** Every game puts its own monsters' projectiles in its peer frame; the others draw them as harmless pictures (section "Monster projectiles"). |
 | Monsters born on the floor | **Shared.** The sap's children are announced by the game whose copy split, added to the record by the host and spawned in every game (section "Monsters born on the floor"). |
@@ -55,7 +55,17 @@ unseeded itinerary is replaced by `create_dungeon_itinerary(count)` run again un
 known and the host is reachable), `random_set_seed(hash(run seed, "floor:" + floor))`. `dungeon.floor_built` calls `randomize()`,
 so the game's own randomness resumes before anything else rolls.
 
-The host ends the run when `at[]` (who is on which floor) has been empty for 300 frames (5 s), or at `game.new_day`.
+The host ends the run when `at[]` (who is on which floor) has been empty for 300 frames (5 s), or at `game.new_day` when no
+guest is in `at[]`. Every game runs its own `new_day()` when its player leaves the end-of-day screens (docs/SYNC-CLOCK.md), so a
+guest can wake and walk into the mines before the host's day starts; a new run then would unshare that guest's floor and send
+the host to other floors. That run ends like any other, once the mine is empty.
+
+`at[]` must be right for that: a guest is counted in a seal room or a side room too (`here` with `sp: true`, below), a guest's
+`here` counts even from a frame that says `active: false` (Boot marks a game not active for a second after every room change,
+and the room-build hook announces leaving a floor and arriving in a seal or side room exactly then; other requests from such
+frames are still refused), and only a leave (`on_peer(slot, false)`) forgets a slot: the event layer reports a join after it
+delivered the frame's events, so a joiner's first `here` (a guest inside the mines that sees a restarted host, or comes back
+after an outage) may already have been answered in the same tick.
 
 ## The floor record
 
@@ -86,8 +96,13 @@ this runs (`dungeon.ladder_spawn` guard) and the record's ladder is built, if th
 waiting for the record keeps the results it receives (at most 300) and, after reconciling, replays those newer than the record's
 revision. Nothing is lost between the snapshot and "live".
 
-Until a game is live on its floor, its monsters and rocks behave as in the game (nothing is capped or reported); that window
-is the round trip plus the stream, normally well under a second, and during it the player is still in the fade-in.
+Until a game is live on its floor it plays a fresh build, where the monsters others killed and the rocks they broke are still
+there, and anything it takes that the record still holds comes back with the record. So the floor is **held** meanwhile, for at
+most 5 s (`MISTRIMULTI_DG_HOLD`, counted from the arrival or from a rejoin): every copy is capped at one hit point (it cannot die;
+the founder's own hits are reported once it is live, a non-founder's are lost), pickaxe and shovel swings at shared rocks and dig
+sites do nothing, and chests and forageables are refused. The wait is Boot's room settling (one second, during which the mines
+tick does not run) plus the round trip and the stream. A host that takes longer than 5 s (paused, hung, overloaded) leaves the
+floor to the game's rules for the rest of the wait, so a player is never left with monsters that cannot die.
 
 ## Monsters
 
@@ -260,7 +275,8 @@ Read from the scripts (1.0.8):
   rule) the run ended: a player reading the tablet for a minute came out to a new run, `here` on the next floor answered `stale`,
   and every floor below was unshared for that player. Now the game tells the host, with `here` and `sp: true`, that it is in a
   special room of the run: the host keeps it in `at[]` (no floor record), the run lives while anyone is there, and leaving the
-  mines from the room (or going down) updates it. A restarted host is told again and adopts the run.
+  mines from the room (or going down) updates it. A restarted host is told again and adopts the run. A side room (treasure,
+  ritual) and an unshared arena are announced the same way: the player's own room, still inside the run.
 - **Different floors**: the same rules as any floors. A player in a seal room and a player on the floor above are on different
   floors; each sees only the ghosts that are in their own room (the seal rooms have their own location ids, so two players in
   the same seal room see each other as in any other room).
@@ -298,8 +314,9 @@ keeps a ladder at its own place (rare; the record says where the others go).
 | A guest cut off from the host | The grace period is 5 s (counted every frame by `mistrimulti_dungeon_step`: the bridge tick of the features stops while the guest's record session is paused); then the floor is unshared in that game (monsters become killable by themselves again). A short loss only delays results. On return (`on_gap`) the game asks for the record again. |
 | The host game restarts | It knows nothing. Guests inside the mines see the new host (`on_peer`) and ask again with `rj`: a host nobody has used yet **adopts the run** the guests are in, the first of them founds each floor from what its room holds *now* (the dead stay dead), and the others reconcile. Requests in flight are reported lost by the event layer and are not replayed. |
 | A guest game restarts | A new event stream; it is a new player (a late arrival). |
-| The day changes | The host starts a new run. |
-| Player in a side room or the arena | That floor is the game's own; the player is not "on" a shared floor. |
+| The day changes | The host starts a new run, unless a guest is inside already (it woke before the host's `new_day()`); that run ends once the mine is empty. A guest still in the mines on the old day (held in a menu at 2 am while the host's 60 s timeout ended the day) keeps the run too, until it passes out. |
+| Player in a side room | That room is the game's own; the player is not "on" a shared floor, but is counted inside the run (`sp`), so the run does not end under it. |
+| The host's mines switch themselves off (40 errors) | The host answers every mines request with `off`: a guest arriving on a floor, or live on one, unshares it and plays it by the game's rules (it used to wait for a record for ever, its chests refused, or keep monsters only the host could let die). |
 
 ## Events
 
@@ -311,7 +328,8 @@ keeps a ladder at its own place (rare; the record says where the others go).
 | `dg_snap` | host -> one game | A slice of the floor record: `{ run, f, i, n, nd, mo, h? }` |
 | peer frame `dm` | every live game, in its own frame (not an event) | `{ t, k, q }`, and on the authority `a: 1, m: [[sx, sy, x, y, dir, state, frame, hidden, z], ...]` (at most 40). Followers check the array length, every entry (9 whole numbers in range) and the floor key; entries naming no copy are ignored, and only the elected authority's `m` is read. With projectiles out: `p: [[id, x, y, angle, name index], ...]` (at most 16) and `pn: [sprite names]` (at most 8), read from every game on the floor. |
 | `add` (in `dg_act`) | the game whose sap split -> host; result to everybody | `{ x, y, n, hp }`; result `{ ok, o: "add", m, x, y, n, hp, k, v }`. Floor records hold children as `[name, x, y, hp, 1]`. |
-| `here` with `sp: true` | any game -> host (request) | `{ run, seed, f, sp: true, rj }`: this game is in a special room of the run (no record). |
+| `here` with `sp: true` | any game -> host (request) | `{ run, seed, f, sp: true, rj }`: this game is in a special room or a side room of the run (no record). |
+| any refusal with `off: true` | host -> requester | The host's mines are switched off: the requester unshares its floor. |
 
 Every field is checked by type, whole numbers and range before use: run and seed 1 to 2^31, floor 0 to 1000, cells 0 to 4000,
 health 1 to 100000, damage 1 to 5000 per report, 50 entries per slice, known object and monster names only. The host answers
@@ -453,8 +471,10 @@ MMAPI hook pages. In order of risk:
 - **Credit is last hit.** A player who does 90 % of the damage gets nothing if another lands the last 10 %.
 - **Exactly once is guaranteed for monsters and for rocks, ore, dig sites, chests and forageables taken with the tools and
   presses above.** Pots, bombs and anything the hooks do not gate can be taken by two games in the same instant and pay twice.
-- **Window before "live"**: during the first round trip on a floor the game plays by its own rules (a monster may die locally
-  and then come back from the record; a rock may be mined locally and then reappear).
+- **Window before "live"**: the floor is held (above): damage dealt by a player who is not the founder before the record arrives
+  is lost, and a monster can look hurt and then healed when the record comes. A host slower than 5 s ends the hold; after that,
+  until the record arrives, a monster may die locally and come back from the record, and a rock may be mined locally and reappear.
+  Pots and other things the hooks do not gate are not held.
 - **Seal, priestess and Seridia rooms** have no encounter to share (see "Boss, seal and priestess floors"): each player's tablet
   donations, altar items and cutscenes are their own, and the tablets' offerings are not shared. Only the run is kept alive.
 - **Side rooms** (treasure and ritual rooms, depending on perks) are per player.
@@ -498,12 +518,19 @@ generator draws from the same `random_set_seed` the GML sets, so a missing or wr
 | projectile failures stay contained | The projectile list raising in one game: after 3 failures the projectiles stop there, its ghosts go, the mines' error count stays 0 and a kill still resolves once |
 | monsters born on the floor | 8 % loss: a follower's sap splits into three children with keys of their own; every game and the record have them; a late arrival gets them; they follow the authority; four simultaneous killing blows: one drop set each, ladder scores equal and unchanged; a sap the host kills splits the same way; forged adds (unknown species, ranges, a living or a dead monster's place) refused |
 | children after a host restart | The floor re-founded by a guest keeps its children as children; the new host's game spawns them; a kill is once and scores nothing |
-| special rooms | Players inside a seal room keep the run for 12 s (longer than the empty-mine time), then go down and share the next floor; leaving the mines from a seal room is noticed; a restarted host adopts the run of a guest that is inside one |
+| special rooms | Players inside a seal room keep the run for 12 s (longer than the empty-mine time), then go down and share the next floor; leaving the mines from a seal room is noticed; a restarted host adopts the run of a guest that is inside one, in several timings (the guest's announcement in the tick of its join is kept) |
+| new day with a guest inside | A guest in the mines before the host's `game.new_day` keeps its run and floor; the host joins it there; an empty mine still gets a new run at the next day |
+| presence during room changes | With frames not active for a second after each room change: a guest that takes the elevator into a seal room, then side rooms, keeps the run alive; leaving the mines from a side room is told to the host and the empty mine ends the run |
+| host's mines switched off | A guest live on a floor and a guest arriving on one unshare it: its monsters die by themselves, its chest opens |
+| monsters and rocks before live | A late arrival hits a monster the host killed, one still alive, and mines the rock the host broke before the record arrives: one drop set, one rock yield |
+| a frozen host releases the hold | The copies stay at one hit point for the hold only; after it a monster dies and a chest opens by the game's rules |
+| an upload the host forgot | A founder whose slices are refused as gone founds the floor again |
 
-`python3 tests/mutate_dungeon.py` breaks the GML in 59 ways (a copy that may die by itself, a remote kill that pays, nobody credited,
+`python3 tests/mutate_dungeon.py` breaks the GML in 72 ways (a copy that may die by itself, a remote kill that pays, nobody credited,
 no seeding, no reconcile, no replay of results, a run that never ends, unchecked ranges, followers that do not move, a host that is not preferred, a frozen authority that is never replaced, an unbounded or non-rotating stream, an unshared arena, special rooms that are not announced, ghosts that are not drawn, moved or removed, any sprite name accepted, a projectile failure that switches the mines off, births not announced, children sharing a key or scoring for the ladder, a record that forgets which monsters are children, ...) and fails if any test still passes.
 
-The tests cannot show that GameMaker runs the GML like the interpreter, that the hooks behave as assumed above, or the frame time.
+The test driver models Boot's room settling (a game's frames say `active: false` for 60 ticks after a room change and the mines
+tick waits meanwhile). The tests cannot show that GameMaker runs the GML like the interpreter, that the hooks behave as assumed above, or the frame time.
 
 ## Checklist in the game
 
@@ -525,6 +552,11 @@ Two instances (host and guest), the same save, both with a few perks different i
    floor is as the first left it (rocks broken, monsters dead).
 10. One player leaves the mines and comes back: same floor, same state. Both leave, wait 10 s, enter: new floors.
 11. Pass out at 2 AM in the mines (or die) and walk back in the next day: a new run.
+11b. End the day; the guest clicks through its end-of-day screens first and walks into the mines while the host still reads its
+    summary: when the host's day starts the guest's floor stays shared (`st` stays `live`, `run` unchanged), and the host
+    walking in later reaches the guest's floors.
+11c. Follow the other player down the ladder and hit a monster it already killed (or mine a rock it broke) at once on arrival:
+    nothing drops, the monster stays at one health until it vanishes a moment later.
 12. The host walks out of the mines while the guest keeps fighting: kills and drops still work; the host walks back in and finds
     the floor as the guest left it.
 13. Restart the host game while the guest is on floor 3, rejoin: the guest's floor stays alive, monsters killed before the
@@ -549,8 +581,8 @@ Two instances (host and guest), the same save, both with a few perks different i
     stand in the room for a minute in both games, read the tablet in one; take the ladder down together; the next floor is shared
     (same layout, `my_run` equal on both). Leave the mines from inside the room and come back later: a new run.
 19. The arena floor (it appears once a day; the mines menu or the log shows it): both players enter, fight, kill the monsters; each
-    monster is killed once, the last one ends the fight on both screens (ladder opens, chest unlocks); only one player gets the
-    chest's content. If this misbehaves, set `MISTRIMULTI_DG_ARENA` to false in `MistriMultiDungeon.gml` to return to separate arenas.
+    monster is killed once, the last one ends the fight on both screens (ladder opens, chest unlocks); each player's own reward chest
+    opens (it is not shared, so each player there gets a reward; a player who walks in after the fight gets one too). If this misbehaves, set `MISTRIMULTI_DG_ARENA` to false in `MistriMultiDungeon.gml` to return to separate arenas.
 20. A treasure side room (with the perk): each player plays it alone and nothing breaks.
 21. Frame time in a floor with many nodes during arrival and during a fight with 6 monsters.
 22. Fail-soft: break a call on purpose with the debug agent; after 40 errors the feature switches itself off and the mines play
