@@ -2144,6 +2144,25 @@ def test_floor_shared_again_after_an_outage():
     world.run(2500)
     assert copy_of(world.games[0], k) is None and copy_of(world.games[1], k) is None and total(world, "drops") - drops == 1
     clean(world, "outage")
+    # Alone in the mines: the host forgot the guest and ended the empty run meanwhile; nobody has used the new one, so the host
+    # takes the guest's run back, the guest founds its floor again, and the host meets it there.
+    world = make_world(25, guests=1)
+    host, g1 = nodes(world)
+    go(world, 1, 3, ms=300)
+    wait_live(world, (1,))
+    run = dg(g1)["my_run"]
+    game = world.games[1]
+    game.feature.tick = boot_tick
+    world.net.partition(0, 1)
+    world.run(17000)
+    assert dg(host)["run"] != run and dg(g1)["st"] == "off"
+    world.net.partition(0, 1, on=False)
+    world.run(6000)
+    assert dg(g1)["st"] == "live" and dg(host)["run"] == run, (dg(g1)["st"], dg(host)["run"], run)
+    go(world, 0, 3, ms=300)
+    wait_live(world, (0, 1))
+    synced(world, (0, 1), "the guest's run taken back")
+    clean(world, "outage alone")
     print("PASS: a guest whose host comes back within the 20 s takes its floor up again: shared, met, exactly once")
 
 

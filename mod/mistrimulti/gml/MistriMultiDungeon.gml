@@ -99,6 +99,8 @@ function mistrimulti_dg_state() {
             mnames: undefined, hits: 0, lost: 0,
             // special rooms (seal, priestess, Seridia): the floor number this game is in, or -1
             sp: -1,
+            // the floor a lost host unshared, taken up again when the host is back (or -1)
+            back: -1,
             // on an arena floor: this player had an arena today before this one (its reward chest stays empty)
             ar: false,
             // monster stream: elected authority (-1 none), the monsters being followed, what this game streams
@@ -470,6 +472,30 @@ function mistrimulti_dg_unsync(d) {
     d.rejoin = false;
     d.offline = 0;
     d.retry = 0;
+    d.back = -1;
+}
+
+// The host was lost for longer than the grace: the floor is played on the game's own rules meanwhile (monsters must be
+// killable). A guest's game waits 20 s before it goes to the title (MistriMultiGuestSave.gml), and the session resumes if the
+// host is back by then: the floor is remembered, to be taken up again.
+function mistrimulti_dg_go_offline(d) {
+    var f = d.f;
+    mistrimulti_dg_unsync(d);
+    d.back = f;
+}
+
+// The host is back and this game is still on the floor it lost: ask for the floor's record again, as a game that is already
+// inside the run (a host that ended the run meanwhile and has not used its new one adopts this one, as after a restart).
+function mistrimulti_dg_resume(d) {
+    var f = d.back;
+    d.back = -1;
+    if (!mistrimulti_dg_in_dungeon() || d.my_run == 0) return;
+    d.f = f;
+    d.st = "build";
+    d.key = mistrimulti_dg_floor_key(d.my_run, f);
+    d.build_at = -100;
+    d.retry = 0;
+    d.rejoin = true;
 }
 
 // ---- tick ---------------------------------------------------------------------------------------------------------
@@ -489,6 +515,7 @@ function mistrimulti_dungeon_tick() {
 
 function mistrimulti_dg_client_tick(r, d) {
     if (d.f < 0) {
+        if (d.back >= 0 && mistrimulti_dg_online(r)) mistrimulti_dg_resume(d);
         // in a special room only the run's presence is kept; leaving the mines ends it
         if (d.sp >= 0 && (DUNGEON_RUNNER == undefined || ARI == undefined) && mistrimulti_dg_leave(d)) mistrimulti_dg_unsync(d);
         return;
@@ -501,7 +528,7 @@ function mistrimulti_dg_client_tick(r, d) {
     // A guest that lost its host for good plays this floor on its own rules (monsters must be killable).
     if (!mistrimulti_dg_online(r)) {
         d.offline++;
-        if (d.offline > MISTRIMULTI_DG_OFFLINE) mistrimulti_dg_unsync(d);
+        if (d.offline > MISTRIMULTI_DG_OFFLINE) mistrimulti_dg_go_offline(d);
         return;
     }
     d.offline = 0;
@@ -1777,7 +1804,7 @@ function mistrimulti_dg_lost_step(r, d) {
     if ((d[$ "lost_at"] ?? -1) < 0) { d.lost_at = now; return; }
     if (now - d.lost_at <= MISTRIMULTI_DG_OFFLINE * 50000) return;     // MISTRIMULTI_DG_OFFLINE counts bridge ticks (20 a second)
     d.lost_at = -1;
-    try { mistrimulti_dg_unsync(d); }
+    try { mistrimulti_dg_go_offline(d); }
     catch (e) { mistrimulti_dg_fail(d, e); }
 }
 

@@ -46,7 +46,11 @@ MUTATIONS = [
     ("poison goes unreported", '''        if (now >= expected) return;''', '''        return;''', ["test_poison_and_late_hit"]),
     ("floors share a room key", '''return ":r" + string(d.my_run) + "f" + string(d.f);''', '''return ":r" + string(d.my_run);''', ["test_floors_apart"]),
     ("another room shares the record", '''    if (fl != undefined && fl.rm != room_name) {''', '''    if (false) {''', ["test_different_rooms_are_not_shared"]),
-    ("a lost host does not unshare the floor", '''        if (d.offline > MISTRIMULTI_DG_OFFLINE) mistrimulti_dg_unsync(d);''', '''        d.errors = d.errors;''', ["test_unshared_floors"]),
+    ("a lost host does not unshare the floor", '''        if (d.offline > MISTRIMULTI_DG_OFFLINE) mistrimulti_dg_go_offline(d);''', '''        d.errors = d.errors;''', ["test_unshared_floors"]),
+    ("a floor a lost host unshared is never taken up again", '''        if (d.back >= 0 && mistrimulti_dg_online(r)) mistrimulti_dg_resume(d);''', '''        d.errors = d.errors;''',
+     ["test_floor_shared_again_after_an_outage"]),
+    ("a floor taken up again is not asked for as a rejoin", '''    d.retry = 0;
+    d.rejoin = true;''', '''    d.retry = 0;''', ["test_floor_shared_again_after_an_outage"]),
     ("a restarted host does not adopt the run", '''        if (typeof(data[$ "rj"]) == "bool" && data.rj && !d.used && mistrimulti_dg_int(data[$ "seed"], 1, 2147483647)) {''',
      '''        if (false) {''', ["test_host_restart"]),
     # monster movement, the arena and the special rooms
