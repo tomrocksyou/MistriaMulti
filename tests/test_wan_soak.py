@@ -59,11 +59,22 @@ gml_subset.parse = parse_once()
 class Wan:
     """WAN conditions and a blackout schedule on top of event_sim.Net. Call `tick` every simulated 10 ms."""
 
-    def __init__(self, world, seed, reorder=0.03, gap=(5000, 15000), host_share=0.25):
+    def __init__(self, world, seed, reorder=0.03, gap=(5000, 15000), host_share=0.25, profile=None):
         self.world, self.net = world, world.net
         self.rng = random.Random(seed * 7919 + 1)
+        profile = profile or {}
         for k, v in PROFILE.items():
-            setattr(self.net, k, v)
+            setattr(self.net, k, profile.get(k, v))
+        self.net.links = profile.get("links", {})
+        self.net.fragments = profile.get("fragments", False)
+        self.hiccup, self.outage = profile.get("hiccup", HICCUP), profile.get("outage", OUTAGE)
+        self.reorder_ms = profile.get("reorder_ms", (100, 400))
+        reorder, gap = profile.get("reorder", reorder), profile.get("gap", gap)
+        self.flap = profile.get("flap")             # (guest, down ms range, up ms range): a link that keeps dropping out
+        self.flap_rng = random.Random(seed * 104729 + 3)
+        self.flap_at = world.clock.ms + 3000
+        self.set_asides = []        # (ms, observer slot, peer slot): the event layer set a participant aside as hung
+        self.lagging = set()
         self.reorder, self.gap, self.host_share = reorder, gap, host_share
         self.count = 0
         self.cuts = []              # (guest slot, start, end) of every blackout
@@ -81,7 +92,7 @@ class Wan:
             for i in range(before, len(self.net.queue)):
                 if self.rng.random() < self.reorder:
                     t, r, s, d, p = self.net.queue[i]
-                    self.net.queue[i] = (t + self.rng.randint(100, 400), r, s, d, p)
+                    self.net.queue[i] = (t + self.rng.randint(*self.reorder_ms), r, s, d, p)
         self.net.send = wan_send
 
     def guests(self):
@@ -91,7 +102,7 @@ class Wan:
         now = self.world.clock.ms
         self.max_queue = max(self.max_queue, len(self.net.queue))
         if self.enabled and now >= self.next_at:
-            length = self.rng.randint(*(OUTAGE if self.count % 2 else HICCUP))
+            length = self.rng.randint(*(self.outage if self.count % 2 else self.hiccup))
             self.count += 1
             targets = self.guests() if self.rng.random() < self.host_share else [self.rng.choice(self.guests())]
             for g in targets:
@@ -99,6 +110,12 @@ class Wan:
                 self.cuts.append(cut)
                 self.active.append(cut)
             self.next_at = now + length + self.rng.randint(*self.gap)
+        if self.enabled and self.flap and now >= self.flap_at:
+            guest, down, up = self.flap
+            cut = (guest, now, now + self.flap_rng.randint(*down))
+            self.cuts.append(cut)
+            self.active.append(cut)
+            self.flap_at = cut[2] + self.flap_rng.randint(*up)
         if self.active:
             self.active = [c for c in self.active if c[2] > now]
         blocked = set()
@@ -116,6 +133,7 @@ class Wan:
     def resume(self):
         self.enabled = True
         self.next_at = self.world.clock.ms + self.rng.randint(*self.gap)
+        self.flap_at = self.world.clock.ms + 1000
 
     def watch(self, now):
         """Peer expiry as each helper sees it: host <-> every guest."""
@@ -127,10 +145,30 @@ class Wan:
                 if self.present.get(key) and not here:
                     self.expiries.append((now, observer, peer))
                 self.present[key] = here
+        if now % 100 == 0:
+            # No game hangs in this soak, so the event layer must never set a participant aside as hung (it would count
+            # as gone), however bad the link (docs/EVENT-LAYER.md, Hung peers).
+            for slot, game in self.world.games.items():
+                ev = game.node.ev
+                lag = ev["lag"] if hasattr(ev, "keys") else ev.lag
+                for peer in range(8):
+                    if lag[peer] and (slot, peer) not in self.lagging:
+                        self.set_asides.append((now, slot, peer))
+                    (self.lagging.add if lag[peer] else self.lagging.discard)((slot, peer))
+
+    def blackouts(self, guest):
+        """The blackouts of one guest's link, those less than 1.5 s apart taken as one (no heartbeat in between)."""
+        spans = []
+        for s, e in sorted((s, e) for g, s, e in self.cuts if g == guest):
+            if spans and s - spans[-1][1] <= 1500:
+                spans[-1] = (spans[-1][0], max(spans[-1][1], e))
+            else:
+                spans.append((s, e))
+        return spans
 
     def explained(self, ms, observer, peer):
         guest = peer if observer == 0 else observer
-        return any(g == guest and e - s >= EXPIRY_OK_MS and s <= ms <= e + 1500 for g, s, e in self.cuts)
+        return any(e - s >= EXPIRY_OK_MS and s <= ms <= e + 1500 for s, e in self.blackouts(guest))
 
     def spurious(self):
         return [x for x in self.expiries if not self.explained(*x)]
@@ -230,6 +268,8 @@ class Soak:
         assert len(self.world.net.queue) < 200, (self.name, label, len(self.world.net.queue))
         spurious = self.wan.spurious()
         assert not spurious, f"{self.name} {label}: peers expired without a long blackout: {spurious[:5]} cuts {self.wan.cuts[-6:]}"
+        assert not self.wan.set_asides, (f"{self.name} {label}: set aside as hung (observer, peer) although no game hangs: "
+                                         f"{self.wan.set_asides[:5]} cuts {self.wan.cuts[-6:]}")
         sizes = {}
         for g in self.world.games.values():
             sizes[g.slot] = size_of(rt_of(g)) - self.bounded(g)
@@ -276,14 +316,20 @@ class Soak:
 
 # ---- family: the event layer itself (pings, requests, blobs) ------------------------------------------------------
 
-def family_events(days, seed, gml_nodes=False):
+# Worse than the default link, still a working one: more loss, duplicates and reordering for everybody, fragments lost one
+# by one as on the wire, one guest (2) with a very lossy upload, another (3) whose link keeps dropping out for 0.3-3.5 s.
+HARSH = dict(loss=0.06, dup=0.03, latency=120, jitter=150, reorder=0.15, reorder_ms=(100, 900), fragments=True,
+             links={(2, 0): dict(loss=0.25)}, flap=(3, (300, 3500), (300, 3500)))
+
+
+def family_events(days, seed, gml_nodes=False, profile=None):
     """The event layer alone. The Python model is fast enough for hours of simulated play; `events-gml` mixes in the GML."""
     import test_event_layer as T
     gml = event_sim.GmlNode if gml_nodes else event_sim.ModelNode
     impls = {0: gml, 1: event_sim.ModelNode, 2: gml, 3: event_sim.ModelNode}
     world = World(seed, impls)
-    wan = Wan(world, seed)
-    soak = Soak("events", world, wan)
+    wan = Wan(world, seed, profile=profile)
+    soak = Soak("events" + ("-harsh" if profile else ""), world, wan)
     ledger = T.Ledger()
     T.attach(world, ledger, {"all": {"requests": 0.25, "blob_size": 30000, "pings": 2, "defer": 0.1}})
     started = time.process_time()
@@ -657,11 +703,12 @@ def family_clock(days, seed):
     soak.report(started, f"; {days} days ended once in every game, the host saved {nodes[0].saves} times")
 
 
-FAMILIES = {"events": family_events, "events-gml": lambda days, seed: family_events(days, seed, True), "wallet": family_wallet,
+FAMILIES = {"events": family_events, "events-gml": lambda days, seed: family_events(days, seed, True),
+            "events-harsh": lambda days, seed: family_events(days, seed, profile=HARSH), "wallet": family_wallet,
             "requests": family_requests, "renown": family_renown, "museum": family_museum, "ranch": family_ranch,
             "farm": family_farm, "clock": family_clock}
 # The default run. "events-gml" is left out: tests/test_event_layer.py already holds the GML to the model frame by frame.
-DEFAULT_DAYS = {"events": 5, "wallet": 4, "requests": 5, "renown": 4, "museum": 3, "ranch": 5, "farm": 3, "clock": 3}
+DEFAULT_DAYS = {"events": 5, "events-harsh": 4, "wallet": 4, "requests": 5, "renown": 4, "museum": 3, "ranch": 5, "farm": 3, "clock": 3}
 
 
 def main():

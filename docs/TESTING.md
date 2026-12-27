@@ -76,7 +76,7 @@ time with a full window, and anything about the real hooks, menus or saves. `tes
 ## Soak on a bad internet link
 
 ```sh
-python3 tests/test_wan_soak.py                     # the default run: eight parts, one process, about 2.5 minutes (5 on a busy PC)
+python3 tests/test_wan_soak.py                     # the default run: nine parts, one process, about 3 minutes (5 on a busy PC)
 python3 tests/test_wan_soak.py --days 12 wallet    # one part, more days; --seed N for another run, --list for the parts
 ```
 
@@ -85,7 +85,11 @@ request board, renown, the museum, furniture + animals, the farm, and the clock 
 in the test interpreter over the simulated helpers of `tests/event_sim.py`, with the stand-in game of each feature's own
 suite. The link has 95-155 ms one-way delay, 2 % loss per fragment, 0.5 % duplicates, late datagrams, and by turns a hiccup of
 2-6.5 s and an outage of 10.5-14 s (longer than the 10 s after which a helper drops a silent peer), on one guest's link or on
-the host's whole connection.
+the host's whole connection. The `events-harsh` part runs the event layer again on a worse link that still works: 6 % loss per
+fragment, 3 % duplicates, 15 % of datagrams 0.1-0.9 s late, one guest whose upload loses a quarter of its fragments and another
+whose link keeps dropping out for 0.3-3.5 s at a time. There the network loses each 1152-byte fragment on its own and the
+receiving helper reassembles fragments across resends and counts any fragment as a sign of life, as the native helper does
+(`Net.fragments` in `tests/event_sim.py`).
 
 After every day the outages stop (the link stays bad) and within 45 s, and still 2 s later:
 
@@ -94,7 +98,8 @@ After every day the outages stop (the link stays bad) and within 45 s, and still
 - the feature's own checks hold: every guest equals the host, items, gold and furniture are conserved, rewards are paid once,
   each day ended once.
 
-It also fails when a peer expires without an outage that explains it, on any handler error, on a frame over 16 KB, when a
+It also fails when a peer expires without an outage that explains it, when the event layer sets a player aside as hung (no
+game hangs in the soak, so a slow link must never count as gone), on any handler error, on a frame over 16 KB, when a
 game's state keeps growing from day to day, and when a run met no hiccup or no expiry (it would prove nothing).
 
 Every random choice comes from the seed. Each part prints a fingerprint of all frames published; the same seed and code must
