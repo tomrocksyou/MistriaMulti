@@ -1077,6 +1077,18 @@ def test_item_gone_before_a_placement_on_a_table_or_rug():
     assert rugs == [None] * 3, "a rug that left the bag before the answer stayed in the world: " + str(rugs)
     assert [obj(f, 4, 4) for f in (host, g1, g2)] == [O_CHAIR] * 3, "the chair on its corner stays"
     assert g1.items.get(ITEM_RUG, 0) == 0 and g1.items.get(ITEM_CHAIR, 0) == 0
+    # A take-back never takes what someone put on the piece meanwhile (nothing is given for a take-back): the host's vase on
+    # the guest's new table stays, and so does the table.
+    hold(g1, ITEM_DESK, 1)
+    world.net.blocked.add((0, 1))                             # the answer does not come back for now
+    assert use_item(n1, ITEM_DESK, 20, 20, location=HOME) is False
+    run_until(world, lambda: obj(host, 20, 20) == O_DESK)
+    host_place(world, ITEM_VASE, 20, 20)
+    g1.items[ITEM_DESK] = 0
+    world.net.blocked.discard((0, 1))
+    settle(world, 8000)
+    assert [on_table(f, 20, 20, 0, 0) for f in (host, g1, g2)] == [O_VASE] * 3, [on_table(f, 20, 20, 0, 0) for f in (host, g1, g2)]
+    assert g1.items.get(ITEM_VASE, 0) == 0 and host.items.get(ITEM_VASE, 0) == 0
     assert_clean(world)
     print("PASS: a vase put on a table, or a rug under a chair, whose item left the bag before the host's yes is taken back")
 
