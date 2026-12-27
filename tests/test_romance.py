@@ -7,7 +7,8 @@ Two halves, each running the real GML over the simulated network of tests/event_
 * the host's romance registry (MistriMultiProgress.gml with MistriMultiPlayerSync.gml, on the fake game of tests/test_progress.py):
   two players date and marry the same villager, nobody is downgraded or told to give a villager up, the host's own romance data
   and other players' records are never changed, rejoin, host restart (in any order), a first spouse who leaves while the second is
-  away, and a new character that does not inherit the host's private romance scenes;
+  away, a new character that does not inherit the host's private romance scenes, and an existing guest who inherited the
+  host's romance steps (engagement tutorial, dating tutorial, family planning dream) getting them back once;
 * the farm house (MistriMultiStory.gml, on the fake game of tests/test_story.py): two players married to the same villager, a
   player who marries a villager the game already houses for another player, and the filter of the host's romance scenes.
 
@@ -198,6 +199,108 @@ def test_new_character_without_the_hosts_romance_scenes():
     assert bob.state["seen"]["scenes"] == ["host_heart", "host_scene"], bob.state["seen"]
     assert host.engine.mist["scene_history"]["contains"]("host_heart"), "the host's own history is the host's"
     print("PASS: a new character starts without the host's private romance scenes (and with the whole history if unsure)")
+
+
+STEPS = ["engagement_tutorial", "elsie_dating_tutorial", "great_bird_0"]
+
+
+def history(node):
+    return sorted(node.engine.mist["scene_history"]["keys"]())
+
+
+def player_file(uid, suffix):
+    return "data/worlds/" + tp.WORLD + "/players/" + uid.replace(":", "_") + suffix
+
+
+def rewrite(host, uid, progress=None, core=None):
+    """Changes a player's stored records on the host's disk (as an older version of the mod left them)."""
+    if progress is not None:
+        record = tp.stored(host, uid)
+        progress(record["data"]["sections"])
+        host.fs.files[player_file(uid, ".progress.json")] = json.dumps(record)
+    if core is not None:
+        record = tp.core_file(host, uid)
+        core(record["data"])
+        host.fs.files[player_file(uid, ".json")] = json.dumps(record)
+
+
+def test_existing_guest_gets_back_the_romance_steps_it_inherited():
+    # cutscenes.toml: engagement_tutorial (the only source of the engagement ring recipe scroll), elsie_dating_tutorial (the Inn
+    # Menu and Picnic Set) and great_bird_0 (the only source of the Mystical Feather) play once. A guest made before the
+    # new-character filter knew them (f8d3a28) started with the host's viewing, saved in its seen record, which replaces the
+    # game's history on every rejoin: fixing the filter for new characters does not help it, it could never propose nor have a
+    # child. The host takes them out of such a record once, only where the record shows nothing the scene gives, after keeping
+    # a copy of the record; never for a guest who watched them, never for the host's own character.
+    world = tp.make_world(81, guests=3)
+    host, alice, bob, carol = tp.nodes(world)
+    for n in (host, alice, bob, carol):          # the host has watched them; a guest's world copy is the host's
+        for s in STEPS:
+            n.engine.mist["scene_history"]["insert"](s)
+            n.engine.facts["cutscene_seen_" + s] = 1.0
+    world.run(4000)
+    for n in (alice, bob, carol):
+        assert tp.wait_ready(world, n) is True
+    alice.engine.facts["cara_status"] = "dating"     # alice dates cara at 10 hearts: the engagement tutorial is due
+    alice.engine.npcs[CARA]["heart_points"] = 1000
+    carol.engine.facts["cara_status"] = "fiance"
+    world.run(9000)
+    assert record_status(host, CAROL) == "fiance" and record_status(host, ALICE) == "dating"
+    born = tp.stored(host, ALICE)["data"]["sections"]["seen"]
+    assert "engagement_tutorial" in born["scenes"], born      # these games have no story sync: the whole history is kept
+    # What f8d3a28 stored: the host's viewing in every new character's record (no filter for these scenes, no check yet).
+    # bob watched all three himself (the ring recipe, an Inn Menu once acquired, the feather in his bag); carol got engaged and
+    # asked for the stork, but never had the dating tutorial's items; alice has nothing they give.
+    rewrite(host, ALICE, progress=lambda s: s["seen"].pop("steps_checked", None))
+    rewrite(host, BOB, progress=lambda s: (s["seen"].pop("steps_checked", None), s["recipes"]["unlocks"].append("engagement_ring"),
+                                           s["almanac"]["acquired"].append("inn_menu")),
+            core=lambda d: d.__setitem__("inventory", [{"required_tags": [], "count": 1, "item": {"item_id": "mystical_feather"}}]))
+    rewrite(host, CAROL, progress=lambda s: (s["seen"].pop("steps_checked", None), s["romance"].__setitem__("facts", {"pending_stork_visit": True})))
+    before = {uid: tp.stored(host, uid) for uid in (ALICE, BOB, CAROL)}
+    host_history, host_facts = history(host), dict(host.engine.facts)
+
+    alice2, new = tp.rejoin(world, 1)
+    assert not new
+    assert history(alice2) == ["host_scene"], ("alice stays locked out: no ring recipe, no date items, no feather", history(alice2))
+    assert not any(("cutscene_seen_" + s) in alice2.engine.facts for s in STEPS)
+    bob2, _ = tp.rejoin(world, 2)
+    carol2, _ = tp.rejoin(world, 3)
+    assert history(bob2) == sorted(["host_scene"] + STEPS), "bob watched them himself"
+    assert history(carol2) == sorted(["host_scene", "engagement_tutorial", "great_bird_0"]), history(carol2)
+    world.run(6000)
+    # The records: the steps are out of alice's (and the dating tutorial out of carol's), the other scenes are as they were, each
+    # record is marked as checked, and the record as it was is kept next to it.
+    for uid, dropped in ((ALICE, STEPS), (BOB, []), (CAROL, ["elsie_dating_tutorial"])):
+        seen = tp.stored(host, uid)["data"]["sections"]["seen"]
+        assert seen["scenes"] == [s for s in before[uid]["data"]["sections"]["seen"]["scenes"] if s not in dropped], (uid, seen)
+        assert seen["steps_checked"] == 1, (uid, seen)
+        copy = tp.plain(host, "players/" + uid.replace(":", "_") + ".progress.json.steps")
+        assert copy is not None and copy["copies"] == [{"dropped": dropped, "record": before[uid]}], (uid, copy)
+    # The host's own character is never touched: its history and facts, and records stored under its own identity.
+    assert history(host) == host_history and {k: v for k, v in host.engine.facts.items() if k in host_facts} == host_facts
+    record = json.loads(json.dumps(before[ALICE]).replace(ALICE, HOST))
+    host.fs.files[player_file(HOST, ".progress.json")] = json.dumps(record)
+    host.fs.files[player_file(HOST, ".json")] = json.dumps(tp.core_file(host, ALICE)).replace(ALICE, HOST)
+    files = dict(host.fs.files)
+    out = host.call("mistrimulti_progress_repair_steps", HOST, host.call("mistrimulti_progress_load", HOST))
+    assert json.loads(gml.to_json(out)) == record and host.fs.files == files, "the host's own record was changed"
+    del host.fs.files[player_file(HOST, ".progress.json")], host.fs.files[player_file(HOST, ".json")]
+    # Once: alice watches the engagement tutorial later (her bag was full, the scroll went to the lost and found). Her record keeps
+    # the check, so the scene stays seen across a rejoin, and no second copy is made.
+    alice2.engine.mist["scene_history"]["insert"]("engagement_tutorial")
+    world.run(9000)
+    assert tp.stored(host, ALICE)["data"]["sections"]["seen"] == {"tutorials": [], "scenes": ["host_scene", "engagement_tutorial"],
+                                                                   "steps_checked": 1}, tp.stored(host, ALICE)["data"]["sections"]["seen"]
+    alice3, _ = tp.rejoin(world, 1)
+    assert history(alice3) == ["engagement_tutorial", "host_scene"], history(alice3)
+    assert len(tp.plain(host, "players/" + ALICE.replace(":", "_") + ".progress.json.steps")["copies"]) == 1
+    # A record made from now on is born checked: a new character's viewing of these scenes is its own.
+    assert born.get("steps_checked") == 1, born
+    # The check is a small whole number.
+    for bad in ("1", -1, 0, 1.5, [1]):
+        assert host.call("mistrimulti_progress_section_valid", "seen", host.data({"tutorials": [], "scenes": [], "steps_checked": bad})) is False, bad
+    tp.no_errors(world)
+    print("PASS: a guest who inherited the host's engagement tutorial, dating tutorial or family planning dream gets them back "
+          "once (a copy of the record kept); a guest who watched them and the host's own character are untouched")
 
 
 # ---- the farm house (MistriMultiStory.gml) ----------------------------------------------------------------------------------
