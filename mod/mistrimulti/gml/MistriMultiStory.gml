@@ -269,12 +269,11 @@ function __mistrimulti_story_quest_level_ok(name, level) {
     return quest != undefined && level < quest.tasks.count();
 }
 
-function __mistrimulti_story_quests_in(list) {
+// Does a scene start or advance a story quest of the world? A festival's own quest is filed under "story" by the game but is run by
+// every game itself, so the scenes around it (the morning scene, the placements, the shooting-star dates) are the viewer's.
+function __mistrimulti_story_quests_in(st, list) {
     if (!is_array(list)) return false;
-    for (var i = 0; i < array_length(list); i++) {
-        var quest = QUESTS.get(list[i]);
-        if (quest != undefined && quest.category == QuestCategory.Story) return true;
-    }
+    for (var i = 0; i < array_length(list); i++) if (__mistrimulti_story_quest_world(st, list[i])) return true;
     return false;
 }
 
@@ -301,8 +300,8 @@ function __mistrimulti_story_scene_world(st, name) {
         if (!personal) {
             ok = st.gate_scenes[$ name] == true || c.test_target == SceneTestTarget.MainStory || c.test_target == SceneTestTarget.DragonStory
                 || array_length(c.object_removals) > 0 || c.nuke != undefined
-                || __mistrimulti_story_quests_in(c.quest_to_start)
-                || (is_string(c.quest_to_progress) && __mistrimulti_story_quests_in([c.quest_to_progress]));
+                || __mistrimulti_story_quests_in(st, c.quest_to_start)
+                || (is_string(c.quest_to_progress) && __mistrimulti_story_quests_in(st, [c.quest_to_progress]));
         }
     }
     st.smemo[$ name] = ok;
@@ -1565,8 +1564,8 @@ function __mistrimulti_story_scene_romance(st, name) {
     if (c.romantic_choice_warning == undefined && array_length(c.heart_level_changes) == 0
         && c.test_target != SceneTestTarget.MarriageAndChildren) return false;
     return c.test_target != SceneTestTarget.MainStory && c.test_target != SceneTestTarget.DragonStory
-        && array_length(c.object_removals) == 0 && c.nuke == undefined && !__mistrimulti_story_quests_in(c.quest_to_start)
-        && !(is_string(c.quest_to_progress) && __mistrimulti_story_quests_in([c.quest_to_progress]));
+        && array_length(c.object_removals) == 0 && c.nuke == undefined && !__mistrimulti_story_quests_in(st, c.quest_to_start)
+        && !(is_string(c.quest_to_progress) && __mistrimulti_story_quests_in(st, [c.quest_to_progress]));
 }
 
 // The cutscenes a new character starts with, from the host's history `names`: everything but the host's private romance scenes.
