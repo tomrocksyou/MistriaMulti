@@ -5,6 +5,7 @@ function mistrimulti_player_reset_session() {
     r.player_saved_revision = 0;
     r.player_signature = "";
     r.player_last_checkpoint = 0;
+    r.player_resend = false;
     r.player_request = "";
     r.player_again = false;
     r.player_resume = false;
@@ -155,7 +156,7 @@ function mistrimulti_player_checkpoint() {
         r.player_error = "Player progress exceeds the current save limit.";
         return false;
     }
-    if (signature == r.player_signature) return true;
+    if (signature == r.player_signature && r[$ "player_resend"] != true) return true;
     if (r.mode == "host") {
         if (!mistrimulti_player_store(r.uid, r.player_revision + 1, data)) return false;
         r.player_revision++;
@@ -166,8 +167,19 @@ function mistrimulti_player_checkpoint() {
         r.player_revision++;
     }
     r.player_signature = signature;
+    r.player_resend = false;
     if (r.mode == "join") mistrimulti_charcache_remember();
     return true;
+}
+
+// Guest: the host changed this player's stored record when it applied a move of theirs (a chest move, a drop: the crash safety
+// of docs/SYNC-CONTAINERS.md). A checkpoint taken after the move but before the host applied it had the change already, so the
+// host now counts it twice, and an unchanged inventory is never sent again: send the record once more, even if it is the same.
+function mistrimulti_player_record_edited() {
+    var r = __mistrimulti_runtime();
+    if (r.mode != "join") return;
+    r.player_resend = true;
+    r.player_last_checkpoint = 0;
 }
 
 function mistrimulti_player_send(kind, target, peer_epoch, revision, data) {

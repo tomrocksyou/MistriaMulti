@@ -508,6 +508,7 @@ function __mistrimulti_dr_created(dr, result, ctx) {
         if (give != undefined) __mistrimulti_ct_player_give(give.it, give.n); // refused: the giver gets it back
         return;
     }
+    if (ctx.mine) mistrimulti_player_record_edited();     // a thrown item or a gift came out of the stored record as well
     __mistrimulti_dr_put(dr, e);
     if (rec != undefined && rec.gone) {
         // The dropper left the room before the answer: the entry is now the item, not the copy the game kept.
@@ -557,9 +558,12 @@ function mistrimulti_drops_drop_reply(player, result, ctx) {
                 rec.born = r.ticks;
             }
             if (give != undefined) __mistrimulti_ct_player_give(give.it, give.n);
-        } else if (rec != undefined && instance_exists(rec.inst)) {
-            // Expired: the host has the entry, we never learned its id. The snapshot after a rejoin spawns it.
-            instance_destroy(rec.inst);
+        } else {
+            // Expired: the host has the entry (and edited the stored record), we never learned its id. The snapshot after a
+            // rejoin spawns it. A dropper that left the room meanwhile has the game's copy as a lost item: not the item either.
+            mistrimulti_player_record_edited();
+            if (rec != undefined && instance_exists(rec.inst)) instance_destroy(rec.inst);
+            else if (rec != undefined && rec.gone) __mistrimulti_dr_unlost(rec);
         }
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "An item drop could not be settled: " + string(e));

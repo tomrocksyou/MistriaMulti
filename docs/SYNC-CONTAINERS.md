@@ -14,12 +14,13 @@ host exactly once or refused as a whole.
 | Chests, fridges, turn-in boxes (any furniture node with `interaction_chest`) | Host-owned. Replicated to every guest. |
 | Apiaries and terrariums (furniture nodes with `factory`): the bees and bugs inside | Host-owned like chests (the host's machine is the one that produces at its day change, `NewDay.gml`: only a full machine counts its days, and is saved). The host takes only what the machine's menu takes (`with_tags`: every legal tag, no illegal one), because its day reads each item of a full machine as a bee or bug (`factory_rewards_index`). The request and its reward are the ranch's (`docs/SYNC-RANCH.md`). A machine asks for an item only while it is full, and the game drops the request when the menu of the player who emptied it closes (`Factories.gml`, `factory_node_set_full`); that menu is the guest's, so when a guest's move leaves the host's machine not full, the host drops the request (and the tier) at once, and the ranch's world record takes that to every player (`test_machine_forgets_its_request_when_not_full`). Up to 0.4.18 machines were left out: a guest's bugs stayed in its own copy, the host's machine never filled, and they were gone when the guest left. |
 | **Shipping bins** | Host-owned and synced like chests; the **host** sells them once at its end of day, into the shared wallet. See below. |
+| **Lost and Found** (the box in town, `LOST_AND_FOUND`) | Host-owned and synced like a chest (key `<Town>:lost_and_found`). See below. |
 | Items on the ground (`obj_item`) | Host-owned table with ids, published 2 s after they appear. |
 | Gifts between players | An entry in the same table that only the recipient can claim (F9). |
 | Loot rolls (treasure chests, rocks) | Seeded from the host's seed, so the roll depends only on (host seed, source). |
 | Shop stock and prices | Per player and local. See [Shops](#shops). |
 | Player inventories | Stay local to each game; mirrored into the host's record (see [Crash safety](#crash-safety)). |
-| Not covered | Auto feeders, seal tablets, the museum, Lost and Found, the player's own bed/closet menus (all other `Menu.Storage` users). |
+| Not covered | Auto feeders, seal tablets, the museum, the player's own bed/closet menus (all other `Menu.Storage` users). |
 
 ### Shipping bins (decision)
 
@@ -47,6 +48,20 @@ end-of-day sequence calls `sell_shipping_bin_items()` in every game that runs it
   emptied slot looked like an undo (or like the sale): items put in were lost, items taken out stayed in the host's bin too.
 - Order does not matter: whoever sleeps first, the host's sale happens once, when the host's own end of day runs.
 - Limitation: if the host never ends the day, nothing is sold; items put in after the host's sale wait for the next day.
+
+### Lost and Found (decision)
+
+The game keeps one inventory for the box in town (`LOST_AND_FOUND`, saved in the host's player file; `obj_lost_and_found.gml`
+opens a storage menu on it) and on Mondays moves the items left on the ground in town-like places into it, with two "dingy"
+items (`NewDay.gml`). It is a town facility, so it is one box: `__mistrimulti_ct_index` adds it as a chest that is not a furniture
+node. Found in the tests: before, a guest's box was its copy of the host's save, and the host's items in it could be taken a
+second time; items lost by anyone (they become the host's lost items, see World items) only reached the host's box.
+
+- The host's Monday fills its box and the change is announced like any chest change.
+- A guest's own end of day also fills its replica (its private leftovers and its own two dingy items). As for the bins, that is
+  not the player's move: it is not sent, and the guest asks for the host's box again. So the world gets the host's two dingy
+  items per week, as a single game does.
+- The box is not opened through `object.interact`, so there is no lazy refresh on open; the replica follows the host's events.
 
 ## Chests: protocol
 
@@ -120,7 +135,12 @@ transfer for a guest it **also edits that guest's stored player record** (`mistr
 the record's inventory, puts are removed from it. The guest's next checkpoint replaces the record with its live inventory,
 which says the same. The guest also asks for an immediate checkpoint after a pickup grant. A guest crash before its checkpoint
 therefore reloads a record that already agrees with the chest. The same is done for world item claims, gifts and drops that
-come out of an inventory. Remaining windows (unverified, see below): a checkpoint that was captured just before the guest
+come out of an inventory. A checkpoint taken after the move but before the host applied it (a throw is published 2 s later; a
+chest edit waits while another request is in flight) already has the change, so the host's edit counts it twice, and a
+checkpoint only uploads a record that changed. Found in the tests: a guest who threw items and then quit came back with them
+missing a second time; a take was doubled. So every answer that says the host applied a move of this guest (a chest
+transaction, a drop or gift, also an expired one) makes the guest send its record once more even if it did not change
+(`mistrimulti_player_record_edited`, MistriMultiPlayerSync.gml); that upload leaves after the host's edit. Remaining windows (unverified, see below): a checkpoint that was captured just before the guest
 applied a reply and reaches the host afterwards overwrites the host's edit until the next checkpoint (sub-second plus the
 checkpoint interval); an item the player consumes, trashes or drops from the hand between the take and a refusal cannot be
 taken back (a warning is logged and the difference remains); a **host** crash rolls the chests back to its last save while
@@ -150,6 +170,9 @@ it. Every `obj_item` instance is a puppet of an entry, or a private item that no
    item (bound to an entry, or published and waiting for its answer) that stored copy is taken out again as soon as the
    instance is seen gone, matched by that list, so it comes back only as the entry's puppet. Without this every exit and
    return made a new entry of every shared item (found in the game: the table filled up with copies in a few days).
+   A publication whose answer expired (the host has the entry, the dropper never learned its id) also takes out the
+   stored copy of a dropper that left the room meanwhile; it published that copy again when the player came back, two of
+   the item (`test_an_expired_drop_answer_after_leaving_the_room_keeps_one_copy`).
    Private items keep the game's own behaviour.
 6. **Save**: `game.save_guard` on the host removes the puppets for the moment of the save (the game would store them as lost
    items too) and respawns them half a second later.
@@ -217,7 +240,7 @@ through the player record. `store.purchase`, `store.stock` and `items.give` are 
 
 - Chests inside player buildings (barn, coop, greenhouse, mini museum) are keyed by the building's place on the farm, not by
   the game's own grid number, and only a player in that building may use them (`docs/SYNC-BUILDINGS.md`). Items lying on the
-  ground inside a building are still not shared (`MistriMultiDrops.gml`).
+  ground inside a building are shared under the same name (World items, 10).
 
 - Hostile guests: structure, ranges and capacity are validated; **provenance is not** (the host cannot check that a guest owned
   what it puts into a chest or claims to have dropped). Same as the rest of the player data.
@@ -262,3 +285,5 @@ through the player record. `store.purchase`, `store.stock` and `items.give` are 
 12. Break a rock and open a dungeon treasure chest on both players' games (same node, same day): same loot; random drops
     elsewhere still vary.
 13. `mistrimulti.containers` and `mistrimulti.drops` (debug agent) show chests/synced/transactions and table/tracked/pending.
+14. Lost and Found (after it is unlocked): the host takes an item from the box, a guest then opens it: the item is gone there too.
+    A guest takes an item: the host's box loses it. On a Monday, after both slept, every game shows the same box.

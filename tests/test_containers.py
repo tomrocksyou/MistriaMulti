@@ -126,6 +126,7 @@ class ContainerNode(FeatureNode):
         self.chests = {}                  # key -> node struct
         self.chest_list = []
         self.player = Inv(8)
+        self.lf = Inv(SIZE)               # LOST_AND_FOUND: the town's Lost and Found box (not a furniture node)
         self.instances = {}               # uid -> Inst (obj_item)
         self.next_uid = 1
         self.notes = []
@@ -185,6 +186,7 @@ class ContainerNode(FeatureNode):
             "irandom_range": lambda a, b: self.rng.randint(int(a), int(b)),
             "random_set_seed": lambda s: self.seeds.append(("seed", s)), "randomize": lambda: self.seeds.append(("random",)),
             "create_notification": lambda text: self.notes.append(text), "mistrimulti_room_key": lambda: ROOM,
+            "LOST_AND_FOUND": self.lf.struct, "LocationId": gml.GStruct(Farm=0, Town=1, Dungeon=2, LEN=3),
         })
         return out
 
@@ -546,7 +548,7 @@ def test_chest_inside_a_building():
     # The barn is numbered differently in guest 1, yet the chest has the same key in every game.
     assert g1.dyn_grids and list(g1.dyn_grids) == [5] and list(host.dyn_grids) == [0]
     keys = [sorted(n.rt["ct"]["keys"]) for n in (host, g1, g2)]
-    assert keys[0] == keys[1] == keys[2] == ["0:10,10", "0:b64_52/4,4"], keys
+    assert keys[0] == keys[1] == keys[2] == ["0:10,10", "0:b64_52/4,4", "1:lost_and_found"], keys
     # Guest 1 is in the barn and takes from the chest; the host and guest 2 follow.
     world.games[1].feature.room = IN_ROOM
     ui_take(world.games[1], IN, 0, 4)
@@ -749,6 +751,98 @@ def test_guest_crash_mid_transaction_records():
     print("PASS: guest crash before its checkpoint: the stored record already matches the chest (no loss, no duplicate)")
 
 
+def checkpointing(world, slot):
+    """The guest's real checkpoint (MistriMultiPlayerSync.gml) uploading its live inventory as the record, and the host's
+    session for it, as after the record handshake. Returns a function that runs one checkpoint (what the 5 s tick and the
+    Settings menu flush do)."""
+    host, guest = world.games[0].node, world.games[slot].node
+    for game in world.games.values():
+        game.node.interp.call("mistrimulti_player_register_events")
+
+    def capture():
+        slots = [{"required_tags": [], "item": item_json(s["item"]["name"]) if s["count"] else None, "count": s["count"]}
+                 for s in guest.player.slots]
+        return guest.data({"v": 1, "uid": guest.rt["uid"], "world": guest.rt["world_key"], "inventory": slots})
+    guest.interp.builtins["mistrimulti_player_capture"] = capture
+    guest.interp.builtins["mistrimulti_player_items_unsettled"] = lambda: False
+    guest.interp.functions["mistrimulti_charcache_remember"] = lambda: None     # the Load Game list (MistriMultiCharPicker.gml)
+    guest.rt.update(player_ready=True, character_pending=False, player_revision=0, player_saved_revision=0, player_signature="")
+    host.rt["player_sessions"][slot] = gml.GStruct(uid=guest.rt["uid"], epoch=guest.rt["epoch"], revision=0)
+
+    def checkpoint():
+        guest.interp.call("mistrimulti_player_checkpoint")
+    return checkpoint
+
+
+def test_a_record_the_host_edited_after_a_checkpoint_is_sent_again():
+    """The host edits a guest's stored record when it applies a chest move or a drop of that guest (crash safety). The guest's
+    checkpoint may already have sent the same change (a throw is published 2 s later; a chest edit waits while another request
+    is in flight): the host then applies it a second time, and the guest never sends its record again while its inventory
+    stays as it is (the checkpoint only uploads a changed record). The guest who quits now comes back with items missing
+    (a throw, a put) or doubled (a take)."""
+    world = make_world(65, guests=1, chests={A: {0: ("apple", 10)}}, jitter=20)
+    g1 = world.games[1].node
+    checkpoint = checkpointing(world, 1)
+    settle(world, 4000)
+    g1.player.slots[0]["add"](make_item("bread"), 20)
+    checkpoint()
+    settle(world, 2000)
+    assert record_totals(world) == {"bread": 20}, record_totals(world)
+    # A throw: the next checkpoint falls in the 2 s before the item is published.
+    g1.player.slots[0]["remove"](5)
+    g1.drop("bread", 5, 100, 100, thrown=True)
+    world.run(300)
+    checkpoint()
+    settle(world, 4000)
+    assert table_units(world, "bread") == 5
+    checkpoint()                                                # the next 5 s tick, or the Settings menu's flush
+    settle(world, 3000)
+    checkpoint()
+    settle(world, 3000)
+    assert record_totals(world).get("bread", 0) == g1.player.total("bread") == 15, (record_totals(world), "a throw")
+    # A take from a chest, sent while the checkpoint that saw it is already on its way.
+    ui_take(world.games[1], A, 0, 4)
+    checkpoint()
+    settle(world, 3000)
+    checkpoint()
+    settle(world, 3000)
+    checkpoint()
+    settle(world, 3000)
+    assert host_chest_total(world, "apple") == 6
+    assert record_totals(world).get("apple", 0) == g1.player.total("apple") == 4, (record_totals(world), "a take")
+    clean(world, "record edited after a checkpoint")
+    print("PASS: a record the host edited after the guest's checkpoint already had the change is sent again: no loss, no double")
+
+
+def test_the_lost_and_found_is_one_box():
+    """The Lost and Found in town (obj_lost_and_found.gml: a storage menu on LOST_AND_FOUND, which the game fills on Mondays with
+    the items left on the ground, NewDay.gml) is one box for the town, like a chest. It is not a furniture node, so it was not
+    synced: a guest's box was its copy of the host's save, and the host's items in it could be taken once more."""
+    world = make_world(66, jitter=20)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    for node in (host, g1, g2):                     # the host's box, also in each guest's downloaded copy of the save
+        node.lf.slots[0]["add"](make_item("potion"), 3)
+        node.lf.slots[1]["add"](make_item("bread"), 2)
+        for s in node.lf.slots:
+            s["updates"] = 0
+    settle(world, 4000)
+    host.lf.slots[0]["remove"](3)                   # the host takes its potions out
+    host.player.add(make_item("potion"), 3)
+    settle(world, 3000)
+    for node in (g1, g2):
+        assert node.lf.contents() == host.lf.contents(), (node.lf.contents(), host.lf.contents())
+    # A guest takes the bread: it leaves the box for everybody.
+    chest = g1.lf.slots[1]
+    chest["remove"](2)
+    g1.player.add(make_item("bread"), 2)
+    settle(world, 3000)
+    assert host.lf.contents() == {} and g2.lf.contents() == {}, (host.lf.contents(), g2.lf.contents())
+    assert player_total(world, "potion") + host.lf.total("potion") == 3, "potions taken twice"
+    assert player_total(world, "bread") + host.lf.total("bread") == 2, "bread taken twice"
+    clean(world, "lost and found")
+    print("PASS: the Lost and Found is one box: a guest sees the host's contents and a take leaves it for everybody")
+
+
 def test_host_restart():
     world = make_world(70, chests={A: {0: ("apple", 10)}}, jitter=20)
     settle(world, 4000)
@@ -942,6 +1036,38 @@ def test_a_guest_away_keeps_one_copy_of_its_drops():
             assert [len(game.node.instances) for game in world.games.values()] == [0, 0, 0]
             conserved(world, "apple", 5, f"away claim {seed}")
     print("PASS: a guest cut off and back keeps one copy of its drops (published, unanswered, or claimed meanwhile)")
+
+
+def test_an_expired_drop_answer_after_leaving_the_room_keeps_one_copy():
+    # Found in the code: the host's answer to a publication can expire (the guest asked again after the host forgot it, "x").
+    # A guest that had left the room meanwhile kept the game's own copy as a lost item of that room (store_loose_items_as_lost),
+    # which the game makes again when the player walks back in (restore_lost_items): published a second time, two of it.
+    world = make_world(99, guests=1, jitter=20)
+    settle(world, 4000)
+    host, g1 = world.games[0].node, world.games[1].node
+    g1.drop("apple", 3, 100, 100)
+    world.run(1500)
+    world.net.block(0, 1)                       # the host's answer does not reach the guest
+    for _ in range(400):
+        world.run(10)
+        if g1.rt["dr"]["pending"]:
+            break
+    assert g1.rt["dr"]["pending"] == 1
+    world.run(300)
+    assert table_units(world, "apple") == 3     # the host has the entry
+    rid = list(g1.rt["dr"]["rids"].keys())[0]
+    g1.leave_room()
+    world.run(300)
+    # What __mistrimulti_ev_result_in does with the host's expired answer to this request.
+    g1.interp.call("__mistrimulti_ev_result_in", 0, gml.GStruct(k="item_drop", i=rid, f=1, x=True), True)
+    world.net.block(0, 1, False)
+    settle(world, 3000)
+    g1.enter_room()
+    settle(world, 5000)
+    assert table_units(world, "apple") + private_units(world, "apple") == 3, (table_units(world, "apple"), private_units(world, "apple"))
+    conserved(world, "apple", 3, "expired")
+    clean(world, "expired")
+    print("PASS: an expired drop answer after the dropper left the room leaves one copy (the game's lost item is forgotten)")
 
 
 def test_a_thrown_shared_item_is_not_taken_by_a_chest():
@@ -1411,12 +1537,15 @@ def main():
     test_hostile_requests()
     test_guest_disappears_mid_transaction()
     test_guest_crash_mid_transaction_records()
+    test_a_record_the_host_edited_after_a_checkpoint_is_sent_again()
+    test_the_lost_and_found_is_one_box()
     test_host_restart()
     test_snapshot_on_join_and_open()
     test_item_drop_and_claim()
     test_items_a_scene_drops_stay_with_each_viewer()
     test_claim_races_under_faults()
     test_a_guest_away_keeps_one_copy_of_its_drops()
+    test_an_expired_drop_answer_after_leaving_the_room_keeps_one_copy()
     test_a_thrown_shared_item_is_not_taken_by_a_chest()
     test_day_change_and_lost_items()
     test_leaving_and_entering_a_room_keeps_one_copy()

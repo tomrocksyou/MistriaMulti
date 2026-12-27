@@ -55,14 +55,14 @@ MUTATIONS = [
     (WALLET, "the host's sale is not kept in a guest's count from before its own sale",
      "if (is_array(w.sold_base) && id < array_length(w.sold_base)) w.sold_base[id] += n;", "",
      ["test_day_end_counts_shipments_for_every_player"]),
-    (CONTAINERS, "a guest's emptied bin is not shown again", "if (c.bin) emptied = true;", "", ["test_day_end_guest_first"]),
+    (CONTAINERS, "a guest's emptied bin is not shown again", "if (c.eod) emptied = true;", "", ["test_day_end_guest_first"]),
     (CONTAINERS, "a bin edit waiting for the host is lost to the guest's end-of-day sale",
-     "if (sleeping && c.bin && c.wait[i] && c.want[i] != undefined && !__mistrimulti_ct_same(st, c.want[i])) {", "if (false) {",
+     "if (sleeping && c.eod && c.wait[i] && c.want[i] != undefined && !__mistrimulti_ct_same(st, c.want[i])) {", "if (false) {",
      ["test_bin_edit_waiting_for_the_host_survives_the_day_end"]),
     (CONTAINERS, "a waiting edit is taken for the end-of-day sale", "} else if (sleeping && !c.wait[i]) {", "} else if (sleeping) {",
      ["test_bin_edit_waiting_for_the_host_survives_the_day_end"]),
     (CONTAINERS, "a bin emptied by the day end counts as a player's removal",
-     "var ref = c.bin && __mistrimulti_ct_sleeping() ? __mistrimulti_ct_state(c.node.inventory.slot(s.i)) : c.base[s.i];",
+     "var ref = c.eod && __mistrimulti_ct_sleeping() ? __mistrimulti_ct_state(c.node.inventory.slot(s.i)) : c.base[s.i];",
      "var ref = c.base[s.i];", ["test_day_end_faults_and_next_day"]),
 ]
 
