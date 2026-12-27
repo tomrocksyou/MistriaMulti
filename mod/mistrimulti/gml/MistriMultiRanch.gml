@@ -933,7 +933,7 @@ function __mistrimulti_ranch_do_feed(rc, d) {
     return res;
 }
 
-// Breeding treat, with the checks of the game's conversation (the guest sees a notice instead).
+// Breeding treat, with the checks of the game's conversation (the guest played it before asking; a notice if the state changed since).
 function __mistrimulti_ranch_do_treat(rc, d) {
     if (!__mistrimulti_ranch_int(d[$ "i"], 0, MISTRIMULTI_RANCH_I32) || !__mistrimulti_ranch_int(d[$ "it"], 0, ItemId.LEN - 1)) return __mistrimulti_ranch_no("bad_request");
     var a = find_animal(d.i, false);
@@ -997,6 +997,8 @@ function __mistrimulti_ranch_do_adopt(rc, d) {
     baby.birthday = seasons(CALENDAR.season()) + days(CALENDAR.day());
     baby.cosmetic = variant.default_cosmetic;
     // The buyer's Welcome Home perk (initialize_new_animal_for_ari): 1 is Welcome Home, 2 Welcome Home II; the hearts are the game's data.
+    // Like c3 in a hand feed, it is the guest's word: perks are per player and the host knows them only from the record the guest
+    // itself uploads (docs/SYNC-RANCH.md, "Perk claims").
     var wh = d[$ "wh"];
     if (wh == 1) baby.heart_points += animal_heart_level_to_points(fiddle_get("perks/welcome_home/value"));
     else if (wh == 2) baby.heart_points += animal_heart_level_to_points(fiddle_get("perks/welcome_home_two/value"));
