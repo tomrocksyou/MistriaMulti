@@ -927,6 +927,32 @@ def test_clock_stall_scenarios():
           "gone after passing out and rejoining, stale slot report, both in menus")
 
 
+def test_host_frame_drops():
+    # A guest extrapolates the host's samples in real time (and never moves its estimate back within a day), while the game's
+    # own clock advances per frame. A long host frame (a room load) or a host running below 60 fps must not put every guest's
+    # clock further ahead of the host's for the rest of the day.
+    world = clock_world(44, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=9 * HOUR)
+    world.run(4000)
+    assert spread(world) < 150, spread(world)
+    for _ in range(20):
+        world.games[0].frozen = True             # the host loads a room: no frame for 0.4 s
+        world.run(400)
+        world.games[0].frozen = False
+        world.run(2600)
+    worst = 0
+    for _ in range(20):
+        world.run(250)
+        worst = max(worst, spread(world))
+    assert worst < 150, f"after 20 host room loads the clocks are {worst} game seconds apart " \
+        f"(host {host.clock['time']}, guest {guest.clock['time']})"
+    check_days(world, [], "frame drops")
+    print("PASS: clock: long host frames (room loads) do not put the guests' clocks ahead of the host's")
+
+
 def test_clock_untrusted_input():
     world = clock_world(35)
     host, guest, _other = nodes(world)
@@ -1098,6 +1124,7 @@ if __name__ == "__main__":
     test_host_in_menu_until_2am()
     test_early_day_end_stays_personal()
     test_clock_stall_scenarios()
+    test_host_frame_drops()
     test_clock_untrusted_input()
     test_shared_hearts()
     test_shared_hearts_like_the_game()
