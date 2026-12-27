@@ -8,9 +8,9 @@ never run in the real game.** The assumptions that only the game can confirm are
 
 | Area | Owner | How guests take part |
 | --- | --- | --- |
-| Animals in barns and coops: name, hearts, fed, petted, age, production counter, treat and pairing, babies in the making, birthday, cosmetic | host | host publishes each barn; guests apply it |
+| Animals in barns and coops: name, hearts, fed, petted, age, production counter, treat and pairing, babies in the making, birthday, cosmetic, Animal Festival prize (`festival_tier`, the ribbon or trophy) | host | host publishes each barn; guests apply it |
 | Hand feeding, breeding treats, feed in the mangers, adopting | host | **paid action**: vetoed on the guest, the host decides, the guest pays on the "yes" |
-| Petting, renaming, moving between barns, selling | host | **reported action**: the game does it locally, the guest tells the host, a refusal is undone once |
+| Petting, renaming, moving between barns, selling, an Animal Festival prize | host | **reported action**: the game does it locally, the guest tells the host, a refusal is undone once |
 | The daycare (Hayden's shop): which animals are there, and their state | host | in the world record; putting an animal in or taking one out is a **reported move** to or from the place `dc` (see below) |
 | Animal products | host | pooled in the barn, handed to whoever walks in first, once |
 | Daily animal work (hearts, ageing, production, breeding) | host | guests never produce: `animal.production_gate` is false for them |
@@ -60,7 +60,8 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
 
 ### Reported actions: the game acts first, the host decides
 
-Selling, renaming, moving (between barns, and in or out of the daycare), petting, farm expansion, house upgrades. The game gives no seam before these (the menus do the
+Selling, renaming, moving (between barns, and in or out of the daycare), petting, an Animal Festival prize, farm expansion, house
+upgrades. The game gives no seam before these (the menus do the
 work inside closures), so they happen locally and the guest's tick notices the difference between its animals or
 `FARM_EXPANDED`/`DECOR` and what the host last said, then sends a request (once per key while one is in flight).
 
@@ -71,6 +72,14 @@ work inside closures), so they happen locally and the guest's tick notices the d
 | Answer lost because the host restarted | a sale waits for the first snapshot of the new host: if the animal is still there the sale did not happen and the gold is taken back; if it is gone, it stands |
 | Never decided: the connection was cut, the answer was lost, or the host had counted the player out for a moment (`not_in_world`) | the action is asked again (up to 30 times, a second apart) until the host decides; meanwhile host records keep this player's pet and typed name. Found in the game: a pet made during a 15 s outage was lost on both sides |
 | Host state arrives before the guest's tick noticed | the changes are reported first (`watch` runs before every barn and world message is applied), and an animal in a pending sale is not recreated |
+
+**Animal Festival prize.** The judging (`QuestLog.gml`, the custom requirement `submit_animal`) writes
+`animal.festival_tier = max(festival_tier ?? 0, tier)` on the farm animal the player entered; `Animal.gml` saves it and
+`AnimalMenu.gml` shows a bronze, silver or gold ribbon (small animals) or trophy (large). The prize money and items of the festival
+quest are the entrant's own (progress record); the ribbon is the animal's. The animal record carries it as `ft` (0 = none); a
+guest whose entry was judged reports `{ a: "ribbon", i, t }` and the host keeps the higher prize (a lower place takes nothing away).
+Before this the ribbon stayed in the guest's game only: never in the host's save, gone at the guest's next join. Test:
+`test_animal_festival_ribbon`.
 
 ## Replication
 
