@@ -1082,6 +1082,40 @@ def test_fence_on_a_taken_tile():
     print("PASS: a guest's fence on a tile the host has already taken is refused and given back; the host's node stays")
 
 
+def test_pick_up_and_leave():
+    """A guest's pick-up of a fence and cut of a weed are reported by its scanner some time after they happened (a slow pass,
+    a full event queue). A player who picks up a fence by the door and walks straight out is in another room by the time the
+    host reads the report: the host must still take the fence away, which the player already holds, or the fence comes back on
+    the farm and the player keeps the item too."""
+    world = setup_world(50, jitter=20)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    world.run(5000)
+    assert_same(world, "initial")
+    game, e = world.games[1], g1.engine
+    place(game, 9, 1)
+    world.run(1000)                                              # the host has seen guest 1 by the fence
+    weed = next(n for n in e.grids[0].nodes() if n["object_id"] == OBJ_ID["grass_small"] and 3 <= n["top_left_y"] <= 5
+                and abs(n["top_left_x"] - 9) <= 8)
+    wx, wy = weed["top_left_x"], weed["top_left_y"]
+    e.remove(0, 8, 0)                                            # the fence, into the inventory
+    e.give(ITEM_ID["fence_item"])
+    e.remove(0, wx, wy)                                          # and a weed cut on the way
+    game.feature.room = "town:undefined"                         # out of the door before the scanner has seen either
+    e.enter(1)
+    world.run(5000)
+    for who, g in (("host", host), ("guest 2", g2)):
+        assert g.engine.at(0, 8, 0) is None, (who, "the fence guest 1 picked up before leaving is still on the farm")
+        assert g.engine.at(0, wx, wy) is None, (who, "the weed guest 1 cut before leaving is still there")
+    for i in (1, 2):                                             # the minute's digests (asking at once stands in for the timer)
+        world.games[i].node.rt["farm"]["hello"] = True
+    world.run(5000)
+    assert g1.engine.at(0, 8, 0) is None and g1.engine.inventory == {"fence_item": 1}, \
+        ("the fence came back while guest 1 keeps the item", g1.engine.inventory)
+    assert_same(world, "after leaving")
+    assert_clean(world)
+    print("PASS: a fence picked up and a weed cut just before walking out of the farm are gone for everyone; no doubled fence")
+
+
 def test_conflicts():
     world = setup_world(39, guests=3, loss=0.05, dup=0.04, jitter=40)
     host, g1, g2, g3 = (world.games[i].node for i in range(4))
@@ -1551,6 +1585,7 @@ if __name__ == "__main__":
     test_hit_shake()
     test_guest_edits()
     test_fence_on_a_taken_tile()
+    test_pick_up_and_leave()
     test_conflicts()
     test_rejoin_and_gap()
     test_hostile_input()
