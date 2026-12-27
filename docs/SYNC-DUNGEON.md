@@ -92,7 +92,8 @@ is the round trip plus the stream, normally well under a second, and during it t
 ## Monsters
 
 ```text
-tool/spell hit --> combat.damage (filter): note the full damage, deal at most hp - 1       (so no copy dies by itself)
+tool/spell hit --> combat.damage (filter): note the full damage, deal at most hp - 1       (so no copy dies by itself;
+                                           at 1 health a quarter point, so a hit still shows)
 species step_end takes what it takes (a shell or an invulnerable phase takes nothing)
 next frame, monster.step_end: health below what was expected = damage taken
         --> dg_act / hit { floor, monster key, max(health lost, noted damage) }
@@ -109,6 +110,9 @@ result to everybody: { hp } or { dead, k }
 - **Damage over time** (venom) is reported by the same step hook; the tick that kills makes its reporter the killer.
 - **Hits the species ignores** (the mushroom's shell, aerial phases) are not reported, because the health did not change. The
   hook reports what the copy actually lost, not what was thrown at it.
+- **The last health point.** A copy at 1 health has no whole point left under the cap, so a hit there is dealt as a quarter of
+  a point: the species takes it or ignores it as usual, and a hit it took kills (it was capped to 0 before, so a monster worn
+  down to exactly 1, say a 65 hp mite and a copper sword, could never be killed). The damage number of that last hit reads 0.25.
 - **Health shown elsewhere.** Every copy follows the host's health: when another player wounds the monster your copy's health
   drops (no flinch, no damage number), and it dies when the host says so.
 - Monsters born after the floor was captured (the sap's children) are added to the record: see "Monsters born on the floor".
@@ -478,6 +482,7 @@ generator draws from the same `random_set_seed` the GML sets, so a missing or wr
 | seed matters | Floors are seeded from (run seed, floor); another floor gives another layout |
 | two players, one enemy | Health pooled; three simultaneous lethal blows give exactly one killer, one drop set, one xp award, one kill count; every copy removed; ladder scores equal everywhere; under 8 % loss and 6 % duplication |
 | poison and late hit | Venom is reported through the step hook and the lethal tick makes its reporter the killer; a hit the species ignores is not reported |
+| last health point | Two monsters worn down to exactly 1 health: a hit the species ignores costs nothing, a hit it takes kills, once, for the striker |
 | nodes | Rocks (chip, then break by two players at once: one yield), ore (refused with the weak pickaxe, taken with the better one), a chest, a herb and a dig site opened or taken by two players at once: one yield; a pot erased without the hooks is removed everywhere |
 | ladder | A floor cleared by three players has one ladder, in the same place everywhere; a second claimant is vetoed; a late arrival builds it where the record says |
 | floors apart, leave and rejoin | Three floors at once are independent and have distinct room keys; a player who leaves and returns finds the floor as it was; an empty mine ends the run and the next one is new |

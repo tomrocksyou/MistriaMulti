@@ -1376,7 +1376,8 @@ function mistrimulti_dg_damage(tarball, receiver) {
         var amount = tarball.damage;
         if (!is_real(amount) || amount <= 0) return undefined;
         d.want[$ key] = (d.want[$ key] ?? 0) + amount;
-        tarball.damage = max(0, min(amount, mon.hit_points - 1));
+        // at 1 health no whole point is left to give: a quarter of one still shows whether the species takes the hit
+        tarball.damage = max(0, min(amount, mon.hit_points >= 2 ? mon.hit_points - 1 : mon.hit_points / 4));
     } catch (e) {
         mistrimulti_dg_fail(d, e);
     }
