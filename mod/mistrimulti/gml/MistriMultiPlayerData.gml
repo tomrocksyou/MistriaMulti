@@ -15,8 +15,9 @@ function mistrimulti_player_data_initialize() {
     mistrimulti_progress_initialize();
 }
 
-// The places outside ARI.inventory that hold the player's items now: a menu's cursor (InventoryMenu.hand) and the museum's
-// Donate basket, a temporary inventory whose items the player gets back when the menu closes. Only those with items in them.
+// The places outside ARI.inventory that hold the player's items now: a menu's cursor (InventoryMenu.hand), the museum's
+// Donate basket and a seal tablet's offering slots, temporary inventories whose items the player gets back when the menu closes
+// (the tablet's Offer gives them back too on a guest, MistriMultiSeals.gml). Only those with items in them.
 function mistrimulti_player_menu_items() {
     var held = [];
     var menus = ANCHOR.open_menus;
@@ -29,6 +30,16 @@ function mistrimulti_player_menu_items() {
         }
         // The ledger's other menu (View wings) is a menu_inst too, without a basket.
         if (menu == donation && is_struct(menu[$ "left"]) && !menu.left.is_empty()) array_push(held, menu.left);
+        // obj_seal_tablet.interact_callback: a Storage menu over the tablet's own staging inventory (a chest's is the chest's).
+        var staged = is_struct(menu[$ "left_menu"]) ? menu.left_menu[$ "inventory"] : undefined;
+        if (is_struct(staged) && !staged.is_empty() && instance_exists(obj_seal_tablet)) {
+            for (var t = 0; t < instance_number(obj_seal_tablet); t++) {
+                if (instance_find(obj_seal_tablet, t).inventory == staged) {
+                    array_push(held, staged);
+                    break;
+                }
+            }
+        }
     }
     return held;
 }
