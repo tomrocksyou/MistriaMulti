@@ -2108,6 +2108,45 @@ def test_lost_host_unshares_the_floor_in_the_real_tick():
     print("PASS: a guest that lost its host mid-floor plays the floor on the game's own rules after the grace, with the real tick gating")
 
 
+def test_floor_shared_again_after_an_outage():
+    """A guest whose connection drops for longer than the 5 s grace plays its floor on the game's own rules (the test above).
+    Its game waits 20 s before it sends the player to the title (MistriMultiGuestSave.gml MISTRIMULTI_GUESTSAVE_GRACE_LOST),
+    and a connection back within them resumes the same session. The floor stayed the guest's own until the next floor then:
+    the players no longer saw each other there, and every monster, rock and chest on it could be taken once on each side."""
+    world = make_world(24, guests=1)
+    host, g1 = nodes(world)
+    for slot in (0, 1):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1))
+    game = world.games[1]
+
+    def boot_tick(now):
+        node = game.node
+        node.rt["player_ready"] = node.rt["mask"] & 1 != 0     # paused while the host is gone, resumed when it is back
+        if node.rt["player_ready"]:
+            node.call("mistrimulti_dungeon_tick")
+        node.mine.frame()
+        node.mine.move_shots()
+        node.call("mistrimulti_dungeon_step")
+
+    game.feature.tick = boot_tick
+    world.net.partition(0, 1)
+    world.run(17000)                                     # the helper expires the host (10 s here), then the 5 s grace
+    assert dg(g1)["st"] == "off" and dg(g1)["f"] == -1, (dg(g1)["st"], dg(g1)["f"])
+    world.net.partition(0, 1, on=False)
+    world.run(6000)
+    assert dg(g1)["st"] == "live" and dg(g1)["f"] == 3, ("the floor is shared again", dg(g1)["st"], dg(g1)["f"])
+    assert host.mine.room_key() == g1.mine.room_key(), "the players meet on the floor again"
+    synced(world, (0, 1), "after the outage")
+    k = key_of(pick_monsters(g1.mine)[0])
+    drops = total(world, "drops")
+    g1.mine.strike(copy_of(world.games[1], k), 99)
+    world.run(2500)
+    assert copy_of(world.games[0], k) is None and copy_of(world.games[1], k) is None and total(world, "drops") - drops == 1
+    clean(world, "outage")
+    print("PASS: a guest whose host comes back within the 20 s takes its floor up again: shared, met, exactly once")
+
+
 TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit,
          test_last_health_point, test_species_own_damage, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
@@ -2118,7 +2157,8 @@ TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_tw
          test_special_room_after_host_restart,
          test_projectiles_are_seen_by_everybody, test_hostile_projectile_streams, test_projectile_failures_stay_contained,
          test_monsters_born_on_the_floor_are_shared,
-         test_children_survive_a_host_restart, test_lost_host_unshares_the_floor_in_the_real_tick]
+         test_children_survive_a_host_restart, test_lost_host_unshares_the_floor_in_the_real_tick,
+         test_floor_shared_again_after_an_outage]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]
