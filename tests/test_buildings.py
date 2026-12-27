@@ -433,6 +433,48 @@ def test_terrain_inside():
           "snapshot on entering and on (re)joining")
 
 
+def test_rain_spell_inside():
+    # Summon Rain in the greenhouse (Weather.gml is_rain_spell_target): the caster's game waters every dry soil tile of the
+    # greenhouse at once (water_all(GRID)). A guest's rain waters the host's and the other guest's greenhouse; a rain outside
+    # a shared grid (the town) asks for nothing.
+    world = setup_world(68, loss=0.05, dup=0.03, jitter=40)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+
+    def can_water_node(grid, ni):          # Water.gml, for ground: dry soil (no rugs in these grids)
+        return grid["node_terrain_ground_kind"][ni] == SOIL and not grid["node_terrain_is_watered"][ni]
+
+    for game in world.games.values():
+        game.node.weather = S(under_spell=False, spell_timer=None)
+        game.node.interp.builtins.update(WEATHER=game.node.weather, can_water_node=can_water_node)
+    world.run(5000)
+
+    def cast(game, loc):
+        e = game.node.engine
+        game.node.weather["under_spell"] = True
+        g = e.grids[loc].struct
+        for y in range(0, g["dims"].y, 2):
+            for x in range(0, g["dims"].x, 2):
+                if can_water_node(g, y * g["dims"].x + x):
+                    g["node_terrain_is_watered"][y * g["dims"].x + x] = True
+
+    g1.engine.enter(1)
+    cast(world.games[1], 1)
+    world.run(3000)
+    g1.weather["under_spell"] = False                   # Weather.on_room_start
+    assert all(tile(world.games[i], GH, 4, 4) == (SOIL, False) for i in range(3))
+    g1.engine.enter(GH)
+    tf.place(world.games[1], 6, 6)
+    world.run(2000)
+    cast(world.games[1], GH)
+    world.run(6000)
+    for i in (0, 2):
+        assert tile(world.games[i], GH, 4, 4) == (SOIL, True) and tile(world.games[i], GH, 8, 8) == (SOIL, True), \
+            (i, "the guest's rain did not water this greenhouse", tile(world.games[i], GH, 4, 4))
+        assert tile(world.games[i], 0, 4, 4)[1] is False, "the farm's tile at the same place was watered"
+    assert_clean(world)
+    print("PASS: Summon Rain inside the greenhouse: a guest's rain waters every game's greenhouse, a rain in the town asks for nothing")
+
+
 def test_hostile_input():
     world = setup_world(67, loss=0.02)
     host, g1, g2 = (world.games[i].node for i in range(3))
