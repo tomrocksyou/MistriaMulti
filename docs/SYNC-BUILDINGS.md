@@ -81,7 +81,8 @@ the peer's room key is that interior's. A guest's hoe or watering can inside is 
 
 Snapshots: on a join the host streams the farm as before and then the soil and water of every greenhouse (an interior whose
 building has `player_building_kind == Greenhouse`); when a guest's room key changes to a greenhouse the host streams that one
-greenhouse to that guest alone. That repairs water that a night, a sprinkler or a missed commit changed.
+greenhouse to that guest alone. That repairs water that a night, a sprinkler or a missed commit changed. A greenhouse asked for
+again while the same send is still going out (another join, walking in again) starts over from its first tile.
 
 ### Furniture and machines
 

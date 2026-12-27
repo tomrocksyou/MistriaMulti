@@ -47,6 +47,9 @@ MUTATIONS = [
     ("no greenhouse snapshot when walking in", "MistriMultiTerrain.gml",
      '''            if (mistrimulti_room_of_building(houses[k]) == room) mistrimulti_terrain_job(''',
      '''            if (false) mistrimulti_terrain_job(''', "test_buildings.py", ["test_terrain_inside"]),
+    ("greenhouse asked again mid-send: not from the start", "MistriMultiTerrain.gml",
+     '''            jobs[i].cursor = 0;
+''', "", "test_buildings.py", ["test_greenhouse_sent_again_from_the_start"]),
     ("any number is the farm for terrain", "MistriMultiTerrain.gml",
      '''    return is_real(ref) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;''',
      '''    return GRIDS[LocationId.Farm];''', "test_buildings.py", ["test_terrain_inside"]),
