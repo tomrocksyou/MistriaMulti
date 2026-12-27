@@ -13,18 +13,22 @@
 // same moment the host takes the pool to 0 and remembers the shortfall as a debt that future income pays off first, so
 // no gold is created from nothing.
 //
-// Kinds: wallet_tx (request), wallet_state (host event: {g: pool, s: debt}, to everyone or to one joining guest).
+// Kinds: wallet_tx (request), wallet_state (host event: {g: pool, s: debt}, to everyone or to one joining guest), wallet_sold
+// (host event: {s: [[item, count], ...]}, what the host's end-of-day sale counted in ARI.items_sold).
 
 #macro MISTRIMULTI_WALLET_MAX_DELTA 100000000
 #macro MISTRIMULTI_WALLET_MAX_POOL 999999999
 #macro MISTRIMULTI_WALLET_QUEUE 64
 #macro MISTRIMULTI_WALLET_SEND 4
+#macro MISTRIMULTI_WALLET_SOLD_CHUNK 96
+#macro MISTRIMULTI_WALLET_SOLD_MAX 1000000
 
 function mistrimulti_wallet_register_events() {
     mistrimulti_event_register("wallet_tx", { on_request: mistrimulti_wallet_tx_request, on_result: mistrimulti_wallet_tx_result,
         on_reply: mistrimulti_wallet_tx_reply });
     mistrimulti_event_register("wallet_state", { on_event: mistrimulti_wallet_state_event, on_peer: mistrimulti_wallet_peer,
         on_gap: mistrimulti_wallet_gap });
+    mistrimulti_event_register("wallet_sold", { on_event: mistrimulti_wallet_sold_event });
 }
 
 // Per world session (the event stream changes when the game enters a world).
@@ -33,7 +37,7 @@ function __mistrimulti_wallet() {
     var w = r[$ "wallet"];
     if (!is_struct(w) || w.stream != r.ev.stream) {
         w = { stream: r.ev.stream, pool: undefined, debt: 0, dirty: false, snaps: array_create(8, false),
-            known: undefined, queue: [], pending: {}, resync: false, eod_taken: false };
+            known: undefined, queue: [], pending: {}, resync: false, eod_taken: false, sold_base: undefined, sold_send: [] };
         r.wallet = w;
     }
     return w;
@@ -119,6 +123,7 @@ function mistrimulti_wallet_gold_delta(value, ctx) {
         var sequence = ARI.end_of_day_sequence == true;
         var payout = sequence && !w.eod_taken;
         w.eod_taken = sequence;
+        if (payout) __mistrimulti_wallet_count_sale(w, r.mode == "join");
         if (r.mode == "join") {
             if (payout) return 0;
             if (eff != 0) {
@@ -247,9 +252,76 @@ function mistrimulti_wallet_gap(slot, base, expected) {
     if (slot == 0 && __mistrimulti_runtime().mode == "join") __mistrimulti_wallet().resync = true;
 }
 
-// ---- tick, persistence, diagnostics -----------------------------------------------------------------------------------
+// ---- what the bins sold: ARI.items_sold ------------------------------------------------------------------------------------
 
-// Bridge tick (20 Hz) while a world is loaded.
+// sell_shipping_bin_items counts every item it sells in ARI.items_sold, which is personal (the progress record carries it) and is
+// what the shipping goals read: crown requests ("Ship 30 crops"), Nora's recipe letters (`shipped_item`), story stages
+// (`shipped_tag`). The bins are shared and the host's sale is the real one, so every player counts the whole sale, once: the host
+// sends what its sale counted (`wallet_sold`), and a guest takes the count of its own copy of the sale back out (its copy is
+// empty when the host's sale reached it first, and full when it slept first). The sale runs in the end-of-day menu's fade, so
+// what items_sold holds while that menu is open and the sequence has not started is what it held before the sale.
+function __mistrimulti_wallet_sold_base(w) {
+    if (ARI.end_of_day_sequence == true) return;
+    if (ANCHOR.get_menu(Menu.Eod) == undefined || !is_array(ARI[$ "items_sold"])) {
+        w.sold_base = undefined;
+        return;
+    }
+    if (w.sold_base != undefined) return;
+    var n = array_length(ARI.items_sold);
+    w.sold_base = array_create(n, 0);
+    for (var i = 0; i < n; i++) w.sold_base[i] = ARI.items_sold[i];
+}
+
+// The payout: the sale has just counted this game's copy of the bins.
+function __mistrimulti_wallet_count_sale(w, guest) {
+    var base = w.sold_base;
+    w.sold_base = undefined;
+    if (!is_array(base) || !is_array(ARI[$ "items_sold"]) || array_length(base) != array_length(ARI.items_sold)) return;
+    for (var i = 0; i < array_length(base); i++) {
+        var d = ARI.items_sold[i] - base[i];
+        if (d <= 0) continue;
+        if (guest) ARI.items_sold[i] = base[i]; // the host's sale is counted instead
+        else array_push(w.sold_send, [item_id_to_string(i), d]);
+    }
+}
+
+function __mistrimulti_wallet_sold_flush(w) {
+    var r = __mistrimulti_runtime();
+    if (r.mask == 0) w.sold_send = []; // nobody to tell
+    while (array_length(w.sold_send) > 0) {
+        var n = min(array_length(w.sold_send), MISTRIMULTI_WALLET_SOLD_CHUNK);
+        var part = [];
+        for (var i = 0; i < n; i++) array_push(part, w.sold_send[i]);
+        if (!mistrimulti_event_emit("wallet_sold", { s: part })) return;
+        array_delete(w.sold_send, 0, n);
+    }
+}
+
+// Every guest: the host's sale, counted once in this player's items_sold (and in the count from before this game's own sale, if
+// that has not run yet, so that taking its copy back out keeps the host's).
+function mistrimulti_wallet_sold_event(from, data, ctx) {
+    var r = __mistrimulti_runtime();
+    if (r.mode != "join" || from != 0 || ARI == undefined || !is_struct(data) || !is_array(data[$ "s"])) return true;
+    try {
+        var w = __mistrimulti_wallet();
+        var sold = ARI[$ "items_sold"];
+        if (!is_array(sold) || array_length(data.s) > MISTRIMULTI_WALLET_SOLD_CHUNK) return true;
+        for (var i = 0; i < array_length(data.s); i++) {
+            var e = data.s[i];
+            if (!is_array(e) || array_length(e) != 2 || !is_string(e[0]) || string_length(e[0]) > 64) continue;
+            var n = e[1];
+            if (!is_real(n) || n != floor(n) || n < 1 || n > MISTRIMULTI_WALLET_SOLD_MAX) continue;
+            var id = try_string_to_item_id(e[0]);
+            if (id == undefined || id < 0 || id >= array_length(sold)) continue;
+            sold[id] += n;
+            if (is_array(w.sold_base) && id < array_length(w.sold_base)) w.sold_base[id] += n;
+        }
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_wallet", "mistrimulti", "The shipping count could not be applied: " + string(e));
+    }
+    return true;
+}
+
 // ---- story letters with gold --------------------------------------------------------------------------------------------
 
 // A letter sent once a STORY quest is done (its requirements name a completed story quest) reaches every player, since the
@@ -293,10 +365,18 @@ function mistrimulti_wallet_letter_purses() {
     for (var k = 0; k < array_length(g.purses); k++) g.purses[k].item.gold_to_gain = guest ? 0 : g.purses[k].gold;
 }
 
+// ---- tick, persistence, diagnostics -----------------------------------------------------------------------------------
+
+// Bridge tick (20 Hz) while a world is loaded.
 function mistrimulti_wallet_tick() {
     var r = __mistrimulti_runtime();
     try { mistrimulti_wallet_letter_purses(); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_wallet_letters", "mistrimulti", "Story letter gold could not be checked: " + string(e)); }
+    // Also while a guest's host is lost: its end-of-day payout still runs (and takes its copy of the sale back out).
+    if (r.enabled && ARI != undefined && (r.mode == "host" || r.mode == "join")) {
+        try { __mistrimulti_wallet_sold_base(__mistrimulti_wallet()); }
+        catch (e) { mmapi_warn_rate_limited("mistrimulti_wallet", "mistrimulti", "The shipping count could not be kept: " + string(e)); }
+    }
     if (!r.enabled || ARI == undefined || !r.player_ready || r.character_pending) return;
     try {
         var w = __mistrimulti_wallet();
@@ -307,6 +387,7 @@ function mistrimulti_wallet_tick() {
                 if (w.snaps[slot] && mistrimulti_event_emit("wallet_state", { g: w.pool, s: w.debt }, slot)) w.snaps[slot] = false;
             }
             if (w.dirty && (r.mask == 0 || mistrimulti_event_emit("wallet_state", { g: w.pool, s: w.debt }))) w.dirty = false;
+            __mistrimulti_wallet_sold_flush(w);
         } else {
             __mistrimulti_wallet_flush(w);
         }
