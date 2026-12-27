@@ -255,6 +255,38 @@ def test_concurrent_spending():
     print("PASS: concurrent spending never overdraws: the pool stops at 0, the shortfall is a debt that income pays first")
 
 
+def test_purchase_decided_before_the_pool_fell():
+    """Two players spend the same gold, and the other player's spend reaches this game first. The game decides a purchase when
+    the menu is built: StoreMenu.update_prices unlocks Buy when the basket total fits ARI.get_gold() (and is only called again
+    when the basket changes; the gold display follows the HUD, the button does not), the carpenter's upgrade and the bathhouse
+    check the gold when their popup opens. Buy then hands over the goods and calls modify_gold(-total), with the pool already
+    lower. The goods are the buyer's: what the pool cannot pay is a debt (docs/SYNC-WALLET.md), not a discount."""
+    world = start_world(170, jitter=20)
+    host, g1 = world.games[0], world.games[1]
+    # The guest fills a basket worth 400 while the pool is 500: Buy is unlocked.
+    assert golds(world)[1] >= 400
+    # The host buys for 300 meanwhile; the guest's HUD shows 200 before it presses Buy.
+    assert spend(host, 300)
+    settle(world, 2000)
+    assert golds(world) == [200, 200, 200], golds(world)
+    g1.node.ari_struct["modify_gold"](-400)            # StoreMenu's Buy: the goods are already in its inventory
+    settle(world, 2000)
+    assert (pool(world), debt(world)) == (0, 200), f"a basket of 400 bought with 200 in the pool: pool {pool(world)} debt {debt(world)}"
+    assert golds(world) == [0, 0, 0], golds(world)
+    # The same on the host's side: a guest's purchase lands while the host's basket is open.
+    earn(g1, 1200)                                     # pays the debt, the pool is 1000
+    settle(world, 2000)
+    assert (pool(world), debt(world)) == (1000, 0), (pool(world), debt(world))
+    assert spend(g1, 700)
+    settle(world, 2000)
+    host.node.ari_struct["modify_gold"](-600)          # the host's basket was filled when the pool was 1000
+    settle(world, 2000)
+    assert (pool(world), debt(world)) == (0, 300), f"the host's basket of 600 with 300 in the pool: pool {pool(world)} debt {debt(world)}"
+    assert golds(world) == [0, 0, 0], golds(world)
+    clean(world, "decided before the pool fell")
+    print("PASS: a purchase decided before another player's spend arrived is paid in full: the shortfall is a debt")
+
+
 def test_exactly_once_under_faults():
     for seed, faults in ((10, dict(loss=0.12, dup=0.1, jitter=40)), (11, dict(loss=0.2, dup=0.2, jitter=80, latency=30))):
         world = start_world(seed, **faults)
@@ -733,7 +765,8 @@ def test_guest_spends_while_host_lost():
     print("PASS: gold a guest spends or earns while its record session is paused by a lost host reaches the pool on return")
 
 
-TESTS = [test_mirror_and_basic, test_concurrent_spending, test_exactly_once_under_faults, test_overdraw_fuzz,
+TESTS = [test_mirror_and_basic, test_concurrent_spending, test_purchase_decided_before_the_pool_fell,
+         test_exactly_once_under_faults, test_overdraw_fuzz,
          test_guest_away_and_back, test_late_joiner_snapshot, test_host_restart, test_hostile_requests, test_filter_gating,
          test_very_large_amounts, test_alone, test_bins_are_shared, test_day_end_host_first, test_day_end_guest_first,
          test_day_end_faults_and_next_day, test_empty_bins_and_payments_around_the_end_of_day, test_story_letter_purse_paid_once,
