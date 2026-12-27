@@ -1837,6 +1837,40 @@ def test_the_downloaded_world_is_the_one_loaded():
     print("PASS: menu: a guest with several hosts' worlds enters the one that was just downloaded")
 
 
+def test_continue_world_is_never_a_friends_world():
+    # This computer hosts world 111 and has joined a friend's world 222. Both saves sit in multiplayer/saves (the launcher downloads
+    # a host's world there, under the host's own file name) and the game lists saves by info.last_played, newest first
+    # (SaveManager.get_saves_ordered): the friend saved last, so the friend's world comes first. The guest side remembered it in
+    # characters/worlds.json (MistriMultiCharPicker.gml) when it played there.
+    friend = json.dumps({"v": 1, "worlds": {"222": "steam_76561198000000002_222"}})
+    env = make()
+    env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+    real_space(env, [222, 111])
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+    env.files[f"{MOD}/characters/worlds.json"] = friend
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    assert env.screen_text()[0] == "Multiplayer world", env.screen_text()
+    env.tap("Continue world")
+    assert env.title_calls == [("enter_game", ("load", 111))], ("Continue world must continue the host's own world", env.title_calls)
+    # Only a friend's world in the folder: nothing of this player's own to continue, so the New world questions come at once.
+    env = make()
+    env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+    real_space(env, [222])
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+    env.files[f"{MOD}/characters/worlds.json"] = friend
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    assert env.screen_text()[0] == "Hearts with villagers" and env.title_calls == [], (env.screen_text(), env.title_calls)
+    # A guest still enters the friend's world it just downloaded.
+    env = make()
+    real_space(env, [222, 111])
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "join"})
+    env.files[f"{MOD}/characters/worlds.json"] = friend
+    env.interp.call("__mistrimulti_savespace")["joined_world"] = 222
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    assert env.title_calls == [("enter_game", ("load", 222))], env.title_calls
+    print("PASS: menu: Continue world continues the host's own world, never a friend's world downloaded as a guest")
+
+
 def test_abandoned_new_world_options():
     for leave in ("back", "title"):               # out of the character creator, with or without the title screen reloading
         env = make()
@@ -1882,7 +1916,7 @@ ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel,
        test_mutation_probe_cancel, test_world_check_before_entering, test_host_publishes_its_world, test_guest_notices_another_world,
        test_new_world_is_saved_early, test_only_a_new_world_is_marked, test_title_entered_forgets_the_world_state,
        test_host_silent_launcher_is_not_blamed_on_a_host, test_singleplayer_ends_the_session,
-       test_the_downloaded_world_is_the_one_loaded, test_abandoned_new_world_options]
+       test_the_downloaded_world_is_the_one_loaded, test_continue_world_is_never_a_friends_world, test_abandoned_new_world_options]
 
 if __name__ == "__main__":
     only = [n for n in os.environ.get("ONLY", "").split(",") if n]
