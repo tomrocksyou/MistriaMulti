@@ -35,6 +35,10 @@
 #macro MISTRIMULTI_DG_DAMAGE 5000
 #macro MISTRIMULTI_DG_PENDING 300
 #macro MISTRIMULTI_DG_PRESS 20
+// For this long after arriving on a shared floor (or losing its results), while the record is on its way, the floor's monsters
+// cannot die and its rocks, dig sites, chests and forageables are not taken: the record may say another player already took
+// them. A host that takes longer (paused, overloaded) leaves the floor to the game's rules again for the rest of the wait.
+#macro MISTRIMULTI_DG_HOLD 300
 // Monster stream (peer frame): at most this many monsters per frame, one frame every this many ticks, and
 // the ticks after which a silent authority is replaced / a monster not heard of goes back to its own AI.
 #macro MISTRIMULTI_DG_STREAM 40
@@ -93,7 +97,7 @@ function mistrimulti_dg_state() {
             // host: the run, the floors' records, who is where, snapshots on their way
             run: 0, seed: 0, used: false, empty_at: 0, dirty: false, floors: {}, at: array_create(8, undefined), snaps: [],
             // every game: the run this game's runner belongs to and the floor it is on
-            my_run: 0, my_seed: 0, f: -1, st: "off", key: "", rid: "", asked: 0, retry: 0, build_at: 0, rejoin: false,
+            my_run: 0, my_seed: 0, f: -1, st: "off", key: "", rid: "", asked: 0, retry: 0, build_at: 0, rejoin: false, held_at: -100000,
             offline: 0, up: undefined, rx: undefined, pend: [], gq: [], lad: undefined, reconciling: false, spawning: false,
             mons: {}, ikeys: {}, hp: {}, want: {}, nodes: {}, bypass: 0, swing: {}, swing_at: -100, press: {}, scan_at: 0,
             mnames: undefined, hits: 0, lost: 0,
@@ -307,6 +311,7 @@ function mistrimulti_dg_rejoin(d, restart) {
     if (d.f < 0 || d.st == "off") return;
     d.st = "build";
     d.build_at = -100;
+    d.held_at = __mistrimulti_runtime().ticks;
     d.rejoin = restart;
     mistrimulti_dg_shots_clear(d);
     d.up = undefined;
@@ -401,6 +406,7 @@ function mistrimulti_dg_build_begin(ctx) {
         d.st = "build";
         d.key = mistrimulti_dg_floor_key(d.my_run, flr);
         d.build_at = -100;
+        d.held_at = r.ticks;
         random_set_seed(mistrimulti_dg_hash(d.my_seed, "floor:" + string(flr)));
     } catch (e) {
         mistrimulti_dg_fail(d, e);
@@ -1388,6 +1394,16 @@ function mistrimulti_dg_report(d, key, amount) {
 // cannot be hurt) is not known yet; monster.step_end below reports what it actually took.
 function mistrimulti_dg_damage(tarball, receiver) {
     var d = mistrimulti_dg_state();
+    if (mistrimulti_dg_holding(__mistrimulti_runtime(), d)) {
+        // the record is on its way: no copy dies here (it may be dead already, or it would come back with the record)
+        try {
+            var held = receiver.parent_id;
+            if (held != undefined && instance_exists(held) && is_real(tarball.damage)) tarball.damage = max(0, min(tarball.damage, held.hit_points - 1));
+        } catch (e) {
+            mistrimulti_dg_fail(d, e);
+        }
+        return undefined;
+    }
     if (d.f < 0 || d.st != "live" || !mistrimulti_dg_ok(d)) return undefined;
     try {
         var mon = receiver.parent_id;
@@ -1786,6 +1802,31 @@ function mistrimulti_dg_gate(d) {
     return r.enabled && mistrimulti_dg_ok(d) && d.f >= 0 && d.st == "live" && d.bypass == 0;
 }
 
+// This game is on a shared floor whose record has not arrived yet (MISTRIMULTI_DG_HOLD).
+function mistrimulti_dg_holding(r, d) {
+    return r.enabled && mistrimulti_dg_ok(d) && d.f >= 0 && d.st != "live" && d.st != "off" && d.bypass == 0
+        && r.ticks - d.held_at < MISTRIMULTI_DG_HOLD;
+}
+
+// While holding: whether a pickaxe or shovel use on this cell would take a shared rock or dig site (as mistrimulti_dg_swing
+// finds them, by kind: the record is not known yet).
+function mistrimulti_dg_held_cell(tool, x, y) {
+    if (tool == ToolType.PickAxe) {
+        for (var xx = 0; xx < 2; xx++) {
+            for (var yy = 0; yy < 2; yy++) {
+                var ci = GRID.try_node_index_for_cell(x + xx, y + yy);
+                if (ci == undefined || GRID.node_object_id[ci] == undefined) continue;
+                var pn = GRID.node_parent[ci];
+                return mistrimulti_dg_syncable(pn) && (object_id_to_object_category(pn.object_id) == ObjectCategory.Rock || pn.object_id == ObjectId.DigSite);
+            }
+        }
+    } else if (tool == ToolType.Shovel) {
+        var si = GRID.try_node_index_for_cell((x div 2) * 2, (y div 2) * 2);
+        return si != undefined && GRID.node_object_id[si] == ObjectId.DigSite;
+    }
+    return false;
+}
+
 // Which request a tool use on this cell becomes, and the node's anchor: [kind, x, y], or undefined.
 function mistrimulti_dg_swing(d, tool, x, y) {
     if (tool == ToolType.PickAxe) {
@@ -1815,7 +1856,25 @@ function mistrimulti_dg_swing(d, tool, x, y) {
 function mistrimulti_dg_tool_targets(value, ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
-    if (!mistrimulti_dg_gate(d)) return undefined;
+    if (!mistrimulti_dg_gate(d)) {
+        if (!mistrimulti_dg_holding(r, d)) return undefined;
+        // the record is on its way: shared rocks and dig sites are left alone (another player may have taken them)
+        try {
+            var htool = ctx.item.prototype.tool_type;
+            if (htool != ToolType.PickAxe && htool != ToolType.Shovel) return undefined;
+            var hkeep = List();
+            var held = false;
+            for (var h = 0; h < value.count(); h++) {
+                var hcell = value.get(h);
+                if (mistrimulti_dg_held_cell(htool, hcell.x, hcell.y)) held = true;
+                else hkeep.push(hcell);
+            }
+            return held ? hkeep : undefined;
+        } catch (e) {
+            mistrimulti_dg_fail(d, e);
+            return undefined;
+        }
+    }
     try {
         var tool = ctx.item.prototype.tool_type;
         if (tool != ToolType.PickAxe && tool != ToolType.Shovel) return undefined;
@@ -1852,7 +1911,7 @@ function mistrimulti_dg_interact(node) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
     if (!mistrimulti_dg_gate(d)) {
-        if (!r.enabled || !mistrimulti_dg_ok(d) || d.f < 0 || d.st == "live" || d.bypass != 0) return undefined;
+        if (!mistrimulti_dg_holding(r, d)) return undefined;
         try {
             var wcat = object_id_to_object_category(node.object_id);
             if (((wcat == ObjectCategory.Breakable && node.prototype[$ "chest"] != undefined) || wcat == ObjectCategory.Crop)
