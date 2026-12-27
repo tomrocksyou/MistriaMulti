@@ -1372,12 +1372,30 @@ function mistrimulti_ranch_adopt_wrapper(building_idx, animal_kind, sex, variant
         b: __mistrimulti_ranch_bid(b) }, { kind: animal_kind, variant: variant });
 }
 
-// The building site needs the host to finish it (its materials are the host's to count).
+// The building site needs the host to finish it (its materials are the host's to count). The host's own menu opens; its
+// "remove building" takes the site away, and a site placed on an earlier day is in no ledger of this session: it is watched
+// while the menu may be open, and announced when it goes.
 function mistrimulti_ranch_object_interact(node) {
-    if (!__mistrimulti_ranch_on("join")) return undefined;
     if (node.object_id != ObjectId.StableCraftingTable) return undefined;
+    if (__mistrimulti_ranch_on("host")) {
+        try { __mistrimulti_ranch_note_site(__mistrimulti_ranch(), node); }
+        catch (e) { __mistrimulti_ranch_warn("A building site could not be watched: " + string(e)); }
+        return undefined;
+    }
+    if (!__mistrimulti_ranch_on("join")) return undefined;
     __mistrimulti_ranch_say("Ask the host to finish this building.");
     return true;
+}
+
+function __mistrimulti_ranch_note_site(rc, node) {
+    var grid = node[$ "parent_grid"];
+    if (!is_struct(grid) || !__mistrimulti_ranch_int(node[$ "blueprint_id"], 0, Blueprint.LEN - 1)) return;
+    var place = mistrimulti_grid_ref(grid);
+    var site = __mistrimulti_ranch_find_site(grid, node.blueprint_top_left_x, node.blueprint_top_left_y, node.blueprint_id);
+    if (place == undefined || site == undefined) return;
+    var brec = { k: "b", l: place, x: site.blueprint_top_left_x, y: site.blueprint_top_left_y, o: -1, bp: site.blueprint_id,
+        tx: site.blueprint_top_left_x, ty: site.blueprint_top_left_y };
+    __mistrimulti_ranch_note_pick(rc, brec, site, grid, 3600);
 }
 
 // Walking into a barn collects what its animals made (guests and host alike; the host decides who is first).
@@ -1691,16 +1709,17 @@ function mistrimulti_ranch_tool_targets(value, ctx) {
     return undefined;
 }
 
-function __mistrimulti_ranch_note_pick(rc, rec, node, grid) {
+// ticks: how long to watch it (a swing takes it at once; a site's menu may stay open for a while).
+function __mistrimulti_ranch_note_pick(rc, rec, node, grid, ticks = 60) {
     var known = false;
     for (var j = 0; j < array_length(rc.led) && !known; j++) known = rc.led[j].node == node;       // the ledger check reports it
     for (var k = 0; k < array_length(rc.picks) && !known; k++) {
         if (rc.picks[k].node == node) {
-            rc.picks[k].until = rc.n + 60;
+            rc.picks[k].until = max(rc.picks[k].until, rc.n + ticks);
             known = true;
         }
     }
-    if (!known && array_length(rc.picks) < 64) array_push(rc.picks, { rec: rec, node: node, grid: grid, until: rc.n + 60 });
+    if (!known && array_length(rc.picks) < 64) array_push(rc.picks, { rec: rec, node: node, grid: grid, until: rc.n + ticks });
 }
 
 // Host: the objects its pickaxe aimed at that are now gone are announced as removed (also while alone: a game that
