@@ -138,7 +138,7 @@ Rewritten after every change and at least once a second:
 | 7 | (Windows) scanning is not available: `MistriMulti.exe` is not next to the launcher |
 | 21 | wrong password |
 | 22 | the host blocked this computer |
-| 23 | the player number is already used on the host (the launcher picks another one on the next try) |
+| 23 | the player number is already used on the host: another guest has it, or this install's last session still holds another one (`.busy` in `helper/include/auth.inc`). The launcher picks another one on each try, so the mod tries again by itself (up to 6 times, "Connecting..." stays on screen) before it shows the words; **Try again** then joins the same host with the same password, without a new search (`tests/test_menu.py::test_slot_in_use_is_retried_without_starting_over`) |
 | 24 | the host's game is full |
 | 26 | the host needs a password and none was sent |
 | 41..47 | world download: 41 cannot connect (port 7775), 42 the host has no saved world yet, 43 invalid reply, 44 checksum mismatch, 45 cannot write, 46 out of memory, 47 refused (no joined session, wrong proof, or a host from an older release) |
