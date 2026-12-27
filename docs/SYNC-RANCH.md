@@ -53,6 +53,12 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
    (`wh`: 0, 1 or 2 for none, Welcome Home, Welcome Home II): the new animal starts with that guest's bonus hearts, read
    from the game's perk data, never with the host's. A hand feed says when the guest has Currency of Care III (`c3`), which
    lets the game feed cooked dishes; without it the host refuses a dish, as the game's own check does.
+   **Perk claims.** `wh` and `c3` are the guest's word and are not checked. Perks are per player, and the only place the host
+   learns a guest's perks is the player record that the guest's own game uploads (`docs/PLAYER-DATA.md`), which a modified
+   client writes as freely as the request; the stored copy also lags a perk just taken by up to a checkpoint, so checking against
+   it would also refuse an honest bonus. What a false claim can do is bounded: `wh` only 1 or 2 (one or two heart levels on an
+   animal the guest pays for), `c3` only lets the game's edible dishes be fed (once a day per animal). `docs/SECURITY.md`: a
+   modified client can ask for anything the protocol allows.
 4. The layer calls `on_reply` once per request id. Only there does the guest pay (`pay`), and it receives what the host
    says it earned (`items`, `ret`, `xp`). A floor or wallpaper keeps its infusion (Quality: 10% on the sale price), as the game keeps it
    (`AriFsm.gml`, `Decor.gml`): the request carries it (`inf`), the host stores it with the covering, and the covering it
