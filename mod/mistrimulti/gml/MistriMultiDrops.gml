@@ -556,9 +556,10 @@ function mistrimulti_drops_drop_reply(player, result, ctx) {
             if (give != undefined) __mistrimulti_ct_player_give(give.it, give.n);
         } else {
             // Expired: the host has the entry (and edited the stored record), we never learned its id. The snapshot after a
-            // rejoin spawns it.
+            // rejoin spawns it. A dropper that left the room meanwhile has the game's copy as a lost item: not the item either.
             mistrimulti_player_record_edited();
             if (rec != undefined && instance_exists(rec.inst)) instance_destroy(rec.inst);
+            else if (rec != undefined && rec.gone) __mistrimulti_dr_unlost(rec);
         }
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "An item drop could not be settled: " + string(e));
