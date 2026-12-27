@@ -1,4 +1,4 @@
-# Farm world sync: crops, trees, rocks, forageables, weeds, fences and sprinklers
+# Farm world sync: crops, trees, rocks, forageables, weeds, grass, fences and sprinklers
 
 `mod/mistrimulti/gml/MistriMultiFarm.gml`, on the event layer (`docs/EVENT-LAYER.md`). Soil and watering stay in
 `MistriMultiTerrain.gml` and are not duplicated here. Nothing in this document has run in the real game yet; the
@@ -19,7 +19,8 @@ museum), each named by its building's place on the farm instead of by `dyn_index
 | Trees, stumps (`Tree`, `Stump`) | Same | **Chop**: asked of the host, then the engine's chop runs for the guest. **Sapling**: predicted, reported |
 | Rocks and ore (`Rock`) | Same | **Pick**: like a chop |
 | Dig sites (`DigSite`) | Same | **Shovel or pickaxe**: like a chop |
-| Weeds and grass (`Grass`) | Same | **Cut** (sword, scythe): predicted, reported. **Planting grass**: reported |
+| Grass (`Grass`) | Same | **Cut** (sword, scythe): predicted, reported. **Planting grass**: reported |
+| Weeds, leaf piles, wilted plants (`Breakable` without a chest) | Same | **Cut** (a slash that breaks it): predicted, reported |
 | Fences, sprinklers (`Furniture` with `fence` or `sprinkler`) | Same | **Place / remove / charge**: predicted, reported |
 | Everything else (buildings, chests, decor, machines, rugs, terrain) | Not touched by this feature | Not touched |
 
@@ -39,7 +40,7 @@ multiplied by 100). The state per category:
 | --- | --- |
 | Crop | `ctx` (the crop flags), `stage`, `day_count`, `regrow_cycle`, `managed_timer` |
 | Tree | `stage`, `day_count`, `hitpoints`, `fruiting_days`, `has_fruit`, `variant_idx` |
-| Stump, Rock | `hitpoints`, `variant_idx` |
+| Stump, Rock, Breakable | `hitpoints`, `variant_idx` |
 | Grass | `variant_idx`, `offset_x`, `offset_y`, `stunt_growth`, `day_count` (not part of the signature) |
 | Bush | `day_count` |
 | DigSite | `day_count` (not part of the signature) |
@@ -229,6 +230,10 @@ hook pages. None of it ran. In order of risk:
   digest, but the items such an action dropped stay in that player's world (the same for the player's own predictions that
   the host refused: only the placed objects come back as items).
 * Two players cutting the same weed or removing the same fence at once each receive the item (no yield is gated for these).
+  The farm's weeds (`breakable.toml` `weed`, respawned by `grow_back_new_day`), leaf piles and the wilted plants of a season
+  change are `Breakable`, not `Grass`; they used to be left out of the sync, so each player cut every weed for its
+  fiber and the host refused plantings where its own copy still stood. A slash that only damages a breakable of more than
+  one hit is not reported (the digest puts the hitpoints back); the farm's breakables take one hit.
 * Tool, seed and fence ownership is not verified by the host.
 * Shoveling grass or dirt (terrain) is not synchronised, here or in `MistriMultiTerrain.gml`; a shovel on a crop is a removal.
 * Other furniture (decor, chests, machines, rugs, house stairs) is not synchronised here; a sprinkler's essence stone is
@@ -250,6 +255,7 @@ the grid, nodes, tools, inventory and the rules of the game's scripts):
 | guest harvest | Two guests race for one crop (one yield, in the right inventory, with 10% loss and 20% duplication), regrowing crop, bush, fruit tree, out of reach |
 | guest tools | Axe, pickaxe and shovel are decided by the host; the swinger gets the yield; wrong tool, reach and unreleased charge ask for nothing |
 | guest edits | Planting, weeds, fences, sprinkler charge; racing, unsound and sapling plantings undone and refunded |
+| breakables shared | Weeds cut by a guest or the host are gone for everyone, the ground is replanted, the host's new weeds and wilted plants reach the guests |
 | guest growth spell | A guest's spell on a crop, a sapling, a bush and a weed reaches the host and everyone and survives the digests; forged growth (younger, other flags, past the last stage, wrong hitpoints) is refused |
 | conflicts | Stale tile, leaving the room before the answer, a second location, repair of a disagreeing guest, a lost reply |
 | rejoin and gap | A guest that re-enters its world, or was cut off beyond the 10 s expiry, is brought up to date |
@@ -266,7 +272,8 @@ Two game instances (host and guest), the same save, both on the farm unless stat
 1. Join: the guest's farm matches the host's (trees, rocks, crops, weeds, fences). Join again after the host has felled a tree
    or cut weeds in between: the guest ends up identical within seconds.
 2. Host: till and plant a seed, water; the guest sees the seed. Harvest a ripe crop: it disappears on the guest. Chop a tree
-   down: trunk, then stump on the guest. Break a rock; cut weeds with the sword.
+   down: trunk, then stump on the guest. Break a rock; cut weeds (the small leafy debris) and tall grass with the sword: both
+   disappear on the guest.
 3. Guest: harvest a ripe crop. Nothing happens for a moment, then the harvest plays and the item arrives in the guest's own
    inventory, not the host's. The crop is gone or regrowing on the host. Repeat with a regrowing crop, a bush, a fruit tree.
 4. Guest: chop a tree with a basic axe (several hits), then a charged swing over several cells. Wood arrives for the guest only.
