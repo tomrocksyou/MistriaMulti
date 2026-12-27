@@ -709,6 +709,68 @@ def test_guest_crash_mid_transaction_records():
     print("PASS: guest crash before its checkpoint: the stored record already matches the chest (no loss, no duplicate)")
 
 
+def checkpointing(world, slot):
+    """The guest's real checkpoint (MistriMultiPlayerSync.gml) uploading its live inventory as the record, and the host's
+    session for it, as after the record handshake. Returns a function that runs one checkpoint (what the 5 s tick and the
+    Settings menu flush do)."""
+    host, guest = world.games[0].node, world.games[slot].node
+    for game in world.games.values():
+        game.node.interp.call("mistrimulti_player_register_events")
+
+    def capture():
+        slots = [{"required_tags": [], "item": item_json(s["item"]["name"]) if s["count"] else None, "count": s["count"]}
+                 for s in guest.player.slots]
+        return guest.data({"v": 1, "uid": guest.rt["uid"], "world": guest.rt["world_key"], "inventory": slots})
+    guest.interp.builtins["mistrimulti_player_capture"] = capture
+    guest.interp.builtins["mistrimulti_player_items_unsettled"] = lambda: False
+    guest.rt.update(player_ready=True, character_pending=False, player_revision=0, player_saved_revision=0, player_signature="")
+    host.rt["player_sessions"][slot] = gml.GStruct(uid=guest.rt["uid"], epoch=guest.rt["epoch"], revision=0)
+
+    def checkpoint():
+        guest.interp.call("mistrimulti_player_checkpoint")
+    return checkpoint
+
+
+def test_a_record_the_host_edited_after_a_checkpoint_is_sent_again():
+    """The host edits a guest's stored record when it applies a chest move or a drop of that guest (crash safety). The guest's
+    checkpoint may already have sent the same change (a throw is published 2 s later; a chest edit waits while another request
+    is in flight): the host then applies it a second time, and the guest never sends its record again while its inventory
+    stays as it is (the checkpoint only uploads a changed record). The guest who quits now comes back with items missing
+    (a throw, a put) or doubled (a take)."""
+    world = make_world(65, guests=1, chests={A: {0: ("apple", 10)}}, jitter=20)
+    g1 = world.games[1].node
+    checkpoint = checkpointing(world, 1)
+    settle(world, 4000)
+    g1.player.slots[0]["add"](make_item("bread"), 20)
+    checkpoint()
+    settle(world, 2000)
+    assert record_totals(world) == {"bread": 20}, record_totals(world)
+    # A throw: the next checkpoint falls in the 2 s before the item is published.
+    g1.player.slots[0]["remove"](5)
+    g1.drop("bread", 5, 100, 100, thrown=True)
+    world.run(300)
+    checkpoint()
+    settle(world, 4000)
+    assert table_units(world, "bread") == 5
+    checkpoint()                                                # the next 5 s tick, or the Settings menu's flush
+    settle(world, 3000)
+    checkpoint()
+    settle(world, 3000)
+    assert record_totals(world).get("bread", 0) == g1.player.total("bread") == 15, (record_totals(world), "a throw")
+    # A take from a chest, sent while the checkpoint that saw it is already on its way.
+    ui_take(world.games[1], A, 0, 4)
+    checkpoint()
+    settle(world, 3000)
+    checkpoint()
+    settle(world, 3000)
+    checkpoint()
+    settle(world, 3000)
+    assert host_chest_total(world, "apple") == 6
+    assert record_totals(world).get("apple", 0) == g1.player.total("apple") == 4, (record_totals(world), "a take")
+    clean(world, "record edited after a checkpoint")
+    print("PASS: a record the host edited after the guest's checkpoint already had the change is sent again: no loss, no double")
+
+
 def test_host_restart():
     world = make_world(70, chests={A: {0: ("apple", 10)}}, jitter=20)
     settle(world, 4000)
@@ -1206,6 +1268,7 @@ def main():
     test_hostile_requests()
     test_guest_disappears_mid_transaction()
     test_guest_crash_mid_transaction_records()
+    test_a_record_the_host_edited_after_a_checkpoint_is_sent_again()
     test_host_restart()
     test_snapshot_on_join_and_open()
     test_item_drop_and_claim()
