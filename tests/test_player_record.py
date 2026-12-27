@@ -116,7 +116,7 @@ class Bag:
 
 def holding_game():
     """A guest with a hoe and a stone lantern, running the real checkpoint functions. Returns (interp, state)."""
-    st = SimpleNamespace(sent=[], menus=[], ledger=None, bag=Bag("hoe", "lantern"), rewards=Bag("ring"))
+    st = SimpleNamespace(sent=[], menus=[], ledger=None, tablets=[], bag=Bag("hoe", "lantern"), rewards=Bag("ring"))
     it = interp()
     rt = GStruct(mode="join", player_ready=True, character_pending=False, player_revision=0, player_saved_revision=0,
                  player_signature="", uid=UID, world_key=WORLD, epoch="e", player_error="", progress_loaded=True,
@@ -131,7 +131,10 @@ def holding_game():
     it.builtins.update({
         "ARI": ari, "NPCS": GArray([npc] * NPCS), "T2R": GStruct(read=lambda k: None), "CALENDAR": GStruct(time=5),
         "npc_id_to_string": str, "ANCHOR": GStruct(open_menus=listing(st.menus)), "obj_museum": "obj_museum",
-        "instance_exists": lambda o: st.ledger is not None, "instance_find": lambda o, n: st.ledger,
+        "obj_seal_tablet": "obj_seal_tablet",
+        "instance_exists": lambda o: st.ledger is not None if o == "obj_museum" else len(st.tablets) > 0,
+        "instance_find": lambda o, n: st.ledger if o == "obj_museum" else st.tablets[int(n)],
+        "instance_number": lambda o: (st.ledger is not None) * 1 if o == "obj_museum" else len(st.tablets),
         "string_byte_length": lambda s: len(s.encode()), "clone_value": copy.deepcopy,
     })
     it.load(SYNC.read_text(), SYNC.name)
@@ -266,6 +269,38 @@ def test_restore_while_a_menu_holds_items():
     print("PASS: a record restored while a menu holds items neither loses nor duplicates them")
 
 
+def test_seal_tablet_offering_slots_hold_items():
+    """obj_seal_tablet's menu moves what the player is about to offer out of the inventory into the tablet's own four slots
+    (`inventory` of the tablet instance; its on_close drops what they still hold at the player's feet). A record taken then
+    misses the items (a crash with the menu open loses them), and a record restored then (the host restarted: the guest
+    reloads its committed record) gives them back while the slots still hold them (closing the menu doubles them)."""
+    it, st = holding_game()
+    restorable(it, st)
+    for field in it.call("mistrimulti_player_stat_fields"):
+        it.builtins["ARI"][field] = 10
+    st.bag.names[:] = ["hoe"]
+    assert len(checkpoints(it, st)) == 2
+    staging = Bag(size=4)
+    st.tablets.append(GStruct(object_index="obj_seal_tablet", inventory=staging.struct))
+    st.bag.names.append("turnip")
+    sent = checkpoints(it, st)
+    assert len(sent) == 2, "a tablet in the room with empty slots does not stop the records"
+    record_text = sent[0]
+    st.menus.append(storage_menu(staging, Bag()))
+    st.bag.names.remove("turnip")
+    staging.names.append("turnip")
+    sent = checkpoints(it, st)
+    assert sent == [], "a record was taken without the item in the tablet's offering slots: " + str(sent)
+    assert it.call("mistrimulti_player_restore", gml.from_json(json.loads(record_text))) is True
+    # The menu closes: the tablet drops what its slots still hold at the player's feet, and the player picks it up.
+    st.bag.names.extend(staging.drain())
+    st.menus.clear()
+    assert sorted(st.bag.names) == ["hoe", "turnip"], "the offered item came back twice: " + str(st.bag.names)
+    st.bag.names.append("ring")
+    assert len(checkpoints(it, st)) == 2, "records resume once the slots are empty"
+    print("PASS: no record is taken while a seal tablet's slots hold items to offer, and a restored record does not double them")
+
+
 def test_restore_on_a_later_day_is_rested():
     """A record from an earlier day (the commit of the host's end-of-day save, or a guest who left at night) starts the new day
     rested, as the game's own night does: health and stamina full. On the same day they are what the player had."""
@@ -294,4 +329,5 @@ if __name__ == "__main__":
     test_view_wings_menu_does_not_stop_records()
     test_no_record_while_a_donation_is_unanswered()
     test_restore_while_a_menu_holds_items()
+    test_seal_tablet_offering_slots_hold_items()
     test_restore_on_a_later_day_is_rested()
