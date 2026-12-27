@@ -144,8 +144,10 @@ function mistrimulti_dg_shot_fault''', ["test_projectile_failures_stay_contained
      '''    if (!mistrimulti_dg_ok(d)) return refuse;''', ["test_host_mines_switched_off"]),
     ("a guest keeps its floor when the host's mines are off", '''            if (d.f >= 0) mistrimulti_dg_unsync(d);
             return;''', '''            return;''', ["test_host_mines_switched_off"]),
-    ("monsters can die before the record arrives", '''tarball.damage = max(0, min(tarball.damage, held.hit_points - 1));''',
+    ("monsters can die before the record arrives", '''tarball.damage = max(0, min(tarball.damage, hhp - 1));''',
      '''tarball.damage = tarball.damage;''', ["test_monsters_and_rocks_before_the_floor_is_live", "test_a_frozen_host_releases_the_hold"]),
+    ("a projectile swatted while held is read as a monster", '''instance_exists(held) ? held[$ "hit_points"] : undefined;''',
+     '''instance_exists(held) ? held.hit_points : undefined;''', ["test_projectiles_swatted_while_held"]),
     ("rocks are mined before the record arrives", '''                if (mistrimulti_dg_held_cell(htool, hcell.x, hcell.y)) held = true;''',
      '''                if (false) held = true;''', ["test_monsters_and_rocks_before_the_floor_is_live"]),
     ("the hold never ends", '''        && r.ticks - d.held_at < MISTRIMULTI_DG_HOLD;''', ''';''', ["test_a_frozen_host_releases_the_hold"]),

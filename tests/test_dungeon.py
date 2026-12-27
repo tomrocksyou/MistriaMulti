@@ -337,6 +337,14 @@ class Mine:
         if not absorbed:
             mon["hit_points"] -= tarball["damage"] if take is None else take(tarball["damage"])
 
+    def swat(self, thing, damage=1):
+        """A blow on a damage receiver whose parent is not a monster: a monster projectile's (obj_monster_clod_projectile.gml
+        line 54 makes it with the projectile itself as the parent; a sword reflects the shot) or a trigger's. The combat.damage
+        filter runs for every receiver (obj_damage_receiver.try_take_damage). Returns the damage the tarball still carries."""
+        tarball = S(damage=damage, alive=True)
+        self.node.call("mistrimulti_dg_damage", tarball, S(parent_id=thing))
+        return tarball["damage"]
+
     def poison(self, mon, amount):
         mon["hit_points"] -= amount
 
@@ -1113,6 +1121,35 @@ def test_a_frozen_host_releases_the_hold():
     assert g1.mine.items.get("loot", 0) == 1, g1.mine.items
     assert dg(g1)["errors"] == 0
     print("PASS: a host that does not answer releases the hold before live after a few seconds")
+
+
+def test_projectiles_swatted_while_held():
+    """The combat.damage filter runs for every damage receiver (obj_damage_receiver.try_take_damage), and a monster projectile's
+    receiver has the projectile as its parent (the rock clod's stones and bombs, the spirit's and the enchantern's fireballs, the
+    bat's sonic attack): only par_monster has hit points. A player who swats such a shot back in the first seconds on a floor,
+    while the record is on its way, must not count a mines error each time: at 40 the mines sync switches itself off in that
+    game for the rest of the session."""
+    world = make_world(15, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    go(world, 0, 3, ms=300)
+    wait_live(world, (0,))
+    go(world, 1, 3, ms=0)                          # arrives; the floor is held until the record is there
+    assert dg(g1)["f"] == 3 and dg(g1)["st"] != "live"
+    kept = []
+    for i in range(45):
+        shot = g1.mine.fire(40 + i, 40, 1, 0)
+        kept.append(g1.mine.swat(shot, 3))
+        g1.mine.swat(S(uid=9000 + i, alive=True, x=10, y=10), 2)   # a trigger's receiver: no hit points either
+    assert dg(g1)["errors"] == 0, (dg(g1)["errors"], world.games[1].warnings[:2])
+    assert kept == [3] * 45, "the shot takes the blow as the game deals it (it is reflected)"
+    mon = copy_of(world.games[1], key_of(pick_monsters(g1.mine)[0]))
+    g1.mine.strike(mon, 99)
+    assert mon.alive and mon.hit_points == 1, "the floor's monsters are still held"
+    wait_live(world, (0, 1))
+    world.run(2000)
+    synced(world, (0, 1), "after the swats")
+    clean(world, "swats while held")
+    print("PASS: monster projectiles swatted while the floor is held cost the mines nothing")
 
 
 def test_arena_reward_chest_is_left_alone():
@@ -2389,7 +2426,7 @@ def test_floor_shared_again_after_an_outage():
 
 
 TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit,
-         test_last_health_point, test_species_own_damage, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_monsters_and_rocks_before_the_floor_is_live, test_a_frozen_host_releases_the_hold, test_arena_reward_chest_is_left_alone, test_ladder,
+         test_last_health_point, test_species_own_damage, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_monsters_and_rocks_before_the_floor_is_live, test_a_frozen_host_releases_the_hold, test_projectiles_swatted_while_held, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
          test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_an_upload_the_host_forgot_starts_over, test_different_rooms_are_not_shared, test_hostile_input,
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,

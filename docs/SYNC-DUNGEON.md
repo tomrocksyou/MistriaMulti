@@ -100,9 +100,13 @@ Until a game is live on its floor it plays a fresh build, where the monsters oth
 there, and anything it takes that the record still holds comes back with the record. So the floor is **held** meanwhile, for at
 most 5 s (`MISTRIMULTI_DG_HOLD`, counted from the arrival or from a rejoin): every copy is capped at one hit point (it cannot die;
 the founder's own hits are reported once it is live, a non-founder's are lost), pickaxe and shovel swings at shared rocks and dig
-sites do nothing, and chests and forageables are refused. The wait is Boot's room settling (one second, during which the mines
-tick does not run) plus the round trip and the stream. A host that takes longer than 5 s (paused, hung, overloaded) leaves the
-floor to the game's rules for the rest of the wait, so a player is never left with monsters that cannot die.
+sites do nothing, and chests and forageables are refused. The `combat.damage` filter runs for every damage receiver, and only a
+monster has hit points: a monster projectile's receiver (its parent is the projectile, `obj_monster_clod_projectile.gml` line 54)
+or a trigger's is left to the game, so a shot swatted back meanwhile is reflected as ever and costs the mines nothing (reading
+hit points it does not have threw, and 40 such errors switched the mines sync off for the session). The wait is Boot's room
+settling (one second, during which the mines tick does not run) plus the round trip and the stream. A host that takes longer
+than 5 s (paused, hung, overloaded) leaves the floor to the game's rules for the rest of the wait, so a player is never left with
+monsters that cannot die.
 
 ## Monsters
 
@@ -549,6 +553,7 @@ generator draws from the same `random_set_seed` the GML sets, so a missing or wr
 | host's mines switched off | A guest live on a floor and a guest arriving on one unshare it: its monsters die by themselves, its chest opens |
 | monsters and rocks before live | A late arrival hits a monster the host killed, one still alive, and mines the rock the host broke before the record arrives: one drop set, one rock yield |
 | a frozen host releases the hold | The copies stay at one hit point for the hold only; after it a monster dies and a chest opens by the game's rules |
+| projectiles swatted while held | A player hits 45 monster projectiles and 45 triggers while its floor is held: no mines error, each shot takes its blow, the floor's monsters are still held, then live and the same layout |
 | an upload the host forgot | A founder whose slices are refused as gone founds the floor again |
 
 `python3 tests/mutate_dungeon.py` breaks the GML in 79 ways (a copy that may die by itself, a hit on the last health point capped to nothing, a species' own damage rule overridden, a second arena reward in a day, a side room that lets the run end, a floor never taken up again after an outage, a guest that keeps waiting for a host whose mines are off, a new day that ends the run of a guest inside, a monster or rock taken before live, a hold that never ends, a remote kill that pays, nobody credited,

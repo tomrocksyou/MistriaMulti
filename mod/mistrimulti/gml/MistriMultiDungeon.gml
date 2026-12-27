@@ -1440,10 +1440,13 @@ function mistrimulti_dg_report(d, key, amount) {
 function mistrimulti_dg_damage(tarball, receiver) {
     var d = mistrimulti_dg_state();
     if (mistrimulti_dg_holding(__mistrimulti_runtime(), d)) {
-        // the record is on its way: no copy dies here (it may be dead already, or it would come back with the record)
+        // the record is on its way: no copy dies here (it may be dead already, or it would come back with the record). The filter
+        // runs for every receiver, and only a monster has hit points: a projectile's receiver has the projectile as its parent
+        // (obj_monster_clod_projectile.gml line 54), a trigger's the trigger.
         try {
             var held = receiver.parent_id;
-            if (held != undefined && instance_exists(held) && is_real(tarball.damage)) tarball.damage = max(0, min(tarball.damage, held.hit_points - 1));
+            var hhp = held != undefined && instance_exists(held) ? held[$ "hit_points"] : undefined;
+            if ((is_real(hhp) || is_int64(hhp)) && is_real(tarball.damage)) tarball.damage = max(0, min(tarball.damage, hhp - 1));
         } catch (e) {
             mistrimulti_dg_fail(d, e);
         }
