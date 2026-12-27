@@ -790,6 +790,39 @@ def test_poison_and_late_hit():
     print("PASS: damage over time is reported through the step hook; the lethal tick makes its reporter the killer")
 
 
+def test_last_health_point():
+    """Every copy is kept at hp - 1 or more by the combat.damage filter. A monster worn down to exactly 1 health (a 65 hp mite
+    and a copper sword: 65 - 8 x 8 = 1; monsters.toml, blacksmithing.toml) had every later hit capped to 0 there: the species
+    took nothing, nothing was reported, and no weapon could kill it."""
+    world = make_world(13, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    for slot in (0, 1):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1))
+    mons = pick_monsters(host.mine, 2)
+    k, k2 = key_of(mons[0]), key_of(mons[1])
+    for key in (k, k2):
+        g1.mine.strike(copy_of(world.games[1], key), copy_of(world.games[1], key).hit_points - 1)
+    world.run(2500)
+    assert [copy_of(world.games[s], key).hit_points for s in (0, 1) for key in (k, k2)] == [1] * 4, "both worn down to 1"
+    drops = total(world, "drops")
+    # A hit the species ignores (a shell) still costs a monster at 1 health nothing.
+    g1.mine.strike(copy_of(world.games[1], k2), 8, absorbed=True)
+    world.run(2500)
+    assert copy_of(world.games[0], k2).hit_points == 1 and copy_of(world.games[1], k2).hit_points == 1
+    # A hit it takes is its last: once, for the player who struck it.
+    g1.mine.strike(copy_of(world.games[1], k), 8)
+    world.run(2500)
+    assert copy_of(world.games[0], k) is None and copy_of(world.games[1], k) is None, "the last health point is struck off"
+    assert total(world, "drops") - drops == 1 and g1.mine.kills == 1 and host.mine.kills == 0
+    host.mine.strike(copy_of(world.games[0], k2), 4)
+    world.run(2500)
+    assert copy_of(world.games[0], k2) is None and copy_of(world.games[1], k2) is None
+    assert total(world, "drops") - drops == 2 and host.mine.kills == 1
+    clean(world, "last health point")
+    print("PASS: a monster worn down to 1 health dies to the next hit it takes, once; a hit it ignores still costs nothing")
+
+
 def test_nodes():
     world = make_world(15, guests=2, loss=0.06, dup=0.05, jitter=30)
     host, g1, g2 = nodes(world)
@@ -1949,7 +1982,8 @@ def test_lost_host_unshares_the_floor_in_the_real_tick():
     print("PASS: a guest that lost its host mid-floor plays the floor on the game's own rules after the grace, with the real tick gating")
 
 
-TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_arena_reward_chest_is_left_alone, test_ladder,
+TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit,
+         test_last_health_point, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
          test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_different_rooms_are_not_shared, test_hostile_input,
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,
