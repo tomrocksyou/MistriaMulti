@@ -40,6 +40,11 @@ end-of-day sequence calls `sell_shipping_bin_items()` in every game that runs it
   host for the bin again (`chest_open`) and shows the host's contents, so the bin is not shown empty while the host still holds
   its items. A host broadcast that arrives between the game's emptying and the guest's next tick replaces the slot as it is
   (no "take back" of items the player never had).
+- An edit of a bin slot that is still **waiting for the host** (no request could be made: the host was out of reach) is the
+  player's move, not the sale's. The guest keeps what the edit made of the slot (`want`); if its end of day empties that slot,
+  the slot is written back to it and the edit is sent once the host can be asked, during the end of day or after. The host
+  applies it if the slot still holds what the guest assumed, or refuses it and the guest gets its items back. Before, the
+  emptied slot looked like an undo (or like the sale): items put in were lost, items taken out stayed in the host's bin too.
 - Order does not matter: whoever sleeps first, the host's sale happens once, when the host's own end of day runs.
 - Limitation: if the host never ends the day, nothing is sold; items put in after the host's sale wait for the next day.
 

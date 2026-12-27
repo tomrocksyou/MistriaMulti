@@ -11,9 +11,10 @@ its day and the proceeds go to the pool. Code: `mod/mistrimulti/gml/MistriMultiW
 | --- | --- |
 | Who owns the gold? | The host: `pool` (and `debt`, below). A guest's gold is a mirror. |
 | How do changes reach the host? | Every gold change goes through `Ari.modify_gold`, which the MMAPI hook `player.gold_delta` filters. The filter turns each change into a signed delta: applied directly on the host, sent as an exactly-once `wallet_tx` request from a guest. |
-| What does a guest show? | `balance + its own deltas the host has not answered yet`, so the HUD moves at once and never double counts. The game's own `set_gold` (absolute, does not re-enter the filter) is used to keep the HUD equal to that value. |
+| What does a guest show? | `balance - debt + its own deltas the host has not answered yet` (never below 0), so the HUD moves at once and never double counts. The debt counts because income pays it first: a guest's sale while the pool owes 300 shows nothing until the debt is paid, as on the host. The filter returns the difference to that value to the game, and the game's own `set_gold` (absolute, does not re-enter the filter) keeps the HUD equal to it. |
 | Can the pool go negative? | Never. The host validates every spend against the pool. |
 | Two players spend the same gold at the same moment | The first is applied, the second takes the pool to 0 and the rest is a **debt**. Income pays the debt before it adds to the pool. No gold is created from nothing; pool - debt always equals the start plus all changes. |
+| A purchase decided before another player's spend arrived | The same: the game decides a purchase when its menu is built (`StoreMenu.update_prices` unlocks Buy when the basket fits the gold and is not called again when the gold changes; the carpenter's popups and the bathhouse check when they open), then hands over the goods and asks for the whole price. The pool is charged the whole price; what it cannot pay is debt. The game itself shows 0, as its `set_gold` does. |
 | Where is it saved? | With the host's world: the host's own gold in its save is the pool, and `commits/<save>.wallet.json` (two generations, next to the player-record commit) holds pool and debt for that save. |
 | Guests' old personal gold | **Not added to the pool** and discarded (see Migration). |
 | Shipping bins | Host-owned, synced like chests. The **host** sells them once at its end of day; the proceeds go to the pool. The **host's perks** apply (the seller's `bin_value`). |
@@ -28,6 +29,8 @@ its day and the proceeds go to the pool. Code: `mod/mistrimulti/gml/MistriMultiW
   composes: the host applies each exactly once (the event layer's request ids), in the order it receives them.
 - *The host's answer carries the balance, not "+5"*, so applying it is idempotent and corrects any local drift. The host's stream
   is ordered, so the balance in any host message includes exactly the answered deltas; the guest adds the ones still unanswered.
+  With the debt in it: the host's rule keeps the pool at 0 while there is a debt and pays the debt before the pool grows, so
+  `pool - debt` is a single balance and the unanswered deltas can be added to it in any order.
 - *Why not block the purchase until the host agrees?* The game decides, spends and hands over goods inside one frame
   (`StoreMenu`: `store.purchase` "nothing can abort", then `modify_gold`); a filter cannot refuse a purchase that the game already
   completed. The debt makes an overdraw harmless to the pool instead.
@@ -38,11 +41,13 @@ its day and the proceeds go to the pool. Code: `mod/mistrimulti/gml/MistriMultiW
 | --- | --- | --- |
 | `wallet_tx` (request) | guest -> host | `{ d }`: signed whole number, `|d| <= 100,000,000` (a larger change is sent as several requests). Result `{ ok, g: pool, s: debt }`, broadcast to everyone (every guest takes `g`). |
 | `wallet_state` (event) | host -> everyone, or one joining guest | `{ g, s }`: sent when the host's own gold changes (`dirty`, at the next 20 Hz tick) and as a snapshot from `on_peer`. |
+| `wallet_sold` (event) | host -> everyone | `{ s: [[item, count], ...] }` (at most 96 pairs per event): what the host's end-of-day sale added to its `ARI.items_sold`. A guest adds each count to its own `items_sold` (item names checked with `try_string_to_item_id`, counts whole, 1..1,000,000). |
 
 Every field is validated (`is_real`, whole, range) on both sides; a refused request returns `{ ok: false }` and the guest's
 expected value falls back to the host's balance. The pool is capped at 999,999,999 (the limit the player records already
-validate). A guest's `d` is what the game really applied: `max(floor(gold + delta), 0) - gold`, i.e. exactly what `set_gold`
-does with it, so a spend can never take a guest below 0 locally or ask the host for more than the guest saw.
+validate). A guest's `d` is the price the game asks for, floored like `set_gold` does: `floor(gold + delta) - gold`. The filter
+returns `max(floor(gold + delta), 0) - gold` to the game, so a spend never takes a guest below 0 locally; a price above what the
+guest's gold shows (a purchase decided before another player's spend arrived) reaches the host in full and the rest becomes debt.
 
 ### Guarantees
 
@@ -84,6 +89,27 @@ game's** copy of the world and pays `ARI.modify_gold(total)` (always called, eve
   end-of-day sequence on a guest is the shipping payout, and returns 0. The guest's summary screen may therefore show a number
   that the host did not pay. After its end of day the guest asks the host for each bin again and shows the host's contents.
 - Proceeds are credited once however the days interleave (host first, guest first, packet loss): tested.
+- Items a guest put in (or took out of) a bin while its host was out of reach are kept through that guest's end of day: its
+  sale empties its copy, the containers put the waiting edit back and send it when the host is back (`docs/SYNC-CONTAINERS.md`).
+
+### What each player has shipped (`ARI.items_sold`)
+
+`sell_shipping_bin_items` also counts every item it sells in `ARI.items_sold`. The count is personal (the progress record carries
+it as `almanac.sold`) and is what the game's shipping goals compare against: crown requests from the board ("Ship 30 crops",
+`quests/crown_quests.toml`), Nora's recipe letters (`letters.toml`, `shipped_item = "potato"`, ...), story stages (`shipped_tag`).
+Before, a guest's count only grew when its own copy of the bins still held the items at its sale; in the usual order the host's
+sale has already emptied that copy, so a guest who took a crown request could never finish it and never got the recipe letters.
+
+Decision: **every player's count holds the whole sale of the shared bins, once** (the bins are the farm's, like the proceeds; this
+is also what the host's count and a guest who slept first always had). How:
+
+- While the end-of-day menu is open and its sequence has not started (the sale runs in the menu's fade, with
+  `end_of_day_sequence` set), each game keeps a copy of `items_sold` (once per day).
+- At the payout (the first gold change of the sequence, right after the sale counted its items) the difference is what this
+  game's sale counted. The **host** sends it as `wallet_sold`. A **guest** puts its count back to the copy: its own copy of the
+  sale never counts.
+- A guest adds the host's `wallet_sold` to its count, and to the copy if its own sale has not run yet, so taking its copy back
+  out keeps the host's. Host first, guest first, or a guest whose day ends later: the sale is counted once.
 
 ## Where gold changes (covered and not covered)
 
@@ -119,13 +145,18 @@ runs when gold is corrected, which the game does on every change anyway.
 7. Wine/Windows file rename over an existing file for the commit (the same helper as the player-record commit).
 8. The mod's `mistrimulti_commit_key` / `mistrimulti_commit_write` (MistriMultiProgress.gml) are loaded in the game; the wallet
    depends on them.
+9. `ANCHOR.get_menu(Menu.Eod)` is defined from the moment the end-of-day menu opens and `ARI.end_of_day_sequence` is still
+   false then (it is set in the menu's fade callback, right before `sell_shipping_bin_items`); the mod's 20 Hz tick runs at least
+   once in that fade (240 frames). `sell_shipping_bin_items` raises `ARI.items_sold` before it calls `modify_gold`, and nothing
+   else changes `items_sold` between the menu opening and the payout.
 
 ## Known limitations
 
 - **Trust.** A guest's `d` is validated for type and range, not for plausibility: a modified guest can claim income. The host
   cannot verify a sale or reward it did not see (same as the records and chests).
 - **Overdraw becomes a debt**, not a refusal: the guest already got the goods. The debt shows up as the pool staying at 0 until
-  later income covers it (`mistrimulti.wallet` debug function shows `debt`).
+  later income covers it (`mistrimulti.wallet` debug function shows `debt`). This includes a shop basket (or a carpenter or
+  bathhouse popup) that was opened while the pool was higher: the game's Buy button does not re-check the gold.
 - **A request lost with a host restart is dropped**: the guest may have spent or earned once without the pool knowing. The host
   also reloaded an older save at that moment, so the rollback is consistent with the rest of the world.
 - Before the first `wallet_state` arrives (about a second after joining) a guest still shows its old personal gold; a spend in
@@ -134,13 +165,18 @@ runs when gold is corrected, which the game does on every change anyway.
 - The guest's drained copy of the bins is refilled from the host after its end of day; until then it shows empty bins.
 - Only the host's perks apply to shipping proceeds.
 - Gold the guests' records still carry (`stats.gold`) mirrors the pool and is not used for anything.
+- A guest that is away when the host's `wallet_sold` is sent (beyond the event layer's expiry) or that had not opened its
+  end-of-day menu while the mod ran (no copy kept: its own sale then counts as before) can miss or double that day's count.
+- The guest's earned-gold tally (`TALLIES.gold_earned`, from the game's income log, which the records do not carry) still counts
+  only that game's own sale and rewards.
 
 ## In-game checklist
 
 1. Host and guest: both HUDs show the same gold. A guest that joins with its own saved gold shows the host's gold after a second.
 2. Guest buys from a shop: its HUD drops at once; the host's HUD drops within a second. Host sells something: the guest's HUD rises.
 3. Both players buy at the same moment with just enough for one: the pool ends at 0, not negative, and the next income is
-   partly absorbed (`mistrimulti.wallet`: `debt`).
+   partly absorbed (`mistrimulti.wallet`: `debt`). Also: the guest fills a basket worth most of the pool, the host buys
+   something, then the guest presses Buy: the goods arrive, the pool is 0 and `debt` is the difference.
 4. Quest reward, animal adoption and sale, crafting with a gold ingredient and the bathhouse as a guest: pool changes once.
 5. Throttle the guest's link while it spends: no double charge, no lost charge after the link returns.
 6. Kill the guest's game right after a purchase, rejoin: the pool is the host's, nothing is duplicated.
@@ -149,17 +185,24 @@ runs when gold is corrected, which the game does on every change anyway.
 8. Shipping bins: three bins, items put in by the host and the guest; the host sleeps: the whole content sells once, every HUD
    changes by the same amount. The guest sleeps afterwards: no additional gold, no items reappear in the bins. Repeat with the
    guest sleeping first.
-9. `mistrimulti.wallet` (debug agent): `pool`, `debt`, `known`, `queued`, `pending`, `gold`.
+9. Bin edit during an outage: the guest puts items in a bin, the host's game is paused or its link cut for 15 s, the guest
+   passes out at 2 am meanwhile; when the link is back the items are in the host's bin (or back in the guest's bag).
+10. Shipping count: a guest takes a crown request "Ship 30 crops" from the board; host and guest put 30 crops in the bins over a
+   few days (host sleeping first and guest sleeping first): the guest's quest shows the progress and can be handed in. A guest who
+   never shipped potatoes gets Nora's baked potato letter the morning after anyone's potatoes sold.
+11. `mistrimulti.wallet` (debug agent): `pool`, `debt`, `known`, `queued`, `pending`, `gold`.
 
 ## Tests
 
 ```sh
-python3 tests/test_wallet.py          # about 20 s: 15 scenarios, see below
-python3 tests/mutate_wallet.py        # breaks the code on purpose in 17 places; each must be caught
+python3 tests/test_wallet.py          # about 90 s: 22 scenarios, see below
+python3 tests/mutate_wallet.py        # breaks the code on purpose in 26 places; each must be caught
 ```
 
 `test_wallet.py` runs the real GML on the event layer over the lossy network simulation: the mirror and ordering; concurrent
-spending (never negative, debt, repayment); 250 random changes under 12-20% loss and duplication (exactly once); an overdraw fuzz
+spending (never negative, debt, repayment); a purchase decided before another player's spend arrived (guest and host: debt); a
+guest's income while the pool owes a debt (its HUD stays at the expected balance); 250 random changes under 12-20% loss and duplication (exactly once); an overdraw fuzz
 (conservation: pool - debt = start + applied changes); a guest away beyond the expiry; joining and re-entering guests; host
 restart with commit, stale commit and damaged commit; hostile requests; the filter's guards; bins shared; the day end with three
-bins, host first, guest first, under loss and over two days.
+bins, host first, guest first, under loss and over two days; every player's shipping count after host-first and guest-first days;
+a bin edit made while the host was out of reach, then the guest's end of day.

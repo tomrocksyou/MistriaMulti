@@ -19,9 +19,10 @@ import sys
 
 from event_sim import World
 import gml_subset as gml
-from test_containers import ContainerNode, make_item, ui_put, ui_take, settle, converged, SIZE
+from test_containers import ContainerNode, make_item, ui_put, ui_take, settle, converged, SIZE, NAMES
 
 VALUE = {"apple": 10, "bread": 25, "sword": 100, "coin": 1, "potion": 40}
+MENU_EOD = 7                   # Menu.Eod
 DISK = {}                      # the host's files (they survive a host restart)
 START = 500                    # the host's gold in its save
 A, B, C = (10, 10), (20, 10), (30, 10)
@@ -63,6 +64,8 @@ class WalletNode(ContainerNode):
         ari = self.ari_struct
         ari["gold"] = START if self.slot == 0 else 70 + self.slot       # guests start with their own personal gold
         ari["end_of_day_sequence"] = False
+        ari["items_sold"] = gml.GArray([0] * len(NAMES))                 # Ari.items_sold: what this player has shipped
+        self.eod_open = False                                            # the end-of-day menu is open
 
         def set_gold(v):
             ari["gold"] = max(math.floor(v), 0)
@@ -95,6 +98,9 @@ class WalletNode(ContainerNode):
             "CALENDAR": self.calendar, "file_exists": lambda p: p in DISK, "try_read_json_file": read,
             "save_text_file": lambda p, t: DISK.__setitem__(p, t), "file_rename": rename,
             "string": lambda v: str(v) if isinstance(v, (int, str)) else gml.gml_string(v),
+            "ANCHOR": gml.GStruct(get_menu=lambda kind: gml.GStruct(kind=kind) if kind == MENU_EOD and self.eod_open else None,
+                                  wrap_for_local=lambda s: s),
+            "Menu": gml.GStruct(Storage=1, Eod=MENU_EOD), "item_id_to_string": lambda i: NAMES[int(i)],
         })
         return out
 
@@ -247,6 +253,63 @@ def test_concurrent_spending():
     assert not spend(g2, 1)
     clean(world, "concurrent")
     print("PASS: concurrent spending never overdraws: the pool stops at 0, the shortfall is a debt that income pays first")
+
+
+def test_purchase_decided_before_the_pool_fell():
+    """Two players spend the same gold, and the other player's spend reaches this game first. The game decides a purchase when
+    the menu is built: StoreMenu.update_prices unlocks Buy when the basket total fits ARI.get_gold() (and is only called again
+    when the basket changes; the gold display follows the HUD, the button does not), the carpenter's upgrade and the bathhouse
+    check the gold when their popup opens. Buy then hands over the goods and calls modify_gold(-total), with the pool already
+    lower. The goods are the buyer's: what the pool cannot pay is a debt (docs/SYNC-WALLET.md), not a discount."""
+    world = start_world(170, jitter=20)
+    host, g1 = world.games[0], world.games[1]
+    # The guest fills a basket worth 400 while the pool is 500: Buy is unlocked.
+    assert golds(world)[1] >= 400
+    # The host buys for 300 meanwhile; the guest's HUD shows 200 before it presses Buy.
+    assert spend(host, 300)
+    settle(world, 2000)
+    assert golds(world) == [200, 200, 200], golds(world)
+    g1.node.ari_struct["modify_gold"](-400)            # StoreMenu's Buy: the goods are already in its inventory
+    settle(world, 2000)
+    assert (pool(world), debt(world)) == (0, 200), f"a basket of 400 bought with 200 in the pool: pool {pool(world)} debt {debt(world)}"
+    assert golds(world) == [0, 0, 0], golds(world)
+    # The same on the host's side: a guest's purchase lands while the host's basket is open.
+    earn(g1, 1200)                                     # pays the debt, the pool is 1000
+    settle(world, 2000)
+    assert (pool(world), debt(world)) == (1000, 0), (pool(world), debt(world))
+    assert spend(g1, 700)
+    settle(world, 2000)
+    host.node.ari_struct["modify_gold"](-600)          # the host's basket was filled when the pool was 1000
+    settle(world, 2000)
+    assert (pool(world), debt(world)) == (0, 300), f"the host's basket of 600 with 300 in the pool: pool {pool(world)} debt {debt(world)}"
+    assert golds(world) == [0, 0, 0], golds(world)
+    clean(world, "decided before the pool fell")
+    print("PASS: a purchase decided before another player's spend arrived is paid in full: the shortfall is a debt")
+
+
+def test_guest_income_pays_the_debt_first():
+    """While the pool owes a debt, income pays the debt before it adds to the pool (the host's rule). Every guest knows the debt
+    (each host answer and state carries it), so a guest's own income must not show up as gold it does not have: the HUD would
+    rise, then fall back when the host's answer arrives, and in between the guest could spend it (more debt)."""
+    world = start_world(180, jitter=20)
+    host, g1, g2 = (world.games[i] for i in range(3))
+    assert spend(g1, 400) and spend(g2, 400)            # the same 500 spent twice: pool 0, debt 300
+    settle(world, 3000)
+    assert (pool(world), debt(world)) == (0, 300) and golds(world) == [0, 0, 0], (pool(world), debt(world), golds(world))
+    mark = len(g1.node.hud)
+    earn(g1, 100)                                       # sold something: it pays part of the debt
+    assert not spend(g1, 50), "the guest could spend gold that only paid the debt"
+    settle(world, 3000)
+    assert (pool(world), debt(world)) == (0, 200), (pool(world), debt(world))
+    shown = g1.node.hud[mark:]
+    assert max(shown, default=0) == 0, f"the guest's gold showed {shown} while the pool stayed at 0"
+    earn(g1, 250)                                       # pays the rest; 50 is left for the pool
+    assert g1.node.ari_struct["gold"] == 50, g1.node.ari_struct["gold"]
+    settle(world, 3000)
+    assert (pool(world), debt(world)) == (50, 0) and golds(world) == [50, 50, 50], (pool(world), debt(world), golds(world))
+    check_conserved(world, START, "debt paid by a guest")
+    clean(world, "debt paid by a guest")
+    print("PASS: a guest's income pays a known debt first: its gold never shows what the pool does not have")
 
 
 def test_exactly_once_under_faults():
@@ -491,7 +554,8 @@ def test_story_letter_purse_paid_once():
 # ---- shipping bins ----------------------------------------------------------------------------------------------------
 
 def end_of_day(game):
-    """EodMenu: end_of_day_sequence is set, then sell_shipping_bin_items drains every bin and pays modify_gold once."""
+    """EodMenu: end_of_day_sequence is set, then sell_shipping_bin_items drains every bin, counts every item it sells in
+    ARI.items_sold and pays modify_gold once."""
     node = game.node
     ari = node.ari_struct
     ari["end_of_day_status"] = 0
@@ -502,14 +566,28 @@ def end_of_day(game):
             for slot in chest["inv"].slots:
                 if slot["count"]:
                     total += round(VALUE[slot["item"]["name"]] * slot["count"] * node.perk)
+                    ari["items_sold"][slot["item"]["item_id"]] += slot["count"]
                     slot["remove"](slot["count"])
     ari["modify_gold"](total)                 # called even when nothing was sold
     return total
 
 
+def open_eod(world, *games):
+    """The players fall asleep: each game's end-of-day menu opens and fades out (240 frames) before its sale runs."""
+    for game in games:
+        game.node.ari_struct["end_of_day_status"] = 0
+        game.node.eod_open = True
+    world.run(400)
+
+
 def wake(game):
+    game.node.eod_open = False
     game.node.ari_struct["end_of_day_sequence"] = False
     game.node.ari_struct["end_of_day_status"] = None
+
+
+def shipped(game):
+    return {NAMES[i]: n for i, n in enumerate(game.node.ari_struct["items_sold"]) if n}
 
 
 def fill_bins(world):
@@ -641,6 +719,81 @@ def test_empty_bins_and_payments_around_the_end_of_day():
     print("PASS: an empty day end pays nothing; only the first change of a guest's end-of-day sequence is dropped")
 
 
+def test_day_end_counts_shipments_for_every_player():
+    """sell_shipping_bin_items counts every item it sells in ARI.items_sold, which is personal (the progress record carries it)
+    and what the game's shipping goals read: crown requests ("Ship 30 crops", quests/crown_quests.toml, taken by one player
+    from the shared board), Nora's recipe letters (letters.toml `shipped_item`), story stages (`shipped_tag`). The bins are one
+    shared pool and the host's sale is the real one, so every player's count must hold the whole sale once, whichever game
+    ends its day first. When the host's sale empties the bins first (the usual order: the guests' sale runs after the host's
+    decision reached them), a guest's own sale finds an empty copy and its count missed everything it shipped."""
+    world = start_world(150, jitter=20)
+    fill_bins(world)
+    host, g1, g2 = (world.games[i] for i in range(3))
+    open_eod(world, host, g1, g2)
+    end_of_day(host)
+    settle(world, 3000)
+    end_of_day(g1)
+    end_of_day(g2)
+    settle(world, 3000)
+    for g in world.games.values():
+        wake(g)
+    day1 = {"apple": 20, "bread": 4, "sword": 1}
+    for g in world.games.values():
+        assert shipped(g) == day1, f"host first: player {g.slot} counted {shipped(g)}, the farm shipped {day1}"
+    # The next day a guest sleeps first: its own copy still holds the items. Its count takes the sale once, not twice.
+    g2.node.player.slots[1]["add"](make_item("potion"), 3)
+    ui_put(g2, B, 0, "potion", 3)
+    settle(world, 4000)
+    open_eod(world, g1)
+    end_of_day(g1)
+    settle(world, 2000)
+    open_eod(world, host, g2)
+    end_of_day(host)
+    end_of_day(g2)
+    settle(world, 4000)
+    for g in world.games.values():
+        wake(g)
+    day2 = dict(day1, potion=3)
+    for g in world.games.values():
+        assert shipped(g) == day2, f"guest first: player {g.slot} counted {shipped(g)}, the farm shipped {day2}"
+    assert pool(world) == START + round((10 * 20 + 25 * 4 + 100 + 40 * 3) * 1.5), pool(world)
+    check_conserved(world, START, "shipments counted")
+    clean(world, "shipments counted")
+    print("PASS: every player's shipping count (crown requests, recipe letters) holds the farm's sale once, whoever sleeps first")
+
+
+def test_bin_edit_waiting_for_the_host_survives_the_day_end():
+    """A guest puts items in a shipping bin while its host is out of reach: the edit waits for the host's session (no request
+    can be made). Its end of day runs before the host is back (it passed out at 2 am; MistriMultiClock.gml lets a guest's end of
+    day run without the host). Its game sells its own copy of the bins, and that payout is dropped because the host sells the
+    shared bins. The items it put in must still reach the host's bin (or come back): nothing may vanish."""
+    world = start_world(190, jitter=20)
+    host, g1 = world.games[0], world.games[1]
+    g1.node.player.slots[0]["add"](make_item("apple"), 10)
+    host.node.inv(A).slots[1]["add"](make_item("bread"), 2)       # the host's own items in the same bin
+    settle(world, 3000)
+    world.net.partition(0, 1)
+    world.run(13000)
+    assert g1.node.rt["mask"] & 1 == 0, "the guest's helper expired the host"
+    ui_put(g1, A, 0, "apple", 10)
+    world.run(1000)
+    assert end_of_day(g1) == 10 * 10 + 25 * 2                    # its copy: the apples and the host's bread
+    world.run(1000)
+    wake(g1)
+    world.net.partition(0, 1, False)
+    for _ in range(100):
+        world.run(200)
+        if g1.node.rt["mask"] & 1:
+            break
+    settle(world, 10000)
+    apples = host.node.inv(A).total("apple") + g1.node.player.total("apple")
+    assert apples == 10, f"the guest's 10 apples: {host.node.inv(A).total('apple')} in the host's bin, {g1.node.player.total('apple')} back"
+    assert host.node.inv(A).total("bread") == 2 and pool(world) == START
+    converged(world, "edit waiting at the day end")
+    clean(world, "edit waiting at the day end")
+    print("PASS: items put in a bin while the host was out of reach are not lost when the guest's end of day sells its copy")
+
+
 def test_guest_spends_while_host_lost():
     """In the game, MistriMultiPlayerSync.gml pauses the guest's record session (player_ready false) once its helper expired the
     host; the guest keeps playing until the connection comes back (or the 20 s grace sends it to the title). A purchase or a
@@ -669,10 +822,12 @@ def test_guest_spends_while_host_lost():
     print("PASS: gold a guest spends or earns while its record session is paused by a lost host reaches the pool on return")
 
 
-TESTS = [test_mirror_and_basic, test_concurrent_spending, test_exactly_once_under_faults, test_overdraw_fuzz,
+TESTS = [test_mirror_and_basic, test_concurrent_spending, test_purchase_decided_before_the_pool_fell,
+         test_guest_income_pays_the_debt_first, test_exactly_once_under_faults, test_overdraw_fuzz,
          test_guest_away_and_back, test_late_joiner_snapshot, test_host_restart, test_hostile_requests, test_filter_gating,
          test_very_large_amounts, test_alone, test_bins_are_shared, test_day_end_host_first, test_day_end_guest_first,
          test_day_end_faults_and_next_day, test_empty_bins_and_payments_around_the_end_of_day, test_story_letter_purse_paid_once,
+         test_day_end_counts_shipments_for_every_player, test_bin_edit_waiting_for_the_host_survives_the_day_end,
          test_guest_spends_while_host_lost]
 
 

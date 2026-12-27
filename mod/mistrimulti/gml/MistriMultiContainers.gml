@@ -75,7 +75,8 @@ function __mistrimulti_ct_locate(node) {
 function __mistrimulti_ct_chest(key, loc, node, size, host) {
     var c = { k: key, loc: loc, node: node, size: size, rev: host ? 0 : -1, synced: host, hot: 0, open_at: -100000,
         bin: node.prototype[$ "interaction_chest"] != undefined && node.prototype.interaction_chest[$ "shipping_bin"] == true,
-        base: array_create(size, undefined), seen: array_create(size, 0), hold: array_create(size, false), wait: array_create(size, false) };
+        base: array_create(size, undefined), seen: array_create(size, 0), hold: array_create(size, false), wait: array_create(size, false),
+        want: array_create(size, undefined) };
     for (var i = 0; i < size; i++) {
         var slot = node.inventory.slot(i);
         c.base[i] = __mistrimulti_ct_state(slot);
@@ -829,6 +830,12 @@ function __mistrimulti_ct_collect(ct) {
             var slot = c.node.inventory.slot(i);
             if (slot.updates == c.seen[i]) continue;
             var st = __mistrimulti_ct_state(slot);
+            if (sleeping && c.bin && c.wait[i] && c.want[i] != undefined && !__mistrimulti_ct_same(st, c.want[i])) {
+                // The end-of-day sale emptied a slot whose edit is still waiting for the host. That edit stands (this copy's sale
+                // is not the world's, its payout is dropped): the slot shows it again and it is sent once the host can be asked.
+                __mistrimulti_ct_write(c, i, c.want[i]);
+                st = c.want[i];
+            }
             if (__mistrimulti_ct_same(st, c.base[i])) {
                 c.seen[i] = slot.updates;
                 if (c.wait[i]) {
@@ -837,7 +844,7 @@ function __mistrimulti_ct_collect(ct) {
                     c.open_at = -100000;
                     __mistrimulti_ct_resync(c);
                 }
-            } else if (sleeping) {
+            } else if (sleeping && !c.wait[i]) {
                 // The end-of-day sequence empties this game's copy of every shipping bin on its own; that is not the
                 // player's move. The host sells the bins (once, into the shared wallet) and decides what they hold.
                 c.base[i] = st;
@@ -883,6 +890,7 @@ function __mistrimulti_ct_send(ct, groups) {
             for (var j = 0; j < array_length(groups[a].dirty); j++) {
                 groups[a].c.seen[groups[a].dirty[j].i] = -1; // compare again next tick
                 groups[a].c.wait[groups[a].dirty[j].i] = true;
+                groups[a].c.want[groups[a].dirty[j].i] = groups[a].dirty[j].now;
             }
         }
         return;
