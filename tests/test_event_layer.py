@@ -537,6 +537,86 @@ def test_resend_cursor(impl):
     print(f"PASS: [{impl.kind}] a resend that does not fit at once continues where it stopped")
 
 
+class Peers:
+    """Several fake senders around one Bench node, one bridge tick at a time (60 game frames a second)."""
+
+    def __init__(self, bench, streams):
+        self.bench, self.streams = bench, streams           # slot -> stream id
+        self.acks = {slot: 0 for slot in streams}           # each peer's ACK of the bench node's stream
+        self.base = {slot: 1 for slot in streams}
+        self.peer_log = []
+        bench.register("note", on_peer=lambda slot, joined, stream: self.peer_log.append((slot, joined)))
+        self.mine = bench.node.call("mistrimulti_events_debug")["stream"]
+
+    def tick(self, seconds=0.05):
+        node = self.bench.node
+        for _ in range(max(1, round(seconds * 20))):
+            for slot, stream in self.streams.items():
+                acks, streams = [0] * 8, [""] * 8
+                acks[self.bench.slot], streams[self.bench.slot] = self.acks[slot], self.mine
+                data = node.data(self.bench.frame(slot, stream, self.base[slot], [], acks, streams))
+                node.mask |= 1 << slot
+                node.set_peer(slot, data)
+                node.call("mistrimulti_events_receive", slot, data)
+            node.ticks += 3
+            node.call("mistrimulti_events_tick")
+
+    def drop(self, slot):
+        """The helper expired this peer."""
+        self.streams.pop(slot)
+        node = self.bench.node
+        node.mask &= ~(1 << slot)
+        node.set_peer(slot, node.data({"active": False}))
+
+    def left(self):
+        return [slot for slot, joined in self.peer_log if not joined]
+
+
+def test_set_aside_own_uplink(impl):
+    """A guest whose own uplink delivers almost nothing sees every ACK of its events stand still, the host's too. That is
+    not the other guests hanging: they must not be set aside (they would count as gone), neither while everyone waits
+    nor in the moment the host's ACK arrives a relay hop before theirs."""
+    bench = Bench(impl, 2)
+    peers = Peers(bench, {0: "0-host0000-1", 1: "1-guest001-1", 3: "3-guest003-1"})
+    peers.tick(1)
+    for i in range(model.QUEUE_EVENTS * 7 // 8):        # a queue nearly full: nothing of it got through for a while
+        assert bench.node.call("mistrimulti_event_emit", "note", {"i": i}, -1)
+    peers.tick(20)
+    assert peers.left() == [], f"guests set aside while the host's ACK stood still as well: {peers.left()}"
+    peers.acks[0] = 100                                 # a frame finally got through: the host hears it first
+    peers.tick(0.15)
+    for slot in (1, 3):
+        peers.acks[slot] = 100
+    peers.tick(1)
+    assert peers.left() == [], f"guests one relay hop behind the host were set aside: {peers.left()}"
+    assert bench.node.call("mistrimulti_event_backlog") == model.QUEUE_EVENTS * 7 // 8 - 100
+    print(f"PASS: [{impl.kind}] a guest's own bad uplink does not set the other guests aside")
+
+
+def test_set_aside_behind_another(impl):
+    """A guest stuck behind another one (the frame window starts at the slowest guest's events) acknowledges nothing
+    new while it waits. Its own 15 s count starts only when it is the one holding the queue back."""
+    bench = Bench(impl, 0)
+    peers = Peers(bench, {1: "1-guest001-1", 2: "2-guest002-1", 3: "3-guest003-1"})
+    peers.tick(1)
+    for i in range(200):
+        assert bench.node.call("mistrimulti_event_emit", "note", {"i": i, "pad": "x" * 250}, -1)
+    peers.acks.update({1: 0, 2: 40, 3: 40})             # guest 1 is cut off; the others got the first window
+    peers.tick(12)
+    peers.drop(1)                                       # the helper expires guest 1
+    peers.tick(4)
+    peers.acks[2] = 80                                  # guest 2's ACK arrives a moment before guest 3's
+    peers.tick(0.2)
+    peers.acks[3] = 80
+    peers.tick(1)
+    assert peers.left() == [1], f"set aside although it held nobody back for long: {peers.left()}"
+    # A guest that does hold the others back for good is still set aside.
+    peers.acks[2] = 120
+    peers.tick(16)
+    assert peers.left() == [1, 3], peers.left()
+    print(f"PASS: [{impl.kind}] a guest waiting behind a slower one is not set aside for that wait")
+
+
 def test_lockstep():
     """The GML and the model publish byte-identical frames, tick by tick, through the same faulty scenarios."""
     digests = {}
@@ -793,6 +873,8 @@ def main():
             test_ack_streams(impl)
             test_frames(impl)
             test_resend_cursor(impl)
+            test_set_aside_own_uplink(impl)
+            test_set_aside_behind_another(impl)
         run_scenarios(kind, args.quick)
 
 

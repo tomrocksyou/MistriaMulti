@@ -616,7 +616,15 @@ class EventLayer:
                     ev.ack_at[p] = r.ticks
                     ev.ack_seen[p] = ack
                 continue
-            if ack != ev.ack_seen[p] or ack >= ev.next - 1:
+            # The count runs only while this peer is the one holding the queue back: nobody this game waits for is
+            # further behind, and on a guest the host (never set aside) is ahead of it. Waiting behind a slower peer,
+            # or seeing every ACK stand still because this game's own link is bad, is not hanging.
+            low = ev.next - 1
+            for k in range(MAX_PLAYERS):
+                if k != p and self._ev_live(k):
+                    low = min(low, self._ev_ack_of(k))
+            holding = ack <= low and (r.id == 0 or ack < self._ev_ack_of(0))
+            if ack != ev.ack_seen[p] or ack >= ev.next - 1 or not holding:
                 ev.ack_seen[p] = ack
                 ev.ack_at[p] = r.ticks
                 continue
