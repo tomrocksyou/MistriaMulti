@@ -136,7 +136,9 @@ function mistrimulti_wallet_gold_delta(value, ctx) {
                 else array_push(w.queue, full);
                 __mistrimulti_wallet_flush(w);
             }
-            return eff;
+            // Income first pays a debt the host told us about: the game shows the expected balance, not gold the pool lacks.
+            var want = __mistrimulti_wallet_expected(w);
+            return want == undefined ? eff : want - gold;
         }
         if (!__mistrimulti_wallet_open(w)) return undefined;
         var before = w.pool;
@@ -153,11 +155,13 @@ function mistrimulti_wallet_gold_delta(value, ctx) {
 
 // What this guest's gold should be: the pool as the host last said, plus what this guest did since and the host has not
 // answered yet. The host's stream is ordered, so the balance in any host message includes exactly the answered deltas.
+// The host's rule makes pool and debt one balance (the pool is above 0 only when there is no debt, income pays the debt first),
+// so pool - debt plus the deltas, in any order, is what the host will end up with.
 function __mistrimulti_wallet_expected(w) {
     var r = __mistrimulti_runtime();
     if (r.mode == "host") return w.pool;
     if (w.known == undefined) return undefined;
-    var sum = w.known;
+    var sum = w.known - max(0, w.debt);
     for (var i = 0; i < array_length(w.queue); i++) sum += w.queue[i];
     var ids = struct_get_names(w.pending);
     for (var j = 0; j < array_length(ids); j++) sum += w.pending[$ ids[j]];
