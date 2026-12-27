@@ -868,8 +868,9 @@ function __mistrimulti_ct_collect(ct) {
             if (slot.updates == c.seen[i]) continue;
             var st = __mistrimulti_ct_state(slot);
             if (sleeping && c.eod && c.wait[i] && c.want[i] != undefined && !__mistrimulti_ct_same(st, c.want[i])) {
-                // The end-of-day sale emptied a slot whose edit is still waiting for the host. That edit stands (this copy's sale
-                // is not the world's, its payout is dropped): the slot shows it again and it is sent once the host can be asked.
+                // The end-of-day sale emptied (or Monday's Lost and Found filled) a slot whose edit is still waiting for the host.
+                // That edit stands (this copy's sale is not the world's, its payout is dropped): the slot shows it again and it is
+                // sent once the host can be asked.
                 __mistrimulti_ct_write(c, i, c.want[i]);
                 st = c.want[i];
             }

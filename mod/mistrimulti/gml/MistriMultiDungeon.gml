@@ -508,6 +508,7 @@ function mistrimulti_dg_resume(d) {
     d.st = "build";
     d.key = mistrimulti_dg_floor_key(d.my_run, f);
     d.build_at = -100;
+    d.held_at = __mistrimulti_runtime().ticks;   // held until the record is back, as after any rejoin (MISTRIMULTI_DG_HOLD)
     d.retry = 0;
     d.rejoin = true;
 }
