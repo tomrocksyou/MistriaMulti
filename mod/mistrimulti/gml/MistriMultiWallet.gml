@@ -117,7 +117,11 @@ function mistrimulti_wallet_gold_delta(value, ctx) {
         // queued and sent when the host is back, or the pool would later reset its gold (a free purchase, a sale for nothing).
         if (!r.player_ready && (r.mode != "join" || w.known == undefined)) return undefined;
         var gold = ARI.get_gold();
-        var eff = max(floor(gold + value), 0) - gold; // what the game's own set_gold will make of it
+        // What the game asks for, and what its own set_gold will make of it (never below 0). They differ for a purchase the game
+        // decided while the pool was higher (a shop basket, the carpenter's popup: another player spent in between). The goods
+        // are handed over already, so the pool is charged the whole price and what it cannot pay becomes debt.
+        var full = floor(gold + value) - gold;
+        var eff = max(full + gold, 0) - gold;
         // The first gold change of an end-of-day sequence is the shipping payout (sell_shipping_bin_items runs right after
         // end_of_day_sequence is set). The host sells the shared bins once; a guest's copy of the same sale is dropped.
         var sequence = ARI.end_of_day_sequence == true;
@@ -126,17 +130,17 @@ function mistrimulti_wallet_gold_delta(value, ctx) {
         if (payout) __mistrimulti_wallet_count_sale(w, r.mode == "join");
         if (r.mode == "join") {
             if (payout) return 0;
-            if (eff != 0) {
+            if (full != 0) {
                 var last = array_length(w.queue) - 1;
-                if (last + 1 >= MISTRIMULTI_WALLET_QUEUE) w.queue[last] = w.queue[last] + eff; // a long outage: merge the newest
-                else array_push(w.queue, eff);
+                if (last + 1 >= MISTRIMULTI_WALLET_QUEUE) w.queue[last] = w.queue[last] + full; // a long outage: merge the newest
+                else array_push(w.queue, full);
                 __mistrimulti_wallet_flush(w);
             }
             return eff;
         }
         if (!__mistrimulti_wallet_open(w)) return undefined;
         var before = w.pool;
-        __mistrimulti_wallet_apply(w, eff);
+        __mistrimulti_wallet_apply(w, full);
         w.dirty = true;
         return w.pool - before; // the game ends up exactly at the pool, debt payments included
     } catch (e) {
