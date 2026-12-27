@@ -62,6 +62,16 @@ host's character. A world this player has played as a guest is listed in the cha
 A downloaded world in which this player never got a character is not in the cache and is not told apart (test:
 `tests/test_menu.py` `test_continue_world_is_the_hosts_own`). Load Game > Multiplayer still lists every world.
 
+**A guest's Load menu.** Load Game > Multiplayer > Join opens the game's Load menu, which lists every save of the multiplayer
+folder as its own entry (`Setup.gml`; each journal save is its own file, `Interact.gml`): older downloads of the same host's
+world and other hosts' worlds as well. Only the save just downloaded is the host's world as it is now: another world was left
+2 s later with words about the host starting a new world, an older copy was played days behind the host (the clock then only
+warns, `docs/SYNC-CLOCK.md`). The guest's choice must be the newest save of the world the launcher reported (`dw`, the same save
+New Game's join enters); any other entry shows "This save is not the host's world as it is now. Choose the newest save of
+"<farm>" ..." and the Load menu stays (`mistrimulti_savespace_hosts_save`). With no world reported (an older launcher) any save
+is entered, as before (test: `tests/test_menu.py` `test_guest_load_menu_enters_only_the_downloaded_world`). The old copies
+themselves stay on disk.
+
 **Game version.** A guest enters the host's world only when the save was written by the same game version
 (`mistrimulti_savespace_version_ok`, both entries: New Game > Multiplayer > Join and the Load menu). The game itself refuses a
 save of a newer version with "Invalid Save" ("there is an issue with this save", `patch_save` in `Patches.gml`), which tells the
