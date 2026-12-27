@@ -90,6 +90,6 @@ is allowed, and a late answer is still honoured).
 ## Tests
 
 ```sh
-python3 tests/test_fishtrap.py         # 14 scenarios, about a minute
+python3 tests/test_fishtrap.py         # 15 scenarios, about a minute
 python3 tests/mutate_fishtrap.py       # 17 mutations of the GML, each must fail a test
 ```

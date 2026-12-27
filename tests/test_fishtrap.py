@@ -647,6 +647,30 @@ def test_waiting_for_host():
     print("PASS: before the host's trap has arrived a guest's press waits and asks nothing")
 
 
+def test_joining_mid_day():
+    """The joiner's world is the host's morning save (docs/SYNC-GUESTSAVE.md, Joining mid-day): a trap the host baited while it
+    played alone (nobody connected, mask 0) reaches the guest when it joins."""
+    world = make_world(13, guests=1)
+    host, g1 = games(world)
+    world.net.partition(0, 1)
+    world.run(1500)
+    assert host.node.rt["mask"] == 0
+    host.node.held = BAIT_U
+    assert press(host, "misc_local/add_bait") is None
+    world.run(1000)
+    assert g1.node.trap() == (None, None) and not g1.node.rt["fishtrap"]["synced"]
+    world.net.partition(0, 1, False)
+    settle(world)
+    assert g1.node.rt["fishtrap"]["synced"] and g1.node.trap() == host.node.trap() == (5000, "uncommon"), g1.node.trap()
+    advance(world, DAY)
+    assert press(g1, "misc_local/open") is False
+    settle(world)
+    assert host.node.trap() == (None, None) and any(i in YIELD_ITEMS for i in g1.node.inv)
+    check_same(world, "mid-day join")
+    clean(world, "mid-day join")
+    print("PASS: a trap baited before anyone joined reaches a guest that joins mid-day")
+
+
 def test_int64_clock():
     world = start_world(20)
     host, g1, g2 = games(world)
@@ -702,7 +726,7 @@ def test_int64_item_ids():
 
 TESTS = [test_int64_item_ids, test_int64_clock, test_guest_baits_host_applies_once, test_refusal_costs_nothing, test_open_by_guest_and_by_host, test_two_players_race,
          test_lossy_rounds, test_guest_drop_mid_request, test_old_answer_after_outage, test_host_restart, test_expired_answer_is_claimed,
-         test_hostile_requests_and_state, test_host_and_single_player_untouched, test_waiting_for_host]
+         test_hostile_requests_and_state, test_host_and_single_player_untouched, test_waiting_for_host, test_joining_mid_day]
 
 
 def main():
