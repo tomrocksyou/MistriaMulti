@@ -39,7 +39,7 @@ def vec(x, y):
 
 # name, category, prototype fields
 OBJECTS = [
-    ("turnip", "Crop", dict(size=2, harvest="turnip", count=1, max_stage=4, regrow=False)),
+    ("turnip", "Crop", dict(size=2, harvest="turnip", count=1, max_stage=4, regrow=False, seasons=[True, False, False, False])),
     ("strawberry", "Crop", dict(size=2, harvest="strawberry", count=2, max_stage=4, regrow=True)),
     ("mushroom", "Crop", dict(size=2, harvest="mushroom", count=1, max_stage=1, regrow=False)),
     ("oak", "Tree", dict(minimum_quality=0, stump_id="oak_stump", hp=[2, 3, 4, 6, 8])),
@@ -124,7 +124,7 @@ class Grid:
             dims=vec(size, size), location_id=loc, dyn_index=None, is_setup=False,
             node_object_id=gml.GArray([None] * n), node_parent=gml.GArray([None] * n),
             node_terrain_kind=gml.GArray([1] * n), node_terrain_ground_kind=gml.GArray([GROUND["Grass"]] * n),
-            node_flags=gml.GArray([1] * n),
+            node_flags=gml.GArray([1] * n), lost_items=gml.GArray(),
             try_node_index_for_cell=self.index, write_node_without_initializing=self.write_raw, write_node=self.write,
             initialize_node_renderer=self.draw)
 
@@ -423,6 +423,21 @@ class Engine:
 
     def doppel(self):
         return S(resolve=lambda: self.calls.append("resolve"))
+
+    def wilt_crops(self, season):
+        """Grid.gml wilt_crops (new_season, inside new_day): a farm crop that does not grow in the new season wilts; a ripe one
+        (can_interact) first drops its harvest, kept as the farm's lost items when the player is elsewhere (asleep at home)."""
+        g = self.grids[0]
+        for node in g.nodes():
+            proto = node["prototype"]
+            if proto.category_id != CAT["Crop"] or proto.seasons[season]:
+                continue
+            x, y, stage = node["top_left_x"], node["top_left_y"], node["stage"]
+            if self.can_interact(node):
+                g.struct["lost_items"].append(S(x=x * 8 + 4, y=y * 8 + 4, items=gml.GArray([proto.harvest] * proto.count)))
+            g.erase(node)
+            if stage != 0:
+                g.write(x, y, OBJ_ID["wilted_plant"])
 
     # -- the game's daily growth, run by whichever game executes it --
     def new_day(self):
@@ -1308,6 +1323,47 @@ def test_breakables_shared():
           "the host's new ones reach every guest")
 
 
+def calendar(node, day):
+    """Calendar.gml / Time.gml with one unit per day: 28 days a season, get_days is the day of the season."""
+    b = node.interp.builtins
+    b["CALENDAR"] = S(time=day, season=lambda: (b["CALENDAR"]["time"] // 28) % 4)
+    b["days"] = lambda n: n
+    b["get_days"] = lambda t: t % 28
+    b["Season"] = S(Spring=0, Summer=1, Fall=2, Winter=3, LEN=4)
+    b["ARI"]["end_of_day_sequence"] = False
+
+
+def test_season_end_yield_once():
+    """At a season change Grid.gml wilt_crops (new_season, inside new_day()) wilts the farm's crops that do not grow in the new
+    season, and a ripe one drops its harvest first: as the farm's lost items, found by whoever next enters the farm (and on a
+    Monday, which every season's first day is, moved into the player's own Lost and Found). Every game runs its own new_day(),
+    so every game dropped the harvest of the same crops: one ripe turnip left at the end of spring gave one turnip per player."""
+    world = setup_world(48, loss=0.03, jitter=30)
+    games = [world.games[i].node for i in range(3)]
+    for g in games:
+        calendar(g, 27)                                          # the last day of spring
+    world.run(5000)
+    assert_same(world, "initial")
+    for g in games:                                              # everybody goes to bed: the end-of-day sequence (EodMenu.gml)
+        g.interp.builtins["ARI"]["end_of_day_sequence"] = True
+    world.run(3000)
+    for g in games:                                              # each game's own new_day(): summer
+        g.interp.builtins["CALENDAR"]["time"] = 28
+        g.engine.wilt_crops(1)
+        g.engine.new_day()
+        g.call("mistrimulti_farm_new_day", S(total_days=29))
+        g.interp.builtins["ARI"]["end_of_day_sequence"] = False
+    world.run(10000)
+    drops = [sum(len(e["items"]) for e in g.engine.grids[0].struct["lost_items"]) for g in games]
+    assert sum(drops) == 1 and drops[0] == 1, f"the ripe turnip's harvest per game (host, guests): {drops}"
+    for g in games:
+        assert g.engine.at(0, 2, 6)["object_id"] == OBJ_ID["wilted_plant"] and g.engine.at(0, 4, 6)["object_id"] == OBJ_ID["wilted_plant"]
+        assert g.engine.at(0, 6, 6)["object_id"] == OBJ_ID["strawberry"], "a crop of every season wilted"
+    assert_same(world, "after the season change")
+    assert_clean(world)
+    print("PASS: a ripe crop that wilts at a season change gives its harvest once (the host's), not once per player")
+
+
 if __name__ == "__main__":
     import sys as _sys
     if len(_sys.argv) > 1:
@@ -1333,3 +1389,4 @@ if __name__ == "__main__":
     test_no_local_yield_while_the_host_is_lost()
     test_guest_growth_spell()
     test_breakables_shared()
+    test_season_end_yield_once()
