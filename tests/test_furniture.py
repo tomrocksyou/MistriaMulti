@@ -263,6 +263,56 @@ def test_rugs_and_pieces_on_tables():
           "the host's own rugs and stacked pieces shared, joiners see it all")
 
 
+def _big_table(world, x, y, side):
+    """The morning's save: a side x side table (every cell a child cell) with a 1x1 vase on each cell, in every game."""
+    for f in fakes(world):
+        f.node_protos()[O_DESK].size = G(x=side, y=side)
+        f.grids[HOME].write_node(x, y, O_DESK, 0)
+        for cx in range(side):
+            for cy in range(side):
+                assert f.grids[HOME].write_node(x + cx, y + cy, O_VASE, 0) is not None
+    return [(cx, cy) for cx in range(side) for cy in range(side)]
+
+
+def vases_on(fake, x, y, cells):
+    return sum(1 for cx, cy in cells if on_table(fake, x, y, cx, cy) == O_VASE)
+
+
+def test_many_pieces_on_one_table():
+    # Pick.gml takes the whole highest layer of a table in one swing. The game's biggest tables (furniture.toml: the 6x6 summer,
+    # fall, ladybug, dingy... tables) have 16 child cells, and 76 of its pieces are 1x1. The host took all 16 away, but every guest
+    # removed only the first 8 (the rest stayed on its table, gone on the host's), and the swinging guest was given only 16 items.
+    world = make_world(141, loss=0.1, dup=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    n1, n2 = world.games[1].node, world.games[2].node
+    stand(world, HOME)
+    cells = _big_table(world, 8, 8, 4)
+    settle(world, 3000)
+    assert [vases_on(f, 8, 8, cells) for f in (host, g1, g2)] == [16] * 3
+    swing(n1, 8, 8)
+    settle(world, 5000)
+    assert [vases_on(f, 8, 8, cells) for f in (host, g1, g2)] == [0] * 3, [vases_on(f, 8, 8, cells) for f in (host, g1, g2)]
+    assert g1.items.get(ITEM_VASE, 0) == 16, g1.items.get(ITEM_VASE, 0)
+    assert [obj(f, 8, 8) for f in (host, g1, g2)] == [O_DESK] * 3, "the table itself goes with the next swing"
+    # More pieces on one layer than one answer carries (no table of the game has that many cells): the host takes as many as
+    # every guest removes and the swinging guest is given, the rest with the next swing. Nothing is lost on the way.
+    world = make_world(142, loss=0.1, dup=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    n1, n2 = world.games[1].node, world.games[2].node
+    stand(world, HOME)
+    cells = _big_table(world, 8, 8, 6)
+    settle(world, 3000)
+    swing(n2, 8, 8)
+    settle(world, 5000)
+    left = [vases_on(f, 8, 8, cells) for f in (host, g1, g2)]
+    assert left[0] > 0 and left == [left[0]] * 3 and g2.items.get(ITEM_VASE, 0) == 36 - left[0], (left, g2.items.get(ITEM_VASE, 0))
+    swing(n2, 8, 8)
+    settle(world, 5000)
+    assert [vases_on(f, 8, 8, cells) for f in (host, g1, g2)] == [0] * 3 and g2.items.get(ITEM_VASE, 0) == 36
+    assert_clean(world)
+    print("PASS: a table with many pieces: every guest removes what the host took away, the swinging guest gets every item")
+
+
 def test_lossy_network_no_duplicates():
     for seed in range(140, 144):
         world = make_world(seed, loss=0.25, dup=0.25, jitter=80)
