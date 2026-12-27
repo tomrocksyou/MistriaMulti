@@ -332,8 +332,7 @@ function mistrimulti_seals_request(from, data, ctx) {
         sl.stats.rejected++;
         return { ok: false, why: "bad", st: __mistrimulti_seals_publish_state(sl) };
     }
-    var peer = r.peers[from];
-    var uid = is_struct(peer) ? peer[$ "uid"] : undefined;
+    var uid = mistrimulti_peer_uid(from);       // the identity bound to this install, not just the one its frame names
     if (!is_string(uid) || uid == "") return { ok: false, why: "bad", st: __mistrimulti_seals_publish_state(sl) };
     var s = data.s;
     var info = __mistrimulti_seals_info(sl, s);
