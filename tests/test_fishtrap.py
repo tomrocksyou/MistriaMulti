@@ -67,7 +67,7 @@ MUSEUM = GStruct(get_collection=lambda wing, name: GStruct(items=GArray([100, 10
 
 
 class FishNode(GmlNode):
-    extra_files = ("MistriMultiFishTrap.gml",)
+    extra_files = ("MistriMultiIdentity.gml", "MistriMultiFishTrap.gml")
 
     def builtins(self):
         self.inv = dict(START)
@@ -530,6 +530,40 @@ def test_expired_answer_is_claimed():
     print("PASS: an answer that expired from the host's cache: the yield is claimed from the host once")
 
 
+def test_parcel_is_not_claimed_under_another_identity():
+    """The host keeps the yield of an open whose answer may be lost as a parcel for the opener's identity (uid), claimed with
+    the open's request id (every guest sees that id in the host's result). A guest's frame names its identity, but that is only a
+    claim: on the host it counts while bound to the install the helper verified for that slot (docs/SECURITY.md, "Identity
+    binding"). A guest naming the opener's identity took the parcel, and the opener, whose answer had expired, got nothing."""
+    world = start_world(17, jitter=10)
+    host, g1, g2 = games(world)
+    host.node.rt["trust_bound"] = lambda slot, uid: uid == "local:%032x" % slot   # each slot's own identity is bound to it
+    host.node.held = BAIT_C
+    press(host, "misc_local/add_bait")
+    settle(world, 1500)
+    advance(world, DAY)
+    world.net.block(0, 1)                                                 # the answer does not come back for now
+    press(g1, "misc_local/open")
+    world.run(500)
+    assert host.node.trap() == (None, None)
+    rid = [k for k in g1.node.rt["fishtrap"]["pending"].keys()][0]
+    g2.node.rt["uid"] = g1.node.rt["uid"]                                 # g2's frames name g1's identity
+    world.run(1000)
+    g2.node.call("mistrimulti_event_request", "fishtrap_act", {"a": "claim", "w": rid})
+    world.run(1500)
+    assert len(host.node.rt["fishtrap"]["parcels"]) == 1, "a parcel was claimed under another player's identity"
+    g2.node.rt["uid"] = "local:%032x" % 2
+    g1.node.interp.call("mistrimulti_fishtrap_reply", 0, None, GStruct(id=rid, kind="fishtrap_act", lost=False, expired=True))
+    world.net.block(0, 1, False)
+    settle(world, 4000)
+    assert g1.node.sounds.count("SoundEffects/Tools/FishingRodRetract") == 1
+    yield_ok(sorted((i, n) for i, n in g1.node.inv.items() if i in YIELD_ITEMS), "common")
+    assert len(host.node.rt["fishtrap"]["parcels"]) == 0
+    check_records(world, "parcel identity")
+    clean(world, "parcel identity")
+    print("PASS: a parcel is claimed only by its opener's verified install, not by a guest naming the opener's identity")
+
+
 def test_hostile_requests_and_state():
     world = start_world(8, jitter=10)
     host, g1, g2 = games(world)
@@ -667,7 +701,7 @@ def test_int64_item_ids():
 
 TESTS = [test_int64_item_ids, test_int64_clock, test_guest_baits_host_applies_once, test_refusal_costs_nothing, test_open_by_guest_and_by_host, test_two_players_race,
          test_lossy_rounds, test_guest_drop_mid_request, test_host_restart, test_expired_answer_is_claimed,
-         test_hostile_requests_and_state, test_host_and_single_player_untouched, test_waiting_for_host]
+         test_parcel_is_not_claimed_under_another_identity, test_hostile_requests_and_state, test_host_and_single_player_untouched, test_waiting_for_host]
 
 
 def main():
