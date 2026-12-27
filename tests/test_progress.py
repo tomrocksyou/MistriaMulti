@@ -1047,6 +1047,47 @@ def test_wedding_and_family_plans_are_the_players():
           "record, a new character has none of the host's; an older record still loads")
 
 
+def test_break_up_choice_is_the_players():
+    """AriUtils.gml process_proposal writes the world fact disabled_break_up_content (disable_break_ups or
+    disable_break_up_letters, which the settings offer only before an engagement); the break-up letters of every ex
+    (letters.toml <npc>_break_up) and the exes' follow-up talks (break_up.c.toml) need it false. A guest's world copy holds
+    the host's: a guest who proposed with break-up letters turned off would get them after a rejoin, and a guest whose host
+    turned them off would not get its own."""
+    original = Engine.host_progress
+
+    def host_turned_them_off(self):
+        original(self)
+        self.facts["disabled_break_up_content"] = True
+    try:
+        Engine.host_progress = host_turned_them_off
+        world = make_world(33, guests=1)
+        host, alice = nodes(world)
+        world.run(4000)
+        assert wait_ready(world, alice) is True
+        assert alice.engine.facts.get("disabled_break_up_content") is False, "a new character has the host's break-up choice"
+        alice.engine.facts["cara_is_ex"] = True                # its own proposal, break-up letters on
+        alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])
+        world.run(12000)
+        alice2, creating = rejoin(world, 1)
+        assert creating is False and alice2.engine.facts.get("disabled_break_up_content") is False
+        no_errors(world)
+        Engine.host_progress = original
+        world = make_world(34, guests=1)
+        host, alice = nodes(world)
+        world.run(4000)
+        assert wait_ready(world, alice) is True
+        alice.engine.facts["disabled_break_up_content"] = True  # its own proposal, break-up letters off
+        alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])
+        world.run(12000)
+        alice2, creating = rejoin(world, 1)
+        assert creating is False and alice2.engine.facts.get("disabled_break_up_content") is True, \
+            "the guest's break-up choice is lost at a rejoin"
+        no_errors(world)
+    finally:
+        Engine.host_progress = original
+    print("PASS: the break-up choice made at a proposal is the player's: kept at a rejoin, not taken from the host")
+
+
 def test_migration_from_core_only_record():
     """A world from before this feature: the player has a core record and no progress record."""
     world = make_world(13)
@@ -1633,6 +1674,7 @@ def main():
     test_returning_guest_identities_and_slots()
     test_gift_facts_are_the_players()
     test_wedding_and_family_plans_are_the_players()
+    test_break_up_choice_is_the_players()
     test_migration_from_core_only_record()
     test_crash_between_checkpoints()
     test_progress_answers_survive_a_drop()
