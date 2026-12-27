@@ -86,6 +86,7 @@ class Mine:
         self.ladder = None
         self.ladder_alive = False
         self.reward_chest = None
+        self.arena = None             # the arena floor's fight: None, "ongoing" or "finished" (DungeonRunner.finished_enemy_floor)
         self.ladder_obj = S(x=0, y=0)
         self.player = S(x=40, y=40)
         self.in_mines = False
@@ -256,11 +257,27 @@ class Mine:
         self.ladder = (x, y)
         self.ladder_obj["x"], self.ladder_obj["y"] = x * 8, y * 8
 
-    def on_room_start(self):
-        """DungeonRunner.on_room_start: how many pieces the floor has and how many must fall."""
+    def on_room_start(self, impl=0):
+        """DungeonRunner.on_room_start: how many pieces the floor has and how many must fall. On an arena floor it also
+        writes the trapdoor's reward chest, locked (gold or silver by the game's own roll), and notes the day's arena."""
         total = len(self.monsters) * MONSTER_POINTS + sum(1 for n in self.nodes_ if n.get("ladder_candidate")) * OBJECT_POINTS
         self.runner["ladder_score_needed"] = max(1, int(total * (0.4 + 0.4 * self.rng.random())))
         self.runner["ladder_score"] = 0
+        if impl == 1:
+            renderer = S(image_speed=0, alive=True, sprite_index="opening", frames=0)
+            renderer["set_sprite"] = lambda spr: renderer.__setitem__("sprite_index", spr)
+            self.reward_chest = S(object_id=OBJ_ID["chest"], prototype=NODE_PROTOS[OBJ_ID["chest"]], top_left_x=0, top_left_y=0,
+                                  is_open=False, is_locked=True, renderer=renderer)
+            self.arena = "ongoing"
+            self.ari["has_seen_arena_level_today"] = True
+
+    def arena_end(self):
+        """Game.gml's step: the arena's last monster gone -> the arena_end scene opens the ladder, unlocks the reward chest and
+        opens it (Std.gml __setup_arena "chest_unlocked": breakable_open_chest)."""
+        if self.arena == "ongoing" and self.in_mines and not any(m.alive for m in self.monsters):
+            self.arena = "finished"
+            self.reward_chest["is_locked"] = False
+            self.open_chest(self.reward_chest)
 
     # -- entering and leaving, as the game's hooks see it ----------------------------------------------------------
     def enter_mines(self):
@@ -274,6 +291,7 @@ class Mine:
     def enter_floor(self, flr, side=False, impl=0):
         """on_dungeon_enter(): the floor's hooks around build_dungeon_room, then the runner's room start."""
         self.monsters = []
+        self.reward_chest, self.arena = None, None
         self.fresh_grid()
         self.ladder_alive = False
         self.ladder = None
@@ -286,11 +304,12 @@ class Mine:
         self.node.call("mistrimulti_dg_build_begin", ctx)
         self.build()
         self.node.call("mistrimulti_dg_floor_built", ctx)
-        self.on_room_start()
+        self.on_room_start(impl)
         self.raw = self.layout()
 
     def leave_mines(self):
         self.runner = None
+        self.reward_chest, self.arena = None, None
         self.monsters = []
         self.fresh_grid()
         self.set_location(HOME)
@@ -331,6 +350,7 @@ class Mine:
             self.node.call("mistrimulti_dg_monster_step", mon)
             if mon.hit_points <= 0:
                 self.die(mon)
+        self.arena_end()
 
     def die(self, mon):
         """The Dying state and its poof: drops, essence and xp for this game's player, then the instance goes. A sap
@@ -430,7 +450,8 @@ class Mine:
 
     def animate(self):
         """The chest renderer's animation-end callback (Breakables.gml): loot only if the sprite is still the opening one."""
-        for node in list(self.nodes_):
+        chest = self.reward_chest
+        for node in list(self.nodes_) + ([chest] if chest is not None and chest not in self.nodes_ else []):
             rd = node["renderer"]
             if rd["frames"] > 0:
                 rd["frames"] -= 1
@@ -1671,6 +1692,45 @@ def test_arena_floor_is_shared():
     print("PASS: the arena floor is shared: one record, shared health, one kill per monster, and it empties on every game")
 
 
+def test_arena_reward_once_a_day():
+    """The game offers the arena once a day (create_dungeon_itinerary: can_select_arena = !has_seen_arena_level_today, which
+    DungeonRunner.on_room_start sets) and its chest pays when the last monster is gone (Game.gml runs arena_end, whose
+    "chest_unlocked" opens it). The run's itinerary offers it to everybody, and a player can walk back into the run's arena
+    (up the ladder and down again while another player keeps the run, or by the elevator): there the cleared floor ran
+    arena_end again and the chest paid again, as often as the player liked."""
+    world = make_world(47, guests=2, jitter=30)
+    host, g1, g2 = nodes(world)
+    far(world)
+    floor_with(world, (0, 1), impl=1)
+    for k in sorted(positions(world.games[0])):
+        for slot in (0, 1):
+            c = copy_of(world.games[slot], k)
+            if c is not None:
+                world.games[slot].node.mine.strike(c, 99)
+    world.run(6000)
+    assert [n.mine.items.get("loot", 0) for n in (host, g1)] == [1, 1], "each player in the arena has its reward"
+    # A player who had no arena today arrives at the cleared one: its own reward, as before.
+    go(world, 2, 3, ms=300, impl=1)
+    wait_live(world, (2,))
+    world.run(4000)
+    assert g2.mine.items.get("loot", 0) == 1, g2.mine.items
+    # g1 goes up to the surface and back down to the run's arena (the host keeps the run alive).
+    g1.mine.leave_mines()
+    world.run(1500)
+    run = dg(host)["run"]
+    go(world, 1, 3, ms=300, impl=1)
+    assert dg(g1)["my_run"] == run
+    wait_live(world, (1,))
+    world.run(4000)
+    assert g1.mine.arena == "finished", "the cleared arena ends on arrival, as before (the ladder opens)"
+    assert g1.mine.items.get("loot", 0) == 1, ("a second arena today pays nothing", g1.mine.items)
+    chest = g1.mine.reward_chest
+    assert chest["is_open"] and chest["renderer"]["sprite_index"] == "open" and chest["renderer"]["image_speed"] == 0
+    assert [n.mine.items.get("loot", 0) for n in (host, g2)] == [1, 1]
+    clean(world, "arena once a day")
+    print("PASS: an arena's reward chest pays a player once a day; walking back into the run's arena opens an empty chest")
+
+
 def special_floor(world, slot, flr):
     mine = world.games[slot].node.mine
     mine.room_override = "special"
@@ -2020,7 +2080,7 @@ TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_tw
          test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_different_rooms_are_not_shared, test_hostile_input,
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,
          test_stream_budget_and_rotation, test_silent_authority_and_hostile_streams, test_kills_while_following,
-         test_arena_floor_is_shared, test_special_rooms_keep_the_run, test_special_room_after_host_restart,
+         test_arena_floor_is_shared, test_arena_reward_once_a_day, test_special_rooms_keep_the_run, test_special_room_after_host_restart,
          test_projectiles_are_seen_by_everybody, test_hostile_projectile_streams, test_projectile_failures_stay_contained,
          test_monsters_born_on_the_floor_are_shared,
          test_children_survive_a_host_restart, test_lost_host_unshares_the_floor_in_the_real_tick]
