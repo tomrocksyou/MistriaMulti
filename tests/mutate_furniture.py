@@ -24,6 +24,8 @@ MUTATIONS = [
      ["test_item_gone_before_a_placement_on_a_table_or_rug"]),
     ("the host does not say where it placed a piece", R, [('''pay: __mistrimulti_ranch_pay_item(d.it), at: at };''', '''pay: __mistrimulti_ranch_pay_item(d.it) };''')],
      ["test_item_gone_before_a_placement_on_a_table_or_rug"]),
+    ("a take-back removes a piece the game would not let go", R, [('''        if (t.node[$ "destructable"] == false) return __mistrimulti_ranch_no("refused");
+        var on = [];''', '''        var on = [];''')], ["test_refusals_and_hostile_requests"]),
     ("a take-back also takes what was put on the piece", R, [('''        if (array_length(on) > 0) return __mistrimulti_ranch_no("not_empty");
         layer = [{ node: t.node, grid: t.grid, d: 0 }];''', '''        layer = __mistrimulti_furn_layer(t);''')],
      ["test_item_gone_before_a_placement_on_a_table_or_rug"]),

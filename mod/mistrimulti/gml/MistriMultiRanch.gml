@@ -2547,7 +2547,9 @@ function __mistrimulti_ranch_do_pick(rc, d, from, rid) {
     if (__mistrimulti_furn_farm_owned(t.node) || !array_contains(t.node.prototype.placeable_locations, grid.location_id)) return __mistrimulti_ranch_no("refused");
     var layer = undefined;
     if (take_back) {
-        // The piece alone; never what was put on it meanwhile (someone else's, and nothing is given for a take-back).
+        // The piece alone; never what was put on it meanwhile (someone else's, and nothing is given for a take-back), nor one the
+        // game would not let go.
+        if (t.node[$ "destructable"] == false) return __mistrimulti_ranch_no("refused");
         var on = [];
         if (!t.rug && is_struct(t.node[$ "child_grid"])) __mistrimulti_furn_collect(t.node.child_grid, 1, on);
         if (array_length(on) > 0) return __mistrimulti_ranch_no("not_empty");
