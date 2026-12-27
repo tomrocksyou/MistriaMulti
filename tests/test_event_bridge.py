@@ -25,6 +25,7 @@ import time
 
 from event_sim import ModelNode
 import test_event_layer as checks
+import native_sandbox
 from test_transport import available_port
 
 ON_WINDOWS = os.name == "nt"
@@ -76,7 +77,10 @@ class Proxy(threading.Thread):
             timeout = 0.01 if not self.queue else max(0.0, min(0.01, self.queue[0][0] - time.monotonic()))
             ready, _, _ = select.select([self.front, self.back], [], [], timeout)
             for sock in ready:
-                data, address = sock.recvfrom(4096)
+                try:
+                    data, address = sock.recvfrom(4096)
+                except ConnectionResetError:    # Windows: an earlier send reached a closed port (the host helper restarting)
+                    continue
                 if sock is self.front:
                     self.guest = address
                     self.schedule(self.back, data, self.host)
@@ -156,7 +160,10 @@ class BridgeGame:
         if framed != self.last_frame:
             temp = self.bridge / "tx.tmp"
             temp.write_bytes(framed.encode("utf-8"))
-            os.replace(temp, self.bridge / "tx.frame")
+            try:
+                os.replace(temp, self.bridge / "tx.frame")
+            except PermissionError:     # Windows: the helper is reading tx.frame this instant; the next tick writes it again
+                return
             self.last_frame = framed
 
 
@@ -281,7 +288,7 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
     assert 2 <= args.guests <= 7
-    world = World(args.helper.resolve(), args.guests, args.seed)
+    world = World(native_sandbox.stage(args.helper)[0], args.guests, args.seed)
     traffic = {"pings": 3, "requests": 0.3, "blobs": 1, "blob_size": 30000, "defer": 0.1}
     results = []
     try:

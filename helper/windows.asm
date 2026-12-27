@@ -6,7 +6,7 @@ default rel
 %include "abi.inc"
 extern GetCommandLineW, CommandLineToArgvW, WideCharToMultiByte, MultiByteToWideChar
 extern GetTickCount64, GetStdHandle, CreateFileW, ReadFile, WriteFile, CloseHandle
-extern MoveFileExW, GetFileAttributesW, ExitProcess, LocalFree
+extern MoveFileExW, GetFileAttributesW, ExitProcess, LocalFree, GetEnvironmentVariableW
 extern WSAStartup, WSACleanup, socket, bind, ioctlsocket, closesocket
 extern recvfrom, sendto, WSAPoll, BCryptGenRandom
 
@@ -21,9 +21,12 @@ wsa_data resb 408
 poll_record resb 16
 platform_count resd 1
 from_length resd 1
+loopback_value resw 8
 section .data
 nonblocking dd 1
 tmp_suffix db '.tmp',0
+align 2
+loopback_name dw __utf16__('MISTRIMULTI_TEST_LOOPBACK'), 0
 
 section .text
 FN pl_args_init
@@ -109,6 +112,18 @@ FN pl_socket
 END_FN
 
 FN pl_bind
+    mov rbx, rcx
+    mov rsi, rdx
+    lea rcx, [loopback_name]
+    lea rdx, [loopback_value]
+    mov r8d, 8
+    call GetEnvironmentVariableW
+    test eax, eax
+    jz .bind
+    mov dword [rsi+4], 0x0100007F   ; tests on Windows: 127.0.0.1 only, so no firewall prompt
+.bind:
+    mov rcx, rbx
+    mov rdx, rsi
     mov r8d, 16
     call bind
     movsxd rax, eax

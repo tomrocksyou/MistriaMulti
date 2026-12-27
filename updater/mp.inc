@@ -1,6 +1,6 @@
 ; Multiplayer part of the manager window
 
-extern WSAStartup, socket, setsockopt, WSAPoll, recvfrom, sendto, closesocket, inet_addr
+extern WSAStartup, socket, setsockopt, WSAPoll, recvfrom, sendto, closesocket, inet_addr, bind
 extern GetAdaptersInfo, GetTickCount64, GetWindowTextW, MessageBoxW, DestroyWindow, SetFocus
 extern wsprintfA, lstrlenA, CoCreateGuid, UpdateWindow, GetModuleFileNameW
 extern GetTempPathW, WaitForSingleObject, TerminateProcess, DeleteFileW, GetEnvironmentVariableW, EnableWindow
@@ -44,6 +44,7 @@ WSTR mp_f_launcher, `"%s\\MistriMultiLauncher.exe" --steam `
 WSTR mp_e_local, "LOCALAPPDATA"
 WSTR mp_e_pf, "ProgramFiles"
 WSTR mp_e_extra, "MISTRIMULTI_SCAN_EXTRA"
+WSTR mp_e_loopback, "MISTRIMULTI_TEST_LOOPBACK"
 WSTR mp_e_openjoin, "MISTRIMULTI_OPEN_JOIN"
 WSTR mp_s_command, "%command%"
 WSTR s_scan, "--scan"
@@ -106,6 +107,7 @@ mp_sa_inherit resb 24
 mp_text resb 600
 mp_ascii resb 64
 mp_one resd 1
+mp_envbuf resw 8
 h_join resq 1
 h_list resq 1
 h_ed_ip resq 1
@@ -386,6 +388,23 @@ FN mp_scan
     lea r9, [mp_one]
     mov qword [rsp+32], 4
     call setsockopt
+    lea rcx, [mp_e_loopback]
+    lea rdx, [mp_envbuf]
+    mov r8d, 8
+    call GetEnvironmentVariableW
+    test eax, eax
+    jz .anyaddr
+    lea rdi, [mp_sa]
+    xor eax, eax
+    mov ecx, 16
+    rep stosb
+    mov word [mp_sa], 2
+    mov dword [mp_sa+4], 0x0100007F   ; tests on Windows: 127.0.0.1 only, so no firewall prompt
+    mov rcx, r12
+    lea rdx, [mp_sa]
+    mov r8d, 16
+    call bind
+.anyaddr:
     lea rdi, [mp_query]
     xor eax, eax
     mov ecx, 64

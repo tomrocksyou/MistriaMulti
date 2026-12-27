@@ -16,10 +16,16 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mmauth
+import native_sandbox
 import worldserver_cases
 
 on_windows = os.name == "nt"
 WINE = "/usr/lib/wine/wine64"
+# Windows asks the owner about the firewall for every new program path that opens a port on all addresses. So on Windows the
+# sandbox is always the same folder (C:\mmtest\lchtest, see tests/native_sandbox.py), and MISTRIMULTI_TEST_LOOPBACK makes the
+# launcher, the helper and the manager's scan bind 127.0.0.1 only. Wine and Linux runs keep a temporary folder and the default.
+LOOPBACK = native_sandbox.loopback()
+native_sandbox.prepare()
 launcher, helper, fake = (Path(a).resolve() for a in sys.argv[1:4])
 updater_exe = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
 fake_update = Path(sys.argv[5]).resolve() if len(sys.argv) > 5 else None     # build/fakeupdate.exe (the update tests)
@@ -32,7 +38,10 @@ def wpath(p):
 
 class Sandbox:
     def __init__(self):
-        self.root = Path(tempfile.mkdtemp(prefix="lchtest-"))
+        if on_windows:
+            self.root = native_sandbox.fresh()
+        else:
+            self.root = Path(tempfile.mkdtemp(prefix="lchtest-"))
         self.bin = self.root / "bin"
         self.game = self.root / "game"
         if on_windows:
@@ -63,7 +72,8 @@ class Sandbox:
         (self.mod / "launcher.cfg").write_text(text)
 
     def env(self):
-        extra = {"LOCALAPPDATA": str(self.local)} if on_windows else {}
+        # Windows: a release check started by a test asks a closed local port, never GitHub (curl.exe is the real one there)
+        extra = dict({"LOCALAPPDATA": str(self.local), "MISTRIMULTI_RELEASE_URL": "http://127.0.0.1:9/latest.txt"}, **LOOPBACK) if on_windows else {}
         return dict(os.environ, WINEDEBUG="-all", WINEPREFIX=os.environ.get("WINEPREFIX", "/tmp/wp"), **extra)
 
     def cmd(self, args):
@@ -136,6 +146,51 @@ def test_host():
         print("host: helper started, control.json written and disabled, exit code and args passed, solo saves backed up")
     finally:
         sb.cleanup()
+
+
+def bound(proto, port):
+    """The local addresses something has bound to `port` (TCP: listening sockets only): netstat on Windows, /proc/net under Wine."""
+    import socket
+    found = set()
+    if on_windows:
+        out = subprocess.run(["netstat", "-ano", "-p", proto], capture_output=True, text=True).stdout
+        for parts in (line.split() for line in out.splitlines()):
+            if len(parts) >= 4 and parts[0] == proto and parts[1].endswith(f":{port}") and (proto == "UDP" or parts[3] == "LISTENING"):
+                found.add(parts[1].rsplit(":", 1)[0])
+    else:
+        for parts in (line.split() for line in Path(f"/proc/net/{proto.lower()}").read_text().splitlines()[1:]):
+            address, _, hexport = parts[1].partition(":")
+            if int(hexport, 16) == port and (proto == "UDP" or parts[3] == "0A"):          # 0A: listening
+                found.add(socket.inet_ntoa(bytes.fromhex(address)[::-1]))
+    return sorted(found)
+
+
+def test_loopback_override():
+    """MISTRIMULTI_TEST_LOOPBACK (these tests set it on Windows): the launcher's discovery answer (UDP 7776) and world server
+    (TCP 7775) and the helper's game port are bound to 127.0.0.1 only, so a test run never makes Windows ask about the firewall.
+    Without it they are bound to all addresses, as a player's are; that half runs under Wine only (on Windows it would make
+    Windows ask)."""
+    cases = [("override", {native_sandbox.LOOPBACK_VAR: "1"}, ["127.0.0.1"])]
+    if not on_windows:
+        cases.insert(0, ("default", {}, ["0.0.0.0"]))
+    ports = (("UDP", 7776), ("TCP", 7775), ("UDP", 47853))
+    for label, extra, want in cases:
+        sb = Sandbox()
+        try:
+            sb.config("mode=host\r\nport=47853\r\n")
+            env = sb.env()
+            env.pop(native_sandbox.LOOPBACK_VAR, None)
+            env.update(extra)
+            proc = sb.steam(["--slow"], env=env)
+            assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists()), label
+            assert wait_for(lambda: all(bound(proto, port) for proto, port in ports)), (label, [bound(proto, port) for proto, port in ports])
+            for proto, port in ports:
+                assert bound(proto, port) == want, f"{label}: {proto} {port} bound to {bound(proto, port)}, not {want}"
+            finish(proc)
+        finally:
+            sb.cleanup()
+    print("loopback override: discovery, world server and the helper's port bound to 127.0.0.1 only with it"
+          + ("" if on_windows else ", to all addresses without it"))
 
 
 def test_join_and_identity_reuse():
@@ -266,9 +321,15 @@ def query_host(timeout=2.0, payload=None, port=7776):
     import socket
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(timeout)
+    start = time.monotonic()
     try:
         sock.sendto(payload if payload is not None else b"MSDQ\x01" + b"\x00" * 59, ("127.0.0.1", port))
         return sock.recvfrom(256)[0]
+    except ConnectionResetError:
+        # Windows reports a port nobody has bound yet (ICMP port unreachable) as a reset at once; Linux waits for the timeout.
+        # Wait it out here too, or a retry loop is over before the launcher has opened its responder.
+        time.sleep(max(0.0, timeout - (time.monotonic() - start)))
+        return None
     except OSError:
         return None
     finally:
@@ -321,7 +382,7 @@ def scan_with_updater(sb, extra="127.0.0.1"):
     out = sb.root / "scan.txt"
     if out.exists():
         out.unlink()
-    exe = str(updater_exe)
+    exe = str(sb.bin / "MistriMulti.exe")
     cmd = ([exe] if on_windows else ["xvfb-run", "-a", WINE, exe]) + ["--scan", wpath(out)]
     env = dict(sb.env(), MISTRIMULTI_SCAN_EXTRA=extra)
     subprocess.run(cmd, env=env, timeout=60, check=True, capture_output=True)
@@ -562,9 +623,7 @@ def test_helper_dies_with_launcher():
             beat[0] = hb
             return changed
         assert wait_for(beating, 10), "helper heartbeat not advancing"
-        if on_windows:
-            subprocess.run(["taskkill", "/F", "/IM", "MistriMultiLauncher.exe"], check=False, capture_output=True)
-        else:
+        if not on_windows:          # (on Windows proc is the launcher itself: never kill other MistriMultiLauncher.exe by name)
             pids = subprocess.run(["pgrep", "-f", "MistriMultiLauncher.exe.*--steam"], capture_output=True, text=True).stdout.split()
             for pid in pids:
                 if int(pid) != os.getpid():
@@ -633,7 +692,7 @@ def port_free_udp(port):
     import socket
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.bind(("0.0.0.0", port))
+        s.bind(("127.0.0.1" if LOOPBACK else "0.0.0.0", port))
         return True
     except OSError:
         return False
@@ -770,7 +829,7 @@ def test_menu_scan_and_addresses():
         finish(proc)
         # this computer's addresses (MistriMulti.exe --addrs): valid dotted addresses only, one per line
         out = sb.root / "addrs.txt"
-        exe = str(updater_exe)
+        exe = str(sb.bin / "MistriMulti.exe")
         subprocess.run(([exe] if on_windows else ["xvfb-run", "-a", WINE, exe]) + ["--addrs", wpath(out)], env=sb.env(), timeout=60, check=True, capture_output=True)
         assert out.exists()
         for line in out.read_text().splitlines():
@@ -1134,6 +1193,9 @@ def test_release_check_cache():
 
 def test_release_check_with_curl():
     """The launcher runs %SystemRoot%\\System32\\curl.exe (here build/fakecurl.exe, which writes "version 0.4.7" to the -o file and its own command line to <file>.args)."""
+    if on_windows:
+        print("release check with curl: skipped on Windows (the launcher runs the real System32 curl.exe there; Wine only)")
+        return
     sys32 = Path(os.environ.get("WINEPREFIX", "/tmp/wp")) / "drive_c" / "windows" / "system32"
     curl = sys32 / "curl.exe"
     shutil.copy(fake_curl, curl)
@@ -1179,7 +1241,7 @@ def test_release_check_with_curl():
     print("release check (Windows): curl.exe from System32 with the quiet, bounded arguments; the answer is published and remembered for a day; the override is honoured")
 
 
-ALL = [test_host, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune, test_configure, test_fuzz,
+ALL = [test_host, test_loopback_override, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune, test_configure, test_fuzz,
        test_discovery_responder, test_scan, test_world_server, test_world_info, test_guest_refreshes_world, test_helper_dies_with_launcher, test_password,
        test_menu_standby, test_menu_host_and_stop, test_menu_scan_and_addresses, test_menu_join, test_menu_join_world_info, test_menu_world_note_lifetime, test_menu_command_validation,
        test_menu_helper_missing, test_menu_overrides_launcher_cfg,

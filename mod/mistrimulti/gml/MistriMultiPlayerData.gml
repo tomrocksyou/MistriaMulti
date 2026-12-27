@@ -16,8 +16,8 @@ function mistrimulti_player_data_initialize() {
 }
 
 // The places outside ARI.inventory that hold the player's items now: a menu's cursor (InventoryMenu.hand), the museum's
-// Donate basket and a seal tablet's offering slots, temporary inventories whose items the player gets back when the menu
-// closes. Only those with items in them.
+// Donate basket and a seal tablet's offering slots, temporary inventories whose items the player gets back when the menu closes
+// (the tablet's Offer gives them back too on a guest, MistriMultiSeals.gml). Only those with items in them.
 function mistrimulti_player_menu_items() {
     var held = [];
     var menus = ANCHOR.open_menus;

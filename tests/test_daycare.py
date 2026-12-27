@@ -78,6 +78,41 @@ def withdraw(fake, idx, dyn):
     return a
 
 
+def game_remove(fake, idx):
+    """DAYCARE.remove(idx) as the game has it (List.gml): with one animal in the list it removes that one, whatever idx is; with
+    more, an index outside the list stops the game with an error."""
+    if len(fake.daycare) == 1:
+        return fake.daycare.pop(0)
+    assert idx is not None and 0 <= idx < len(fake.daycare), f"the game stops with an error: DAYCARE.remove({idx}) of {len(fake.daycare)}"
+    return fake.daycare.pop(idx)
+
+
+def menu_take_out(fake, a, dyn):
+    """The daycare menu's take-out for the animal its button was drawn with (DaycareMenu.gml), in the list or not: the chosen
+    barn's stable.register(animal), then DAYCARE.remove(DAYCARE.find_lazy(animal))."""
+    building = next(b for b in fake.buildings if b.dyn_index == dyn + fake.shift)
+    building.stable.register(a)
+    game_remove(fake, next((i for i, x in enumerate(fake.daycare) if x is a), None))
+
+
+def menu_put_in(fake, a):
+    """The daycare menu's put-in for the animal its button was drawn with: animal.stable.deregister(animal), DAYCARE.push(animal)."""
+    assert a.stable is not None, f"the game stops with an error: animal {a.idx} has left its barn (animal.stable is undefined)"
+    a.stable.deregister(a)
+    fake.daycare.append(a)
+
+
+def open_menu(fake):
+    """The player opens Hayden's daycare menu (ANCHOR.open_menus): its pages list the animals as they are now."""
+    menu = G(type=8)                  # Menu.Daycare
+    fake.menus.push(menu)
+    return menu
+
+
+def close_menu(fake, menu):
+    fake.menus.data.remove(menu)
+
+
 def ranch_debug(world, slot):
     return world.games[slot].node.call("mistrimulti_ranch_debug")
 
@@ -384,6 +419,82 @@ def test_hostile_daycare():
         assert game.node.call("mistrimulti_events_debug")["errors"] == 0
         assert not any("failed" in w for w in game.warnings), game.warnings
     print("PASS: hostile daycare requests and records change nothing and raise nothing")
+
+
+def test_list_changed_under_an_open_menu():
+    """The game's daycare menu draws its lists once and its buttons then move the very animals they were drawn with, without
+    looking again (DaycareMenu.gml). While a guest has it open the host's records (and the answer that puts a refused animal
+    back) wait until it is closed: otherwise a take-out removes another animal from DAYCARE (List.remove with one element) or
+    stops the game, a put-in stops the game on an animal that has left its barn, and the animal removed by mistake is then
+    reported as sold, whose refusal takes its price from the guest's gold. A host with the menu open refuses daycare moves and
+    sales for that moment instead."""
+    for seed in (73, 74):
+        world = make_world(seed, plan=PLAN, loss=0.05, jitter=30)
+        host, g1, g2 = fakes(world)
+        settle(world, 4000)
+        # 1. g1's menu lists Daisy (3001) and Bruno (3002) at Hayden's; g2 takes Daisy out meanwhile, then g1 presses its
+        #    button for her. She ends where g2 put her; Bruno stays (the same animal) and nobody pays anything.
+        menu = open_menu(g1)
+        daisy, bruno = g1.find_animal(3001, True), g1.find_animal(3002, True)
+        withdraw(g2, 3001, 13)
+        settle(world, 5000)
+        assert places(host)[3001] == B13, places(host)
+        menu_take_out(g1, daisy, 11)
+        settle(world, 5000)
+        close_menu(g1, menu)
+        settle(world, 10000)
+        assert places(host)[3001] == B13 and places(host)[3002] == DC, places(host)
+        assert_same(world, "a take-out from a list that changed meanwhile")
+        assert g1.find_animal(3002, True) is bruno, "Bruno was taken out of the daycare and made again"
+        # 2. g1's menu lists Bessie (1001) in barn 11; g2 puts her in the daycare meanwhile, then g1 presses its button for her.
+        menu = open_menu(g1)
+        bessie = g1.find_animal(1001)
+        deposit(g2, 1001)
+        settle(world, 5000)
+        assert places(host)[1001] == DC, places(host)
+        menu_put_in(g1, bessie)
+        settle(world, 5000)
+        close_menu(g1, menu)
+        settle(world, 10000)
+        assert places(host)[1001] == DC, places(host)
+        assert_same(world, "a put-in from a list that changed meanwhile")
+        # 3. g1's own move is refused while its menu is open (Ferdinand is expecting), and g1 presses the take-out its menu then
+        #    shows for him: the refusal's put-back waits, so the later move stands.
+        for f in fakes(world):
+            f.find_animal(1002).is_incubating = True
+        menu = open_menu(g1)
+        ferdinand = g1.find_animal(1002)
+        menu_put_in(g1, ferdinand)
+        settle(world, 5000)
+        assert any("expecting" in n for n in g1.notes), g1.notes
+        menu_take_out(g1, ferdinand, 13)
+        settle(world, 5000)
+        close_menu(g1, menu)
+        settle(world, 10000)
+        assert places(host)[1002] == B13, places(host)
+        assert_same(world, "a refusal while the menu is open")
+        for f in fakes(world):
+            f.find_animal(1002).is_incubating = False
+        # 4. The host has the menu open: a guest's daycare move and a sale are refused for that moment (the host's own menu
+        #    would otherwise act on a list that changed under it); once it is closed they go through.
+        menu = open_menu(host)
+        g1.notes.clear()
+        withdraw(g1, 3002, 11)
+        a = g2.find_animal(1002)
+        a.stable.deregister(a)
+        g2.gold += a.sell_value()
+        settle(world, 6000)
+        assert places(host)[3002] == DC and host.find_animal(1002) is not None, places(host)
+        assert any("using the daycare" in n for n in g1.notes), g1.notes
+        close_menu(host, menu)
+        settle(world, 8000)
+        assert_same(world, "moves refused while the host's menu was open")
+        withdraw(g1, 3002, 11)
+        settle(world, 8000)
+        assert places(host)[3002] == B11, places(host)
+        assert_same(world, "after the host closed its menu")
+        assert_clean(world)
+    print("PASS: a list changed under an open daycare menu: the right animal moves, none is lost or sold, nobody pays")
 
 
 def test_records_while_undecided():

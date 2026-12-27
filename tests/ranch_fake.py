@@ -149,6 +149,7 @@ class Fake:
         self.buildings = []
         self.daycare_list = make_list()       # the game's DAYCARE: animals at Hayden's, out of every barn
         self.daycare = self.daycare_list.data
+        self.menus = make_list()              # ANCHOR.open_menus: G(type=<Menu>) for a menu the player has open
         self.pet_state = G(name="Mochi", heart_points=0, has_eaten=False, has_been_pat=False, is_pet=True, idx=-1)
         self.pet_state.update(unlocked=lambda: True, pet_kind=lambda: 0)
         self.factories = make_list()
@@ -577,7 +578,7 @@ class Fake:
                 proto.animal_feed.tier + 1 if proto.animal_feed is not None else 1,
             "instance_destroy": lambda i: None, "instance_exists": lambda i: False, "instance_find": lambda o, n: G(cell_select=self.cell),
             "obj_ari": "obj_ari", "create_notification": lambda t: fake.notes.append(t),
-            "ANCHOR": G(wrap_for_local=lambda t: t), "clamp": lambda v, lo, hi: max(lo, min(hi, v)),
+            "ANCHOR": G(wrap_for_local=lambda t: t, open_menus=self.menus), "clamp": lambda v, lo, hi: max(lo, min(hi, v)),
             "real": lambda s: interp_real(s) if not isinstance(s, str) else float(s) if "." in s else int(s), "array_contains": lambda arr, v: v in arr,
             "irandom": lambda n: 0, "chance_percent": lambda p: False, "seasons": lambda s: 1000 * s, "days": lambda d: d,
             "CALENDAR": G(season=lambda: 1, day=lambda: 3), "total_days": lambda: self.day,

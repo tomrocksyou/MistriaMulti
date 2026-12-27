@@ -8,9 +8,10 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import native_sandbox
 import worldclient_cases
 
-exe = Path(sys.argv[1]).resolve()
+exe = native_sandbox.stage(sys.argv[1])[0]        # Windows: from the fixed test folder, binding 127.0.0.1 only (tests/native_sandbox.py)
 on_windows = os.name == "nt"
 WINE = "/usr/lib/wine/wine64"
 

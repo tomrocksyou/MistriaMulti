@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import mmauth
+import native_sandbox
 from test_transport import available_port, read_json, wait_until
 
 HEADER = struct.Struct("<4sHHIIIIIHHII")
@@ -60,7 +61,7 @@ def main():
             bridge = Path(tmp)
             port = available_port()
             destination = ("127.0.0.1", port)
-            command = [str(args.helper.resolve()), "join", str(port), "1", "a1b2c3d4", str(bridge),
+            command = [str(native_sandbox.stage(args.helper)[0]), "join", str(port), "1", "a1b2c3d4", str(bridge),
                        "127.0.0.1", str(host.getsockname()[1])]
             kwargs = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
             if os.name == "nt":

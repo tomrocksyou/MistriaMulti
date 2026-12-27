@@ -263,7 +263,9 @@ function mistrimulti_museum_give_request(from, data, ctx) {
         }
         array_push(out.done, { i: name, w: done.w, s: done.s, n: done.n });
         mm.completed++;
-        // What the reward popup will give the donor, into the donor's stored record too.
+        // What the reward popup will give the donor, into the donor's stored record too. consume_reward only builds item objects
+        // (Rewards.gml: LiveItem clones; a quest reward gives none, a purse is an item that holds its gold): nothing is given,
+        // paid or unlocked here on the host. The museum's rewards are items, crafting scrolls and cosmetics.
         try {
             for (var e = 0; e < entries.count(); e++) {
                 var items = consume_reward(entries.get(e));

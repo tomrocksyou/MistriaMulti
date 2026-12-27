@@ -176,7 +176,8 @@ crashes, quits or restarts, short outages, the character export/import and the r
 ## Updater checks
 
 `tests/test_updater.py` runs the assembly manager against a local HTTP server (under Wine with xvfb on Linux, directly on
-Windows). It always runs a COPY of the exe from a temporary folder, because the manager installs the tools next to itself.
+Windows). It always runs a COPY of the exe from a temporary folder, because the manager installs the tools next to itself (on
+Windows the fixed `C:\mmtest\lchtest\bin`, see "Native runs on Windows" below).
 Build with `sh scripts/build-updater.sh` (and `sh scripts/build-launcher.sh` for `fakegame.exe`, which stands in for MOMI):
 
 ```sh
@@ -220,6 +221,31 @@ being stopped when the launcher is killed, the host's discovery responder (valid
 (`MistriMulti.exe --scan <file>`, with `MISTRIMULTI_SCAN_EXTRA=<ip>` adding a target) against both a fake host and the real
 launcher. Build with `sh scripts/build-launcher.sh` and `sh scripts/build-updater.sh`. `python3 scripts/lint-asm.py .`
 rejects `[label+register]` addresses, which crash 64-bit Windows programs.
+
+### Native runs on Windows: no firewall questions
+
+Windows asks the owner about the firewall for every new program path that binds a port on all addresses. So on Windows every
+test that starts the native programs (`test_launcher`, `test_updater`, `test_world`, `test_transport`, `test_trust`,
+`test_packet_faults`, `test_event_bridge`; shared code in `tests/native_sandbox.py`):
+
+- sets `MISTRIMULTI_TEST_LOOPBACK=1` for the programs it starts. The Windows helper's game port, the launcher's discovery
+  answer (UDP 7776) and world server (TCP 7775), and the manager's scan socket then bind 127.0.0.1 only, which Windows never
+  asks about. Any non-empty value turns it on; it is off by default and never set by a player's launch, so real play binds all
+  addresses as before;
+- runs the programs from one fixed folder, `C:\mmtest\lchtest\bin` (emptied for every sandbox; `MISTRIMULTI_TEST_ROOT`
+  replaces `C:\mmtest`), the same absolute path for every run, worktree and checkout, so even a program that did bind all
+  addresses would be asked about once, not once per run;
+- holds `C:\mmtest\run.lock` for the whole run, so two native runs (which share the folder and ports 7775/7776) take turns.
+
+`test_launcher`'s `test_loopback_override` checks the binds: with the variable, 127.0.0.1 only; without it (under Wine only,
+since on Windows it would make Windows ask), all addresses. On Windows the launcher's release check is pointed at a closed local
+port (`MISTRIMULTI_RELEASE_URL`), so a test run never reaches GitHub, and `test_release_check_with_curl` (which needs a fake
+System32 `curl.exe`) runs under Wine only. `test_helper_dies_with_launcher` kills only its own launcher there, never every
+`MistriMultiLauncher.exe` by name. Wine and Linux runs are unchanged: temporary folders and the default binds.
+
+The fake game is a console program, so on Windows every game start opens a console window. A windowless copy for those runs:
+`nasm -f win64 tests/fakegame/fakegame.asm -o build/fakegame-gui.obj` and `link /subsystem:windows /entry:start /nodefaultlib
+/out:build/fakegame-gui.exe build/fakegame-gui.obj kernel32.lib`, then pass `build/fakegame-gui.exe` as the fake game.
 
 ## Linux launcher and manager checks
 

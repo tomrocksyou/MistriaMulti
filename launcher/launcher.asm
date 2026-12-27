@@ -26,6 +26,7 @@ WSTR s_configure, "--configure"
 WSTR s_direct, "--mistrimulti-direct"
 WSTR s_gameexe, "FieldsOfMistria.exe"
 WSTR e_local, "LOCALAPPDATA"
+WSTR e_loopback, "MISTRIMULTI_TEST_LOOPBACK"
 WSTR f_mod, "%s\FieldsOfMistria\mod_data\mistrimulti"
 WSTR f_saves, "%s\FieldsOfMistria\saves"
 WSTR f_cat, "%s%s"
@@ -128,6 +129,7 @@ disc_from resb 32
 disc_fromlen resd 1
 disc_buf resb 128
 disc_resp resb 64
+disc_envbuf resw 8
 wsadata resb 408
 old_mode resd 1
 old_player resd 1
@@ -1179,6 +1181,17 @@ FN stop_helper
 .d:
 END_FN
 
+FN disc_loopback
+    lea rcx, [e_loopback]
+    lea rdx, [disc_envbuf]
+    mov r8d, 8
+    call GetEnvironmentVariableW
+    test eax, eax
+    jz .d
+    mov dword [disc_from+4], 0x0100007F   ; tests on Windows: 127.0.0.1 only, so no firewall prompt
+.d:
+END_FN
+
 FN disc_start
     mov qword [disc_sock], 0
     cmp dword [cfg_mode], 1
@@ -1201,6 +1214,7 @@ FN disc_start
     rep stosb
     mov word [disc_from], 2
     mov word [disc_from+2], 0x601E
+    call disc_loopback
     mov rcx, rbx
     lea rdx, [disc_from]
     mov r8d, 16
@@ -1222,6 +1236,7 @@ FN disc_start
     rep stosb
     mov word [disc_from], 2
     mov word [disc_from+2], WF_PORT_NET
+    call disc_loopback
     mov rcx, r12
     lea rdx, [disc_from]
     mov r8d, 16

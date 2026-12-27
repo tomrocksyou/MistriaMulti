@@ -166,12 +166,19 @@ def storage_menu(left, hand):
     return GStruct(left=left.struct, left_menu=side, right_menu=side)
 
 
+def tablet_menu(st, staged, hand):
+    """obj_seal_tablet.interact_callback: a Storage menu over the tablet's own 4-slot staging inventory and the backpack."""
+    st.tablets.append(GStruct(inventory=staged.struct))
+    return GStruct(left_menu=GStruct(inventory=staged.struct, hand=hand.struct), right_menu=GStruct(inventory=st.bag.struct, hand=Bag().struct))
+
+
 def test_no_record_while_a_menu_holds_items():
     cases = {
         "the museum's Donate basket": lambda st, held: (storage_menu(held, Bag()), True),
         "the cursor in a chest, shipping bin or machine menu": lambda st, held: (storage_menu(Bag(), held), False),
         "the cursor in the backpack": lambda st, held: (GStruct(inventory=GStruct(hand=held.struct)), False),
         "the cursor in the renown chest": lambda st, held: (GStruct(inventory_ui=GStruct(hand=held.struct)), False),
+        "a seal tablet's offering slots": lambda st, held: (tablet_menu(st, held, Bag()), False),
     }
     for label, make in cases.items():
         it, st = holding_game()
@@ -193,7 +200,7 @@ def test_no_record_while_a_menu_holds_items():
         st.bag.names.append("turnip")
         st.menus.clear()
         assert len(checkpoints(it, st)) == 2, label + ": records resume"
-    print("PASS: no character record is taken while the museum basket or a menu's cursor holds an item")
+    print("PASS: no character record is taken while the museum basket, a seal tablet's offering slots or a menu's cursor holds an item")
 
 
 def test_menus_holding_nothing_do_not_stop_records():
@@ -201,6 +208,8 @@ def test_menus_holding_nothing_do_not_stop_records():
     chest = storage_menu(Bag("turnip"), Bag())            # a chest with things in it: they are the chest's
     st.menus.extend([chest, GStruct(inventory=Bag("x").struct)])   # a menu whose `inventory` is no InventoryMenu
     st.ledger = GStruct(menu_inst=storage_menu(Bag("lantern"), Bag()))   # a basket that is not open any more
+    st.tablets.append(GStruct(inventory=Bag().struct))                  # a seal tablet in the room, not open
+    st.menus.append(GStruct(left_menu=GStruct(inventory=Bag("turnip").struct, hand=Bag().struct)))   # a chest beside it
     assert len(checkpoints(it, st)) == 2
     print("PASS: an empty cursor, a chest's contents and a closed donation menu do not stop the records")
 
@@ -266,7 +275,7 @@ def restorable(it, st):
 
 def test_restore_while_a_menu_holds_items():
     """The connection drops for a moment while the menu is open: the host sends its record again, and that has the item."""
-    for label, basket in (("the Donate basket", True), ("the cursor", False)):
+    for label, basket in (("the Donate basket", True), ("the cursor", False), ("a seal tablet's offering slots", "tablet")):
         it, st = holding_game()
         restorable(it, st)
         for field in it.call("mistrimulti_player_stat_fields"):
@@ -274,9 +283,9 @@ def test_restore_while_a_menu_holds_items():
         st.bag.names[:] = ["hoe", "turnip"]
         record_text = checkpoints(it, st)[0]
         held = Bag()
-        menu = storage_menu(held, Bag()) if basket else storage_menu(Bag("hoe"), held)
+        menu = tablet_menu(st, held, Bag()) if basket == "tablet" else storage_menu(held, Bag()) if basket else storage_menu(Bag("hoe"), held)
         st.menus.append(menu)
-        if basket:
+        if basket is True:
             st.ledger = GStruct(menu_inst=menu)
         st.bag.names.remove("turnip")
         held.names.append("turnip")

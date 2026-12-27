@@ -1294,6 +1294,9 @@ function mistrimulti_progress_request(player, data) {
     if (data[$ "world"] != r.world_key || data[$ "uid"] != peer[$ "uid"] || !mistrimulti_valid_uid(data[$ "uid"])) return true;
     // Only the player the core handshake admitted (it refuses duplicate identities and the host's own).
     if (!is_struct(core) || core.uid != data.uid || core.epoch != peer.epoch) return true;
+    // ...and only while the slot still belongs to the install that identity is bound to (MistriMultiTrust.gml), as for the core record.
+    var bound = r[$ "trust_bound"];
+    if (bound != undefined && !bound(player, data.uid)) return true;
     var session = r.progress_sessions[player];
     // Answered already; asked again after a drop that may have lost the answer (again: true, or the host had dropped it), it is answered again.
     var prior = is_struct(session) && session.epoch == peer.epoch && session.uid == data.uid ? session : undefined;
@@ -1372,6 +1375,9 @@ function mistrimulti_progress_upload(player, text, meta) {
         var session = r.progress_sessions[player];
         if (!is_struct(peer) || !is_struct(session) || session.epoch != peer[$ "epoch"] || session.uid != peer[$ "uid"]) return true;
         if (meta[$ "peer_epoch"] != session.epoch || meta[$ "uid"] != session.uid || meta[$ "world"] != r.world_key) return true;
+        // Stored only while the slot still belongs to the install the record is bound to (as mistrimulti_player_receive_record).
+        var bound = r[$ "trust_bound"];
+        if (bound != undefined && !bound(player, session.uid)) return true;
         var revision = meta[$ "revision"];
         if (!is_real(revision) || revision < 0 || revision != floor(revision)) return true;
         var ack = { peer_epoch: session.epoch, world: r.world_key, revision: revision };

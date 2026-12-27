@@ -1271,6 +1271,44 @@ def test_protocol_abuse():
     print("PASS: skipped revisions, foreign identities/worlds/versions, malformed and forged messages are ignored; replays are idempotent")
 
 
+def test_progress_needs_the_bound_install():
+    """r.trust_bound (MistriMultiTrust.gml) says whether a slot still belongs to the install its records are bound to. As for
+    the core record (PlayerSync), the host stores a progress update and hands out a progress record only while it does: a slot
+    that changed hands under the same session (another install replaying the epoch) neither writes nor reads the record."""
+    world = make_world(19, guests=1)
+    host, alice = nodes(world)
+    world.run(4000)
+    wait_ready(world, alice)
+    world.run(9000)
+    revision = stored(host, ALICE)["revision"]
+    moved = {"slot": None}
+    host.rt["trust_bound"] = lambda slot, uid: int(slot) != moved["slot"]
+    answers = []
+    original = host.interp.functions["mistrimulti_progress_send"]
+    host.interp.functions["mistrimulti_progress_send"] = lambda kind, target, epoch, revision, data: (
+        answers.append((kind, int(target))), original(kind, target, epoch, revision, data))[1]
+    ok = {"v": 1, "uid": ALICE, "world": WORLD,
+          "sections": {"almanac": {"acquired": ["egg"], "sold": {}, "killed": {}, "legendary": [], "bans": []}}}
+    moved["slot"] = 1                                          # the helper now reports another install in slot 1
+    assert alice.call("mistrimulti_progress_send", "progress_update", 0, alice.rt["epoch"], revision + 1, alice.data(ok))
+    world.run(8000)
+    assert stored(host, ALICE)["revision"] == revision, "an update from a slot that changed hands was stored"
+    assert stored(host, ALICE)["data"]["sections"]["almanac"]["acquired"] == []
+    assert alice.call("mistrimulti_event_emit", "progress_request", {"world": WORLD, "uid": ALICE, "again": True}, 0)
+    world.run(6000)
+    assert ("progress_record", 1) not in answers, "the record was handed to a slot that changed hands"
+    # The bound install again: the same update is stored, the same request answered.
+    moved["slot"] = None
+    assert alice.call("mistrimulti_progress_send", "progress_update", 0, alice.rt["epoch"], revision + 1, alice.data(ok))
+    world.run(8000)
+    assert stored(host, ALICE)["revision"] == revision + 1
+    assert alice.call("mistrimulti_event_emit", "progress_request", {"world": WORLD, "uid": ALICE, "again": True}, 0)
+    world.run(6000)
+    assert ("progress_record", 1) in answers
+    no_errors(world)
+    print("PASS: progress is stored and handed out only while the slot belongs to the install the record is bound to")
+
+
 def test_flush_on_save():
     world = make_world(19)
     host, alice, bob = nodes(world)
@@ -1744,6 +1782,7 @@ def main():
     test_interrupted_host_write()
     test_refused_and_oversized_sections()
     test_protocol_abuse()
+    test_progress_needs_the_bound_install()
     test_flush_on_save()
     test_commit_and_rollback()
     test_newcomer_bag_goes_back_with_the_chests()
