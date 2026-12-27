@@ -1555,6 +1555,8 @@ function __mistrimulti_story_house_pass(st, morning) {
 // the host's alone; a new player keeps it only if the world depends on it (a world gate reads it, or it is part of the main or dragon
 // story, removes objects, or starts or advances a story quest). Otherwise the new player would never get the villager's heart
 // events (the game does not play a seen scene again, Mist.check_cutscene_eligible), and could not date a villager the host dated.
+// A scene that asks about the player's own romance is one too: the engagement tutorial (the engagement ring recipe), the dating
+// tutorial (the first date items) and the family planning dream (the Mystical Feather) ask is_dating or has_spouse and play once.
 function __mistrimulti_story_scene_romance(st, name) {
     if (!is_string(name) || !CUTSCENES.contains_key(name)) return false;
     // A villager's heart event is the viewer's even when a world gate reads it (the Dragonsworn Glade, Balor's room): what it
@@ -1563,10 +1565,25 @@ function __mistrimulti_story_scene_romance(st, name) {
     if (st.gate_scenes[$ name] == true) return false;
     var c = CUTSCENES.get(name);
     if (c.romantic_choice_warning == undefined && array_length(c.heart_level_changes) == 0
-        && c.test_target != SceneTestTarget.MarriageAndChildren) return false;
+        && c.test_target != SceneTestTarget.MarriageAndChildren && !__mistrimulti_story_asks_romance(c.requirements, 0)) return false;
     return c.test_target != SceneTestTarget.MainStory && c.test_target != SceneTestTarget.DragonStory
         && array_length(c.object_removals) == 0 && c.nuke == undefined && !__mistrimulti_story_quests_in(c.quest_to_start)
         && !(is_string(c.quest_to_progress) && __mistrimulti_story_quests_in([c.quest_to_progress]));
+}
+
+// Does a parsed requirement (an array indexed by Requirement) ask about the player's own romance or best friend, itself or in one
+// of its "or" groups? An array kind the data leaves out is an empty array (Requirements.gml, parse_requirements).
+function __mistrimulti_story_asks_romance(req, depth) {
+    if (!is_array(req) || array_length(req) != Requirement.LEN || depth > 4) return false;
+    var kinds = [Requirement.IsDatingSomeone, Requirement.IsDating, Requirement.IsSpouse, Requirement.IsPartner, Requirement.IsBestFriend,
+        Requirement.HasSpouse, Requirement.HasFiance, Requirement.HasBestFriend];
+    for (var i = 0; i < array_length(kinds); i++) {
+        var v = req[kinds[i]];
+        if (v != undefined && !(is_array(v) && array_length(v) == 0)) return true;
+    }
+    var any = req[Requirement.Or];
+    if (is_array(any)) for (var i = 0; i < array_length(any); i++) if (__mistrimulti_story_asks_romance(any[i], depth + 1)) return true;
+    return false;
 }
 
 // The cutscenes a new character starts with, from the host's history `names`: everything but the host's private romance scenes.

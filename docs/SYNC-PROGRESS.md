@@ -189,7 +189,12 @@ event kind (so an older host's message is not an error) and is ignored.
 has had its effects on the world), but **without the host's private romance scenes**: a cutscene with a romantic choice, a heart
 level change or the marriage-and-children test target, unless the world depends on it (a world gate reads it, it belongs to the main
 or dragon story, removes objects or starts or advances a story quest). Otherwise a guest could never see a heart event the host
-had seen, and could not date a villager the host dated. The story sync owns the classification and lends it to the progress
+had seen, and could not date a villager the host dated. A cutscene whose requirements ask about the player's own romance or best
+friend (`is_dating`, `is_dating_someone`, `is_partner`, `is_spouse`, `is_best_friend`, `has_spouse`, `has_fiance`, `has_best_friend`,
+also inside "or" groups) is one of them too: `engagement_tutorial` (the only source of the engagement ring recipe scroll),
+`elsie_dating_tutorial` (the Inn Menu and Picnic Set that unlock the first dates) and `great_bird_0` (the only source of the Mystical
+Feather that starts a child) play once (`cutscenes.toml`), so a new character who inherited the host's viewing could never craft a
+ring to propose, nor have a child. The story sync owns the classification and lends it to the progress
 records (`story_new_character_scenes` in the runtime); without it (or if it fails) the whole history is kept as before.
 
 ### Registry
@@ -409,7 +414,8 @@ record in multi-chunk blobs, and a section that fails to restore. It also needs 
 `python3 tests/test_event_layer.py` to keep passing. `python3 tests/test_romance.py` covers the same villager: two players date and
 marry them (lossy network), a guest marrying the host's spouse changes no host data and no other record, an old `romance_revoke`
 is ignored, rejoin and host restarts (records in any order), a first spouse leaving while the second is away, a new character
-without the host's romance scenes, and the farm house in `MistriMultiStory.gml`; `python3 tests/mutate_romance.py` breaks those
+without the host's romance scenes (heart events, and the engagement tutorial, dating tutorial and family planning dream), and the farm
+house in `MistriMultiStory.gml`; `python3 tests/mutate_romance.py` breaks those
 rules one at a time. None of this runs the real game.
 
 ## In-game checklist
@@ -437,7 +443,9 @@ Use two game installs (or one plus the `tests/test_live_game.py` peer), a host w
    the host's game (or has the bed if the host has no spouse); spouse dialogue, lunch, gifts and the kiss appear only for A and B.
    `mistrimulti.progress` on the host lists both under `spouses`. A divorces: the villager stays at the farm (B's spouse). A guest
    marries the host's spouse: the host's game still treats them as its spouse. A new guest of a host who has seen a villager's
-   heart events gets those heart events. The full farm check is in `docs/SYNC-STORY.md`, checklist 23 to 30. Dating or engaged is
+   heart events gets those heart events; of a host who is married, gets Elsie's dating tutorial (Inn Menu) once dating, the
+   engagement tutorial (ring recipe) at 10 hearts and the great bird dream (Mystical Feather) once married. The full farm check is
+   in `docs/SYNC-STORY.md`, checklist 23 to 30. Dating or engaged is
    not a spouse (`spouses` stays empty).
 9. **Children / pending child** of a guest survive a rejoin; `report_children_facts` shows the right facts.
 10. **Host save commit.** Guests play; the host sleeps (autosave). Check `commits/game-<id>-autosave_sav.json` exists and holds the
