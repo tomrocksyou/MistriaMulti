@@ -1239,7 +1239,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
         if (is_real(result[$ "val"]) && result.val != p.g) ARI.modify_gold(result.val - p.g);
         return true;
     }
-    if (p.a == "place") __mistrimulti_ranch_place_paid(rc, result[$ "rec"], result[$ "pay"], p[$ "item"]);
+    if (p.a == "place") __mistrimulti_ranch_place_paid(rc, result[$ "rec"], result[$ "pay"], p[$ "item"], result[$ "at"]);
     else if (is_struct(result[$ "pay"])) {
         if (!__mistrimulti_ranch_charge(result.pay, p[$ "item"])) __mistrimulti_ranch_say("You no longer had everything for that.");
         rc.charged++;
@@ -1276,8 +1276,9 @@ function __mistrimulti_ranch_unsure_check(rc, rec) {
 }
 
 // Guest: the host placed a piece for this player. If the item left the bag while the request was on its way (sold, put in a
-// chest), the piece is asked back (nb: nothing is given for it); otherwise it would stand in the world for free.
-function __mistrimulti_ranch_place_paid(rc, rec, pay, item) {
+// chest), the piece is asked back (nb: nothing is given for it); otherwise it would stand in the world for free. at: where the
+// host put it ({ tx, ty } its top-left in its own grid, p the tables it stands on), from the host's answer.
+function __mistrimulti_ranch_place_paid(rc, rec, pay, item, at = undefined) {
     if (!is_struct(pay)) return;
     rc.charged++;
     if (__mistrimulti_ranch_charge(pay, item)) return;
@@ -1286,7 +1287,14 @@ function __mistrimulti_ranch_place_paid(rc, rec, pay, item) {
         return;
     }
     var rg = NODE_PROTOTYPES[rec.o][$ "rug"] == true ? 1 : 0;
-    __mistrimulti_ranch_ask(rc, "", { a: "pick", l: rec.l, x: rec.x, y: rec.y, o: rec.o, tx: rec.x, ty: rec.y, rg: rg, nb: 1 }, {});
+    var back = { a: "pick", l: rec.l, x: rec.x, y: rec.y, o: rec.o, tx: rec.x, ty: rec.y, rg: rg, nb: 1 };
+    // A piece on a table lives in the table's child grid: the placement cell is the table's, and its corner is another one.
+    if (is_struct(at) && __mistrimulti_ranch_int(at[$ "tx"], 0, 4096) && __mistrimulti_ranch_int(at[$ "ty"], 0, 4096)) {
+        back.tx = at.tx;
+        back.ty = at.ty;
+        if (is_array(at[$ "p"])) back.p = at.p;
+    }
+    __mistrimulti_ranch_ask(rc, "", back, {});
     __mistrimulti_ranch_say("You no longer had it, so it was not placed.");
 }
 
@@ -2178,7 +2186,9 @@ function __mistrimulti_ranch_do_place(rc, d, from) {
             rec.dk = d.pk;
         }
         __mistrimulti_ranch_ledger_add(rc, grid, rec, node);
-        return { ok: true, rec: rec, pay: __mistrimulti_ranch_pay_item(d.it) };
+        // Where it really is (write_node puts a piece on a table into the table's child grid), for a take-back (place_paid).
+        var at = __mistrimulti_furn_where({ tx: node.top_left_x, ty: node.top_left_y }, node);
+        return { ok: true, rec: rec, pay: __mistrimulti_ranch_pay_item(d.it), at: at };
     }
     if (t == "b") {
         if (!is_real(d.l) || d.l != LocationId.Farm || proto.use != ItemUse.Blueprint || !__mistrimulti_ranch_int(d[$ "bp"], 0, Blueprint.LEN - 1) || proto.blueprint.blueprint != d.bp) return __mistrimulti_ranch_no("refused");
@@ -2341,6 +2351,21 @@ function __mistrimulti_furn_pick_target(grid, x, y) {
     return undefined;
 }
 
+// A placement taken back (__mistrimulti_ranch_place_paid, nb: 1): exactly the piece placed for the guest, by its top-left in its
+// own grid (p: the tables it stands on, rg: a rug). What a swing at the placement cell hits is the table under a piece on it,
+// or an object on a rug's corner: the host answered "gone" and the piece stayed, unpaid. Same fields as __mistrimulti_furn_pick_target.
+function __mistrimulti_furn_placed_at(grid, d) {
+    var g = __mistrimulti_furn_grid(grid, d[$ "p"]);
+    if (g == undefined || !__mistrimulti_ranch_int(d.tx, 0, g.dims.x - 1) || !__mistrimulti_ranch_int(d.ty, 0, g.dims.y - 1)) return undefined;
+    var ni = g.try_node_index_for_cell(d.tx, d.ty);
+    if (ni == undefined) return undefined;
+    var node = undefined;
+    if (d.rg == 1 && g.node_rug_id[ni] != undefined) node = g.node_rug_parent[ni];
+    else if (d.rg != 1 && g.node_object_id[ni] != undefined) node = g.node_parent[ni];
+    if (!is_struct(node) || object_id_to_object_category(node.object_id) != ObjectCategory.Furniture) return undefined;
+    return { furn: true, rug: d.rg == 1, node: node, grid: g, ni: ni };
+}
+
 // Everything standing on a table, at any height. [{ node, grid, d }] (d: 1 directly on the table)
 function __mistrimulti_furn_collect(g, depth, out) {
     if (depth > 4) return;
@@ -2457,12 +2482,22 @@ function __mistrimulti_ranch_do_pick(rc, d, from, rid) {
         || !__mistrimulti_ranch_int(d[$ "tx"], 0, grid.dims.x - 1) || !__mistrimulti_ranch_int(d[$ "ty"], 0, grid.dims.y - 1)
         || !__mistrimulti_ranch_int(d[$ "o"], 0, ObjectId.LEN - 1) || !__mistrimulti_ranch_int(d[$ "rg"], 0, 1)) return __mistrimulti_ranch_no("bad_request");
     if (!__mistrimulti_ranch_here(from, mistrimulti_room_of_grid(grid))) return __mistrimulti_ranch_no("not_here");
-    var t = __mistrimulti_furn_pick_target(grid, d.x, d.y);
+    var take_back = d[$ "nb"] == 1;
+    var t = take_back ? __mistrimulti_furn_placed_at(grid, d) : __mistrimulti_furn_pick_target(grid, d.x, d.y);
     if (t == undefined || !t.furn || t.rug != (d.rg == 1) || t.node.object_id != d.o || t.node.top_left_x != d.tx || t.node.top_left_y != d.ty) {
         return __mistrimulti_ranch_no("gone");
     }
     if (__mistrimulti_furn_farm_owned(t.node) || !array_contains(t.node.prototype.placeable_locations, grid.location_id)) return __mistrimulti_ranch_no("refused");
-    var layer = __mistrimulti_furn_layer(t);
+    var layer = undefined;
+    if (take_back) {
+        // The piece alone; never what was put on it meanwhile (someone else's, and nothing is given for a take-back).
+        var on = [];
+        if (!t.rug && is_struct(t.node[$ "child_grid"])) __mistrimulti_furn_collect(t.node.child_grid, 1, on);
+        if (array_length(on) > 0) return __mistrimulti_ranch_no("not_empty");
+        layer = [{ node: t.node, grid: t.grid, d: 0 }];
+    } else {
+        layer = __mistrimulti_furn_layer(t);
+    }
     if (layer == undefined) return __mistrimulti_ranch_no("refused");
     // The game takes the whole layer in one swing; its biggest tables have 16 child cells. Never more than every guest removes
     // and the requester is given: the host used to erase them all while guests applied 8 and the requester got 16 items.

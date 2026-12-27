@@ -17,8 +17,16 @@ R, H = "MistriMultiRanch.gml", "MistriMultiHearts.gml"
 MUTATIONS = [
     ("placement charged by item id only", R, [('''__mistrimulti_ranch_charge(pay, item))''', '''__mistrimulti_ranch_charge(pay))''')],
      ["test_placing_takes_the_very_item_placed"]),
-    ("a piece whose item was sold meanwhile stays placed", R, [('''    __mistrimulti_ranch_ask(rc, "", { a: "pick", l: rec.l''', '''    if (false) __mistrimulti_ranch_ask(rc, "", { a: "pick", l: rec.l''')],
+    ("a piece whose item was sold meanwhile stays placed", R, [('''    __mistrimulti_ranch_ask(rc, "", back, {});''', '''    if (false) __mistrimulti_ranch_ask(rc, "", back, {});''')],
      ["test_item_gone_before_the_placement_answer"]),
+    ("a take-back is aimed where a swing would hit", R, [('''    var t = take_back ? __mistrimulti_furn_placed_at(grid, d) : __mistrimulti_furn_pick_target(grid, d.x, d.y);''',
+                                                          '''    var t = __mistrimulti_furn_pick_target(grid, d.x, d.y);''')],
+     ["test_item_gone_before_a_placement_on_a_table_or_rug"]),
+    ("the host does not say where it placed a piece", R, [('''pay: __mistrimulti_ranch_pay_item(d.it), at: at };''', '''pay: __mistrimulti_ranch_pay_item(d.it) };''')],
+     ["test_item_gone_before_a_placement_on_a_table_or_rug"]),
+    ("a take-back also takes what was put on the piece", R, [('''        if (array_length(on) > 0) return __mistrimulti_ranch_no("not_empty");
+        layer = [{ node: t.node, grid: t.grid, d: 0 }];''', '''        layer = __mistrimulti_furn_layer(t);''')],
+     ["test_item_gone_before_a_placement_on_a_table_or_rug"]),
     ("a piece taken back is given to the bag", R, [('''    if (p.d[$ "nb"] == 1) return true;''', "")], ["test_item_gone_before_the_placement_answer"]),
     ('photo placed without its picture', R, [('if (__mistrimulti_photo_has(use.item)) __mistrimulti_photo_place', 'if (false) __mistrimulti_photo_place')],
      ['test_date_photo_placed_by_a_guest_keeps_its_picture']),
