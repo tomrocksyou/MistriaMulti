@@ -1264,9 +1264,11 @@ def test_growth_spell():
     world.run(3000)
     assert g2.engine.inventory == {"turnip": 1}, ("the grown turnip was not harvested", g2.engine.inventory)
     assert host.engine.at(0, 14, 12) is None
-    # A guest cannot grow cells far from where it stands.
+    # A guest cannot grow cells far from where it stands: the growth it reports there is put back.
     place(world.games[2], 18, 19)
-    g2.call("mistrimulti_event_request", "farm_act", S(a="grow", l=0, x=4, y=8))
+    far = list(g2.call("mistrimulti_farm_record", g2.engine.at(0, 4, 6)))
+    far[4], far[5] = 4, 4                                        # the crop's last stage and its day
+    g2.call("mistrimulti_event_request", "farm_act", {"a": "edit", "l": 0, "e": [["w", far]]})
     world.run(3000)
     assert host.engine.at(0, 4, 6)["stage"] == 2, "a grow request from far away was accepted"
     # The host's own spell reaches the guests (its scanner sees the growth).
