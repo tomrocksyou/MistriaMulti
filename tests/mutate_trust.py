@@ -64,6 +64,7 @@ MUTATIONS = [
     ("refusal does not ban", TRUST, "    mistrimulti_trust_deny(item.fp, item.name);\n", "", "gml", ["test_refuse_bans"]),
     ("hostile event data crashes the layer", EVENTS, "    var e = is_struct(frame) ? frame[$ \"ev\"] : undefined;\n    if (slot == r.id || !__mistrimulti_ev_valid(e)) return;",
      "    var e = frame[$ \"ev\"];\n    if (slot == r.id) return;", "gml", ["test_hostile_frames"]),
+    ("snapshot uid trusted by the features", TRUST, "    r.trust_bound = mistrimulti_trust_still_bound;\n", "", "gml", ["test_snapshot_uid_is_only_a_claim"]),
 ]
 
 
@@ -94,6 +95,7 @@ def build_helper(windows):
 def main():
     pick = sys.argv[1:]
     survived = []
+    built = False
     for name, rel, old, new, kind, tests in MUTATIONS:
         if pick and not any(p in name for p in pick):
             continue
@@ -101,6 +103,7 @@ def main():
         original = path.read_text()
         assert original.count(old) == 1, f"{name}: the text to mutate occurs {original.count(old)} times"
         path.write_text(original.replace(old, new))
+        built = built or kind != "gml"
         try:
             if kind == "helper":
                 exe = build_helper(False)
@@ -122,9 +125,10 @@ def main():
         print(("caught   " if caught else "SURVIVED ") + name, flush=True)
         if not caught:
             survived.append(name)
-    # leave the build directory with the real programs again
-    run(["sh", "scripts/build-linux.sh"])
-    run(["sh", "scripts/build-helper.sh"])
+    # leave the build directory with the real programs again (only GML mutations: nothing was rebuilt)
+    if built:
+        run(["sh", "scripts/build-linux.sh"])
+        run(["sh", "scripts/build-helper.sh"])
     if survived:
         print("\n%d mutation(s) survived: %s" % (len(survived), ", ".join(survived)))
         sys.exit(1)

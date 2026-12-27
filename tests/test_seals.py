@@ -656,7 +656,24 @@ def test_hostile_requests():
     print("PASS: hostile requests and states are refused and change nothing")
 
 
-TESTS = [test_guest_offer_applied_once, test_more_than_needed_and_refusals, test_lossy_network, test_race_for_the_last_slot,
+def test_offer_needs_the_bound_install():
+    """The uid in a snapshot is only a claim (docs/SECURITY.md): offers are remembered per player and key, and every guest sees the
+    keys in the broadcast answers. A guest whose snapshot names another player must not fill that player's ledger: that
+    player's next offer under the same key would be answered from it (paying what the impostor offered, or refused)."""
+    world = start(15)
+    host = world.games[0].node
+    # What MistriMultiTrust.gml answers: a slot's verified install is bound to that slot's own uid only.
+    host.rt["trust_bound"] = lambda slot, uid: uid == f"uid-{int(slot)}"
+    host.rt["peers"][2]["uid"] = "uid-1"                              # guest 2's snapshot claims to be guest 1
+    offer = gml.from_json({"k": "n1-1", "s": WATER, "it": [{"it": item_json(CORAL), "n": 1}]})
+    out = host.interp.call("mistrimulti_seals_request", 2, offer, gml.GStruct(id="x"))
+    assert out["ok"] is False, out
+    assert host_seal(world, WATER) == {}, host_seal(world, WATER)
+    assert not any(k.startswith("uid-1|") for k in host.rt["seals"]["led"].keys()), dict(host.rt["seals"]["led"])
+    print("PASS: a guest that claims another player's uid cannot offer in that player's name")
+
+
+TESTS = [test_offer_needs_the_bound_install, test_guest_offer_applied_once, test_more_than_needed_and_refusals, test_lossy_network, test_race_for_the_last_slot,
          test_completion_once_and_handover, test_guest_away_mid_request, test_guest_game_dies_mid_request,
          test_host_restart_lost_request, test_host_restart_rolls_back, test_host_restart_from_saved_ledger,
          test_join_sees_host_tablets_and_host_vanilla, test_single_player_untouched, test_guest_held_until_synced,

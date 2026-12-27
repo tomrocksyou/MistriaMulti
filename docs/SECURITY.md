@@ -135,6 +135,12 @@ receives its record at once) or **Shift+F7** to refuse and ban that install. Upl
 slot still reports the fingerprint the uid is bound to. Bindings live in `mod_data/mistrimulti/trust.json`
 (`{"v":1,"bound":{uid:{fp,name}},"denied":[...]}`). Limits: 4 identities per install, 256 bindings, 8 open approvals.
 
+The uid in a guest's snapshot is a claim too. The feature handlers that act for a player by uid ask the same check
+(`r.trust_bound`, `mistrimulti_trust_still_bound`) before they do: taking a request-board request (the taker's stored
+record gets the quest), a seal offer (remembered per player and key), the museum's and the fish trap's parcels (the
+answer of a request whose answer expired) and a gift (an item only its recipient may pick up). A slot whose verified
+install is not bound to the uid its snapshot names is refused there; items nobody owns stay free for everyone.
+
 A guest also remembers the host's fingerprint per hosted world (`known_hosts.json`). If a different host answers for the
 same world, the guest sends no record request and shows "the host's identity changed" until it presses F7.
 
@@ -189,6 +195,7 @@ in user space can.
 | The receive buffer had no room for the tag; the status buffer was 256 bytes against about 170 used | `packet_in`, `status_buffer` | Sized for the new maximum | covered by every test (a truncated datagram fails its tag) |
 | Reassembly arithmetic (fragment count, index, offset, bitmap, `bts`) | `receive_fragment` | Reviewed line by line: every index is checked against the declared length before a byte is copied; the 15-fragment bitmap fits a dword. No out-of-bounds access found. | `test_fuzz`: 3 700 random and correctly tagged malformed datagrams (every length 0..140 and 1150..1260, every handshake type at every length, impossible counts, indexes, lengths, slots, sequences and epochs) |
 | The TCP world server and the discovery responder read fixed-size requests only | `linux/launcher.asm`, `launcher/launcher.asm` | Existing tests (`fuzz`, `world server`, `discovery`) cover malformed requests. **Not changed:** the world server serves one connection at a time, so a client that connects and stalls can delay discovery and downloads (never game traffic) for the read timeout (3 s per read) | existing launcher tests |
+| A guest that put another player's uid in its snapshot could act as that player where a handler used the snapshot's uid: take a request in that player's name (written into that player's stored record), claim that player's museum or fish trap parcel (the reward or yield of a request whose answer expired, which the real player then never got), pick up a gift meant for that player, or fill that player's seal-offer ledger. Request ids are guessable (the stream id every frame shows, and a counter) | `MistriMultiRequests.gml`, `MistriMultiMuseum.gml`, `MistriMultiFishTrap.gml`, `MistriMultiDrops.gml`, `MistriMultiSeals.gml` | Those handlers act for a uid only while `r.trust_bound` says the slot's verified install is bound to it | `test_trust_gml` `test_snapshot_uid_is_only_a_claim`; `test_claim_needs_the_bound_install` (request board), `test_parcel_needs_the_bound_install` (museum, fish trap), `test_gift_needs_the_bound_install` (containers), `test_offer_needs_the_bound_install` (seals) |
 | **The world download (TCP 7775) sent the saved world to anyone who connected**, whatever the room password | `world_serve` in both launchers | The server runs a challenge and response first and sends nothing, not even "no world yet", to a client that cannot prove a join session's key (below). Old unauthenticated requests are refused at once | `tests/worldserver_cases.py` via `test_world_server` (both launchers), `test_world` / `test_world_linux` (both clients), `test_trust` `test_world_key*` (helpers), `test_menu` (end to end) |
 
 ## Setting the password

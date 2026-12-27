@@ -222,6 +222,10 @@ function mistrimulti_museum_give_request(from, data, ctx) {
     if (!r.enabled || r.mode != "host" || from == 0) return out;
     var peer = r.peers[from];
     var uid = is_struct(peer) && is_string(peer[$ "uid"]) ? peer.uid : "";
+    // The uid in a snapshot is only a claim: a guest that claims another player's (MistriMultiTrust.gml) gets nothing,
+    // neither that player's parcel nor a donation of its own.
+    var bound = r[$ "trust_bound"];
+    if (uid != "" && bound != undefined && !bound(from, uid)) return out;
     if (is_struct(data) && is_string(data[$ "w"])) {
         var parcels = __mistrimulti_museum().parcels;
         var parcel = uid == "" ? undefined : parcels[$ uid];

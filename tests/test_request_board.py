@@ -617,6 +617,32 @@ def test_hostile_claims():
     print("PASS: malformed or forged claims and states change nothing")
 
 
+def test_claim_needs_the_bound_install():
+    """The uid in a snapshot is only a claim (docs/SECURITY.md): a guest whose snapshot names another player must not take a request
+    in that player's name, which would write the quest into that player's stored record and give it the request."""
+    world = start_world(18, jitter=20)
+    host = world.games[0].node
+    g1 = world.games[1].node
+    # What MistriMultiTrust.gml answers: a slot's verified install is bound to that slot's own uid only.
+    host.rt["trust_bound"] = lambda slot, uid: uid == f"local:{int(slot):032x}"
+    board = host_board(world)
+    q = takeable(world)[0]
+    before = stored(world, 1)
+    host.rt["peers"][2]["uid"] = g1.rt["uid"]                       # guest 2's snapshot claims to be guest 1
+    out = host.interp.call("mistrimulti_requests_take_request", 2, gml.GStruct(q=q), gml.GStruct(id="x"))
+    assert out["ok"] is False, out
+    assert host_board(world) == board, "the request left the board for an impostor"
+    assert stored(world, 1) == before, "an impostor wrote a request into another player's record"
+    assert q not in json.loads(host.facts.get("mm_board_taken") or "{}"), host.facts
+    # The real guest 1 can still take it.
+    host.rt["peers"][2]["uid"] = world.games[2].node.rt["uid"]
+    g1.accept(q)
+    settle(world)
+    assert owners(world, q) == [1] and q not in host_board(world)
+    check(world, "impostor")
+    print("PASS: a guest that claims another player's uid cannot take a request in that player's name")
+
+
 def test_alone():
     world = make_world(17, guests=0)
     world.run(2000)
@@ -635,6 +661,7 @@ def test_alone():
 TESTS = [test_one_board_for_everyone, test_accept_takes_it_off_every_board_and_pays_once, test_two_accept_at_once,
          test_random_play_under_faults, test_guest_away_and_back, test_guest_drops_with_a_request, test_host_restart,
          test_stale_menu_never_breaks_the_list, test_crown_chain_for_the_world, test_story_quest_on_the_board, test_hostile_claims,
+         test_claim_needs_the_bound_install,
          test_alone]
 
 

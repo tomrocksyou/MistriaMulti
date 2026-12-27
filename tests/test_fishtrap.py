@@ -530,6 +530,38 @@ def test_expired_answer_is_claimed():
     print("PASS: an answer that expired from the host's cache: the yield is claimed from the host once")
 
 
+def test_parcel_needs_the_bound_install():
+    """The uid in a snapshot is only a claim (docs/SECURITY.md): a guest that puts another player's uid in its snapshot must not
+    claim that player's parcel (the yield of an open whose answer expired), which would leave the opener with nothing."""
+    world = start_world(17, jitter=10)
+    host, g1, g2 = games(world)
+    # What MistriMultiTrust.gml answers: a slot's verified install is bound to that slot's own uid only.
+    host.node.rt["trust_bound"] = lambda slot, uid: uid == f"local:{int(slot):032x}"
+    host.node.held = BAIT_C
+    press(host, "misc_local/add_bait")
+    settle(world, 1500)
+    advance(world, DAY)
+    world.net.block(0, 1)                                                 # the opener's answer does not come back for now
+    press(g1, "misc_local/open")
+    world.run(500)
+    assert host.node.trap() == (None, None)
+    rid = [k for k in g1.node.rt["fishtrap"]["pending"].keys()][0]
+    # Guest 2 claims to be guest 1 (request ids are the stream, which every frame shows, and a counter) and asks for its parcel.
+    g2.node.rt["uid"] = g1.node.rt["uid"]
+    world.run(1000)
+    cid = g2.node.call("mistrimulti_event_request", "fishtrap_act", {"a": "claim", "w": rid})
+    g2.node.rt["fishtrap"]["pending"][cid] = GStruct(a="claim")
+    settle(world, 2000)
+    assert len(host.node.rt["fishtrap"]["parcels"]) == 1, "another guest took the opener's parcel"
+    assert not any(i in YIELD_ITEMS for i in g2.node.inv), g2.node.inv
+    g1.node.interp.call("mistrimulti_fishtrap_reply", 0, None, GStruct(id=rid, kind="fishtrap_act", lost=False, expired=True))
+    world.net.block(0, 1, False)
+    settle(world, 4000)
+    yield_ok(sorted((i, n) for i, n in g1.node.inv.items() if i in YIELD_ITEMS), "common")
+    assert len(host.node.rt["fishtrap"]["parcels"]) == 0
+    print("PASS: a guest that claims another player's uid cannot claim that player's fish trap parcel")
+
+
 def test_hostile_requests_and_state():
     world = start_world(8, jitter=10)
     host, g1, g2 = games(world)
@@ -666,7 +698,7 @@ def test_int64_item_ids():
 
 
 TESTS = [test_int64_item_ids, test_int64_clock, test_guest_baits_host_applies_once, test_refusal_costs_nothing, test_open_by_guest_and_by_host, test_two_players_race,
-         test_lossy_rounds, test_guest_drop_mid_request, test_host_restart, test_expired_answer_is_claimed,
+         test_lossy_rounds, test_guest_drop_mid_request, test_host_restart, test_expired_answer_is_claimed, test_parcel_needs_the_bound_install,
          test_hostile_requests_and_state, test_host_and_single_player_untouched, test_waiting_for_host]
 
 

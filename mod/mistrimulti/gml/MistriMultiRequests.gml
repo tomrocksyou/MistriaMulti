@@ -289,6 +289,10 @@ function mistrimulti_requests_take_request(from, data, ctx) {
     if (from != 0) {
         var peer = r.peers[from];
         uid = is_struct(peer) ? peer[$ "uid"] : undefined;
+        // The uid in a snapshot is only a claim: not in the name of a player the slot's verified install is not bound to
+        // (MistriMultiTrust.gml), whose stored record would get the quest.
+        var bound = r[$ "trust_bound"];
+        if (bound != undefined && mistrimulti_valid_uid(uid) && !bound(from, uid)) return out;
     }
     if (!mistrimulti_valid_uid(uid)) return out;
     var ledger = __mistrimulti_rb_ledger(b);

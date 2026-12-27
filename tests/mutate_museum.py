@@ -74,6 +74,8 @@ MUTATIONS = [
     ("host intercepted too", '''    if (!__mistrimulti_museum_on("join")) return undefined;''', '''    if (!__mistrimulti_runtime().enabled) return undefined;''',
      ["test_host_and_single_player_unchanged"]),
     ("hostile names accepted", '''    return MUSEUM_DATA.museum_items[id] ? id : undefined;''', '''    return id;''', ["test_refusal_returns_item"]),
+    ("a parcel for whoever claims the uid", '''    if (uid != "" && bound != undefined && !bound(from, uid)) return out;''', '''''',
+     ["test_parcel_needs_the_bound_install"]),
 ]
 
 original = GML.read_text(encoding="utf-8")

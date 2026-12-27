@@ -42,6 +42,8 @@ MUTATIONS = [
      ["test_guest_held_until_synced"]),
     ("guests never mirror the host", "    if (sl.known == \"\") return;\n    var want", "    return;\n    var want",
      ["test_guest_offer_applied_once"]),
+    ("an offer in another player's name", "    if (!is_string(uid) || uid == \"\" || (bound != undefined && !bound(from, uid))) {",
+     "    if (!is_string(uid) || uid == \"\") {", ["test_offer_needs_the_bound_install"]),
 ]
 
 raw = GML.read_bytes()

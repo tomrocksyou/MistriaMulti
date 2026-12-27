@@ -807,7 +807,37 @@ def test_expired_answer_is_claimed():
     print("PASS: a donation whose answer expired is claimed from the host once: items given up, reward and renown paid once")
 
 
-TESTS = [test_int64_item_ids, test_cancelled_menu_gives_items_back, test_reward_while_its_popup_waits, test_donate_waits_for_the_last_record, test_expired_answer_is_claimed, test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
+def test_parcel_needs_the_bound_install():
+    """The uid in a snapshot is only a claim (docs/SECURITY.md): a guest that puts another player's uid in its snapshot must not
+    take that player's parcel (the answer of a donation whose answer expired, set reward included)."""
+    world = make_world(82, inventory={1: {1: 1, 2: 1, 3: 1, 20: 1}, 2: {20: 1}})
+    host, g1, g2 = fakes(world)
+    # What MistriMultiTrust.gml answers: slot N's verified install is bound to uid uN only.
+    world.games[0].node.rt["trust_bound"] = lambda slot, uid: uid == f"u{int(slot)}"
+    node = world.games[1].node
+    world.net.block(0, 1)                                                 # the donor's answer does not come back for now
+    assert donate(world.games[1], [1, 2, 3]) == "asked"
+    world.run(500)
+    assert donated(host) == [1, 2, 3]
+    rid = debug(world, 1)["pending"]
+    # Guest 2 claims to be guest 1 (request ids are the stream, which every frame shows, and a counter) and asks for its parcel.
+    world.games[2].feature.frame = lambda: {"uid": "u1"}
+    world.run(1000)
+    world.games[2].node.call("mistrimulti_event_request", "museum_give", gml.GStruct(w=rid))
+    world.run(2000)
+    assert len(world.games[0].node.rt["museum"]["parcels"]) == 1, "another guest took the donor's parcel"
+    # The donor's answer has expired from the host's cache: it claims its parcel.
+    node.call("mistrimulti_museum_give_reply", 0, None, gml.GStruct(id=rid, kind="museum_give", lost=False, expired=True))
+    node.call("__mistrimulti_ev_forget", rid)
+    world.net.block(0, 1, False)
+    world.run(5000)
+    assert nz(g1.inv) == {20: 1, 30: 1}, ("the donor lost its reward to the impostor", nz(g1.inv))
+    assert nz(g2.inv) == {20: 1}, nz(g2.inv)
+    assert sorted(g1.renown) == [1, 2, 3], g1.renown
+    print("PASS: a guest that claims another player's uid cannot take that player's museum parcel")
+
+
+TESTS = [test_parcel_needs_the_bound_install, test_int64_item_ids, test_cancelled_menu_gives_items_back, test_reward_while_its_popup_waits, test_donate_waits_for_the_last_record, test_expired_answer_is_claimed, test_guest_donates, test_lossy_network, test_race_same_last_item, test_race_two_items, test_refusal_returns_item,
          test_guest_drops_mid_request, test_host_restart, test_rejoin_no_repeat_reward, test_host_and_single_player_unchanged,
          test_host_basket_race]
 
