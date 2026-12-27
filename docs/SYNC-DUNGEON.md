@@ -38,7 +38,7 @@ still has to be checked there. The Farm package leaves the mines out on purpose 
 | Different floors | Independent: a record per (run, floor). Players on different floors never see each other (the mines' room key carries the run and floor, `mistrimulti_room_key()`). |
 | Projectiles | **Seen by everybody, real only where they were fired.** Every game puts its own monsters' projectiles in its peer frame; the others draw them as harmless pictures (section "Monster projectiles"). |
 | Monsters born on the floor | **Shared.** The sap's children are announced by the game whose copy split, added to the record by the host and spawned in every game (section "Monsters born on the floor"). |
-| Not shared | Side rooms (treasure, ritual), fish and bugs, ground patches (the shroom's hot patch, the sap's sticky patch) and items spawned after the floor was built. The game's own rules apply there. The arena floor **is** shared (below); the seal, priestess and Seridia rooms have nothing to share but keep the run alive. |
+| Not shared | Side rooms (treasure, ritual), fish and bugs, ground patches (the shroom's hot patch, the sap's sticky patch) and items spawned after the floor was built. The game's own rules apply there. The arena floor **is** shared (below); the seal, priestess and Seridia rooms have nothing to share but keep the run alive, and so do the side rooms. |
 
 ## The run
 
@@ -319,7 +319,7 @@ keeps a ladder at its own place (rare; the record says where the others go).
 | The host game restarts | It knows nothing. Guests inside the mines see the new host (`on_peer`) and ask again with `rj`: a host nobody has used yet **adopts the run** the guests are in, the first of them founds each floor from what its room holds *now* (the dead stay dead), and the others reconcile. Requests in flight are reported lost by the event layer and are not replayed. |
 | A guest game restarts | A new event stream; it is a new player (a late arrival). |
 | The day changes | The host starts a new run. |
-| Player in a side room or the arena | That floor is the game's own; the player is not "on" a shared floor. |
+| Player in a side room (treasure, ritual) | That room is the game's own; the player is not "on" a shared floor, but is still in the run (`here` with `sp`, as in a seal room), so the run does not end under a player who is alone in the mines and stays there more than 5 s. Before, it did: the floor after the side room answered `stale`, and every floor below was that player's own, where nobody who came down later met it. |
 
 ## Events
 
@@ -477,7 +477,7 @@ MMAPI hook pages. In order of risk:
   and then come back from the record; a rock may be mined locally and then reappear).
 - **Seal, priestess and Seridia rooms** have no encounter to share (see "Boss, seal and priestess floors"): each player's tablet
   donations, altar items and cutscenes are their own, and the tablets' offerings are not shared. Only the run is kept alive.
-- **Side rooms** (treasure and ritual rooms, depending on perks) are per player.
+- **Side rooms** (treasure and ritual rooms, depending on perks) are per player; they only keep the run alive.
 - **Fish and bugs** in the mines are per player.
 - **Perks that affect combat** (`GenerousInDefeat`, `Treasured`, damage perks) work for the player who owns them, on their own
   copy; the host's accounting uses the damage reported, not the host's perks.
@@ -521,6 +521,7 @@ generator draws from the same `random_set_seed` the GML sets, so a missing or wr
 | projectile failures stay contained | The projectile list raising in one game: after 3 failures the projectiles stop there, its ghosts go, the mines' error count stays 0 and a kill still resolves once |
 | monsters born on the floor | 8 % loss: a follower's sap splits into three children with keys of their own; every game and the record have them; a late arrival gets them; they follow the authority; four simultaneous killing blows: one drop set each, ladder scores equal and unchanged; a sap the host kills splits the same way; forged adds (unknown species, ranges, a living or a dead monster's place) refused |
 | children after a host restart | The floor re-founded by a guest keeps its children as children; the new host's game spawns them; a kill is once and scores nothing |
+| side room keeps the run | A guest alone in the mines spends 12 s in a side room: the run lives, the floor after it is shared and the host meets the guest there; leaving the mines from a side room is noticed |
 | special rooms | Players inside a seal room keep the run for 12 s (longer than the empty-mine time), then go down and share the next floor; leaving the mines from a seal room is noticed; a restarted host adopts the run of a guest that is inside one |
 
 `python3 tests/mutate_dungeon.py` breaks the GML in 59 ways (a copy that may die by itself, a remote kill that pays, nobody credited,

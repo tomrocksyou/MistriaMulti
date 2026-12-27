@@ -74,6 +74,9 @@ MUTATIONS = [
     ("a special room is not announced", '''    mistrimulti_dg_special_send(d, false);
 }''', '''    d.errors = d.errors;
 }''', ["test_special_rooms_keep_the_run"]),
+    ("a side room lets the run end", '''        if (level[$ "is_side_room"] == true || (level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)) {
+            mistrimulti_dg_special_enter(d, flr);''', '''        if (level[$ "is_side_room"] == true || (level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)) {''',
+     ["test_side_room_keeps_the_run"]),
     ("the host does not count players in special rooms", '''        d.at[from] = { run: d.run, f: f, sp: true };''', '''        d.errors = d.errors;''', ["test_special_rooms_keep_the_run"]),
     ("leaving the mines from a special room is not noticed", '''(DUNGEON_RUNNER == undefined || ARI == undefined) && mistrimulti_dg_leave(d)''',
      '''false''', ["test_special_rooms_keep_the_run"]),

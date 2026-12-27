@@ -398,7 +398,11 @@ function mistrimulti_dg_build_begin(ctx) {
             mistrimulti_dg_special_enter(d, flr);
             return;
         }
-        if (level[$ "is_side_room"] == true || (level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)) return;
+        // a side room (treasure, ritual) or an unshared arena is this player's own, but the player is still inside the run
+        if (level[$ "is_side_room"] == true || (level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)) {
+            mistrimulti_dg_special_enter(d, flr);
+            return;
+        }
         d.f = flr;
         d.st = "build";
         d.key = mistrimulti_dg_floor_key(d.my_run, flr);
@@ -409,8 +413,8 @@ function mistrimulti_dg_build_begin(ctx) {
     }
 }
 
-// A seal room, the priestess's quarters or Seridia's chamber: static rooms with no monsters and no record. The host
-// is only told that this player is still inside the run, so the run does not end under a player who stays there.
+// A seal room, the priestess's quarters, Seridia's chamber or a side room: no record. The host is only told that this
+// player is still inside the run, so the run does not end under a player who stays there.
 function mistrimulti_dg_special_enter(d, flr) {
     d.sp = flr;
     mistrimulti_dg_special_send(d, false);
