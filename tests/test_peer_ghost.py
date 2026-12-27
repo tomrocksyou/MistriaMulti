@@ -335,6 +335,42 @@ def test_local_pose_sends_the_mount():
     print("PASS: a game sends the mount its character rides (sprites by name, LUT, frame, shadow, the rider's offset)")
 
 
+def test_ghost_is_as_visible_as_its_player():
+    """The game does not always draw its player fully: blinking after a hit (obj_ari iframe_can_invisible: par.alpha from the
+    hurtbox's ibounds), gone in the teleport (ari_teleport_to_room: par.alpha 0), and not at all once its end of day began
+    (obj_ari draw returns while ARI.end_of_day_sequence: a player who fainted in the mines waits there for the others). The ghost
+    was always drawn fully, so a fainted player stayed in the mines in everyone else's game until the day ended."""
+    peer = GStruct(room="farm", x=1, y=1, c=0, ba=BASE, ma=-1, al=0)
+    interp, ghost, par, step = make_ghost(peer)
+    interp.call("mistrimulti_update_peer", 0)
+    assert par.s["alpha"] == 0 and ghost["shadow"]["alpha"] == 0, ("the other player is drawn though its game hides it", par.s["alpha"])
+    peer["al"] = 0.35
+    interp.call("mistrimulti_update_peer", 0)
+    assert par.s["alpha"] == 0.35 and ghost["shadow"]["alpha"] == 0.35
+    del peer["al"]
+    interp.call("mistrimulti_update_peer", 0)
+    assert par.s["alpha"] == 1 and ghost["shadow"]["alpha"] == 1
+    for hostile, alpha in ((7, 1), (-3, 0), ("0", 1)):
+        peer["al"] = hostile
+        interp.call("mistrimulti_update_peer", 0)
+        assert par.s["alpha"] == alpha and not interp.warnings, (hostile, par.s["alpha"], interp.warnings)
+    print("PASS: the ghost is drawn as fully as its own game draws it (blinking after a hit, the teleport, the end of the day)")
+
+
+def test_local_pose_sends_how_visible_the_player_is():
+    interp, ari = local_pose({"pause": False, "textbox": None})
+    game = GStruct(end_of_day_sequence=False, mount=None)
+    interp.builtins.update({"ARI": game, "round": lambda v: int(v + 0.5)})
+    ari["par"]["alpha"] = 1.0
+    for alpha, eod, sent in ((1.0, False, None), (0.3, False, 0.3), (0.0, False, 0), (1.0, True, 0)):
+        ari["par"]["alpha"] = alpha
+        game["end_of_day_sequence"] = eod
+        frame = GStruct()
+        interp.call("mistrimulti_local_pose", ari, frame)
+        assert frame.get("al") == sent, (alpha, eod, frame)
+    print("PASS: a game sends how visible its character is (al), nothing while it is drawn fully")
+
+
 if __name__ == "__main__":
     test_odd_animation_numbers_do_not_restart_every_frame()
     test_two_identical_swings_both_play()
@@ -347,3 +383,5 @@ if __name__ == "__main__":
     test_local_pose_sends_what_the_player_holds()
     test_ghost_rides_its_players_mount()
     test_local_pose_sends_the_mount()
+    test_ghost_is_as_visible_as_its_player()
+    test_local_pose_sends_how_visible_the_player_is()
