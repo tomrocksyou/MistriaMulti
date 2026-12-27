@@ -55,6 +55,9 @@ OBJECTS = [
     ("sprinkler", "Furniture", dict(size=1, fence=False, sprinkler=1)),
     ("chest", "Furniture", dict(size=1, fence=False, sprinkler=None)),
     ("house", "Building", dict(size=4)),
+    # breakable.toml: the farm's weeds (respawned by grow_back_new_day) and the wilted plant a season change leaves; one slash each
+    ("weed", "Breakable", dict(size=2, hp=1)),
+    ("wilted_plant", "Breakable", dict(size=2, hp=1)),
 ]
 OBJ_ID = {name: i for i, (name, _c, _f) in enumerate(OBJECTS)}
 ITEMS = ["axe", "axe_gold", "pickaxe", "pickaxe_gold", "shovel", "turnip", "strawberry", "mushroom", "berry", "wood",
@@ -81,8 +84,8 @@ def make_prototypes():
             p.update(minimum_quality=f["minimum_quality"], stump_id=OBJ_ID[f["stump_id"]], hp=f["hp"],
                      max_hitpoints=S(get=lambda i, hp=f["hp"]: hp[int(i)], count=lambda hp=f["hp"]: len(hp)))
             p.update(fruit_data=S(harvest=ITEM_ID["fruit"], positions=gml.GArray([0, 1])))     # two of them
-        elif cat in ("Stump", "Rock"):
-            p.update(minimum_quality=f["minimum_quality"], hp=f["hp"])
+        elif cat in ("Stump", "Rock", "Breakable"):
+            p.update(minimum_quality=f.get("minimum_quality", 0), hp=f["hp"])
         elif cat == "Bush":
             p.update(harvest=ITEM_ID[f["harvest"]], count=f["count"], regrow_days=f["regrow_days"])
         elif cat == "Furniture":
@@ -155,7 +158,7 @@ class Grid:
         elif cat == CAT["Tree"]:
             node.update(stage=0, day_count=0, hitpoints=proto.hp[0], fruiting_days=0, has_fruit=False,
                         variant_idx=rng.randint(0, 99) / 100.0)
-        elif cat in (CAT["Stump"], CAT["Rock"]):
+        elif cat in (CAT["Stump"], CAT["Rock"], CAT["Breakable"]):
             node.update(hitpoints=proto.hp, variant_idx=rng.randint(0, 99) / 100.0)
         elif cat == CAT["Grass"]:
             node.update(variant_idx=rng.randint(0, 99) / 100.0, offset_x=rng.randint(-1, 1), offset_y=rng.randint(-1, 1),
@@ -1258,6 +1261,53 @@ def test_guest_growth_spell():
           "anything but growth is refused")
 
 
+def slash(game, x, y, loc=0):
+    """Slash.gml on a breakable: hitpoints - 1; at 0 its drops fall and erase_object_node removes it."""
+    e = game.node.engine
+    node = e.at(loc, x, y)
+    node["hitpoints"] -= 1
+    if node["hitpoints"] <= 0:
+        e.give(ITEM_ID["wood"])               # stands in for the weed's fiber
+        e.grids[loc].erase(node)
+
+
+def test_breakables_shared():
+    """The farm's weeds (breakable.toml `weed`, respawned on the farm by grow_back_new_day), its autumn leaf piles and the wilted
+    plants a season change leaves (Grid.gml wilt_crops writes ObjectId.WiltedPlant) are Breakables, not Grass. They stand on
+    the shared farm: a weed somebody cut is gone for everyone (nobody cuts it again for its fiber), the ground under it can be
+    planted by anyone, and the host's new weeds and wilted plants are everybody's."""
+    world = setup_world(47, loss=0.05, dup=0.03, jitter=40)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    for game in world.games.values():
+        for x, y in ((8, 10), (10, 10), (12, 12)):
+            game.node.engine.put(0, "weed", x, y)
+    world.run(5000)
+    assert_same(world, "initial")
+    place(world.games[1], 9, 11)
+    slash(world.games[1], 8, 10)
+    slash(world.games[0], 10, 10)
+    world.run(5000)
+    for who, g in (("host", host), ("guest 1", g1), ("guest 2", g2)):
+        assert g.engine.at(0, 8, 10) is None, (who, "the weed guest 1 cut is still there")
+        assert g.engine.at(0, 10, 10) is None, (who, "the weed the host cut is still there")
+        assert g.engine.at(0, 12, 12) is not None, (who, "a weed nobody cut is gone")
+    g1.engine.put(0, "turnip", 8, 10, stage=0)
+    world.run(5000)
+    assert host.engine.at(0, 8, 10) is not None and host.engine.at(0, 8, 10)["object_id"] == OBJ_ID["turnip"], \
+        "a planting where a cut weed stood was refused"
+    assert g1.engine.inventory.get("seed_turnip", 0) == 0
+    host.engine.put(0, "wilted_plant", 10, 12)
+    host.engine.put(0, "weed", 18, 12)
+    world.run(5000)
+    for who, g in (("guest 1", g1), ("guest 2", g2)):
+        assert g.engine.at(0, 10, 12) is not None and g.engine.at(0, 10, 12)["object_id"] == OBJ_ID["wilted_plant"], who
+        assert g.engine.at(0, 18, 12) is not None and g.engine.at(0, 18, 12)["object_id"] == OBJ_ID["weed"], who
+    assert_same(world, "breakables")
+    assert_clean(world)
+    print("PASS: farm weeds and wilted plants (breakables) are shared: a cut is a cut for everyone, the ground can be replanted, "
+          "the host's new ones reach every guest")
+
+
 if __name__ == "__main__":
     import sys as _sys
     if len(_sys.argv) > 1:
@@ -1282,3 +1332,4 @@ if __name__ == "__main__":
     test_sprinkler_charged_twice()
     test_no_local_yield_while_the_host_is_lost()
     test_guest_growth_spell()
+    test_breakables_shared()
