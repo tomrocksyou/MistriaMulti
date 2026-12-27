@@ -304,7 +304,7 @@ scripts as an id except test code and the `lightweight_hoe_copper` helper, so **
 | `day_zero` | wake-up scene that ends in the player's house; effects: spell/mana if the data says | not replayed; spell and mana from the data are part of the kit |
 | `farm_introduction` | the first tools, seeds, the tool tutorial (`post_scene_tutorial`) | **kit**: its `given_items`, baths, spell, mana; its tutorial popup once the editor is done |
 | `adeline_quest_board` | the first story quest | the quest comes from the story mirror as before; its items are part of the kit **only if the host already ran it** |
-| `the_unusual_tree_pt_1` and everything later | the story | not owed (the existing rule); unchanged |
+| `the_unusual_tree_pt_1` and everything later | the story | not owed (the existing rule), except the spell and mana a scene gives (below) |
 
 Watching the scene again (option a) was rejected: its triggers (room area, quest task, day) and requirements are data that cannot be
 verified, replaying a world scene a second time double-applies its object removals and quest steps, and the guest would still be
@@ -324,6 +324,13 @@ mechanism is unchanged for later story scenes.
   through the game's own `mist_give_items_after_scene` (item ids, quantities, infusions, requirements; the bed when the pockets
   are full), `baths`, the spell and the mana, and queues `post_scene_tutorial`. A scene with `requires_story_mode` is skipped when
   the story mode is off.
+* **Spells and mana of the story so far.** Every other scene in the new character's starting history (the host's, as
+  `mistrimulti_progress_new_scenes` hands it out) gives its `spell_to_unlock` and `mana_to_set` (the same guard as the game: mana
+  only rises), not its items or baths. The dragon story scenes are the only way to learn a spell (`full_restore`,
+  `post_water_seal`, `post_earth_seal`, `break_fire_seal`, `priestess_quarters_pt_2`); because they are in the history they never
+  play for the newcomer and the story sync never applies them, so before this a new character in a world past a seal kept 0
+  mana and no spell for good (`test_starterkit.py` `test_story_spells_of_the_past_are_the_new_characters`). A character made
+  before this change is not topped up.
 * **Ledger.** The world fact `mm_kit` (JSON list of the scenes covered, `[]` when nothing was owed) is written *before* anything is
   given, so a failure loses a gift rather than repeating it, and a second call does nothing. It travels in the progress section
   `story_rewards` as `kit` (see `docs/SYNC-PROGRESS.md`); a restored record replaces it, a record from before the kit has none,
