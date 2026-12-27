@@ -103,8 +103,8 @@ function mistrimulti_dg_state() {
             mnames: undefined, hits: 0, lost: 0,
             // special rooms (seal, priestess, Seridia): the floor number this game is in, or -1
             sp: -1,
-            // the floor a lost host unshared, taken up again when the host is back (or -1)
-            back: -1,
+            // the floor a lost host unshared, taken up again when the host is back (or -1), and what its room held then
+            back: -1, kept: undefined,
             // on an arena floor: this player had an arena today before this one (its reward chest stays empty)
             ar: false,
             // monster stream: elected authority (-1 none), the monsters being followed, what this game streams
@@ -487,15 +487,47 @@ function mistrimulti_dg_unsync(d) {
     d.offline = 0;
     d.retry = 0;
     d.back = -1;
+    d.kept = undefined;
 }
 
 // The host was lost for longer than the grace: the floor is played on the game's own rules meanwhile (monsters must be
 // killable). A guest's game waits 20 s before it goes to the title (MistriMultiGuestSave.gml), and the session resumes if the
-// host is back by then: the floor is remembered, to be taken up again.
+// host is back by then: the floor is remembered, to be taken up again, with what its room holds now. What is gone from the room
+// when the record is back was taken by this player alone meanwhile: reconcile reports it to the host instead of building it again.
 function mistrimulti_dg_go_offline(d) {
     var f = d.f;
     mistrimulti_dg_unsync(d);
     d.back = f;
+    if (mistrimulti_dg_in_dungeon()) d.kept = mistrimulti_dg_room_held();
+}
+
+// What this room holds now, by record key: the shared nodes as [node, object name] and the living monsters as [instance,
+// species name].
+function mistrimulti_dg_room_held() {
+    var held = { nodes: {}, mons: {} };
+    var nodes = mistrimulti_dg_node_list();
+    for (var i = 0; i < array_length(nodes); i++) {
+        var n = nodes[i];
+        if (!mistrimulti_dg_syncable(n)) continue;
+        var key = mistrimulti_dg_cell_key(n.top_left_x, n.top_left_y);
+        if (!struct_exists(held.nodes, key)) held.nodes[$ key] = [n, object_id_to_string(n.object_id)];
+    }
+    var mons = mistrimulti_dg_monster_list();
+    for (var j = 0; j < array_length(mons); j++) {
+        var m = mons[j];
+        if (m.hit_points <= 0) continue;
+        var mkey = mistrimulti_dg_monster_key(m);
+        if (!struct_exists(held.mons, mkey)) held.mons[$ mkey] = [m, monster_id_to_string(m.monster_id)];
+    }
+    return held;
+}
+
+// A chest that is open, or opening in this game (its loot comes at the end of the animation: Breakables.gml).
+function mistrimulti_dg_chest_opened(n) {
+    if (n.prototype[$ "chest"] == undefined) return false;
+    if (n[$ "is_open"] == true) return true;
+    var rd = n[$ "renderer"];
+    return rd != undefined && instance_exists(rd) && rd.sprite_index == n.prototype.chest.opening_sprite && rd.image_speed != 0;
 }
 
 // The host is back and this game is still on the floor it lost: ask for the floor's record again, as a game that is already
@@ -503,7 +535,10 @@ function mistrimulti_dg_go_offline(d) {
 function mistrimulti_dg_resume(d) {
     var f = d.back;
     d.back = -1;
-    if (!mistrimulti_dg_in_dungeon() || d.my_run == 0) return;
+    if (!mistrimulti_dg_in_dungeon() || d.my_run == 0) {
+        d.kept = undefined;
+        return;
+    }
     d.f = f;
     d.st = "build";
     d.key = mistrimulti_dg_floor_key(d.my_run, f);
@@ -887,6 +922,18 @@ function mistrimulti_dg_op_node(d, from, fl, data) {
 }
 
 function mistrimulti_dg_op_gone(d, from, fl, data) {
+    var m = data[$ "m"];
+    if (m != undefined) {
+        // a monster the requester killed alone while its host was lost (its floor taken up again after an outage): gone from
+        // the record, and from every other game without drops (the killer had them then)
+        if (!is_string(m) || string_length(m) > 32) return { ok: false, o: "gone" };
+        if (fl.mons[$ m] != undefined) {
+            struct_remove(fl.mons, m);
+            fl.gone[$ m] = true;
+            fl.rev++;
+        }
+        return { ok: true, o: "gone", run: d.run, f: fl.f, m: m, dead: 1, k: -1, v: fl.rev, by: from };
+    }
     var res = { ok: true, o: "gone", run: d.run, f: fl.f, g: 1, by: from };
     if (!mistrimulti_dg_int(data[$ "x"], 0, 4000) || !mistrimulti_dg_int(data[$ "y"], 0, 4000)) return { ok: false, o: "gone" };
     res.x = data.x;
@@ -1009,6 +1056,7 @@ function mistrimulti_dg_reply_here(r, d, res) {
     var st = res[$ "st"];
     if (st == "found") {
         d.rejoin = false;
+        d.kept = undefined;   // the record is founded from what the room holds now
         var cap = mistrimulti_dg_capture(d);
         if (cap == undefined) {
             mistrimulti_dg_unsync(d);
@@ -1180,6 +1228,11 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
     var runner = DUNGEON_RUNNER;
     if (header.need > 0) runner.ladder_score_needed = header.need;
     d.lad = header[$ "lad"];
+    // A floor taken up again after an outage (mistrimulti_dg_go_offline): what the room held then and has lost since was taken
+    // by this player alone (the game paid for it then). It is reported to the host, which tells the others, and not built or
+    // spawned again; a chest opened meanwhile is claimed as open.
+    var kept = d.kept;
+    d.kept = undefined;
     // nodes: what the record does not hold goes (that also scores towards the ladder, as in the game), what it
     // holds and this room lacks is built, and shared state is copied
     d.nodes = {};
@@ -1195,12 +1248,19 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
         } else {
             d.nodes[$ key] = n;
             mistrimulti_dg_node_state(n, rec[3], rec[4]);
+            var had = kept == undefined ? undefined : kept.nodes[$ key];
+            if (had != undefined && had[0] == n && rec[4] == 0 && mistrimulti_dg_chest_opened(n)) array_push(d.gq, { o: "use", x: rec[1], y: rec[2] });
         }
     }
     var keys = struct_get_names(nodes);
     for (var k = 0; k < array_length(keys); k++) {
         if (struct_exists(d.nodes, keys[k])) continue;
         var want = nodes[$ keys[k]];
+        var was = kept == undefined ? undefined : kept.nodes[$ keys[k]];
+        if (was != undefined && was[1] == want[0] && !mistrimulti_dg_node_at(was[0])) {
+            array_push(d.gq, { o: "gone", x: want[1], y: want[2] });
+            continue;
+        }
         var oid = try_string_to_object_id(want[0]);
         var built = undefined;
         if (oid != undefined) {
@@ -1224,6 +1284,8 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
         var m = here[a];
         var mkey = mistrimulti_dg_monster_key(m);
         var mrec = mons[$ mkey];
+        var dying = kept == undefined ? undefined : kept.mons[$ mkey];
+        if (dying != undefined && dying[0] == m && m.hit_points <= 0) continue;   // killed alone meanwhile: it dies the game's way
         if (mrec == undefined || struct_exists(d.mons, mkey) || names[$ mrec[0]] != m.monster_id) {
             if (instance_exists(m)) mistrimulti_dg_silent_kill(d, m);
         } else {
@@ -1235,6 +1297,11 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
     for (var b = 0; b < array_length(mk); b++) {
         if (struct_exists(d.mons, mk[b])) continue;
         var mr = mons[$ mk[b]];
+        var slain = kept == undefined ? undefined : kept.mons[$ mk[b]];
+        if (slain != undefined && slain[1] == mr[0] && (!instance_exists(slain[0]) || slain[0].hit_points <= 0)) {
+            array_push(d.gq, { o: "gone", m: mk[b] });
+            continue;
+        }
         var spawned = spawn_monster(mr[1], mr[2], names[$ mr[0]]);
         if (spawned != undefined) {
             mistrimulti_dg_track(d, mk[b], spawned, mr[3]);
@@ -1296,7 +1363,7 @@ function mistrimulti_dg_silent_kill(d, mon) {
 function mistrimulti_dg_apply(d, res) {
     if (d.f < 0 || d.st != "live" || res[$ "f"] != d.f || res[$ "run"] != d.my_run) return;
     var o = res[$ "o"];
-    if (o == "hit") mistrimulti_dg_apply_hit(d, res);
+    if (o == "hit" || (o == "gone" && res[$ "m"] != undefined)) mistrimulti_dg_apply_hit(d, res);
     else if (o == "pick" || o == "dig" || o == "use" || o == "gone") mistrimulti_dg_apply_node(d, res);
     else if (o == "lad") mistrimulti_dg_apply_ladder(d, res);
     else if (o == "add") mistrimulti_dg_apply_add(d, res);
@@ -2095,7 +2162,7 @@ function mistrimulti_dg_run(res, n) {
 }
 
 // Shared nodes that vanished by anything but a claim (a bomb, a sword hit on a breakable, the ladder code) are
-// reported to the host, which tells the other games.
+// reported to the host, which tells the other games. The queue also holds what reconcile found taken alone during an outage.
 function mistrimulti_dg_report_gone(r, d) {
     if (r.ticks - d.scan_at >= MISTRIMULTI_DG_SCAN) {
         d.scan_at = r.ticks;
@@ -2103,14 +2170,16 @@ function mistrimulti_dg_report_gone(r, d) {
         for (var i = 0; i < array_length(keys); i++) {
             var n = d.nodes[$ keys[i]];
             if (!mistrimulti_dg_node_at(n) && array_length(d.gq) < 64) {
-                array_push(d.gq, [n.top_left_x, n.top_left_y]);
+                array_push(d.gq, { o: "gone", x: n.top_left_x, y: n.top_left_y });
                 struct_remove(d.nodes, keys[i]);
             }
         }
     }
     while (array_length(d.gq) > 0 && mistrimulti_event_backlog() < MISTRIMULTI_DG_BACKLOG) {
         var c = d.gq[0];
-        if (mistrimulti_event_request("dg_act", { o: "gone", run: d.my_run, f: d.f, x: c[0], y: c[1] }) == undefined) break;
+        c.run = d.my_run;
+        c.f = d.f;
+        if (mistrimulti_event_request("dg_act", c) == undefined) break;
         array_delete(d.gq, 0, 1);
     }
 }
