@@ -292,6 +292,26 @@ def test_pet_renamed_by_a_guest():
     print("PASS: the pet renamed by a guest keeps its new name, for everyone")
 
 
+def test_cosmetic_set_by_a_guest():
+    # The journal dresses an adult animal in the game itself (AnimalMenu.gml spawn_animal_cosmetic_popup: selected_animal.cosmetic is
+    # set to an unlocked cosmetic, or to none). Animals are shared: the host and the others must see it, and the host's records (each
+    # barn is sent again every few seconds) must not take it off.
+    world = make_world(43, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    g1.find_animal(2001).cosmetic = "bow"
+    settle(world, 8000)
+    looks = [f.find_animal(2001).cosmetic for f in (host, g1, g2)]
+    assert looks == ["bow"] * 3, looks
+    g2.find_animal(2001).cosmetic = None          # taken off by another guest
+    settle(world, 8000)
+    looks = [f.find_animal(2001).cosmetic for f in (host, g1, g2)]
+    assert looks == [None] * 3, looks
+    assert_same_animals(world, "cosmetic")
+    assert_clean(world)
+    print("PASS: a cosmetic a guest puts on (or takes off) an animal is shared and stays")
+
+
 def test_treat_and_manger():
     world = make_world(4, loss=0.05, jitter=30)
     host, g1, g2 = fakes(world)
