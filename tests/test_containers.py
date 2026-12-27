@@ -1094,6 +1094,7 @@ def expire_claim(node):
     claims = list(node.rt["dr"]["claims"].keys())
     assert len(claims) == 1, claims
     node.interp.call("__mistrimulti_ev_result_in", 0, gml.GStruct(k="item_claim", i=claims[0], f=node.slot, x=True), True)
+    return claims[0]
 
 
 def test_an_expired_claim_answer_still_gives_the_items():
@@ -1107,19 +1108,28 @@ def test_an_expired_claim_answer_still_gives_the_items():
     host, g1 = world.games[0].node, world.games[1].node
     host.drop("apple", 5, 100, 100)
     host.drop("bread", 2, 90, 100)
+    host.drop("coin", 3, 110, 100)
     world.run(3500)
-    assert table_units(world, "apple") == 5 and table_units(world, "bread") == 2
+    assert table_units(world, "apple") == 5 and table_units(world, "bread") == 2 and table_units(world, "coin") == 3
     # Granted, answer expired.
     world.net.block(0, 1)                       # the host's answers do not reach the guest for now
     g1.chase(instance_of(g1, "apple"))
     world.run(500)
     assert table_units(world, "apple") == 0, "the host did not grant the claim"
-    expire_claim(g1)
+    rid = expire_claim(g1)
     world.net.block(0, 1, False)
     settle(world, 4000)
     assert g1.player.total("apple") == 5, ("the granted items never reached the player", g1.player.total("apple"))
-    assert len(g1.instances) == 1               # the bread only
+    assert len(g1.instances) == 2               # the bread and the coins
     conserved(world, "apple", 5, "expired grant")
+    # Asking for the same grant again gives nothing more.
+    g1.call("mistrimulti_event_request", "item_claim", {"w": rid})
+    settle(world, 2000)
+    assert g1.player.total("apple") == 5, ("a grant was given twice", g1.player.total("apple"))
+    # An ordinary claim (its answer arrives) is not given again either.
+    g1.chase(instance_of(g1, "coin"))
+    settle(world, 2000)
+    assert g1.player.total("coin") == 3
     # Refused (the host picked it up first), answer expired: nothing.
     world.net.block(0, 1)
     host.chase(instance_of(host, "bread"))
@@ -1132,6 +1142,7 @@ def test_an_expired_claim_answer_still_gives_the_items():
     settle(world, 4000)
     assert g1.player.total("bread") == 0, ("a refused claim gave the items", g1.player.total("bread"))
     conserved(world, "bread", 2, "expired refusal")
+    conserved(world, "coin", 3, "expired refusal")
     assert all(len(game.node.instances) == 0 for game in world.games.values())
     clean(world, "expired claim")
     print("PASS: a claim whose answer expired: a grant still reaches the player once, a refusal gives nothing")
