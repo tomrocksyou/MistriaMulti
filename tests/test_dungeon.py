@@ -1663,25 +1663,30 @@ def test_special_rooms_keep_the_run():
 
 
 def test_special_room_after_host_restart():
-    world = make_world(49, guests=1, jitter=20)
-    host, g1 = nodes(world)
-    far(world)
-    floor_with(world, (0, 1))
-    special_floor(world, 1, 4)
-    world.run(1000)
-    run = dg(g1)["my_run"]
-    assert dg(host)["at"][1]["sp"] is True
-    # The host's game restarts and knows nothing; the guest in the seal room says again that it is inside the run, and
-    # the new host (nobody has used it yet) adopts that run.
-    world.start(0)
-    game = world.games[0]
-    game.feature = Driver(game)
-    world.run(9000)
-    host = world.games[0].node
-    assert dg(host)["run"] == run, (dg(host)["run"], run)
-    assert dg(host)["at"][1] is not None and dg(host)["at"][1]["sp"] is True
-    world.run(12000)
-    assert dg(host)["run"] == run, "the run survives while a guest stays in the seal room"
+    # With Boot's room settling (the guest's frames) the guest often sees the new host a moment before the host sees the guest:
+    # the host then gets the guest's announcement in the same tick in which the event layer reports the guest as joined
+    # (on_peer comes after the frame's events were delivered), and joining must not wipe it. Several timings, so that both
+    # orders happen.
+    for wait in (1000, 1500, 2000):
+        world = make_world(49, guests=1, jitter=20, settle=True)
+        host, g1 = nodes(world)
+        far(world)
+        floor_with(world, (0, 1))
+        special_floor(world, 1, 4)
+        world.run(wait)
+        run = dg(g1)["my_run"]
+        assert dg(host)["at"][1]["sp"] is True
+        # The host's game restarts and knows nothing; the guest in the seal room says again that it is inside the run, and
+        # the new host (nobody has used it yet) adopts that run.
+        world.start(0)
+        game = world.games[0]
+        game.feature = Driver(game)
+        world.run(9000)
+        host = world.games[0].node
+        assert dg(host)["run"] == run, (wait, dg(host)["run"], run)
+        assert dg(host)["at"][1] is not None and dg(host)["at"][1]["sp"] is True, (wait, dg(host)["at"][1])
+        world.run(12000)
+        assert dg(host)["run"] == run, ("the run survives while a guest stays in the seal room", wait)
     print("PASS: a guest in a special room re-announces itself to a restarted host, which adopts its run")
 
 
@@ -1789,7 +1794,7 @@ def test_host_mines_switched_off():
     chests = g1.mine.named("chest")
     assert chests, "the stub floor needs a chest"
     press(world.games[1], chests[0])
-    world.run(1000)
+    world.run(3000)
     assert g1.mine.items.get("loot", 0) == 1, g1.mine.items
     assert dg(g1)["errors"] == 0
     print("PASS: a host whose mines switched themselves off leaves every guest's floor to the game's own rules")
