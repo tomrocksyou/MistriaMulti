@@ -266,9 +266,15 @@ def query_host(timeout=2.0, payload=None, port=7776):
     import socket
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(timeout)
+    start = time.monotonic()
     try:
         sock.sendto(payload if payload is not None else b"MSDQ\x01" + b"\x00" * 59, ("127.0.0.1", port))
         return sock.recvfrom(256)[0]
+    except ConnectionResetError:
+        # Windows reports a port nobody has bound yet (ICMP port unreachable) as a reset at once; Linux waits for the timeout.
+        # Wait it out here too, or a retry loop is over before the launcher has opened its responder.
+        time.sleep(max(0.0, timeout - (time.monotonic() - start)))
+        return None
     except OSError:
         return None
     finally:
