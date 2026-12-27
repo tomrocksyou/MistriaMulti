@@ -762,6 +762,38 @@ def test_day_end_counts_shipments_for_every_player():
     print("PASS: every player's shipping count (crown requests, recipe letters) holds the farm's sale once, whoever sleeps first")
 
 
+def test_bin_edit_waiting_for_the_host_survives_the_day_end():
+    """A guest puts items in a shipping bin while its host is out of reach: the edit waits for the host's session (no request
+    can be made). Its end of day runs before the host is back (it passed out at 2 am; MistriMultiClock.gml lets a guest's end of
+    day run without the host). Its game sells its own copy of the bins, and that payout is dropped because the host sells the
+    shared bins. The items it put in must still reach the host's bin (or come back): nothing may vanish."""
+    world = start_world(190, jitter=20)
+    host, g1 = world.games[0], world.games[1]
+    g1.node.player.slots[0]["add"](make_item("apple"), 10)
+    host.node.inv(A).slots[1]["add"](make_item("bread"), 2)       # the host's own items in the same bin
+    settle(world, 3000)
+    world.net.partition(0, 1)
+    world.run(13000)
+    assert g1.node.rt["mask"] & 1 == 0, "the guest's helper expired the host"
+    ui_put(g1, A, 0, "apple", 10)
+    world.run(1000)
+    assert end_of_day(g1) == 10 * 10 + 25 * 2                    # its copy: the apples and the host's bread
+    world.run(1000)
+    wake(g1)
+    world.net.partition(0, 1, False)
+    for _ in range(100):
+        world.run(200)
+        if g1.node.rt["mask"] & 1:
+            break
+    settle(world, 10000)
+    apples = host.node.inv(A).total("apple") + g1.node.player.total("apple")
+    assert apples == 10, f"the guest's 10 apples: {host.node.inv(A).total('apple')} in the host's bin, {g1.node.player.total('apple')} back"
+    assert host.node.inv(A).total("bread") == 2 and pool(world) == START
+    converged(world, "edit waiting at the day end")
+    clean(world, "edit waiting at the day end")
+    print("PASS: items put in a bin while the host was out of reach are not lost when the guest's end of day sells its copy")
+
+
 def test_guest_spends_while_host_lost():
     """In the game, MistriMultiPlayerSync.gml pauses the guest's record session (player_ready false) once its helper expired the
     host; the guest keeps playing until the connection comes back (or the 20 s grace sends it to the title). A purchase or a
@@ -795,7 +827,8 @@ TESTS = [test_mirror_and_basic, test_concurrent_spending, test_purchase_decided_
          test_guest_away_and_back, test_late_joiner_snapshot, test_host_restart, test_hostile_requests, test_filter_gating,
          test_very_large_amounts, test_alone, test_bins_are_shared, test_day_end_host_first, test_day_end_guest_first,
          test_day_end_faults_and_next_day, test_empty_bins_and_payments_around_the_end_of_day, test_story_letter_purse_paid_once,
-         test_day_end_counts_shipments_for_every_player, test_guest_spends_while_host_lost]
+         test_day_end_counts_shipments_for_every_player, test_bin_edit_waiting_for_the_host_survives_the_day_end,
+         test_guest_spends_while_host_lost]
 
 
 def main():
