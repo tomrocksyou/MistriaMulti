@@ -763,6 +763,37 @@ def test_decor():
     print("PASS: decor: floors and wallpapers are applied by the host, paid once, the replaced floor comes back")
 
 
+def test_decor_keeps_its_infusion():
+    # AriFsm.gml: a floor or wallpaper goes up with the item's infusion (DECOR.apply_flooring(name, true, live_item.infusion)),
+    # and the one it replaces comes back with its own (Decor.gml apply_flooring / apply_wallpaper: li.infusion = the stored
+    # infusion). Quality (infusions.toml, tag furniture) adds 10% to the sale price.
+    world = make_world(66, loss=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    go(world, HOME)
+    hold(g1, ITEM_FLOOR_A, 1)
+    quality = G(item_id=ITEM_FLOOR_A, prototype=g1.protos[ITEM_FLOOR_A], infusion="inf:quality")
+    assert world.games[1].node.hook("mistrimulti_ranch_use_guard", quality) is False
+    settle(world, 4000)
+    assert host.decor.floorings["home"].flooring == "oak" and g1.items[ITEM_FLOOR_A] == 0
+    assert host.decor.floorings["home"].infusion == "inf:quality", "the floor a guest laid lost its infusion in the host's house"
+    hold(g2, ITEM_FLOOR_B, 1)
+    use_item(world.games[2].node, ITEM_FLOOR_B)
+    settle(world, 4000)
+    assert host.decor.floorings["home"].flooring == "slate" and g2.items[ITEM_FLOOR_A] == 1
+    assert (ITEM_FLOOR_A, "inf:quality") in g2.given, f"the floor taken up came back without its infusion: {g2.given}"
+    # The host's own Quality wallpaper, replaced by a guest: the same.
+    host.decor.apply_wallpaper("stripe", "mold_a", True, "inf:quality")
+    settle(world, 3000)
+    hold(g1, ITEM_WALL_B, 1)
+    use_item(world.games[1].node, ITEM_WALL_B)
+    settle(world, 4000)
+    assert host.decor.wallpapers["home"].wallpaper == "dots"
+    assert (ITEM_WALL_A, "inf:quality") in g1.given, f"the wallpaper taken down came back without its infusion: {g1.given}"
+    assert_clean(world)
+    print("PASS: floors and wallpapers keep their infusion when a guest puts them up or takes them down")
+
+
 def _machine(seed):
     world = make_world(seed, loss=0.1, dup=0.1, jitter=40)
     host, g1, g2 = fakes(world)

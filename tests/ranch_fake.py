@@ -569,7 +569,7 @@ class Fake:
             "location_id_to_string": lambda i: LOCATION_NAMES[int(i)], "is_home_location": lambda i: int(i) == HOME,
             "object_id_to_object_category": lambda o: self.node_protos()[int(o)].category,
             "object_id_to_string": lambda o: str(int(o)), "item_id_to_string": lambda i: "item" + str(int(i)),
-            "try_infusion_to_string": lambda inf: None, "erase_object_node": self.erase,
+            "try_infusion_to_string": lambda inf: None if inf is None else str(inf)[4:] if str(inf).startswith("inf:") else str(inf), "erase_object_node": self.erase,
             "write_blueprint_to_location": self.write_blueprint, "remove_blueprint_from_location": self.remove_blueprint,
             "expand_farm": self.expand_farm, "save_text_file": lambda p, t: self.files.__setitem__(p, t),
             "file_exists": lambda p: p in self.files,
