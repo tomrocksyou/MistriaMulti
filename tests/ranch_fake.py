@@ -545,7 +545,8 @@ class Fake:
             return make_list(self.buildings)
 
         pet_fiddle = {"ranching/misc/heart_points/pet": 4, "ranching/misc/min_heart_level_for_breeding": 2,
-                      "misc/home_variant_cost": 300, "misc/date_photo_size": A([226, 166])}
+                      "misc/home_variant_cost": 300, "misc/date_photo_size": A([226, 166]),
+                      "perks/welcome_home/value": PERK_VALUES[PERK_WELCOME_HOME], "perks/welcome_home_two/value": PERK_VALUES[PERK_WELCOME_HOME_TWO]}
         interp_real = interp.builtins["real"]          # a number (an int64 becomes a real), as the interpreter has it
         builtins = {
             "get_buildings": get_buildings, "DYNAMIC_GRIDS": G(get=lambda i: self.dynamic.get(int(i)),

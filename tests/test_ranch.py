@@ -459,7 +459,7 @@ def test_adopted_with_welcome_home():
     hearts = {a.name: a.heart_points for f in (host,) for b in f.buildings for a in b.stable.stalls.data if a is not None}
     assert hearts.get("Calf") == 200, ("Welcome Home II: two heart levels", hearts)
     assert hearts.get("Bud") == 0, ("no perk, no bonus (the host's perk is not the buyer's)", hearts)
-    assert g1.gold == 600 and g2.gold == 800, (g1.gold, g2.gold)
+    assert g1.gold == 600 and g2.gold == 600, (g1.gold, g2.gold)     # 200 x tier multiplier 2 for both
     assert_same_animals(world, "adopt with a perk")
     assert_clean(world)
     print("PASS: an animal a guest buys starts with that guest's Welcome Home hearts")

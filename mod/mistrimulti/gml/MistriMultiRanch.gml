@@ -943,6 +943,10 @@ function __mistrimulti_ranch_do_adopt(rc, d) {
     baby.name = d.n;
     baby.birthday = seasons(CALENDAR.season()) + days(CALENDAR.day());
     baby.cosmetic = variant.default_cosmetic;
+    // The buyer's Welcome Home perk (initialize_new_animal_for_ari): 1 is Welcome Home, 2 Welcome Home II; the hearts are the game's data.
+    var wh = d[$ "wh"];
+    if (wh == 1) baby.heart_points += animal_heart_level_to_points(fiddle_get("perks/welcome_home/value"));
+    else if (wh == 2) baby.heart_points += animal_heart_level_to_points(fiddle_get("perks/welcome_home_two/value"));
     b.stable.register(baby);
     if (baby.is_present() && baby.instance == undefined) spawn_animal(baby);
     __mistrimulti_ranch_publish(rc, b, -1, 0);
@@ -1412,8 +1416,9 @@ function mistrimulti_ranch_adopt_wrapper(building_idx, animal_kind, sex, variant
     var rc = __mistrimulti_ranch();
     var b = __mistrimulti_ranch_stable_by_dyn(building_idx);
     if (b == undefined || !is_string(name)) return;
+    var wh = ARI.perk_active(Perk.WelcomeHomeTwo) ? 2 : (ARI.perk_active(Perk.WelcomeHome) ? 1 : 0);
     __mistrimulti_ranch_ask_paid(rc, { a: "adopt", k: animal_kind, v: variant, s: sex, n: string_copy(name, 1, MISTRIMULTI_RANCH_NAME_MAX),
-        b: __mistrimulti_ranch_bid(b) }, { kind: animal_kind, variant: variant });
+        b: __mistrimulti_ranch_bid(b), wh: wh }, { kind: animal_kind, variant: variant });
 }
 
 // The building site needs the host to finish it (its materials are the host's to count).
