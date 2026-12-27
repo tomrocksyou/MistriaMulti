@@ -68,7 +68,8 @@ infusion. So the item reaches exactly one player exactly once. A refusal gives n
 A placement taken back (`nb: 1`: the guest's item left its bag before the host's yes, docs/SYNC-RANCH.md) is not aimed like a
 swing: it names the piece by its top-left in its own grid (`tx, ty`, and `p` for the tables it stands on, from the host's
 yes: `at`), and the host removes exactly that piece, or nothing if something was put on it meanwhile (`not_empty`; nothing is
-given for a take-back, so someone else's piece must not go with it). Before this the take-back named the placement cell, which
+given for a take-back, so someone else's piece must not go with it) or the game would not let it go (`refused`, as a forged
+take-back at a fixed piece is: `test_refusals_and_hostile_requests`). Before this the take-back named the placement cell, which
 for a piece on a table is the table's and for a rug can be an object standing on its corner: refused as gone, the piece stayed
 for everyone, unpaid (`test_item_gone_before_a_placement_on_a_table_or_rug`).
 
