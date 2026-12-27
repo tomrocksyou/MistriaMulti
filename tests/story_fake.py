@@ -137,6 +137,11 @@ SCENES.update({
     "fact_true_scene": dict(target=T_MAIN, trigger=True, facts=[("bridge_fixed", True)]),
     # Not a world scene by itself, but a world gate reads it; it also has a trigger.
     "gate_trigger": dict(target=T_GENERAL, trigger=True, items=[("gate_gift", 1)]),
+    # A festival's scenes (cutscenes.toml): they start or advance the festival's own quest, which the game files under "story".
+    # shooting_star_morning: on the farm, repeatable, starts the quest and hands out the star brooch; shooting_star_reina: the
+    # date at the summit, started by Festival.room_start (hand-made trigger), advances the quest and gives a cookie.
+    "festival_morning": dict(target=T_GENERAL, trigger=True, repeat=True, quest_to_start=["spring_quest"], items=[("star_brooch", 1)]),
+    "festival_date": dict(target=T_GENERAL, trigger="manual", quest_to_progress="spring_quest", items=[("star_cookie", 1)]),
 })
 WORLD_SCENES = {"fire_seal", "upgrade_the_saturday_market_plaza", "narrows_secret", "alt_scene", "quest_gate", "dragon_day2",
                 "bridge_vision", "chapter_intro", "night_scene", "manual_scene", "or_scene", "unknown_stage_scene", "repeat_scene",
