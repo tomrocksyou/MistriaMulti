@@ -1841,6 +1841,36 @@ def test_host_silent_launcher_is_not_blamed_on_a_host():
     print("PASS: menu: a launcher that does not answer Start hosting says so, instead of 'The host did not answer'")
 
 
+def test_guest_silent_launcher_is_not_blamed_on_the_host():
+    # The same for a guest: its own launcher never picks up the scan or the join (or stops beating). No host was asked yet; the guest
+    # must not be sent to check the host's address and firewall, but told that its launcher did not answer.
+    for stage in ("scan", "join"):
+        for silent in ("slow", "dead"):
+            env = make()
+            env.launcher.hosts = hosts(("100.64.0.9", "DECK", 0))
+            env.begin()
+
+            def go_silent():
+                if silent == "slow":
+                    env.launcher.consume_every = 10 ** 9
+                else:
+                    env.launcher.alive = False
+            if stage == "scan":
+                go_silent()
+                env.tap("Join a game")
+                waiting = "Looking for hosts"
+            else:
+                env.tap("Join a game")
+                env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+                go_silent()
+                env.tap("DECK")
+                waiting = "Connecting"
+            env.until(lambda: env.open_screens() and env.screen_text()[0] == "Multiplayer" and waiting not in env.screen_text()[1], 2000)
+            body = env.screen_text()[1]
+            assert "host did not answer" not in body and "launcher" in body.lower(), (stage, silent, body)
+    print("PASS: menu: a launcher that does not answer a guest's search or join says so, instead of 'The host did not answer'")
+
+
 # ---------------------------------------------------------------------------------------------------------------------------
 # Leaving for Singleplayer, two hosts' worlds, and the New world options.
 
@@ -1999,7 +2029,7 @@ ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel,
        test_badge_in_world, test_badge_on_screen_is_robust, test_every_cancel_path_resets_and_can_restart, test_stuck_flags_heal_themselves,
        test_mutation_probe_cancel, test_world_check_before_entering, test_host_publishes_its_world, test_guest_notices_another_world,
        test_new_world_is_saved_early, test_only_a_new_world_is_marked, test_title_entered_forgets_the_world_state,
-       test_host_silent_launcher_is_not_blamed_on_a_host, test_singleplayer_ends_the_session,
+       test_host_silent_launcher_is_not_blamed_on_a_host, test_guest_silent_launcher_is_not_blamed_on_the_host, test_singleplayer_ends_the_session,
        test_the_downloaded_world_is_the_one_loaded, test_continue_world_is_never_a_friends_world, test_abandoned_new_world_options]
 
 if __name__ == "__main__":
