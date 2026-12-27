@@ -998,6 +998,38 @@ def test_a_guest_away_keeps_one_copy_of_its_drops():
     print("PASS: a guest cut off and back keeps one copy of its drops (published, unanswered, or claimed meanwhile)")
 
 
+def test_an_expired_drop_answer_after_leaving_the_room_keeps_one_copy():
+    # Found in the code: the host's answer to a publication can expire (the guest asked again after the host forgot it, "x").
+    # A guest that had left the room meanwhile kept the game's own copy as a lost item of that room (store_loose_items_as_lost),
+    # which the game makes again when the player walks back in (restore_lost_items): published a second time, two of it.
+    world = make_world(99, guests=1, jitter=20)
+    settle(world, 4000)
+    host, g1 = world.games[0].node, world.games[1].node
+    g1.drop("apple", 3, 100, 100)
+    world.run(1500)
+    world.net.block(0, 1)                       # the host's answer does not reach the guest
+    for _ in range(400):
+        world.run(10)
+        if g1.rt["dr"]["pending"]:
+            break
+    assert g1.rt["dr"]["pending"] == 1
+    world.run(300)
+    assert table_units(world, "apple") == 3     # the host has the entry
+    rid = list(g1.rt["dr"]["rids"].keys())[0]
+    g1.leave_room()
+    world.run(300)
+    # What __mistrimulti_ev_result_in does with the host's expired answer to this request.
+    g1.interp.call("__mistrimulti_ev_result_in", 0, gml.GStruct(k="item_drop", i=rid, f=1, x=True), True)
+    world.net.block(0, 1, False)
+    settle(world, 3000)
+    g1.enter_room()
+    settle(world, 5000)
+    assert table_units(world, "apple") + private_units(world, "apple") == 3, (table_units(world, "apple"), private_units(world, "apple"))
+    conserved(world, "apple", 3, "expired")
+    clean(world, "expired")
+    print("PASS: an expired drop answer after the dropper left the room leaves one copy (the game's lost item is forgotten)")
+
+
 def test_a_thrown_shared_item_is_not_taken_by_a_chest():
     # obj_item.step (obj_item.gml): an item the player threw goes into a chest it touches as soon as that chest has room.
     # A shared item must not: the table would still hold it, and somebody could claim it a second time.
@@ -1308,6 +1340,7 @@ def main():
     test_items_a_scene_drops_stay_with_each_viewer()
     test_claim_races_under_faults()
     test_a_guest_away_keeps_one_copy_of_its_drops()
+    test_an_expired_drop_answer_after_leaving_the_room_keeps_one_copy()
     test_a_thrown_shared_item_is_not_taken_by_a_chest()
     test_day_change_and_lost_items()
     test_leaving_and_entering_a_room_keeps_one_copy()
