@@ -733,7 +733,9 @@ function mistrimulti_menu_title_entered() {
     m.save_told = false;
     if (m.flow != undefined) mistrimulti_menu_reset(false);
     mistrimulti_menu_poll();
-    if (m.status != undefined && m.alive && m.status.session != "none") {
+    // Also when the heartbeat stands still: a host's launcher sending the world to a guest does not beat until the upload is over,
+    // and it reads the stop then. Skipping it left the host hosting at the title screen.
+    if (m.status != undefined && m.status.state != "stopped" && m.status.session != "none") {
         try { mistrimulti_menu_send("stop", undefined); } catch (e) { mmapi_log_error("mistrimulti", "Menu: stop failed: " + string(e)); }
     }
 }

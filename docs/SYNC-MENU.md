@@ -106,7 +106,10 @@ Rewritten after every change and at least once a second:
 ```
 
 - `hb` moves while the launcher lives (monotonic milliseconds, Windows: 31 bits of `GetTickCount64`). The mod calls the launcher
-  dead when it stops moving for 4 s (40 s while `scanning` / `downloading`, which block the launcher's loop for a while).
+  dead when it stops moving for 4 s (40 s while `scanning` / `downloading`, which block the launcher's loop for a while). The guest's
+  world download keeps writing `status.json` about once a second from inside its waits (`wf_tick`), so a guest waiting for the host
+  to finish another guest's download (up to 30 s) or a slow link is never taken for a dead launcher. (A host's launcher beats while it
+  reads a guest's request and proof, not while it sends the world.)
 - `seq` is the last command applied: the mod waits for `seq == its own` before it trusts the state.
 - `state`: `idle`, `hosting`, `joining`, `downloading`, `ready` (joined and world downloaded), `error`, `scanning`, `stopped`.
 - `session`: `none`, `host`, `join`. `helper`: 1 when the helper program exists. `scan` counts finished scans (a scan that
@@ -150,7 +153,10 @@ Rewritten after every change and at least once a second:
   `bridge_0`; write `auth.cfg`; write `control.json` (`enabled:true, mode:host`); start the helper
   (`host <port> 0 <room> <bridge>`); open UDP 7776 and TCP 7775; collect this computer's addresses (adapters, then the
   Tailscale self address first); state `hosting`.
-- **join** (`host`, `port`, `password`, `room`): stop whatever runs; pick a player number 1..7 different from the last try;
+- **join** (`host`, `port`, `password`, `room`): stop whatever runs; keep the player number of the last try, or pick a new one 1..7
+  (different from the last) for the first join of the game or after the host answered that the last one is in use (23). Keeping it
+  matters when a player leaves and joins again at once: the host still counts the old session for up to 10 s and refuses the same
+  computer in a second slot, but replaces its own old session in the same slot;
   write `auth.cfg` and `control.json` (`mode:join`); start the helper (`join <port+player> <player> <room> <bridge> <ip> <port>`);
   state `joining`. The launcher then watches the helper's own `status.json`: `auth == 2` (the host's authenticated WELCOME) ->
   state `downloading`, download the world into `multiplayer/saves` (the existing TCP client: size and SHA-256 checked, `.part` file
@@ -160,8 +166,10 @@ Rewritten after every change and at least once a second:
   Linux runs `mp_scan` in the launcher; Windows runs `MistriMulti.exe --scan <file>` as a child process (the same code as the manager window). `scan += 1`, hosts published.
 - **stop**: close everything, `control.json` disabled, state `idle`.
 
-The scan and the download block the launcher's loop (about 1.5 to 6 s for a scan, up to 15 s plus connect time for the world).
-That is why `status.json` shows `scanning` / `downloading` first, and why the mod gives those states a longer heartbeat grace.
+The scan and the download block the launcher's loop (about 1.5 to 6 s for a scan; for the world, the connect time, up to 30 s while
+the host serves another guest, and as long as the data keeps coming, with at most 15 s between pieces). That is why `status.json`
+shows `scanning` / `downloading` first, and why the mod gives those states a longer heartbeat grace; the download also keeps the
+heartbeat moving. The mod's own limit for the whole join (90 s from the Join command) still applies.
 
 ## The mod (GML)
 
@@ -185,7 +193,8 @@ That is why `status.json` shows `scanning` / `downloading` first, and why the mo
   multiplayer world or start a new one; guest: load the downloaded world). `control.json` already says host or join, because the
   launcher wrote it when the session started, so the existing initialisation (`mistrimulti_initialize`) is unchanged.
 - Returning to the title screen (`game.title_entered`) closes the flow and sends `stop` if a session is running, so nobody stays
-  connected as a ghost.
+  connected as a ghost. This does not wait for a moving heartbeat: a host's launcher that is sending the world to a guest reads the
+  stop when the upload is over.
 - Everything is guarded: a popup or file error is logged (`mmapi_log_error`), the flow resets (and sends `stop`), the game goes on.
   Singleplayer is never touched.
 
@@ -303,7 +312,7 @@ The real-game test showed no badge at all: the mod runtime has no `draw_*` funct
 | --- | --- |
 | `python3 tests/test_menu.py` | the GML menu and badge against a scripted fake launcher: every screen, validation, error words, cancel/Escape, silent launcher, hostile status file, badge states and fallbacks, the badge in a world, short popup labels; **every cancel path of the host / join flow followed by New Game again, stuck flags healing, the world check before entering, the host's world note, the guest's wrong-world detection, the early save of a new world (25 tests)**; `python3 tests/mutate_polish.py` and `python3 tests/mutate_joinflow.py [--asm]` break things on purpose |
 | `unshare -n ... python3 tests/test_menu.py <launcher> <helper> <fakegame>` | plus an end-to-end test: GML menu <-> real Linux launcher + helper <-> a real host: host with password, scan, wrong password, right password, world download, leave, badge Online |
-| `tests/test_launcher_linux.py` (`test_menu_*`, `test_world_info`) | standby, nothing listening, host/stop, helper arguments, scan and join with a real host, failures, command validation, helper missing, `launcher.cfg` compatibility; **the world note: which save is served, signed world info, status 4, discovery flags 4/8, junk notes, hw/hf/dw in the guest's status, the note's lifetime** |
+| `tests/test_launcher_linux.py` (`test_menu_*`, `test_world_info`) | standby, nothing listening, host/stop, helper arguments, scan and join with a real host, failures, command validation, helper missing, `launcher.cfg` compatibility; the heartbeat during a slow download behind a busy host; leaving and joining again at once (same slot) and a slot another player holds (23, then another slot); **the world note: which save is served, signed world info, status 4, discovery flags 4/8, junk notes, hw/hf/dw in the guest's status, the note's lifetime** |
 | `tests/test_launcher.py` (`test_menu_*`, `test_world_info`, Wine) | the same for the Windows launcher; `--addrs` and `--scan` of `MistriMulti.exe`; a real Windows host helper with a password; the same world-info cases (shared in `tests/worldserver_cases.py`) and the Windows guest reading the signed world info |
 | `tests/test_updateui.py`, `tests/test_launcher_linux.py` (`test_update_*`, `test_release_check_*`), `tests/test_launcher.py` | the title screen's version label, Update button, update run and daily release check: see `docs/SYNC-UPDATE.md` |
 
