@@ -1055,6 +1055,33 @@ def test_guest_edits():
           "a racing or unsound planting is undone and refunded")
 
 
+def test_fence_on_a_taken_tile():
+    """The game places furniture only where every cell of its footprint is free (Furniture.gml furniture_test_flag_mask,
+    GridUtils.gml can_write_object_on_node). A guest whose world is behind the host's puts a fence where the host has just put
+    something else: the host's node stays and the fence comes back to the guest. Two players who put the same fence on the
+    same tile at once spend one fence, as one player would."""
+    world = setup_world(49, jitter=20)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    world.run(5000)
+    assert_same(world, "initial")
+    place(world.games[1], 13, 10)
+    world.run(1000)
+    host.engine.put(0, "stone", 14, 10, hitpoints=6)                  # the host's new rock, not yet in guest 1's world
+    g1.engine.put(0, "fence", 14, 10, cardinal_index=0)               # guest 1 puts a fence on its top-left cell
+    host.engine.put(0, "fence", 12, 10, cardinal_index=0)             # both put the same fence on the same tile
+    g1.engine.put(0, "fence", 12, 10, cardinal_index=0)
+    world.run(6000)
+    for who, g in (("host", host), ("guest 1", g1), ("guest 2", g2)):
+        rock = g.engine.at(0, 14, 10)
+        assert rock is not None and rock["object_id"] == OBJ_ID["stone"] and rock["hitpoints"] == 6, \
+            (who, "the host's rock was replaced by a guest's fence", rock and OBJECTS[rock["object_id"]][0])
+        assert g.engine.at(0, 12, 10) is not None and g.engine.at(0, 12, 10)["object_id"] == OBJ_ID["fence"], who
+    assert g1.engine.inventory.get("fence_item", 0) == 2, ("the refused fences were not given back", g1.engine.inventory)
+    assert_same(world, "fences on taken tiles")
+    assert_clean(world)
+    print("PASS: a guest's fence on a tile the host has already taken is refused and given back; the host's node stays")
+
+
 def test_conflicts():
     world = setup_world(39, guests=3, loss=0.05, dup=0.04, jitter=40)
     host, g1, g2, g3 = (world.games[i].node for i in range(4))
@@ -1523,6 +1550,7 @@ if __name__ == "__main__":
     test_guest_tools()
     test_hit_shake()
     test_guest_edits()
+    test_fence_on_a_taken_tile()
     test_conflicts()
     test_rejoin_and_gap()
     test_hostile_input()
