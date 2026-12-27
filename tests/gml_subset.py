@@ -573,6 +573,8 @@ def number(value, what):
 
 def to_int(value, what):
     v = number(value, what)
+    if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+        raise GmlError(f"{what}: {gml_string(v)} is not a whole number (an index or count out of range in GameMaker)")
     return int(round(v)) if isinstance(v, float) else v
 
 
