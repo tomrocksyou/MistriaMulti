@@ -466,6 +466,41 @@ def test_guest_drop_mid_request():
     print("PASS: a guest away for 14 s, or restarting its game, in the middle of a request: applied once, paid once, nothing lost")
 
 
+def test_old_answer_after_outage():
+    """A guest's answer that the host gives again after an outage describes the trap as it was then. Found by reading: the
+    re-sent answer carried the old state, which overwrote the host's newer trap on that guest (an empty trap it could not open)."""
+    world = start_world(12, jitter=10)
+    host, g1, g2 = games(world)
+    host.node.held = BAIT_C
+    press(host, "misc_local/add_bait")
+    settle(world, 1500)
+    advance(world, DAY)
+    world.net.block(0, 1)                                                # the answer is cut off ...
+    assert press(g1, "misc_local/open") is False
+    world.run(300)                                                       # ... the host empties the trap for g1 ...
+    assert host.node.trap() == (None, None)
+    world.net.partition(0, 1)                                            # ... and g1 is gone for 14 s
+    world.run(14000)
+    g2.node.held = BAIT_R                                                # meanwhile the trap is baited again
+    assert press(g2, "misc_local/add_bait") is False
+    world.run(2000)
+    assert host.node.trap() == (5000 + DAY, "rare"), host.node.trap()
+    world.net.partition(0, 1, False)
+    settle(world, 6000)
+    assert g1.node.sounds.count("SoundEffects/Tools/FishingRodRetract") == 1, "the yield was not given once"
+    yield_ok(sorted((i, n) for i, n in g1.node.inv.items() if i in YIELD_ITEMS), "common")
+    check_same(world, "old answer")
+    check_records(world, "old answer")
+    # The trap works for g1: when it is ready, g1 can open it.
+    advance(world, DAY)
+    assert press(g1, "misc_local/open") is False, "g1 is not offered the trap it sees baited on the host"
+    settle(world)
+    assert host.node.trap() == (None, None) and g1.node.sounds.count("SoundEffects/Tools/FishingRodRetract") == 2
+    check_same(world, "old answer, open again")
+    clean(world, "old answer")
+    print("PASS: an answer given again after an outage does not bring back the trap as it was when the request was made")
+
+
 def test_host_restart():
     world = start_world(6, loss=0.05, jitter=10)
     host, g1, g2 = games(world)
@@ -644,6 +679,30 @@ def test_waiting_for_host():
     print("PASS: before the host's trap has arrived a guest's press waits and asks nothing")
 
 
+def test_joining_mid_day():
+    """The joiner's world is the host's morning save (docs/SYNC-GUESTSAVE.md, Joining mid-day): a trap the host baited while it
+    played alone (nobody connected, mask 0) reaches the guest when it joins."""
+    world = make_world(13, guests=1)
+    host, g1 = games(world)
+    world.net.partition(0, 1)
+    world.run(1500)
+    assert host.node.rt["mask"] == 0
+    host.node.held = BAIT_U
+    assert press(host, "misc_local/add_bait") is None
+    world.run(1000)
+    assert g1.node.trap() == (None, None) and not g1.node.rt["fishtrap"]["synced"]
+    world.net.partition(0, 1, False)
+    settle(world)
+    assert g1.node.rt["fishtrap"]["synced"] and g1.node.trap() == host.node.trap() == (5000, "uncommon"), g1.node.trap()
+    advance(world, DAY)
+    assert press(g1, "misc_local/open") is False
+    settle(world)
+    assert host.node.trap() == (None, None) and any(i in YIELD_ITEMS for i in g1.node.inv)
+    check_same(world, "mid-day join")
+    clean(world, "mid-day join")
+    print("PASS: a trap baited before anyone joined reaches a guest that joins mid-day")
+
+
 def test_int64_clock():
     world = start_world(20)
     host, g1, g2 = games(world)
@@ -698,8 +757,9 @@ def test_int64_item_ids():
 
 
 TESTS = [test_int64_item_ids, test_int64_clock, test_guest_baits_host_applies_once, test_refusal_costs_nothing, test_open_by_guest_and_by_host, test_two_players_race,
-         test_lossy_rounds, test_guest_drop_mid_request, test_host_restart, test_expired_answer_is_claimed, test_parcel_needs_the_bound_install,
-         test_hostile_requests_and_state, test_host_and_single_player_untouched, test_waiting_for_host]
+         test_lossy_rounds, test_guest_drop_mid_request, test_old_answer_after_outage, test_host_restart, test_expired_answer_is_claimed,
+         test_parcel_needs_the_bound_install, test_hostile_requests_and_state, test_host_and_single_player_untouched, test_waiting_for_host,
+         test_joining_mid_day]
 
 
 def main():

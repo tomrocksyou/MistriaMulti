@@ -18,7 +18,8 @@ host exactly once or refused as a whole.
 | Loot rolls (treasure chests, rocks) | Seeded from the host's seed, so the roll depends only on (host seed, source). |
 | Shop stock and prices | Per player and local. See [Shops](#shops). |
 | Player inventories | Stay local to each game; mirrored into the host's record (see [Crash safety](#crash-safety)). |
-| Not covered | Factories, auto feeders, seal tablets, the museum, Lost and Found, the player's own bed/closet menus (all other `Menu.Storage` users). |
+| **Apiaries and terrariums** (furniture nodes with a `factory`) | Host-owned and synced like chests: the bees and bugs any player puts in are in the host's machine, which fills and produces on the host's day (`NewDay.gml`: only a full machine counts its days). The host takes only what the machine's menu takes (`with_tags`: every legal tag, no illegal one), because its day reads each item of a full machine as a bee or bug (`factory_rewards_index`). The request and its reward are the ranch's (`docs/SYNC-RANCH.md`). Up to 0.4.18 machines were left out: a guest's bugs stayed in its own copy, the host's machine never filled, and they were gone when the guest left. |
+| Not covered | Auto feeders, seal tablets, the museum, Lost and Found, the player's own bed/closet menus (all other `Menu.Storage` users). |
 
 ### Shipping bins (decision)
 
@@ -215,6 +216,11 @@ through the player record. `store.purchase`, `store.stock` and `items.give` are 
 - Entries in a location other than the host's are only spawned when someone enters it.
 - Furniture placement/removal is not synced here; removing a chest on a guest drops its replica contents as private items.
 - Shipping bins are sold by the host only: nothing is sold if the host never ends the day (see Shipping bins).
+- A machine a guest takes a bee or bug out of keeps the host's request: the game clears a machine's request when the menu of
+  the player who took it out closes (`factory_node_set_full`), which runs in that player's game only, and the host's world record
+  brings the request back (`docs/SYNC-RANCH.md`). The request can then still be handed in.
+  A machine filled or emptied by another player shows its new sprite after the room is entered again (the game sets it when
+  a menu closes and when the room is built).
 
 ## In-game checklist
 
@@ -231,6 +237,8 @@ through the player record. `store.purchase`, `store.stock` and `items.give` are 
 10. Shipping bins: put items in the host's and the guest's bins; both see all of them. The host sleeps: the whole content is sold
     once and the gold goes to the shared pool (every HUD changes by the same amount). The guest then sleeps: no extra gold.
     Repeat with the guest sleeping first.
-11. Break a rock and open a dungeon treasure chest on both players' games (same node, same day): same loot; random drops
+11. Guest fills the host's terrarium with four bugs: the host's terrarium holds them (open it on the host), and after three of the
+    host's days it asks for an item. A bee offered to a terrarium is refused by the menu.
+12. Break a rock and open a dungeon treasure chest on both players' games (same node, same day): same loot; random drops
     elsewhere still vary.
-12. `mistrimulti.containers` and `mistrimulti.drops` (debug agent) show chests/synced/transactions and table/tracked/pending.
+13. `mistrimulti.containers` and `mistrimulti.drops` (debug agent) show chests/synced/transactions and table/tracked/pending.

@@ -174,6 +174,9 @@ of joining the guest sees the live world:
 | Mines run | `MistriMultiDungeon.gml` `mistrimulti_dg_peer` (sent again if the queue was full, new); floors are asked on entering | `test_mines_run_on_join`, `test_mines_run_survives_a_full_queue_at_join` |
 | Time, date, weather forecast, sleep vote | `MistriMultiClock.gml` `mistrimulti_clock_peer` | `test_event_features.py` `test_sleep_disconnect_and_late_join` |
 | Shared hearts (world option), romance claims and spouses | `mistrimulti_hearts_peer`, `mistrimulti_romance_peer` | `test_event_features.py`, `test_story.py` |
+| Museum donations | `MistriMultiMuseum.gml` `mistrimulti_museum_peer` (the whole collection, in pages) | `test_museum.py` `test_rejoin_no_repeat_reward` |
+| The fish trap (baited or emptied) | `MistriMultiFishTrap.gml` `mistrimulti_fishtrap_peer` (the trap's state) | `test_fishtrap.py` `test_joining_mid_day`, `test_waiting_for_host` |
+| Apiary and terrarium contents | `MistriMultiContainers.gml` `mistrimulti_chest_peer` (streamed with the chests) | `test_chests_and_bins` (chests) |
 
 Fixed for mid-day joins (this change): the host picking up furniture or a blueprint site that was in the save was never
 told to anyone; the host now watches its own pickaxe (`tool.targets`, `mistrimulti_ranch_tool_targets`) and announces what
@@ -183,8 +186,8 @@ reads the host's first frame, which can already hold the start of the item snaps
 `on_peer` used to clear the table it had just received (the joiner saw no items until the next change); now only a table
 of an earlier host session is cleared.
 
-Not covered (gaps): the request board, museum donations, seal tablets, the daycare and fish traps (not shared at all; other
-work in progress); items the host dropped in a room it has since left reach a joiner only when the host goes there again;
+Not covered (gaps): the request board, seal tablets and the daycare (not shared at all when this was written; see their own
+pages); items the host dropped in a room it has since left reach a joiner only when the host goes there again;
 soil the host turned back into something other than dirt or soil;
 the romance claims snapshot is sent once (a full queue at that moment would delay it to the next change). Only the real game
 can confirm that the host's pickaxe on furniture passes through `tool.targets` and that `erase_object_node` removes it cleanly

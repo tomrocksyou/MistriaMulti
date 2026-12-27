@@ -25,6 +25,7 @@ from test_event_features import FeatureNode
 
 NAMES = ["apple", "bread", "sword", "coin", "potion"]
 CAP = {"apple": 99, "bread": 99, "sword": 1, "coin": 999, "potion": 20}
+TAGS = {"apple": ("bugs",), "bread": ("bugs", "bee")}      # stand-ins for a bug and a bee (a terrarium takes bugs, no bees)
 SIZE = 6            # slots per chest
 ROOM = "farm:undefined"
 
@@ -41,7 +42,7 @@ def make_item(name, infusion=None):
     item["name"] = name
     item["infusion"] = infusion
     item["auto_use"] = False
-    item["prototype"] = gml.GStruct(max_stack=CAP[name])
+    item["prototype"] = gml.GStruct(max_stack=CAP[name], tags=gml.GStruct(contains=lambda tag: tag in TAGS.get(name, ())))
     item["serialize"] = lambda: gml.from_json(item_json(name, infusion))
     item["partial_eq"] = lambda other: other["item_id"] == item["item_id"] and other["infusion"] == infusion
     item["clone"] = lambda: make_item(name, infusion)
@@ -191,10 +192,11 @@ class ContainerNode(FeatureNode):
         self.interp.functions["__mistrimulti_dr_instances"] = lambda: gml.GArray(self.instances.values())
 
     # -- test-side engine helpers ---------------------------------------------------------------------------
-    def add_chest(self, key_xy, contents, bin=False, inside=False):
+    def add_chest(self, key_xy, contents, bin=False, inside=False, machine=False):
         """A chest node at a position; contents: {slot: (name, count)}. inside: in the barn at (64, 52), which guest 1
-        numbers differently from the others (dynamic grids are numbered by each game)."""
-        inv = Inv(SIZE)
+        numbers differently from the others (dynamic grids are numbered by each game). machine: an apiary or terrarium
+        instead (Furniture.gml: `factory` set, `interaction_chest` undefined, four slots)."""
+        inv = Inv(4 if machine else SIZE)
         for i, (name, count) in contents.items():
             inv.slots[i]["add"](make_item(name), count)
         for s in inv.slots:
@@ -202,8 +204,10 @@ class ContainerNode(FeatureNode):
         grid = gml.GStruct(location_id=0, dyn_index=None, parent_node=None)
         if inside:
             grid = self.dyn_grids[5 if self.slot == 1 else 0] if self.dyn_grids else self.add_building(64, 52, 5 if self.slot == 1 else 0)
-        node = gml.GStruct(prototype=gml.GStruct(interaction_chest=gml.GStruct(shipping_bin=bin)), inventory=inv.struct,
-                           top_left_x=key_xy[0], top_left_y=key_xy[1], parent_grid=grid)
+        proto = (gml.GStruct(interaction_chest=None, factory=gml.GStruct(inventory_size=4, legal_tags=gml.GArray(["bugs"]),
+                                                                         illegal_tags=gml.GArray(["bee"]))) if machine
+                 else gml.GStruct(interaction_chest=gml.GStruct(shipping_bin=bin)))
+        node = gml.GStruct(prototype=proto, inventory=inv.struct, top_left_x=key_xy[0], top_left_y=key_xy[1], parent_grid=grid)
         node["inv"] = inv
         self.chests[key_xy] = node
         self.chest_list.append(node)
@@ -1194,6 +1198,42 @@ def test_shipping_bins_are_shared():
     print("PASS: shipping bins are host-owned and synced like chests: any player puts in and takes back")
 
 
+def test_machine_contents_are_shared():
+    """An apiary or terrarium keeps the bees or bugs put into it in `node.inventory` (Furniture.gml, `factory`); the host's day
+    makes it produce only once that inventory is full (NewDay.gml), and the request and reward are the host's
+    (MistriMultiRanch.gml). Found by reading: the chest sync left machines out (only `interaction_chest` nodes were indexed), so
+    the bugs a guest put in stayed in its own copy, the host's machine never filled, and they were gone when the guest left."""
+    world = make_world(131, jitter=20)
+    M = (40, 10)
+    for game in world.games.values():
+        game.node.add_chest(M, {}, machine=True)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    g1.player.slots[0]["add"](make_item("apple"), 4)               # four bugs (a stand-in item) caught by guest 1
+    settle(world, 3000)
+    for i in range(4):
+        ui_put(world.games[1], M, i, "apple", 1)                   # the terrarium's menu: one bug per slot
+    settle(world, 4000)
+    assert host.inv(M).total("apple") == 4, ("the host's terrarium did not receive the guest's bugs", host.inv(M).contents())
+    assert g2.inv(M).total("apple") == 4, g2.inv(M).contents()
+    conserved(world, "apple", 4, "machine")
+    # The host takes one out with its own menu: every copy follows.
+    ui_take(world.games[0], M, 2, 1)
+    settle(world, 3000)
+    converged(world, "machine")
+    assert g1.inv(M).total("apple") == 3
+    conserved(world, "apple", 4, "machine after take")
+    # Only what the terrarium's menu takes: a hostile guest's sword or bee is refused and given back (a full terrarium of
+    # anything else would stop the host's day at factory_rewards_index).
+    for name in ("sword", "bread"):
+        assert g2.player.add(make_item(name), 1) == 0
+        ui_put(world.games[2], M, 2, name, 1)
+        settle(world, 3000)
+        assert host.inv(M).slots[2]["count"] == 0 and g2.player.total(name) == 1, (name, host.inv(M).contents())
+    converged(world, "machine refusals")
+    clean(world, "machine")
+    print("PASS: apiaries and terrariums are host-owned like chests: what a guest puts in is in the host's machine")
+
+
 def test_loot_seed():
     world = make_world(120, jitter=20)
     settle(world, 4000)
@@ -1269,6 +1309,7 @@ def main():
     test_gift_needs_the_bound_install()
     test_record_edits_need_the_bound_install()
     test_shipping_bins_are_shared()
+    test_machine_contents_are_shared()
     test_loot_seed()
     test_loot_seed_names_the_floor()
     test_exact_conservation_under_faults()

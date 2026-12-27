@@ -333,13 +333,15 @@ function mistrimulti_fishtrap_take_press(ctx) {
 
 // ---- guest: answers -------------------------------------------------------------------------------------------------------
 
-// Every guest, every result (this guest's own included): the trap as the host has it now.
+// Every other guest, every result: the trap as the host has it now. The requester's own answer may be one the host gives again
+// after an outage, with the trap as it was then; the requester has the host's later states (events in the same stream, or the
+// snapshot when it came back), so its own answer's state is not applied.
 function mistrimulti_fishtrap_result(from, result, ctx) {
     if (__mistrimulti_runtime().mode != "join") return true;
     try {
         var ft = __mistrimulti_ft();
         __mistrimulti_ft_session(ft);
-        if (is_struct(result) && result[$ "s"] != undefined) __mistrimulti_ft_apply(ft, result.s);
+        if (ctx[$ "mine"] != true && is_struct(result) && result[$ "s"] != undefined) __mistrimulti_ft_apply(ft, result.s);
     } catch (e) {
         __mistrimulti_ft_warn("A fish trap answer could not be applied: " + string(e));
     }
