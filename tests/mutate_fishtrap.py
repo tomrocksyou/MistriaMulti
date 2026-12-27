@@ -48,6 +48,8 @@ MUTATIONS = [
      '''            var changed = !is_struct(ft.pub);''', ["test_open_by_guest_and_by_host"]),
     ("snapshot not sent to joiner", '''    if (r.mode == "host" && slot > 0 && slot < 8) __mistrimulti_ft().snaps[slot] = joined;''',
      '''    if (false) __mistrimulti_ft().snaps[slot] = joined;''', ["test_waiting_for_host"]),
+    ("requester applies the state of its own answer", '''        if (ctx[$ "mine"] != true && is_struct(result) && result[$ "s"] != undefined)''',
+     '''        if (is_struct(result) && result[$ "s"] != undefined)''', ["test_old_answer_after_outage"]),
     ("guest state from anyone", '''    if (__mistrimulti_runtime().mode != "join" || from != 0) return true;''',
      '''    if (__mistrimulti_runtime().mode != "join") return true;''', ["test_hostile_requests_and_state"]),
     ("any item is bait", '''    if (item_id == ItemId.FishBaitRare) return "rare";

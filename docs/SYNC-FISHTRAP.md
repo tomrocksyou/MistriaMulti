@@ -91,5 +91,5 @@ is allowed, and a late answer is still honoured).
 
 ```sh
 python3 tests/test_fishtrap.py         # 15 scenarios, about a minute
-python3 tests/mutate_fishtrap.py       # 17 mutations of the GML, each must fail a test
+python3 tests/mutate_fishtrap.py       # 21 mutations of the GML, each must fail a test
 ```
