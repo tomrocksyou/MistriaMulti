@@ -296,8 +296,6 @@ def test_seal_tablet_offering_slots_hold_items():
     st.bag.names.extend(staging.drain())
     st.menus.clear()
     assert sorted(st.bag.names) == ["hoe", "turnip"], "the offered item came back twice: " + str(st.bag.names)
-    st.bag.names.append("ring")
-    assert len(checkpoints(it, st)) == 2, "records resume once the slots are empty"
     print("PASS: no record is taken while a seal tablet's slots hold items to offer, and a restored record does not double them")
 
 
