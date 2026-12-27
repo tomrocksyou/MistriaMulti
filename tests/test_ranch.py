@@ -440,6 +440,31 @@ def test_adopt_and_sell():
     print("PASS: adoption pays on the host's yes only; sales stand once, a duplicate sale is taken back")
 
 
+def test_adopted_with_welcome_home():
+    # A bought animal starts with the buyer's Welcome Home hearts (AdoptionMenu.gml adopt_animal_to_building calls Animal.gml
+    # initialize_new_animal_for_ari: Welcome Home II, else Welcome Home, adds animal_heart_level_to_points(perk value); perks.toml:
+    # 1 and 2 heart levels). A guest's purchase is made by the host: the bonus is the buying guest's perk, never the host's.
+    world = make_world(44, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    g1.perks.update({PERK_WELCOME_HOME, PERK_WELCOME_HOME_TWO})
+    host.perks.add(PERK_WELCOME_HOME)
+    settle(world, 4000)
+    menus = {}
+    for n in (1, 2):
+        menus[n] = G()
+        world.games[n].node.hook("mistrimulti_ranch_menu_opened", G(kind=7, menu=menus[n]))
+    menus[1]["adopt_animal_to_building"](11 + g1.shift, COW, 0, "red", 400, "Calf")
+    menus[2]["adopt_animal_to_building"](12 + g2.shift, CHICKEN, 1, "brown", 200, "Bud")
+    settle(world, 5000)
+    hearts = {a.name: a.heart_points for f in (host,) for b in f.buildings for a in b.stable.stalls.data if a is not None}
+    assert hearts.get("Calf") == 200, ("Welcome Home II: two heart levels", hearts)
+    assert hearts.get("Bud") == 0, ("no perk, no bonus (the host's perk is not the buyer's)", hearts)
+    assert g1.gold == 600 and g2.gold == 800, (g1.gold, g2.gold)
+    assert_same_animals(world, "adopt with a perk")
+    assert_clean(world)
+    print("PASS: an animal a guest buys starts with that guest's Welcome Home hearts")
+
+
 def test_sale_with_lost_answer():
     world = make_world(6, loss=0.0)
     host, g1, g2 = fakes(world)
