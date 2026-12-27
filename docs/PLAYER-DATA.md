@@ -36,12 +36,24 @@ in the source repository.
 ## Included data
 
 - Name, pronouns, birthday and appearance.
-- Inventory slots and equipment, including serialized item attributes.
+- Inventory slots and equipment, including serialized item attributes. An item this game does not know (renamed or removed by
+  a game update, or another mod's) stays in the record as written: the game's own loader makes it an Unknown Item when the record
+  is restored (`LiveItem.gml`, `string_to_item_id_or_unknown`), as with its own saves, and its stack is checked against Unknown
+  Item's. Such a slot used to make the whole record invalid, so the player could not rejoin and no later checkpoint was stored.
 - Gold, essence, renown, health, stamina, mana and free baths. (Gold and renown are mirrors of the shared pool and the shared town
-  rank, `docs/SYNC-WALLET.md` and `docs/SYNC-RENOWN.md`: the host's value wins when a player joins.)
+  rank, `docs/SYNC-WALLET.md` and `docs/SYNC-RENOWN.md`: the host's value wins when a player joins.) A record from an earlier day
+  (the player left at night, or the host's end-of-day save committed it before the player's own night) starts the day as the
+  game's night leaves the player (`NewDay.gml` `new_day_non_grid`): stamina at its maximum with the record's equipment (Tireless),
+  plus A Day Well Spent's value after a day that ended at 5% or less, health at its maximum with the record's equipment
+  (Fortified), and one mana point up to the maximum. The perk's on/off switch is in the progress record, restored after the core
+  record, so the switch the game has at that moment is used (normally on).
 - Skill XP, learned spells and perks.
-- NPC friendship points, relationship status, known gift preferences and daily
-  gift/conversation flags. Daily flags reset when the stored calendar day differs.
+- NPC friendship points, relationship status, known gift preferences, given gifts and daily
+  gift/conversation flags. Daily flags reset when the stored calendar day differs. The two gift lists are kept by item name, as
+  the game's own NPC save keeps them (`Npc.gml`), because item numbers move when an update adds items; a name this game does not
+  know is left out on restore. Records written by earlier versions hold the numbers: they load as before, and a number past the
+  item table (an update removed items) is left out instead of making the record invalid. An older MistriaMulti does not
+  understand the names.
 
 The progress record carries the rest of the personal data (personal quests, recipe and
 cosmetic unlocks, romance scene history, dating and marriage dates, children, mail, tutorials

@@ -25,8 +25,8 @@ It runs on the event layer (`docs/EVENT-LAYER.md`). The core character record is
 
 ## Audit
 
-The game writes six files into a save: `header`, `gamedata`, `player`, `npcs`, `quests`, `game_stats` (plus `date_photos`, `info`
-and one file per location grid). A guest starts from a copy of the host's save, so **every field below that is personal and not
+The game writes six files into a save: `header`, `gamedata`, `player`, `npcs`, `quests`, `game_stats` (plus `date_photos`, `info`,
+`tallies` since 1.0.9, and one file per location grid). A guest starts from a copy of the host's save, so **every field below that is personal and not
 carried yet is, for the guest, a copy of the host's value** (see [Known gaps](#known-gaps)). "Core" is the record of
 `docs/PLAYER-DATA.md`; "progress" is the record of this page, in sections.
 
@@ -37,7 +37,7 @@ carried yet is, for the guest, a copy of the host's value** (see [Known gaps](#k
 | name, birthday, pronouns, selected preset (appearance) | personal | core `character` | identity |
 | other saved presets (`presets`) | personal | not yet | outfit loadouts; the guest sees the host's list |
 | farm_name | world | host save | the farm has one name; character creation keeps it locked |
-| gold, essence, health, stamina, mana, free_baths | personal | core `stats` | gold is mirrored from the shared pool (`docs/SYNC-WALLET.md`) |
+| gold, essence, health, stamina, mana, free_baths | personal | core `stats` | gold is mirrored from the shared pool (`docs/SYNC-WALLET.md`); a record from an earlier day starts the day as the game's night leaves the player (`docs/PLAYER-DATA.md`) |
 | renown (town rank) | **world** | host's total; core `stats.renown` mirrors what this game has applied | one rank for everyone (`docs/SYNC-RENOWN.md`) |
 | inventory, armor | personal | core | a tool upgrade replaces the tool by a different item, so upgrades travel with the inventory |
 | skill_xp, perks, spells_learned | personal | core | |
@@ -87,7 +87,7 @@ carried yet is, for the guest, a copy of the host's value** (see [Known gaps](#k
 
 | Field | Owner | Carried by | Why |
 | --- | --- | --- | --- |
-| heart_points, gifts_given, known_gift_preferences, gift_flag, talk_flag, times_spoken_today | personal | core `relations` | friendship is between one player and one villager; the daily flags reset by day |
+| heart_points, gifts_given, known_gift_preferences, gift_flag, talk_flag, times_spoken_today | personal | core `relations` | friendship is between one player and one villager; the daily flags reset by day; the gift lists are kept by item name, as the game's own save keeps them |
 | relationship status (`<npc>_status`) | personal | core `relations.status` | see [Relationships](#relationships-and-romance) |
 | `<npc>_has_met`, `<npc>_is_ex` | personal | progress `romance.met/ex` | |
 | animation, cardinality, outfit, current_activity, current_routine, location_position, schedule_name, had_arrived, simulated_distance_traveled, swap_schedule_request | world | host save | the villager's simulation (a future NPC feature) |
@@ -107,6 +107,7 @@ carried yet is, for the guest, a copy of the host's value** (see [Known gaps](#k
 | Field | Owner | Carried by | Why |
 | --- | --- | --- | --- |
 | enemies_killed, gross_essence, deaths, faints, bathhouse_uses, bugs_missed, fish_missed, cutscenes_skipped, npcs_spoken_to | personal | progress `counters` | read by achievements |
+| `tallies` (1.0.9: `TALLIES`, totals the achievement and quest checks read) | personal | `gross_essence` and `enemies_killed` follow the `counters` on restore; the rest not yet | the game counts these two in `GAME_STATS` and `TALLIES` alike; the other tallies are totals of the logs below |
 | the logs (items cooked/forged/eaten, fish and bugs caught, harvests, purchases, income, bedtimes, ...) | personal, not carried | not yet | unbounded lists; only their length matters to achievements |
 | date_photos | personal, not carried | not yet | compressed images (large) |
 | header, info | derived | none | rebuilt by the game |
@@ -367,7 +368,9 @@ These are personal in nature and still **copied from the host's save** into a ne
 - A guest whose character was made before per-player romance keeps the host's romance scenes that were copied into it then (they cannot be
   told apart from scenes the guest watched); 'New character' gives a clean history.
 - Other saved appearance presets, `last_bed_used`, `save_position`, `active_mist_sight`, transient buffs and `status_effects`.
-- The statistics logs (cooked, caught, harvests, purchases, ...), so log-based achievements start from the host's totals.
+- The statistics logs (cooked, caught, harvests, purchases, ...), so log-based achievements start from the host's totals. Their 1.0.9
+  `TALLIES` totals (`gold_earned`, `items_cooked`, `fish_caught`, `crops_harvested`, ...) are the host's too; only `gross_essence`
+  and `enemies_killed` are the player's (`mistrimulti_progress_restore_counters`).
 - Date photos.
 - Personal quests that need a world object (a turn-in box): on restore the current task is set up with the game's own
   `initialize_requirements_on_task` (once; not when this world copy already had the quest at that task), so the box is there to
