@@ -228,12 +228,14 @@ Each host save also commits copies of the players' records next to the save
 leaves a player with records from a later moment than the world (`docs/SYNC-PROGRESS.md`,
 "Host save commit").
 
-**Items held by a menu.** An item on a menu's cursor or in the museum's Donate basket is not in the
+**Items held by a menu.** An item on a menu's cursor, in the museum's Donate basket or in a seal
+tablet's offering slots (the tablet's `inventory`, filled only while its menu is open) is not in the
 inventory, so a record taken then would miss it. No core or progress record is taken while a menu
-holds items, or while a museum donation waits for the host's answer; the host keeps the last one,
-which has them (`mistrimulti_player_items_unsettled`). If the connection drops for a moment and the
-host sends that record again while the menu is still open, restoring it empties the cursor and the
-basket first, so the items do not come back twice.
+holds items, or while a museum donation or a seal offering waits for the host's answer; the host keeps
+the last one, which has them (`mistrimulti_player_items_unsettled`). If the connection drops for a
+moment, or the host restarts, and the host sends that record again while the menu is still open,
+restoring it empties the cursor, the basket and the tablet's slots first, so the items do not come
+back twice.
 
 Disconnects or crashes can lose progress after the last confirmed checkpoint.
 Transfers may take longer than the checkpoint interval when peers or the network

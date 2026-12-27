@@ -44,6 +44,8 @@ MUTATIONS = [
      ["test_guest_offer_applied_once"]),
     ("an offer in another player's name", "    if (!is_string(uid) || uid == \"\" || (bound != undefined && !bound(from, uid))) {",
      "    if (!is_string(uid) || uid == \"\") {", ["test_offer_needs_the_bound_install"]),
+    ("offer asked while a record is on its way", "    if (r[$ \"player_revision\"] != r[$ \"player_saved_revision\"]) return false;\n", "",
+     ["test_offer_waits_for_the_last_record"]),
 ]
 
 raw = GML.read_bytes()

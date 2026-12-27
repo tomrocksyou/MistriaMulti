@@ -15,8 +15,9 @@ function mistrimulti_player_data_initialize() {
     mistrimulti_progress_initialize();
 }
 
-// The places outside ARI.inventory that hold the player's items now: a menu's cursor (InventoryMenu.hand) and the museum's
-// Donate basket, a temporary inventory whose items the player gets back when the menu closes. Only those with items in them.
+// The places outside ARI.inventory that hold the player's items now: a menu's cursor (InventoryMenu.hand), the museum's
+// Donate basket and a seal tablet's offering slots, temporary inventories whose items the player gets back when the menu
+// closes. Only those with items in them.
 function mistrimulti_player_menu_items() {
     var held = [];
     var menus = ANCHOR.open_menus;
@@ -30,15 +31,26 @@ function mistrimulti_player_menu_items() {
         // The ledger's other menu (View wings) is a menu_inst too, without a basket.
         if (menu == donation && is_struct(menu[$ "left"]) && !menu.left.is_empty()) array_push(held, menu.left);
     }
+    // obj_seal_tablet's menu moves the items to offer into the tablet's own slots (its `inventory`); they hold something only
+    // while that menu is open, which drops them at the player's feet when it closes.
+    for (var t = 0; t < instance_number(obj_seal_tablet); t++) {
+        var staged = instance_find(obj_seal_tablet, t).inventory;
+        if (is_struct(staged) && !staged.is_empty()) array_push(held, staged);
+    }
     return held;
 }
 
 // A record taken now would be wrong, so none is taken and the host's last one stays: a menu holds items (the record would miss
-// them), or a donation is unanswered (the host may have taken the items out of the stored record; this one still has them).
+// them), or a donation or a seal offering is unanswered (the host may have taken the items out of the stored record; this one
+// still has them).
 function mistrimulti_player_items_unsettled() {
     var r = __mistrimulti_runtime();
     var mm = r[$ "museum"];
     if (is_struct(mm) && mm.stream == r.ev.stream && mm.pending != "") return true;
+    var sl = r[$ "seals"];
+    if (is_struct(sl) && sl.stream == r.ev.stream) {
+        for (var i = 0; i < array_length(sl.offers); i++) if (sl.offers[i].ask || sl.offers[i].id != undefined) return true;
+    }
     return array_length(mistrimulti_player_menu_items()) > 0;
 }
 

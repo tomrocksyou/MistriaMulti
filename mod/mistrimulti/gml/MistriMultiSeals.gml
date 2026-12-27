@@ -269,7 +269,11 @@ function __mistrimulti_seals_guest_offer(tablet, menu) {
     __mistrimulti_seals_ask(sl, offer);
 }
 
+// A record still on its way to the host was taken before the offer: stored after the host's edit of the record, it would undo
+// it. The offer waits for it (the tick asks again); no new record is taken meanwhile (mistrimulti_player_items_unsettled).
 function __mistrimulti_seals_ask(sl, offer) {
+    var r = __mistrimulti_runtime();
+    if (r[$ "player_revision"] != r[$ "player_saved_revision"]) return false;
     var id = mistrimulti_event_request("seal_offer", { k: offer.k, s: offer.s, it: offer.it });
     if (id == undefined) return false;
     offer.id = id;

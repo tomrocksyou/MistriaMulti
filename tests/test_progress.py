@@ -448,6 +448,7 @@ class ProgressNode(GmlNode):
             "directory_create": lambda path: None, "mmapi_mod_data_dir": lambda mod: "data",
             "mistrimulti_data_dir": lambda: "data",
             "Game": GStruct(unique_identifier=777), "GRID": GStruct(), "obj_ari": 1, "obj_museum": 2, "instance_exists": lambda o: o != 2,
+            "obj_seal_tablet": 3, "instance_number": lambda o: 0,
             "ANCHOR": GStruct(open_menus=make_list([])),
             "mmapi_log_warn": lambda *a: self.warnings.append(a[-1]), "mmapi_log_error": lambda *a: self.warnings.append(a[-1]),
         })
