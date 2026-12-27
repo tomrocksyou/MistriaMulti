@@ -1487,10 +1487,65 @@ function __mistrimulti_ranch_press_feed(rc, subject) {
     var item = ARI.held_item();
     if (!is_struct(me) || item == undefined) return undefined;
     var treat = !__mistrimulti_ranch_is_pet(me) && item.item_id == me.prototype.breeding.treat;
+    if (treat) {
+        try {
+            __mistrimulti_ranch_treat_talk(me, item);
+            return false;
+        } catch (e) {
+            __mistrimulti_ranch_warn("The breeding treat conversation could not be shown: " + string(e));     // asked at once, as before
+        }
+    }
     var data = { a: treat ? "treat" : "feed", i: me.idx, it: item.item_id };
     if (ARI.perk_active(Perk.CurrencyOfCareThree)) data.c3 = true;      // this player may feed cooked dishes
     __mistrimulti_ranch_ask_paid(rc, data, {});
     return false;
+}
+
+// Guest: a breeding treat goes through the game's own conversation with Caldarus (obj_player_animal "misc_local/feed"), its lines
+// picked as the game picks them from this game's copy of the host's animals, and it is asked of the host only when the player says
+// yes (prompt index 0): the game uses the treat up only then. It used to be asked at once, with no chance to say no. The host still
+// decides (__mistrimulti_ranch_do_treat), from its own state.
+function __mistrimulti_ranch_treat_talk(me, item) {
+    var mates = __mistrimulti_ranch_stalls(me.stable);
+    var blocking = undefined;
+    var partner = undefined;
+    for (var i = 0; i < array_length(mates); i++) {
+        var v = mates[i];
+        if (!v.ate_breeding_treat || v.kind != me.kind || v.breeding_with != undefined) continue;
+        if (blocking == undefined && v.idx != me.idx && v.sex == me.sex) blocking = v;
+        if (partner == undefined && v.sex != me.sex) partner = v;
+    }
+    BREEDING_ANIMAL_CTX.animal_name = me.name;
+    var convo = undefined;
+    if (me.is_incubating) convo = GpTriggeredConversation.AnimalTreatAlreadyIncubating;
+    else if (me.ate_breeding_treat) convo = GpTriggeredConversation.AnimalTreatAlreadyTaken;
+    else if (me.is_baby()) convo = GpTriggeredConversation.AnimalTreatBaby;
+    else if (points_to_animal_heart_level(me.heart_points) < fiddle_get("ranching/misc/min_heart_level_for_breeding")) convo = GpTriggeredConversation.AnimalTreatBelowTwoHearts;
+    else if (me.stable.availability() < 1) convo = GpTriggeredConversation.AnimalTreatNoRoom;
+    else if (me.prototype.breeding.uses_egg && me.stable.incubator_availability() < 1) convo = GpTriggeredConversation.AnimalTreatNoIncubatorSpace;
+    else if (blocking != undefined) {
+        BREEDING_ANIMAL_CTX.breeding_partner = blocking.name;
+        BREEDING_ANIMAL_CTX.animal_pair = capitalize(local_get(me.sex == Sex.Male ? me.prototype.core.male_other : me.prototype.core.female_other));
+        BREEDING_ANIMAL_CTX.treat_item = item.get_display_name();
+        convo = GpTriggeredConversation.AnimalTreatAlreadyTakenByOther;
+    } else {
+        convo = partner == undefined ? GpTriggeredConversation.AnimalTreatInitial : GpTriggeredConversation.AnimalTreatSecond;
+        if (partner != undefined) BREEDING_ANIMAL_CTX.breeding_partner = partner.name;
+        BREEDING_ANIMAL_CTX.animal_pair = local_get(me.sex == Sex.Male ? me.prototype.core.female_other : me.prototype.core.male_other);
+    }
+    play_conversation_from_path(NpcId.Caldarus, GAMEPLAY_CONVERSATIONS[convo], __mistrimulti_ranch_treat_answer, [me.idx, item.item_id]);
+}
+
+function __mistrimulti_ranch_treat_answer(driver, idx, item_id) {
+    BREEDING_ANIMAL_CTX.animal_name = undefined;
+    BREEDING_ANIMAL_CTX.animal_pair = undefined;
+    BREEDING_ANIMAL_CTX.breeding_partner = undefined;
+    BREEDING_ANIMAL_CTX.treat_item = undefined;
+    if (driver.prompt_index_selected != 0 || !__mistrimulti_ranch_on("join")) return;
+    var rc = __mistrimulti_ranch();
+    var held = ARI.held_item();
+    if (!rc.synced || held == undefined || held.item_id != item_id) return;
+    __mistrimulti_ranch_ask_paid(rc, { a: "treat", i: idx, it: item_id }, {});
 }
 
 function __mistrimulti_ranch_press_manger(rc, subject) {

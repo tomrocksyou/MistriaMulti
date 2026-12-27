@@ -65,6 +65,13 @@ MUTATIONS = [
      ["test_farm_pet_petted_during_an_outage"]),
     ("the farm pet's undecided pet not kept for a new session", '''            carry[$ "pet:-1"] = { d: { a: "pet", i: PET_ID }, tries: 0,''', '''            if (false) carry[$ "pet:-1"] = { d: { a: "pet", i: PET_ID }, tries: 0,''',
      ["test_farm_pet_petted_during_an_outage"]),
+    ("a breeding treat asked before the player answers", '''    if (treat) {
+        try {
+            __mistrimulti_ranch_treat_talk(me, item);''', '''    if (false) {
+        try {
+            __mistrimulti_ranch_treat_talk(me, item);''', ["test_breeding_treat_asks_first"]),
+    ("a breeding treat asked whatever the answer", '''    if (driver.prompt_index_selected != 0 || !__mistrimulti_ranch_on("join")) return;''',
+     '''    if (!__mistrimulti_ranch_on("join")) return;''', ["test_breeding_treat_asks_first"]),
     ("the Animal Festival ribbon is not in the animal record", ''', ft: __mistrimulti_ranch_ribbon(a) };''', ''' };''', ["test_animal_festival_ribbon"]),
     ("a guest's ribbon is not reported", '''            else if (__mistrimulti_ranch_ribbon(a) > (k[$ "ft"] ?? 0)) __mistrimulti_ranch_ask(rc, "ribbon:" + key''', '''            else if (false) __mistrimulti_ranch_ask(rc, "ribbon:" + key''', ["test_animal_festival_ribbon"]),
 ]

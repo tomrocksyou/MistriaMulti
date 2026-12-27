@@ -345,9 +345,15 @@ def test_treat_and_manger():
     world = make_world(4, loss=0.05, jitter=30)
     host, g1, g2 = fakes(world)
     settle(world, 4000)
-    # Breeding treat: needs two hearts and a free stall. Refused attempts are free.
+    # Breeding treat: needs two hearts and a free stall (the game's conversation says so, test_breeding_treat_asks_first). Refused
+    # attempts are free: one the player said yes to while the guest's copy was behind is refused by the host.
     hold(g1, ITEM_TREAT, 2)
     assert press(world.games[1].node, "misc_local/feed", G(me=g1.find_animal(1001))) is False
+    assert g1.talks[-1].path == "treat_hearts", g1.talks[-1].path
+    answer(world, 1, None)
+    g1.find_animal(1001).heart_points = 250              # this game's copy says two hearts, the host's does not
+    press(world.games[1].node, "misc_local/feed", G(me=g1.find_animal(1001)))
+    answer(world, 1, 0)
     settle(world, 3000)
     assert g1.items[ITEM_TREAT] == 2 and host.find_animal(1001).ate_breeding_treat is False
     assert any("hearts" in n for n in g1.notes), g1.notes
@@ -355,10 +361,12 @@ def test_treat_and_manger():
     host.find_animal(1002).heart_points = 250
     settle(world, 2000)
     press(world.games[1].node, "misc_local/feed", G(me=g1.find_animal(1001)))
+    answer(world, 1, 0)
     settle(world, 3000)
     assert g1.items[ITEM_TREAT] == 1 and host.find_animal(1001).ate_breeding_treat is True
     hold(g2, ITEM_TREAT, 1)
     press(world.games[2].node, "misc_local/feed", G(me=g2.find_animal(1002)))
+    answer(world, 2, 0)
     settle(world, 3000)
     assert g2.items[ITEM_TREAT] == 0
     assert host.find_animal(1001).breeding_with == 1002 and host.find_animal(1002).breeding_with == 1001
