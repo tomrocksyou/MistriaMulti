@@ -31,7 +31,7 @@ class Grid:
             node_terrain_kind=gml.GArray([GROUND] * cells),
             node_terrain_ground_kind=gml.GArray([DIRT] * cells),
             node_terrain_is_watered=gml.GArray([False] * cells),
-            node_object_id=gml.GArray([None] * cells),
+            node_object_id=gml.GArray([None] * cells), node_rug_id=gml.GArray([None] * cells),
             node_index_for_cell=lambda x, y: int(y) * SIZE + int(x),
             write_ground=self.write_ground, update_tilemap_for_node=lambda x, y: None)
 
@@ -214,6 +214,75 @@ def test_terrain_refused_late():
         world.games[1].feature.x, world.games[1].feature.room = 80, "farm:undefined"
         world.run(2000)
     print("PASS: terrain: a late request refused for distance or room puts the guest's tile back to the host's")
+
+
+# ---- Summon Rain: the spell waters a whole grid at once ---------------------------------------------------------------
+
+def can_water_node(grid, ni):
+    """Water.gml can_water_node, for ground (there is no lava on the farm or in a greenhouse): dry soil without a rug."""
+    return (grid["node_terrain_kind"][ni] == GROUND and grid["node_terrain_ground_kind"][ni] == SOIL
+            and not grid["node_terrain_is_watered"][ni] and grid["node_rug_id"][ni] is None)
+
+
+def cast_summon_rain(node):
+    """Spells.gml cast_spell(Spell.SummonRain) in the caster's own game: WEATHER.under_spell = true, then
+    WEATHER.set_weather(HeavyInclement), which under the spell runs water_all(GRID) (Weather.gml, Water.gml)."""
+    grid = node.grid.struct
+    node.weather["under_spell"] = True
+    for y in range(0, SIZE, 2):
+        for x in range(0, SIZE, 2):
+            if can_water_node(grid, y * SIZE + x):
+                node.grid.water(grid, x, y, True)
+
+
+class RainNode(FeatureNode):
+    def builtins(self):
+        out = super().builtins()
+        self.weather = gml.GStruct(under_spell=False, spell_timer=None)
+        out.update(GRID=self.grid.struct, WEATHER=self.weather, can_water_node=can_water_node)
+        return out
+
+
+class RainDriver(Driver):
+    """MistriMultiBoot.gml's tick for terrain: every game watches its own changes, the host streams."""
+
+    def tick(self, now):
+        self.node.interp.call("mistrimulti_watch_changes")
+        super().tick(now)
+
+
+def test_rain_spell_waters_every_copy():
+    # Summon Rain waters every dry soil tile of the caster's grid at once (no watering-can swing to watch). The host decides
+    # the crops' growth overnight from its own soil, so a guest's rain must water the host's farm, and the host's rain must
+    # show on the guests' farms.
+    world = World(24, {i: RainNode for i in range(3)}, loss=0.05, jitter=40)
+    for game in world.games.values():
+        game.feature = RainDriver(game)
+    host, guest, other = (world.games[i].node for i in range(3))
+    world.run(4000)
+    for n in (host, guest, other):
+        for x in (12, 14, 16):
+            n.grid.write_ground(x, 12, SOIL)
+        n.grid.struct["node_rug_id"][12 * SIZE + 16] = 5        # a rug on soil: the game's rain leaves it dry
+    cast_summon_rain(guest)
+    world.run(6000)
+    for n in (host, other):
+        assert n.grid.tile(12, 12) == (SOIL, True) and n.grid.tile(14, 12) == (SOIL, True), \
+            (n.slot, "the guest's rain did not water this farm (no growth overnight on the host)", n.grid.tile(12, 12))
+        assert n.grid.tile(16, 12) == (SOIL, False), (n.slot, "a tile under a rug was watered")
+        assert n.grid.tile(10, 10) == (DIRT, False)
+    # The host's own rain, later in the day, on newly tilled soil.
+    for n in (host, guest, other):
+        n.grid.write_ground(20, 20, SOIL)
+    guest.weather["under_spell"] = False                        # the guest went in and out of its house (Weather.on_room_start)
+    cast_summon_rain(host)
+    world.run(8000)
+    for n in (guest, other):
+        assert n.grid.tile(20, 20) == (SOIL, True), (n.slot, "the host's rain did not reach this farm", n.grid.tile(20, 20))
+    for game in world.games.values():
+        debug = game.node.call("mistrimulti_events_debug")
+        assert debug["errors"] == 0 and debug["backlog"] == 0, (game.slot, debug, game.warnings[:3])
+    print("PASS: terrain: Summon Rain cast by a guest waters the host's and every guest's farm; the host's rain reaches the guests")
 
 
 def test_player_records():
@@ -1089,6 +1158,7 @@ def test_own_hearts():
 if __name__ == "__main__":
     test_terrain()
     test_terrain_refused_late()
+    test_rain_spell_waters_every_copy()
     test_player_records()
     test_player_record_answers_survive_a_drop()
     test_clock_sync()
