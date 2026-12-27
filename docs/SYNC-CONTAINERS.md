@@ -224,8 +224,9 @@ through the player record. `store.purchase`, `store.stock` and `items.give` are 
 - Crafting from storage on a guest consumes from its replica and is sent as a take; if it is refused (another player took the
   same items at the same instant) the crafting result cannot be undone. A take from a chest in another place is not refused
   (see Crafting).
-- A machine (apiary, terrarium) whose contents change through a guest keeps a pending request on the host even if it is no
-  longer full; the game clears it only when the menu of the player who emptied it closes.
+- A machine (apiary, terrarium) that a guest leaves not full keeps the host's pending request until the host's game draws the
+  machine again (entering the farm runs `factory_node_set_full`, which clears it); the game clears it when the menu of the player
+  who took the bee out closes, and that menu is the guest's.
 - Moving items between players through the same chest at the same instant is correct but can look jumpy (a refused move
   returns the items a moment later).
 - Entries in a location other than the host's are only spawned when someone enters it.
