@@ -136,6 +136,15 @@ whatever differs from the host's world is replaced by the host's chunks. Guests 
 spawns: the host's randomness and perks decide them. A guest that never ran the day simply receives the deltas.
 The host does not scan while nobody is connected; when somebody arrives it reads its grids silently and then sends digests.
 
+**Season change.** On the last night of a season `new_day()` runs `new_season()`, whose `GRIDS[Farm].wilt_crops` replaces every
+farm crop that does not grow in the next season by a wilted plant (a `Breakable`) and first drops the harvest of the ripe ones
+(as the farm's lost items while the player sleeps, moved to the player's own Lost and Found on a Monday, and every season starts
+on one). Every game runs it, so each guest would drop the same harvest again. While a guest sleeps that night
+(`ARI.end_of_day_sequence`, set by the end-of-day menu), its farm's ripe crops that will wilt are marked `CropFlag.NO_HARVEST`
+every tick and taken as seen (not reported); `can_interact` is then false and its `wilt_crops` drops nothing. The harvest is the
+host's drop, once. A chunk that puts a crop back meanwhile is marked again on the next tick; after the day the host's state
+(the wilted plants) replaces the guest's.
+
 ### Conflicts
 
 | Situation | Outcome |
@@ -216,6 +225,9 @@ hook pages. None of it ran. In order of risk:
     node it passes; the farm has about 27 000 cells. Measure the frame time.
 14. A guest that runs `new_day()` itself calls `game.new_day` once per day in the same way as the host.
 15. JSON numbers survive `json_stringify` / `json_parse` as whole numbers.
+16. `ARI.end_of_day_sequence` is true from the end-of-day menu's fade-out until after `new_day()` (EodMenu.gml), `CALENDAR.time` is
+    the date, `get_days(CALENDAR.time + days(1)) == 0` on a season's last day, and a crop prototype's `seasons` is indexed by
+    `Season`; `wilt_crops` reads `can_interact`, which is false for a `NO_HARVEST` crop.
 
 ## Known limitations
 
@@ -255,6 +267,7 @@ the grid, nodes, tools, inventory and the rules of the game's scripts):
 | guest harvest | Two guests race for one crop (one yield, in the right inventory, with 10% loss and 20% duplication), regrowing crop, bush, fruit tree, out of reach |
 | guest tools | Axe, pickaxe and shovel are decided by the host; the swinger gets the yield; wrong tool, reach and unreleased charge ask for nothing |
 | guest edits | Planting, weeds, fences, sprinkler charge; racing, unsound and sapling plantings undone and refunded |
+| season end yield once | A ripe crop that wilts at a season change drops its harvest in the host's game only, also when the host's digests repair the sleeping guests' farms |
 | breakables shared | Weeds cut by a guest or the host are gone for everyone, the ground is replanted, the host's new weeds and wilted plants reach the guests |
 | guest growth spell | A guest's spell on a crop, a sapling, a bush and a weed reaches the host and everyone and survives the digests; forged growth (younger, other flags, past the last stage, wrong hitpoints) is refused |
 | conflicts | Stale tile, leaving the room before the answer, a second location, repair of a disagreeing guest, a lost reply |
@@ -285,7 +298,8 @@ Two game instances (host and guest), the same save, both on the farm unless stat
    still grown a minute later. Plant on a tile the host has changed in the meantime: the plant disappears and the seed returns.
 8. Stand at the far edge of the farm and harvest something near the host: refused, nothing changes.
 9. Sleep (host, or both). Next morning: both farms show the same growth, new weeds, forageables and dig sites; nothing the guest
-   grew locally survives. Watch the F8 status and `mistrimulti.events` (backlog returns to 0). With the debug agent,
+   grew locally survives. On the last day of a season leave a ripe crop that does not grow in the next season: the next morning
+   its harvest is in the host's Lost and Found (or on the host's farm) and in no guest's. Watch the F8 status and `mistrimulti.events` (backlog returns to 0). With the debug agent,
    `mistrimulti.farm` shows `errors`, queued work and a `digest` per location: the digests of host and guest are equal when the worlds agree.
 10. Guest leaves to the town and harvests a forageable there; the host sees it gone.
 11. Third player joining mid-day: gets the farm in seconds without freezing the others.
