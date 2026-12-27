@@ -36,6 +36,11 @@ MUTATIONS = [
     ("unresolved sale ignored", '''        if (struct_exists(rc.known, string(u.i))) {
             ARI.modify_gold(-u.g);''', '''        if (false) {
             ARI.modify_gold(-u.g);''', ["test_sale_with_lost_answer"]),
+    ("expired sale still watched", '''            struct_remove(rc.known, string(p.i));
+            array_push(rc.unresolved, { i: p.i, g: p.g, after: rc.snapped });''', '''            array_push(rc.unresolved, { i: p.i, g: p.g, after: rc.snapped });''',
+     ["test_sale_with_expired_answer"]),
+    ("unresolved sale decided before the host's snapshot", '''        if (rc.snapped <= (u[$ "after"] ?? -1)) continue;
+''', "", ["test_sale_with_expired_answer"]),
     ("guest runs production", '''    if (__mistrimulti_ranch_on("join")) return false;
     return undefined;''', '''    return undefined;''', ["test_solo_and_hooks"]),
     ("pool not emptied", '''    rc.pool[$ d.b] = [];

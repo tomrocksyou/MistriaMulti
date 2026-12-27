@@ -117,7 +117,8 @@ function __mistrimulti_ranch_reset(rc) {
     rc.pending = {};          // request id -> what to do with the answer
     rc.inflight = {};         // duplicate guard for reported actions
     rc.redo = {};             // guest: reported actions the host never decided (connection cut), asked again
-    rc.unresolved = [];       // guest: sales whose answer was lost (decided by the next snapshot)
+    rc.unresolved = [];       // guest: sales whose answer was lost or expired (decided by the next complete snapshot) { i, g, after }
+    rc.snapped = 0;           // guest: complete host snapshots applied in this session
     rc.unsure = [];           // guest: placements whose answer expired (applied, paid when the snapshot shows them) { d, item, until }
     rc.deferred = {};         // guest: building records for buildings that do not exist yet
     rc.held = [];             // guest: host records and put-backs waiting for the daycare menu to close { k, d, s }
@@ -593,20 +594,23 @@ function __mistrimulti_ranch_check_sync(rc) {
     rc.synced = true;
     rc.fin = undefined;
     rc.got = {};
+    rc.snapped++;
     __mistrimulti_ranch_resolve(rc);
 }
 
-// A sale whose answer was lost is decided by what the host says after it restarted: still there means not sold.
+// A sale whose answer was lost or expired is decided by the first complete snapshot of the host that came after: still there
+// means not sold. Not by what was known before it: that still had the animal the host may well have sold.
 function __mistrimulti_ranch_resolve(rc) {
     if (!rc.synced) return;
-    for (var i = 0; i < array_length(rc.unresolved); i++) {
+    for (var i = array_length(rc.unresolved) - 1; i >= 0; i--) {
         var u = rc.unresolved[i];
+        if (rc.snapped <= (u[$ "after"] ?? -1)) continue;
+        array_delete(rc.unresolved, i, 1);
         if (struct_exists(rc.known, string(u.i))) {
             ARI.modify_gold(-u.g);
             __mistrimulti_ranch_say("A sale was not completed; the gold was taken back.");
         }
     }
-    rc.unresolved = [];
 }
 
 // The host's state belongs to one host session. The first message of a new one (it is already applied to
@@ -1198,8 +1202,14 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
         rc.redo[$ p.key] = { d: p.d, tries: p[$ "tries"] ?? 0, asked_day: p[$ "asked_day"], asked_world: p[$ "asked_world"] };
     }
     if (ctx.lost || ctx.expired || !is_struct(result)) {
-        // The host restarted or forgot the answer: nothing was charged. A sale is decided by the next snapshot.
-        if (p.a == "sell") array_push(rc.unresolved, { i: p.i, g: p.g });
+        // The host restarted or forgot the answer: nothing was charged. A sale is decided by the snapshot asked for below. An
+        // expired answer was applied (docs/EVENT-LAYER.md), so the animal is no longer this player's to watch: left in what is
+        // known, its gold was taken back at once and the sale asked again, refused as gone and taken back a second time. A host
+        // that kept it (it refused the sale, or restarted from its save) puts it back in what is known with its records.
+        if (p.a == "sell") {
+            struct_remove(rc.known, string(p.i));
+            array_push(rc.unresolved, { i: p.i, g: p.g, after: rc.snapped });
+        }
         else if (ctx.expired && p.a == "place" && (p.d[$ "t"] == "f" || p.d[$ "t"] == "b")) __mistrimulti_ranch_unsure_add(rc, p);
         else if (!reported && p.a != "collect" && p.a != "world") __mistrimulti_ranch_say("The host did not confirm that.");
         mistrimulti_event_emit("ranch_resync", {}, 0);
