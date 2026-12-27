@@ -68,10 +68,21 @@ A cutscene counts as **the world's** (`__mistrimulti_story_scene_world`) when th
   the plaza, ...) and of the aliases `BrokeFireSeal`, `SeridiaTransformed`, `SaturdayMarketUnlocked` are walked, aliases and
   `or` groups included, and every `SeenCutscene` found is a world scene.
 
-It is **personal** when it has a `romantic_choice_warning`, any `heart_level_changes`, `test_target == MarriageAndChildren`, or it
-is a villager's heart event (its name ends in `_hearts`, `mistrimulti_story_heart_scene`; all 54 in the game's data do) (this wins
-over everything above), and also when it is none of the things above (the default: a scene nobody can prove to be
-the world's stays private).
+It is **personal** when it has a `romantic_choice_warning`, `heart_level_changes` outside the main and dragon story,
+`test_target == MarriageAndChildren`, or it is a villager's heart event (its name ends in `_hearts`, `mistrimulti_story_heart_scene`;
+all 54 in the game's data do) (this wins over everything above), and also when it is none of the things above (the default: a
+scene nobody can prove to be the world's stays private).
+
+`heart_level_changes` on a main or dragon story scene does not make it personal. The game uses the field only for the dragons'
+story levels ("used for seridia and caldarus heart progression until level 6", `cutscenes.toml`): `the_unusual_tree_pt_1`,
+`break_water_seal`, `break_earth_seal`, `break_fire_seal`, `fire_seal`, `dragon_tablet_pt_4`. These are the world's story:
+`break_fire_seal` opens `BrokeFireSeal` (Caldarus becomes a villager, `Npc.gml` `npc_is_unlocked`), removes the seal door, gives
+Dragon's Breath and mana 16; `dragon_tablet_pt_4` opens `SeridiaTransformed` (Seridia becomes a villager); the `break_*_seal`
+scenes open the `broke_*_seal` aliases that `post_water_seal`, `post_earth_seal`, request-board entries and a shop read. A seal
+scene is started by the full tablet, which only one player finishes (`docs/SYNC-SEALS.md`), so while these counted as personal
+the other players never had the seal broken, never met Caldarus or Seridia as villagers and never learned Dragon's Breath. The
+forced heart levels themselves stay the viewer's: a player who gets such a scene silently keeps their own hearts
+(`test_dragon_story_scene_with_forced_hearts_reaches_everybody`).
 
 ### World facts (T2) and world gates
 
@@ -637,13 +648,14 @@ duplication, jitter), with a stand-in game (`tests/story_fake.py`: quests with t
 six villagers with schedules, rooms and activities, a hundred chapter quests, task and quest rewards with gold, items, renown and quests
 to start, scenes with items and baths, a roommate model that fails for a villager who is neither a spouse nor a pet, as the
 game's `roommate_to_sleep` does, and the game's scene eligibility and `clean_up_scene` (repeat switch, history, `give_items_once`,
-baths, a second removal that erases another object, `quest_to_start` for a quest that is not active, the blackboard flag). 52 scenarios:
+baths, a second removal that erases another object, `quest_to_start` for a quest that is not active, the blackboard flag). 53 scenarios:
 
 | Scenario | What it shows |
 | --- | --- |
 | start, host progress, guest progress | steps mirrored by both sides, each game's quest log changed once, rewards personal, personal and festival quests never cross |
 | same step race | three players take the same step, the same scene, fact, counter, relative scene effect: one step in the world |
 | world scenes | objects, area, spell, quest and gate scenes reach every game once; heart events, wedding, dates stay private |
+| dragon story scenes with forced hearts | a broken seal (`break_fire_seal`'s shape: no trigger, removes the door, Dragon's Breath, mana, the dragons' heart levels) watched by the host or by a guest reaches the other players: history (the gate), door, spell, mana |
 | facts and counters | only gate facts, only upwards, survive an older host save |
 | late join, away and back, guest restart | arrival after everything, a guest silent for more than 10 s, a restarted guest with an older and with a *newer* save |
 | host restart | guests' progress returns once; a claim in flight during the restart is not lost or doubled |
@@ -675,9 +687,9 @@ baths, a second removal that erases another object, `quest_to_start` for a quest
 the host's ledger replaced by the player's) and the spouse registry (only marriages, one per player, several players per
 villager, told to every game, break-ups, restarts, a player who is away, a late joiner, a hostile `spouses` list).
 
-`python3 tests/mutate_story.py` breaks the GML in 44 ways and fails if any test still passes: the 20 rules of the story and the
+`python3 tests/mutate_story.py` breaks the GML in 45 ways and fails if any test still passes: the 21 rules of the story and the
 villagers (personal quests accepted, the story lowered, a stage that does not exist, no broadcast, no completion, boxes left, acting
-during a scene, no snapshot, heart events as world, the festival quest mirrored, a villager moved in sight, a plan on the wrong day, a
+during a scene, no snapshot, heart events as world, a dragon story scene with forced hearts kept private, the festival quest mirrored, a villager moved in sight, a plan on the wrong day, a
 claim repeated, a refusal repeated, a spoofed delta, an unknown schedule, an old mirror kept for a new host, merging before knowing it
 fits, activities steered in sight, guests that cannot tell the host they are ahead), nine for the rewards (a player's own step paid
 again, a story quest started by a reward, the ledger not moved, the past owed to a new character, scene items or baths missing, the
