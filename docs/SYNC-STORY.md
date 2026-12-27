@@ -63,7 +63,8 @@ A cutscene counts as **the world's** (`__mistrimulti_story_scene_world`) when th
 
 * its `test_target` is `MainStory` or `DragonStory`, or
 * it has `object_removals` or a `nuke`, or
-* it starts or advances a Story quest, or
+* it starts or advances a Story quest (not a festival's own quest: the game files those under "story" too, but every game
+  runs them itself, so the festival's scenes are the viewer's), or
 * a world gate reads it: the requirements of every `WORLD_MODS` entry (bridges, the inn interior, the secret narrows and beach,
   the plaza, ...) and of the aliases `BrokeFireSeal`, `SeridiaTransformed`, `SaturdayMarketUnlocked` are walked, aliases and
   `or` groups included, and every `SeenCutscene` found is a world scene.
@@ -595,6 +596,13 @@ makes the same for everybody (the host's date; the day ends when everybody sleep
   and this package does not use a plan that is not for its own day.
 * **Festival dates, partners, challenges and prizes** (`festival_date_partner`, `quest_artifacts`, stocks) are personal and in the
   progress record.
+* **The festival's scenes are the viewer's.** `spring_festival_setup`/`_morning`/`_*_place`, the harvest ones, `shooting_star_morning`
+  and the shooting-star dates start or advance the festival's quest, which the game files under "story". They are not world scenes
+  (`__mistrimulti_story_quests_in` asks `__mistrimulti_story_quest_world`, which leaves festival quests out). They used to be:
+  the first player out on the farm handed every other player a second star brooch (`shooting_star_morning` gives one and is
+  repeatable, so the others played it again), one player's date with Reina gave everybody a star-shaped cookie, and a date seen by
+  one player was in everybody's history, so a second player dating the same villager got the repeat date instead of the first-time
+  scene (`Festival.room_start` reads `scene_history`). Test: `test_festival_scenes_are_the_players_own`.
 * **The festival's associated quest** is excluded from the story mirror on purpose and belongs to each player: it travels in the
   progress record. A rejoining player gets the record's state if it is today's; else, while the host's copy says the festival is
   running (quest active, or finished today), the first task. Not verified in the game: what the game itself does with that quest
