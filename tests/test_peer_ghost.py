@@ -1,4 +1,5 @@
-"""Other players' characters (MistriMultiPeers.gml): odd animation numbers must not make the ghost restart its animation every frame.
+"""Other players' characters (MistriMultiPeers.gml): odd animation numbers must not make the ghost restart its animation every frame,
+and the ghost plays its animation the way the other game plays it (standing still in a menu).
 
     python3 tests/test_peer_ghost.py
 """
@@ -86,7 +87,101 @@ def test_swing_counter_of_the_local_player():
     print("PASS: the local player's swings are counted at the frame rate")
 
 
+FRAME = 0.016666667     # the game's FRAME_TIME: one step of an animation at the normal speed
+BOOT = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="utf-8")
+
+
+class FullPar:
+    """The game's PlayerAnimationRuntime as the ghost uses it (PlayerAnimationRuntime.gml): t is how far its animation went."""
+    def __init__(self):
+        self.base, self.mod, self.t = 0, None, 0.0
+        self.s = GStruct(cardinal=0, alpha=1.0, base_animation=lambda: self.base, set_cardinal=self.set_cardinal,
+                         set_animation=self.set_animation, unset_all_modifiers=lambda: setattr(self, "mod", None),
+                         set_attachment=lambda a: None, remove_attachment=lambda: None, animate=self.animate,
+                         remove_asset=lambda name: None)
+
+    def set_cardinal(self, c):
+        self.s["cardinal"] = c
+
+    def set_animation(self, a):
+        if a == MODIFIER: self.mod = a
+        else: self.base, self.t = a, 0.0
+
+    def animate(self, spd=FRAME):
+        self.t += spd
+
+
+def make_ghost(peer):
+    """The ghost object as the game makes it (its create event), shown for `peer`, and a function that runs its step event."""
+    events = {}
+    warnings = []
+    par = FullPar()
+    look = GStruct(serialize=lambda: GStruct(assets=GArray()), apply_to_par=lambda p: None)
+    builtins = {"object_create": lambda name, parent, ev: events.update(ev) or "obj_mistrimulti_peer",
+                "PlayerAnimationRuntime": lambda: par.s, "Cardinal": GStruct(South=0), "AnimationName": GStruct(Idle=0, LEN=20),
+                "create_default_player_animation_assets": lambda: look, "fiddle_deserialize_vec2": lambda v: GStruct(x=0, y=0),
+                "fiddle_get": lambda key: GStruct(par=GStruct(offset=None)), "spr_npc_shadow": "spr_npc_shadow",
+                "point_distance": lambda x1, y1, x2, y2: ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5,
+                "lerp": lambda a, b, t: a + (b - a) * t, "get_instance_depth": lambda y: -y, "clamp": lambda v, a, b: max(a, min(b, v)),
+                "mmapi_warn_rate_limited": lambda key, mod, text: warnings.append(text), "mistrimulti_trace": lambda *a: None,
+                "PLAYER_ANIMATION_DATABASE": GStruct(modifiers=GArray([None] * 7 + [GStruct()] + [None] * 12)),
+                "__mistrimulti_runtime": lambda: rt, "mistrimulti_room_key": lambda: "farm", "instance_exists": lambda o: True}
+    interp = gml.Interpreter(builtins)
+    for node in interp.load(SRC, "MistriMultiPeers.gml"):
+        if node[0] != "function": interp.exec(node, {})
+    ghost = GStruct(x=peer["x"], y=peer["y"], depth=0, create_renderable=lambda *a: GStruct(x=0, y=0, depth=0, alpha=1.0))
+
+    def run(event):
+        fn = events[event]
+        fn.bound = ghost
+        interp.invoke(fn, [])
+        assert not warnings, warnings
+
+    run("create")
+    peer["ghost"] = ghost
+    rt = GStruct(peers=GArray([peer] + [None] * 7))
+    return interp, ghost, par, lambda: run("step")
+
+
+def test_ghost_of_a_player_in_a_menu_stands_still():
+    """A player who opens a pausing menu (inventory, map) or whose window loses focus while walking: the game stops that
+    character's animation where it is (obj_ari step_begin: par_anim_spd * !non_cutscene_pause(); the step returns before the
+    player's state machine runs), so it stays on one frame of the walk. The other players must not see it walk on the spot.
+    The same for a tool charge and the fishing windup (par_anim_spd 0)."""
+    peer = GStruct(room="farm", x=1, y=1, c=0, ba=BASE, ma=-1, fz=1)
+    interp, ghost, par, step = make_ghost(peer)
+    interp.call("mistrimulti_update_peer", 0)
+    for _ in range(30): step()
+    assert par.base == BASE and par.t == 0, ("the ghost walks on the spot while its player is in a menu", par.base, par.t)
+    peer["fz"] = 0                                                  # the menu closed: the walk goes on
+    interp.call("mistrimulti_update_peer", 0)
+    for _ in range(30): step()
+    assert abs(par.t - 30 * FRAME) < 1e-9, par.t
+    print("PASS: the ghost of a player in a menu (or a window without focus) stands still instead of walking on the spot")
+
+
+def test_local_pose_sends_a_standing_animation():
+    """What this game sends about its own character: fz 1 exactly when the game stops its animation."""
+    body = BOOT[BOOT.index("function mistrimulti_local_pose"):]
+    body = body[:body.index("\n}\n") + 3]
+    state = {"pause": False, "textbox": None}
+    interp = gml.Interpreter({"non_cutscene_pause": lambda: state["pause"], "Menu": GStruct(Textbox=7),
+                              "ANCHOR": GStruct(get_menu=lambda kind: state["textbox"] if kind == 7 else None)})
+    interp.load(body, "MistriMultiBoot.gml")
+    ari = GStruct(par_anim_spd=FRAME)
+    cases = ((False, None, FRAME, 0), (True, None, FRAME, 1), (True, GStruct(), FRAME, 0), (False, None, 0, 1))
+    for pause, textbox, spd, frozen in cases:
+        state.update(pause=pause, textbox=textbox)
+        ari["par_anim_spd"] = spd
+        frame = GStruct()
+        interp.call("mistrimulti_local_pose", ari, frame)
+        assert frame["fz"] == frozen, (pause, textbox, spd, frame)
+    print("PASS: a game sends fz 1 while its character's animation stands still (pausing menu, no focus, par_anim_spd 0), not in a textbox")
+
+
 if __name__ == "__main__":
     test_odd_animation_numbers_do_not_restart_every_frame()
     test_two_identical_swings_both_play()
     test_swing_counter_of_the_local_player()
+    test_ghost_of_a_player_in_a_menu_stands_still()
+    test_local_pose_sends_a_standing_animation()
