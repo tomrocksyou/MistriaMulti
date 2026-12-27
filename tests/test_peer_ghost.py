@@ -94,11 +94,12 @@ BOOT = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="ut
 class FullPar:
     """The game's PlayerAnimationRuntime as the ghost uses it (PlayerAnimationRuntime.gml): t is how far its animation went."""
     def __init__(self):
-        self.base, self.mod, self.t = 0, None, 0.0
+        self.base, self.mod, self.t, self.hold = 0, None, 0.0, False
         self.s = GStruct(cardinal=0, alpha=1.0, base_animation=lambda: self.base, set_cardinal=self.set_cardinal,
                          set_animation=self.set_animation, unset_all_modifiers=lambda: setattr(self, "mod", None),
                          set_attachment=lambda a: None, remove_attachment=lambda: None, animate=self.animate,
-                         remove_asset=lambda name: None)
+                         remove_asset=lambda name: None, set_base_hold_on_last_frame=lambda: setattr(self, "hold", True),
+                         set_base_loop=lambda: setattr(self, "hold", False))
 
     def set_cardinal(self, c):
         self.s["cardinal"] = c
@@ -179,9 +180,43 @@ def test_local_pose_sends_a_standing_animation():
     print("PASS: a game sends fz 1 while its character's animation stands still (pausing menu, no focus, par_anim_spd 0), not in a textbox")
 
 
+def test_ghost_holds_the_last_frame_like_its_player():
+    """Casting the rod and waiting for a bite, fainting (2 am, no health), a charged hoe, the celebration before a teleport: the game
+    keeps the character on the last frame of the animation (set_base_hold_on_last_frame: FishingState.Cast, AnimateAndThen with
+    hold_animation_forever, the ChargeHoe tool) until the state ends (set_base_loop). The ghost must hold it as well instead of
+    casting the rod, or fainting, over and over."""
+    peer = GStruct(room="farm", x=1, y=1, c=0, ba=BASE, ma=-1, bh=1)
+    interp, ghost, par, step = make_ghost(peer)
+    interp.call("mistrimulti_update_peer", 0)
+    assert par.hold, "the ghost starts its player's held animation over and over"
+    peer["bh"] = 0
+    interp.call("mistrimulti_update_peer", 0)
+    assert not par.hold, "the ghost keeps holding the last frame after its player went on"
+    print("PASS: the ghost holds the last frame of an animation while its player does (fishing, fainting, a charged hoe)")
+
+
+def test_local_pose_sends_a_held_animation():
+    body = BOOT[BOOT.index("function mistrimulti_local_pose"):]
+    body = body[:body.index("\n}\n") + 3]
+    base = GStruct(end_behavior=0)
+    slots = GArray([None, GStruct(base=base), None])
+    interp = gml.Interpreter({"non_cutscene_pause": lambda: False, "Menu": GStruct(Textbox=7), "ANCHOR": GStruct(get_menu=lambda kind: None),
+                              "AnimationSlot": GStruct(BaseArmLeft=1), "PlayerAnimationEndBehavior": GStruct(Normal=0, Loop=1, HoldLastFrame=2)})
+    interp.load(body, "MistriMultiBoot.gml")
+    ari = GStruct(par_anim_spd=FRAME, par=GStruct(slots=slots))
+    for behavior, held in ((1, 0), (2, 1), (1, 0)):
+        base["end_behavior"] = behavior
+        frame = GStruct()
+        interp.call("mistrimulti_local_pose", ari, frame)
+        assert frame["bh"] == held, (behavior, frame)
+    print("PASS: a game sends bh 1 while its character's base animation holds its last frame")
+
+
 if __name__ == "__main__":
     test_odd_animation_numbers_do_not_restart_every_frame()
     test_two_identical_swings_both_play()
     test_swing_counter_of_the_local_player()
     test_ghost_of_a_player_in_a_menu_stands_still()
     test_local_pose_sends_a_standing_animation()
+    test_ghost_holds_the_last_frame_like_its_player()
+    test_local_pose_sends_a_held_animation()
