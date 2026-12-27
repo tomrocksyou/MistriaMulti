@@ -189,7 +189,10 @@ event kind (so an older host's message is not an error) and is ignored.
 has had its effects on the world), but **without the host's private romance scenes**: a cutscene with a romantic choice, a heart
 level change or the marriage-and-children test target, unless the world depends on it (a world gate reads it, it belongs to the main
 or dragon story, removes objects or starts or advances a story quest). Otherwise a guest could never see a heart event the host
-had seen, and could not date a villager the host dated. The story sync owns the classification and lends it to the progress
+had seen, and could not date a villager the host dated. The host's first-time **festival dates** (the `cutscene` of every
+`npc_date.participants` entry in `festivals.toml`, e.g. `shooting_star_reina`) are left out too: `Festival.room_start` plays that
+scene only while it is not in the player's history, so a newcomer who invites the same villager would otherwise get the plain
+date and never its own first one (`test_new_character_without_the_hosts_festival_dates`). The story sync owns the classification and lends it to the progress
 records (`story_new_character_scenes` in the runtime); without it (or if it fails) the whole history is kept as before.
 
 ### Registry

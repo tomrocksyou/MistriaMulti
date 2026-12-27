@@ -602,7 +602,9 @@ makes the same for everybody (the host's date; the day ends when everybody sleep
   the first player out on the farm handed every other player a second star brooch (`shooting_star_morning` gives one and is
   repeatable, so the others played it again), one player's date with Reina gave everybody a star-shaped cookie, and a date seen by
   one player was in everybody's history, so a second player dating the same villager got the repeat date instead of the first-time
-  scene (`Festival.room_start` reads `scene_history`). Test: `test_festival_scenes_are_the_players_own`.
+  scene (`Festival.room_start` reads `scene_history`). Test: `test_festival_scenes_are_the_players_own`. For the same reason a
+  new character does not start with the host's first-time festival dates (`st.festival_dates`, read from every festival's
+  `npc_date.participants`; `test_new_character_without_the_hosts_festival_dates`).
 * **The festival's associated quest** is excluded from the story mirror on purpose and belongs to each player: it travels in the
   progress record. A rejoining player gets the record's state if it is today's; else, while the host's copy says the festival is
   running (quest active, or finished today), the first task. Not verified in the game: what the game itself does with that quest
