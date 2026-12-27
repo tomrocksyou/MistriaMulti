@@ -37,8 +37,11 @@ their trap looks and offers exactly what the host's does. Before the host's stat
 | `{ a: "open", t }` | the trap must hold the bait baited at `t` and be a day old. Rolls the yield once with the host's RNG (`__mistrimulti_ft_roll`, the game's rules), empties the trap, adds the yield to the guest's stored record, keeps it as a parcel for that player | on `ok`: the yield goes into the inventory (`ARI.give_item`, overflow drops at the feet as the game does) |
 | `{ a: "claim", w }` | hands over the parcel of open `w` of this player once | the yield, as above |
 
-Every result carries the trap's new state (`s`), which every guest applies. One request is in flight per guest (`busy`; after 10 s
-without an answer a new press is allowed, and a late answer is still honoured).
+Every result carries the trap's new state (`s`), which every other guest applies. The requester does not apply the state in its own
+answer: that answer may be one the host gives again after an outage, with the trap as it was when the request was made, and the
+requester already has the host's later states (the `fishtrap_state` events that follow the result in the same stream, or the
+snapshot the host sends when it comes back). One request is in flight per guest (`busy`; after 10 s without an answer a new press
+is allowed, and a late answer is still honoured).
 
 | Situation | Result |
 | --- | --- |
@@ -46,6 +49,7 @@ without an answer a new press is allowed, and a late answer is still honoured).
 | Two or three players bait or open at the same moment (the host's own press included) | the host decides in order: one bait taken, one yield, to one player; the others get "already baited" / "already emptied" and lose nothing |
 | Lost packets, duplicates, reordering | the event layer applies each request once and answers once |
 | Guest away > 10 s mid-request, same game session | its request reaches the host when it is back, or the cached answer is re-sent: applied once, paid once |
+| The trap changed while that guest was away (someone baited it again) | the re-sent answer still pays the guest once, but its old state is not applied: the guest shows the host's newer trap and can open it when it is ready (up to 0.4.18 it showed the old, empty trap and was never offered the open) |
 | Guest game restarts mid-request | the request dies with the session; if the host applied it, the guest's stored record already says so (bait gone, yield there), and the restarted game loads that record |
 | Answer expired from the host's cache | applied: a bait is paid; an open's yield is claimed from the parcel |
 | Host restart | requests in flight come back `lost` and are forgotten: the host's trap and every guest's record go back to the host's save together (`docs/SYNC-PROGRESS.md`, host save commit), and the new host publishes its trap |
@@ -86,6 +90,6 @@ without an answer a new press is allowed, and a late answer is still honoured).
 ## Tests
 
 ```sh
-python3 tests/test_fishtrap.py         # 11 scenarios, about a minute
+python3 tests/test_fishtrap.py         # 14 scenarios, about a minute
 python3 tests/mutate_fishtrap.py       # 17 mutations of the GML, each must fail a test
 ```
