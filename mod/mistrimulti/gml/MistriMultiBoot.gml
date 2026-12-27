@@ -303,9 +303,11 @@ function mistrimulti_local_modifier(ari) {
 
 // How the local player's character is played, for the others to play it the same way. fz: 1 while its animation stands still:
 // the game stops it in a pausing menu or a window without focus (obj_ari step_begin, but not in a textbox), and during a tool
-// charge or the fishing windup (par_anim_spd 0).
+// charge or the fishing windup (par_anim_spd 0). bh: 1 while its base animation stays on its last frame instead of starting over
+// (set_base_hold_on_last_frame: the cast rod while waiting for a bite, fainting, a charged hoe).
 function mistrimulti_local_pose(ari, frame) {
     frame.fz = ari.par_anim_spd == 0 || (non_cutscene_pause() && ANCHOR.get_menu(Menu.Textbox) == undefined) ? 1 : 0;
+    frame.bh = ari.par.slots[AnimationSlot.BaseArmLeft].base.end_behavior == PlayerAnimationEndBehavior.HoldLastFrame ? 1 : 0;
 }
 
 // Every frame: counts the local player's swings (a modifier that starts), sent as "mn" so the others replay two identical swings.

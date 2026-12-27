@@ -161,15 +161,22 @@ def test_ghost_of_a_player_in_a_menu_stands_still():
     print("PASS: the ghost of a player in a menu (or a window without focus) stands still instead of walking on the spot")
 
 
-def test_local_pose_sends_a_standing_animation():
-    """What this game sends about its own character: fz 1 exactly when the game stops its animation."""
+def local_pose(state):
+    """mistrimulti_local_pose (MistriMultiBoot.gml) with the game state in `state`, and the local character it reads."""
     body = BOOT[BOOT.index("function mistrimulti_local_pose"):]
     body = body[:body.index("\n}\n") + 3]
-    state = {"pause": False, "textbox": None}
     interp = gml.Interpreter({"non_cutscene_pause": lambda: state["pause"], "Menu": GStruct(Textbox=7),
-                              "ANCHOR": GStruct(get_menu=lambda kind: state["textbox"] if kind == 7 else None)})
+                              "ANCHOR": GStruct(get_menu=lambda kind: state["textbox"] if kind == 7 else None),
+                              "AnimationSlot": GStruct(BaseArmLeft=1), "PlayerAnimationEndBehavior": GStruct(Normal=0, Loop=1, HoldLastFrame=2)})
     interp.load(body, "MistriMultiBoot.gml")
-    ari = GStruct(par_anim_spd=FRAME)
+    ari = GStruct(par_anim_spd=FRAME, par=GStruct(slots=GArray([None, GStruct(base=GStruct(end_behavior=1)), None])))
+    return interp, ari
+
+
+def test_local_pose_sends_a_standing_animation():
+    """What this game sends about its own character: fz 1 exactly when the game stops its animation."""
+    state = {"pause": False, "textbox": None}
+    interp, ari = local_pose(state)
     cases = ((False, None, FRAME, 0), (True, None, FRAME, 1), (True, GStruct(), FRAME, 0), (False, None, 0, 1))
     for pause, textbox, spd, frozen in cases:
         state.update(pause=pause, textbox=textbox)
@@ -196,14 +203,8 @@ def test_ghost_holds_the_last_frame_like_its_player():
 
 
 def test_local_pose_sends_a_held_animation():
-    body = BOOT[BOOT.index("function mistrimulti_local_pose"):]
-    body = body[:body.index("\n}\n") + 3]
-    base = GStruct(end_behavior=0)
-    slots = GArray([None, GStruct(base=base), None])
-    interp = gml.Interpreter({"non_cutscene_pause": lambda: False, "Menu": GStruct(Textbox=7), "ANCHOR": GStruct(get_menu=lambda kind: None),
-                              "AnimationSlot": GStruct(BaseArmLeft=1), "PlayerAnimationEndBehavior": GStruct(Normal=0, Loop=1, HoldLastFrame=2)})
-    interp.load(body, "MistriMultiBoot.gml")
-    ari = GStruct(par_anim_spd=FRAME, par=GStruct(slots=slots))
+    interp, ari = local_pose({"pause": False, "textbox": None})
+    base = ari["par"]["slots"][1]["base"]
     for behavior, held in ((1, 0), (2, 1), (1, 0)):
         base["end_behavior"] = behavior
         frame = GStruct()

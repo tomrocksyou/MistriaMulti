@@ -17,6 +17,7 @@ global.__mistrimulti_peer_object = object_create("obj_mistrimulti_peer", undefin
         self.remote_modifier = -1;
         self.remote_swing = 0;
         self.remote_frozen = false;
+        self.remote_hold = false;
     },
     step: function() {
         try {
@@ -107,6 +108,12 @@ function mistrimulti_update_peer(id) {
     }
     ghost.remote_swing = swing;
     ghost.remote_frozen = p[$ "fz"] == 1;
+    // Its game keeps the last frame (the cast rod, fainting): here too, instead of casting or fainting over and over.
+    var hold = p[$ "bh"] == 1;
+    if ((ghost[$ "remote_hold"] ?? false) != hold) {
+        if (hold) ghost.par.set_base_hold_on_last_frame(); else ghost.par.set_base_loop();
+        ghost.remote_hold = hold;
+    }
     var attachment = p[$ "att"];
     if (mistrimulti_attachment_known(attachment)) {
         ghost.par.set_attachment(attachment);
