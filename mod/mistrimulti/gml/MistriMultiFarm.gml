@@ -11,6 +11,7 @@
 // Guest swings and harvests that yield items are never performed locally first: the cells are taken out of the
 // tool's target list (or the interaction is claimed), the host validates and changes its world, and the guest
 // runs the game's own action when the result arrives, so the yield, perks and xp are the requester's own.
+// A guest's Growth spell becomes a "grow" request: the host grows the same cells and publishes them.
 // The host also sends digests (on join, after a day change, every minute); a guest asks for the chunks that
 // differ, which repairs anything missed, including its own local growth and spawns.
 //
@@ -52,6 +53,7 @@ function mistrimulti_farm_register_hooks() {
     mmapi_filter("tool.targets", mistrimulti_farm_tool_targets);
     mmapi_override("object.interact", mistrimulti_farm_interact);
     mmapi_on("game.new_day", mistrimulti_farm_new_day);
+    mmapi_on("spells.cast_done", mistrimulti_farm_spell_cast);
 }
 
 // ---- state --------------------------------------------------------------------------------------------------
@@ -1071,6 +1073,23 @@ function mistrimulti_farm_interact(node) {
     }
 }
 
+// spells.cast_done: the Growth spell (cast_spell in Spells.gml) levels up the crops, weeds, bushes and trees in the 6x6 cells
+// around the caster in the caster's own game only. A guest asks the host to grow the same cells, so that they stay grown
+// (the digests would take its own growth back) and the crops it ripened can be harvested.
+function mistrimulti_farm_spell_cast(spell) {
+    var r = __mistrimulti_runtime();
+    var f = mistrimulti_farm_state();
+    if (spell != Spell.Growth || !mistrimulti_farm_gate(r, f) || !instance_exists(obj_ari)) return;
+    try {
+        var ls = mistrimulti_farm_loc_here();
+        if (ls == undefined || !mistrimulti_farm_current(ls)) return;
+        var ari = instance_find(obj_ari, 0);
+        mistrimulti_event_request("farm_act", { a: "grow", l: ls.ref, x: ((ari.x div 16) * 16) div 8, y: ((ari.y div 16) * 16) div 8 });
+    } catch (e) {
+        mistrimulti_farm_fail(f, e);
+    }
+}
+
 // ---- host: validating and applying a guest's request ---------------------------------------------------------------------
 
 function mistrimulti_farm_reach(peer, ls, x, y) {
@@ -1110,6 +1129,7 @@ function mistrimulti_farm_request(player, data, ctx) {
             res.y = data.y;
             if (data.a == "harvest") mistrimulti_farm_op_harvest(f, ls, peer, res);
             else if (data.a == "chop" || data.a == "pick" || data.a == "dig") mistrimulti_farm_op_tool(f, ls, peer, data, res);
+            else if (data.a == "grow") mistrimulti_farm_op_grow(f, ls, peer, res);
         }
     } catch (e) {
         mistrimulti_farm_fail(f, e);
@@ -1164,6 +1184,76 @@ function mistrimulti_farm_op_harvest(f, ls, peer, res) {
     }
     res.ok = true;
     mistrimulti_farm_touch(f, ls, res, ni);
+}
+
+// A guest's Growth spell centred on cell (res.x, res.y): the loop of cast_spell, each node left as level_up_crop,
+// level_up_grass, level_up_tree and level_up_bush leave it once their chained stages are done, on the state only (the
+// caster saw the sparkles in its own game). Every changed node is published to all, the caster included.
+function mistrimulti_farm_op_grow(f, ls, peer, res) {
+    if (!mistrimulti_farm_reach(peer, ls, res.x, res.y)) return;
+    var grid = ls.grid;
+    var ignore_season = grid.location_id == LocationId.SmallGreenhouse || grid.location_id == LocationId.LargeGreenhouse;
+    var done = {};
+    var stop = false;
+    for (var xx = res.x - 2; xx < res.x + 4 && !stop; xx++) {
+        for (var yy = res.y - 2; yy < res.y + 4; yy++) {
+            var ni = mistrimulti_farm_cell(ls, xx, yy);
+            if (ni == undefined) {
+                stop = true; // the game stops the whole spell at the first cell off the grid
+                break;
+            }
+            if (grid.node_object_id[ni] == undefined) continue;
+            var node = grid.node_parent[ni];
+            if (!is_struct(node) || !mistrimulti_farm_proto_syncable(node.object_id)) continue;
+            var key = string(node.top_left_x) + ":" + string(node.top_left_y);
+            if (struct_exists(done, key)) continue;
+            var cat = object_id_to_object_category(node.object_id);
+            var proto = node.prototype;
+            var at = mistrimulti_farm_slot(ls, node.object_id, node.top_left_x, node.top_left_y);
+            var before = mistrimulti_farm_signature(node);
+            if (cat == ObjectCategory.Crop) {
+                done[$ key] = true;
+                if (!ignore_season && proto.seasons[CALENDAR.season()] == false) continue;
+                var days = node.regrow_cycle && proto.post_harvest_day_to_stage != undefined ? proto.post_harvest_day_to_stage : proto.day_to_stage;
+                var top = days.last();
+                if (node.stage != top) {
+                    node.day_count = days.find_lazy(top);
+                    node.stage = top;
+                }
+                if (has_flag(node.ctx, CropFlag.MANAGED)) node.managed_timer = undefined;
+            } else if (cat == ObjectCategory.Grass) {
+                done[$ key] = true;
+                // A small weed grows medium and then large; every other kind becomes a large weed with the same look.
+                var rec = mistrimulti_farm_record(node);
+                rec[0] = object_id_to_string(ObjectId.GrassLarge);
+                mistrimulti_farm_apply(ls, rec, false);
+            } else if (cat == ObjectCategory.Tree) {
+                if (xx != node.top_left_x + 3 || yy != node.top_left_y + 3) continue;
+                done[$ key] = true;
+                if (node.stage == proto.day_to_stage.last()) {
+                    if (proto.fruit_data != undefined && (ignore_season || proto.fruit_data.seasons.contains(CALENDAR.season())) && node.has_fruit == false) {
+                        node.has_fruit = true;
+                        node.fruiting_days = 0;
+                    }
+                } else {
+                    node.day_count = proto.day_to_stage.find_lazy(node.stage + 1);
+                    node.stage += 1;
+                    tree_node_new_day(grid, node);
+                }
+            } else if (cat == ObjectCategory.Bush) {
+                done[$ key] = true;
+                if (!ignore_season && proto.seasons[CALENDAR.season()] == false) continue;
+                if (node.day_count < proto.regrow_days) node.day_count = proto.regrow_days;
+            } else {
+                continue;
+            }
+            var now = at == undefined ? undefined : mistrimulti_farm_node_at(grid, at);
+            if (now == undefined || mistrimulti_farm_signature(now) == before) continue;
+            if (cat != ObjectCategory.Grass) mistrimulti_farm_redraw(ls, now); // mistrimulti_farm_apply drew the new weed
+            mistrimulti_farm_publish(f, ls, at, mistrimulti_farm_refresh(ls, at));
+        }
+    }
+    res.ok = true;
 }
 
 // chop, pick and dig: the damage rules of chop_node, pick_node and shovel_node, applied to the state only.
