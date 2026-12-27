@@ -57,6 +57,8 @@ MUTATIONS = [
      '''    if (!__mistrimulti_ft_on("join") && !__mistrimulti_ft_on("host")) return undefined;''', ["test_host_and_single_player_untouched"]),
     ("wrong rarity rolled", '''        if (data[$ "water_type"] != "ocean" || FISH[i].rarity != rarity) continue;''',
      '''        if (data[$ "water_type"] != "ocean") continue;''', ["test_open_by_guest_and_by_host", "test_lossy_rounds"]),
+    ("a parcel for whoever claims the uid", '''        || (bound != undefined && !bound(from, peer.uid))) {''', '''        ) {''',
+     ["test_parcel_needs_the_bound_install"]),
 ]
 
 original = GML.read_bytes()

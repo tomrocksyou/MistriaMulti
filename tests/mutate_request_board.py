@@ -65,6 +65,8 @@ MUTATIONS = [
      ["test_heart_requests_are_personal"]),
     ("the random pool is not filtered", "        for (var i = 0; i < array_length(names); i++) if (held[$ names[i]] != true) array_push(kept, names[i]);",
      "        for (var i = 0; i < array_length(names); i++) array_push(kept, names[i]);", ["test_random_play_under_faults", "test_one_board_for_everyone"]),
+    ("a request taken in another player's name", "        if (bound != undefined && mistrimulti_valid_uid(uid) && !bound(from, uid)) return out;", "",
+     ["test_claim_needs_the_bound_install"]),
 ]
 
 original = RB.read_text(encoding="utf-8")

@@ -2856,7 +2856,7 @@ function __mistrimulti_ranch_world_valid(rec) {
         if (!__mistrimulti_ranch_int(f[$ "q"], -1, ItemId.LEN - 1) || !__mistrimulti_ranch_int(f[$ "t"], -1, FactoryTier.LEN - 1) || !__mistrimulti_ranch_int(f[$ "d"], 0, 1000)) return false;
     }
     if (!__mistrimulti_ranch_daycare_valid(rec[$ "dy"])) return false;
-    if (rec.pet.u != true) return true;
+    if (rec.pet[$ "u"] != true) return true;
     return __mistrimulti_ranch_text(rec.pet[$ "n"], MISTRIMULTI_RANCH_NAME_MAX) && is_real(rec.pet[$ "h"]) && rec.pet.h >= 0 && rec.pet.h <= 1000000
         && typeof(rec.pet[$ "e"]) == "bool" && typeof(rec.pet[$ "p"]) == "bool";
 }
@@ -2905,13 +2905,13 @@ function __mistrimulti_ranch_apply_world(rc, rec) {
             }
         }
         __mistrimulti_ranch_apply_factories(rec.fa);
-        if (rec.pet.u == true && PET.unlocked()) {
+        if (rec.pet[$ "u"] == true && PET.unlocked()) {
             PET.name = rec.pet.n;
             PET.heart_points = rec.pet.h;
             PET.has_eaten = rec.pet.e;
             PET.has_been_pat = rec.pet.p;
         }
-        rc.pet_known = rec.pet.u == true && rec.pet.p;
+        rc.pet_known = rec.pet[$ "u"] == true && rec.pet.p;
         // What the host has, not what this game has: a purchase made here since is then still a difference.
         rc.world_known = { fx: rec.fx, hu: rec.hu, uf: rec.uf, hv: own_hv ? rc.world_known.hv : rec.hv };
     } catch (e) {

@@ -247,7 +247,11 @@ function mistrimulti_fishtrap_request(from, data, ctx) {
     if (ARI == undefined) return false; // the host's world is not loaded yet: retried later
     var ft = __mistrimulti_ft();
     var peer = r.peers[from];
-    if (from == r.id || !is_struct(peer) || peer[$ "active"] != true || !is_string(peer[$ "uid"])) {
+    // The uid in a snapshot is only a claim: one that the slot's verified install is not bound to (MistriMultiTrust.gml)
+    // could open or claim another player's parcel.
+    var bound = r[$ "trust_bound"];
+    if (from == r.id || !is_struct(peer) || peer[$ "active"] != true || !is_string(peer[$ "uid"])
+        || (bound != undefined && !bound(from, peer.uid))) {
         return { ok: false, why: "away", s: __mistrimulti_ft_state() };
     }
     var a = data.a;

@@ -1116,6 +1116,54 @@ def test_gift():
     print("PASS: gift: leaves the giver, waits as an item only the recipient can claim; refused gifts stay put")
 
 
+def test_gift_needs_the_bound_install():
+    """The uid in a snapshot is only a claim (docs/SECURITY.md): a guest whose snapshot names the recipient of a gift must not
+    take the gift."""
+    world = make_world(111, guests=3, jitter=20)
+    settle(world, 4000)
+    host, g1, g2, g3 = (world.games[i].node for i in (0, 1, 2, 3))
+    # What MistriMultiTrust.gml answers: a slot's verified install is bound to that slot's own uid only.
+    host.rt["trust_bound"] = lambda slot, uid: uid == f"uid-{int(slot)}"
+    g1.player.slots[0]["add"](make_item("potion"), 4)
+    store_record(world, 1, {"potion": 4})
+    world.games[2].feature.x, world.games[2].feature.y = 100, 80
+    world.run(1500)
+    assert g1.interp.call("mistrimulti_drops_give", 2) is True
+    settle(world, 4000)
+    assert table_units(world, "potion") == 4
+    # Guest 3's snapshot claims to be guest 2, and it asks for the gift.
+    g3.rt["uid"] = "uid-2"
+    world.run(1500)
+    wid = int(list(host.rt["dr"]["ids"])[0])
+    g3.call("mistrimulti_event_request", "item_claim", {"id": wid})
+    settle(world, 4000)
+    assert g3.player.total("potion") == 0, "an impostor took another player's gift"
+    assert table_units(world, "potion") == 4
+    g2.chase(next(iter(g2.instances.values())))
+    settle(world, 4000)
+    assert g2.player.total("potion") == 4
+    conserved(world, "potion", 4, "impostor")
+    print("PASS: a guest that claims another player's uid cannot take a gift meant for that player")
+
+
+def test_record_edits_need_the_bound_install():
+    """A host's stored record follows a guest's chest moves (crash safety) by the slot's player session. The session outlives a
+    guest that dropped without a goodbye: another install that gets the slot and names the old player in its snapshot must not edit
+    that player's record (putting things in a chest would take them out of it)."""
+    world = make_world(112, chests={A: {0: ("apple", 2)}}, jitter=20)
+    host = world.games[0].node
+    store_record(world, 2, {"bread": 3})
+    settle(world, 4000)
+    # Slot 2 is another install now: MistriMultiTrust.gml no longer binds it to uid-2, which its snapshot still names.
+    host.rt["trust_bound"] = lambda slot, uid: int(slot) != 2
+    world.games[2].node.player.slots[1]["add"](make_item("bread"), 3)
+    ui_put(world.games[2], A, 1, "bread", 3)
+    settle(world, 3000)
+    assert host_chest_total(world, "bread") == 3
+    assert record_totals(world) == {"bread": 3}, ("another install emptied a player's stored record", record_totals(world))
+    print("PASS: a slot whose install is not bound to the player its snapshot names does not edit that player's stored record")
+
+
 def test_shipping_bins_are_shared():
     # Bins are host-owned like chests: any player puts items in or takes them back. At the end of the day the HOST sells
     # them once (the proceeds go to the shared wallet, tests/test_wallet.py); a guest's own sale of its copy pays nothing.
@@ -1218,6 +1266,8 @@ def main():
     test_items_inside_a_building_are_shared()
     test_the_hosts_lost_items_are_not_made_again_by_a_guest()
     test_gift()
+    test_gift_needs_the_bound_install()
+    test_record_edits_need_the_bound_install()
     test_shipping_bins_are_shared()
     test_loot_seed()
     test_loot_seed_names_the_floor()

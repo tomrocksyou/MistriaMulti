@@ -221,6 +221,28 @@ def test_upload_requires_the_verified_install():
     print("PASS: an upload is stored only while the slot still belongs to the install the record is bound to")
 
 
+def test_snapshot_uid_is_only_a_claim():
+    """r.trust_bound is what the feature handlers (request board, seal offers, museum and fish trap parcels, gifts) ask before
+    they act for the uid in a guest's snapshot: true only for the uid the slot's verified install is bound to."""
+    world = make_world(47)
+    host, guest, other = (world.games[i].node for i in range(3))
+    connected(world, host)
+    uid, other_uid = guest.rt["uid"], other.rt["uid"]
+    request(guest, uid)
+    request(other, other_uid)
+    world.run(3000)
+    bound = host.rt["trust_bound"]
+    assert bound is not None and guest.rt.get("trust_bound") is None, "the hook is the host's"
+    check = lambda slot, who: host.interp.call_value(bound, [slot, who], 0)
+    assert check(1, uid) is True and check(2, other_uid) is True
+    assert check(2, uid) is False, "slot 2's install may act as the player bound to slot 1's install"
+    assert check(1, host.rt["uid"]) is False, "a guest may act as the host"
+    assert check(1, "local:" + "9" * 32) is False, "a uid nobody bound"
+    host.verdict(1, FP_C, gen=2)                                     # the slot changed hands
+    assert check(1, uid) is False
+    print("PASS: the uid in a guest's snapshot counts only for the install it is bound to")
+
+
 def test_unverified_and_limits_on_identities():
     world = make_world(46)
     host, guest, other = (world.games[i].node for i in range(3))
@@ -456,7 +478,7 @@ def test_hostile_frames():
 
 
 TESTS = [test_first_use_binds, test_claim_by_another_install, test_refuse_bans, test_legacy_record_needs_approval,
-         test_upload_requires_the_verified_install, test_unverified_and_limits_on_identities, test_damaged_trust_file,
+         test_upload_requires_the_verified_install, test_snapshot_uid_is_only_a_claim, test_unverified_and_limits_on_identities, test_damaged_trust_file,
          test_rate_limits, test_blob_rate, test_guest_pins_the_host, test_hostile_frames]
 
 if __name__ == "__main__":

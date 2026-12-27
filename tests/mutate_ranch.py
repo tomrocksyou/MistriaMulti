@@ -45,6 +45,8 @@ MUTATIONS = [
     ("barn move ignores where the guest saw the animal", '''    if (is_string(d[$ "f"]) && d.f != __mistrimulti_ranch_bid(a.stable.building)) return __mistrimulti_ranch_no("gone");
 ''', "", ["test_move_of_an_animal_moved_since"]),
     ("products beyond the pool lost", '''            for (var k = 0; k < array_length(left); k++) lists[l].push(left[k]);''', "", ["test_products_beyond_the_pool"]),
+    ("a host pet record without its flag throws", '''        rc.pet_known = rec.pet[$ "u"] == true && rec.pet.p;''', '''        rc.pet_known = rec.pet.u == true && rec.pet.p;''',
+     ["test_hostile_input"]),
 ]
 
 original = GML.read_text()
