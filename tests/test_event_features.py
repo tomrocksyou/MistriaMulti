@@ -927,6 +927,89 @@ def test_clock_stall_scenarios():
           "gone after passing out and rejoining, stale slot report, both in menus")
 
 
+def test_host_frame_drops():
+    # A guest extrapolates the host's samples in real time (and never moves its estimate back within a day), while the game's
+    # own clock advances per frame. A long host frame (a room load) or a host running below 60 fps must not put every guest's
+    # clock further ahead of the host's for the rest of the day.
+    world = clock_world(44, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=9 * HOUR)
+    world.run(4000)
+    assert spread(world) < 150, spread(world)
+    for _ in range(20):
+        world.games[0].frozen = True             # the host loads a room: no frame for 0.4 s
+        world.run(400)
+        world.games[0].frozen = False
+        world.run(2600)
+    worst = 0
+    for _ in range(20):
+        world.run(250)
+        worst = max(worst, spread(world))
+    assert worst < 150, f"after 20 host room loads the clocks are {worst} game seconds apart " \
+        f"(host {host.clock['time']}, guest {guest.clock['time']})"
+    check_days(world, [], "frame drops")
+    print("PASS: clock: long host frames (room loads) do not put the guests' clocks ahead of the host's")
+
+
+def test_guest_drop_while_host_paused():
+    # The host's game is paused (a menu, or its window lost focus) while the guest plays on: world time runs ahead of the
+    # host's stopped clock. The guest's connection then drops for longer than the helper's 10 s expiry and comes back.
+    # World time must not fall back to the host's stopped clock: the guest's clock would stand still until it caught up.
+    world = clock_world(45, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=10 * HOUR)
+    world.run(3000)
+    host.menu_open = True
+    world.run(20000)
+    assert guest.clock["time"] - host.clock["time"] > 5000, (host.clock["time"], guest.clock["time"])
+    world.net.partition(1, 0)
+    world.run(13000)
+    world.net.partition(1, 0, False)
+    world.run(4000)
+    host.menu_open = False
+    start = guest.clock["time"]
+    world.run(8000)
+    # 8 s at a 5-minute day is 2304 game seconds; the few seconds the guest played alone are waited for, no more.
+    assert guest.clock["time"] - start > 1500, f"the guest's clock stood still ({start} -> {guest.clock['time']}, " \
+        f"host {host.clock['time']})"
+    assert spread(world) < 150, (host.clock["time"], guest.clock["time"])
+    check_days(world, [], "guest drop")
+    print("PASS: clock: a guest that drops while the host is paused keeps the world time it had; the host catches up")
+
+
+def test_guest_wakes_with_the_host():
+    # The host goes to bed last and reads its end-of-day summary (EodMenu: the receipt waits for a tap, then the calendar
+    # plays; new_day only comes with end_sequence after that). A guest already asleep must not wake into the next morning
+    # meanwhile: the host's world is still on the old day, so the guest's watering and harvests would go into that day and
+    # the host's new day (and its farm snapshot) would undo them.
+    world = clock_world(46, guests=2, loss=0.03, dup=0.03, jitter=30)
+    host, guest, other = nodes(world)
+    attach_warnings(world)
+    for node in nodes(world):
+        node.configure(time=20 * HOUR)
+    host.next_day_delay = 8000
+    world.run(3000)
+    guest.go_to_bed()
+    other.go_to_bed()
+    world.run(1500)
+    host.go_to_bed()
+    end = world.clock.ms + 20000
+    while host.new_days != [2]:
+        assert world.clock.ms < end, "the host never started its new day"
+        for node in (guest, other):
+            assert node.new_days == [], f"guest {node.slot} woke into day 2 while the host's world was still on day 1"
+        world.run(100)
+    run_until(world, lambda: all(n.new_days == [2] and n.eod is None for n in nodes(world)), 10000, "all awake")
+    world.run(2000)
+    assert spread(world) < 150, [n.clock["time"] for n in nodes(world)]
+    check_days(world, [2], "host reads its summary")
+    print("PASS: sleep vote: the guests wake into the new day only once the host's world has started it")
+
+
 def test_clock_untrusted_input():
     world = clock_world(35)
     host, guest, _other = nodes(world)
@@ -1098,6 +1181,9 @@ if __name__ == "__main__":
     test_host_in_menu_until_2am()
     test_early_day_end_stays_personal()
     test_clock_stall_scenarios()
+    test_host_frame_drops()
+    test_guest_drop_while_host_paused()
+    test_guest_wakes_with_the_host()
     test_clock_untrusted_input()
     test_shared_hearts()
     test_shared_hearts_like_the_game()

@@ -14,7 +14,7 @@ Nothing here has run in the real game yet. The tests run the GML against a stubb
 | --- | --- |
 | Who owns time? | The host. It keeps the **world time** W (time of day and day number). Guests never change it; they report. |
 | Does a menu stop time for everyone? | **No.** World time runs while at least one player's own clock is running. A player in a menu, a cutscene or asleep has a stopped clock, as in the game. W stops only when every player's clock is stopped, which is the single-player behaviour when the host plays alone. |
-| How does a clock follow W? | Every game, the host's included, steers its own clock through the `clock.time_advance` filter: up to twice as fast when it is behind, slower down to stopped when it is ahead. A clock never goes backwards. More than 30 game minutes behind, it jumps (`CLOCK.jump`, which moves NPCs and the pet as the game does). |
+| How does a clock follow W? | Every game, the host's included, steers its own clock through the `clock.time_advance` filter: up to twice as fast when it is behind, slower down to stopped when it is ahead. A clock never goes backwards. More than 5 game minutes behind, it jumps (`CLOCK.jump`, which moves NPCs and the pet as the game does). |
 | A clock moved forward by the game (cutscene time jump, oversleeping) | W follows only when **every** awake player is past that time (a cutscene everyone watched). One player's jump stays personal: their clock waits until W catches up. |
 | Weather | The host's forecast (`WEATHER.forecast`, the whole season) is sent at join, at every new day and whenever it changes. A guest takes it and sets today's weather from it, unless a rain spell is active locally. |
 | What ends the day? | A vote: every in-session player must be asleep. Asleep means in bed (cancellable) or in the end-of-day sequence (bed after the vote, the 2 am pass-out, a day-ending cutscene). |
@@ -26,9 +26,16 @@ Nothing here has run in the real game yet. The tests run the GML against a stubb
 
 The host keeps W in its clock state (`r.clock.w`, game seconds since midnight, 6 am = 21600, 2 am = 93600):
 
-- **Alone** (no guest has entered the world), W simply follows the host's clock and the mod changes nothing.
-- **With guests**, W advances by one frame of game time on each host frame while *any* player's clock runs:
-  the host's own (not paused, not stopped, awake) or a guest's, from its `clock_report`. W stops at 2 am.
+- **Alone** (no guest has entered the world, or all of them left), W follows the host's clock and the mod changes nothing,
+  except that W never goes back: a host that was paused (a menu, its window out of focus) while the others played and is
+  then left alone by a drop jumps to W when it is free, as it would with company. Before, W fell back to the host's
+  stopped clock and a guest back from the drop saw its own clock stand still until W had caught up.
+- **With guests**, W advances in real time at the host's day speed (`86400 / (MINUTES_PER_DAY * 60)` game seconds per
+  real second, measured with `get_timer`) while *any* player's clock runs: the host's own (not paused, not stopped,
+  awake) or a guest's, from its `clock_report`. W stops at 2 am. It does not advance per host frame: the guests
+  extrapolate in real time, so a long host frame (a room load) or a host below 60 fps left every guest's clock ahead of
+  the host's for the rest of the day (about 115 game seconds per 0.4 s room load at a 5-minute day). The host's own
+  clock follows W like any other (up to double speed when behind).
 - A player who passed out at 2 am puts W at 2 am, even when W trailed that player's clock by a few game minutes and nobody's
   clock runs any more (seen in the real game: the host sat in an item popup while the guest played on to 2 am; W stopped
   194 game seconds short and the 2 am timeout never started).
@@ -43,11 +50,12 @@ Each game's filter (`mistrimulti_clock_time_advance`) returns
 `natural * (1 + clamp(error / 120 s, -1, 1))`: with `error = W - local`, a clock behind by 2 game minutes runs at
 double speed, one ahead by 2 game minutes stops. When the game itself stops the clock (pause, menu, cutscene,
 end of day) the natural value is 0 and the mod leaves it at 0. When the player is free again and more than
-30 game minutes behind, the clock jumps; less than that, it catches up at up to double speed (a 10 s menu at the
-default 15-minute day costs about 16 game minutes, caught up in about 10 s). Accuracy is the sample delay times
+5 game minutes behind, the clock jumps; less than that, it catches up at up to double speed (a 10 s menu at the
+default 15-minute day costs about 16 game minutes, so the clock jumps). Accuracy is the sample delay times
 the clock rate: about 25 game seconds at the default speed with 250 ms of delay; the HUD shows 10-minute steps.
 
-After its own new day a guest that wakes before the host waits at 6 am until the host's new day starts W.
+After its own new day a guest that wakes before the host (the day ended by the 2 am timeout) waits at 6 am until the
+host's new day starts W.
 
 ## The sleep vote
 
@@ -89,7 +97,7 @@ every change, as the result of each guest request, and to joiners). A game has e
 | This game is | It does |
 | --- | --- |
 | in bed | closes the waiting popup and starts the game's own `sleep` scene (with the spouse blackboard entries the bed sets) → `end_day()` → end-of-day menu; its `end_sequence` runs immediately |
-| holding in `end_sequence` | runs the game's `end_sequence` (new day, the host saves, wake up) |
+| holding in `end_sequence` | runs the game's `end_sequence` (new day, the host saves, wake up); a guest, when everyone slept, only once the host's new day has started (the vote's `d` is past this day) |
 | awake and one day behind | when free (no pause, menu, cutscene, end of day or wake-up): `end_day()` with a notification, then as above |
 | two or more days behind, or ahead of the host | nothing automatic; a warning asks the player to rejoin (reload the host's world) |
 
@@ -110,12 +118,13 @@ hides a node. The nodes are rebuilt if the game rebuilt ANCHOR.
 | Case | Behaviour |
 | --- | --- |
 | Cancel | "Get up" (or Back) in the waiting popup: state back to `awake`, the counter drops. Not possible after `eod`. |
+| Disconnect while the host is paused | The host, alone, keeps W where it was; it jumps there when free. Back, the guest's clock waits only for the time it played alone. |
 | Disconnect while others sleep | The host stops counting the player when its helper expires it (10 s). If everyone else is asleep the day ends. Back with the same session, the player is one day behind and ends that day when free. |
 | A guest's host disappears while the guest is held | After 30 s alone the guest's held day ends locally (no save); the warning then asks to rejoin. |
 | Late join during a vote | The newcomer counts as soon as it has entered the world, so the day waits for them. It arrives at the saved time (6 am) and jumps to W. |
 | Passing out at 2 am | Counts as asleep (`eod`). Players in bed are already counted. |
 | Early and late sleepers | A player can go to bed at any time; the others keep playing and W runs for them. |
-| Summary screens | Each game shows its own end-of-day menu with its own gold, renown and calendar, at its own pace. |
+| Summary screens | Each game shows its own end-of-day menu with its own gold, renown and calendar, at its own pace. The guests wait on the black screen until the host has finished its own (its `new_day` comes after its receipt and calendar): a guest awake before that watered and harvested in a morning the host's world did not have yet, and the host's new day (and its farm snapshot) undid it. After the 2 am timeout (`n < m`: someone, maybe the host, is stuck) the guests do not wait. |
 | Stuck in a menu or cutscene | Not ready, so the day waits, until W is at 2 am: then 60 s later the host ends the day. The stuck player ends their day when free. |
 | Host restarts mid-vote | The new host session starts from its save (that day, 6 am). Guests re-send their state to the new session (`on_peer`, and lost requests), so beds and held ends of day still count. Guest clocks never go back: they wait for W. A guest that already finished the day is ahead and is asked to rejoin. |
 | Lost, duplicated, reordered events | The event layer delivers in order exactly once. States and votes are whole snapshots (idempotent); samples are monotonic. |
@@ -149,8 +158,8 @@ These come from the game's scripts and the MMAPI documentation and could not be 
    transitions (so `clock.time_advance` and `game.clock_tick` fire every frame).
 2. The natural advance passed to `clock.time_advance` is exactly `GAME_SECONDS_PER_FRAME` when the clock runs and
    0 when paused or stopped, and the filter's return value is what reaches `side_buffer`.
-3. One game day runs `MINUTES_PER_DAY` real minutes at 60 frames per second (the rate sent to guests is
-   `86400 / (MINUTES_PER_DAY * 60)`).
+3. One game day runs `MINUTES_PER_DAY` real minutes at 60 frames per second (the rate sent to guests, and the rate of W, is
+   `86400 / (MINUTES_PER_DAY * 60)` per real second); below 60 fps a game's own clock is slower and is steered up to W.
 4. `CLOCK.jump(t)` is safe to call from the clock-tick hook while the player is free (it is how cutscenes move time).
 5. The bed is a furniture grid node whose prototype has `bed_kind`, reached through `interact(node)`, so the
    `object.interact` override sees it; skipping the game's handler and setting `ARI.used_object_today`,
@@ -189,7 +198,7 @@ These come from the game's scripts and the MMAPI documentation and could not be 
 - **Oversleeping** (passing out) jumps that player's clock in the morning; it then waits for W.
 - Mixed mod versions: a host without this file never answers the vote and a guest's end of day would wait.
   Players must use the same release.
-- The 2 am timeout (60 s) and the jump threshold (30 game minutes) are constants in the file.
+- The 2 am timeout (60 s) and the jump threshold (5 game minutes) are constants in the file.
 
 ## In-game checklist
 
@@ -236,6 +245,12 @@ the end-of-day menu with a Next Day delay, `new_day` and the host save. Scenario
   menu); a late joiner jumps and must sleep too.
 - `test_sleep_timeout_and_host_restart`: a player stuck in a menu at 2 am; the 60 s timeout; the host restarts
   mid-vote and the guests' state is kept, guest clocks never go back.
+- `test_host_frame_drops`: 20 host room loads of 0.4 s each (the host's game frozen) leave the clocks within 150 game
+  seconds of each other.
+- `test_guest_drop_while_host_paused`: the host sits in a menu while the guest plays, the guest drops past the 10 s
+  expiry and comes back: its clock runs on (it waits only for the seconds it played alone) and the host jumps to W.
+- `test_guest_wakes_with_the_host`: the host goes to bed last and reads its summary for 8 s: no guest runs its new day
+  before the host's.
 - `test_clock_untrusted_input`: malformed or forged clock, vote, weather, report and sleep data is ignored.
 
 Every scenario checks that no clock ever went backwards within a day, `new_day` ran exactly once per game and

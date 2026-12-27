@@ -23,7 +23,7 @@
 
 function mistrimulti_clock_fresh() {
     var day = total_days();
-    return { owner: ARI, frames: 0, others: 0, local_run: false, step: 86400 / (MINUTES_PER_DAY * 3600),
+    return { owner: ARI, frames: 0, others: 0, local_run: false, w_at: 0,
         day: day, w: CLOCK.time, run: false, cap_at: 0, sent_sig: "", sent_at: 0, weather_sig: "",
         reports: array_create(8, undefined), votes: array_create(8, undefined), seen: array_create(8, ""),
         joined: array_create(8, false), adv: day - 1, vote: undefined, vote_sig: "",
@@ -81,6 +81,16 @@ function mistrimulti_clock_day_done(day) {
     return is_struct(v) && day <= max(v.a, v.d - 1);
 }
 
+// Whether this game's held end of day may go on to the new day. When everyone slept, a guest waits for the host's own
+// new day: the host still reads its end-of-day summary, and a guest awake before it would water and harvest in a morning
+// the host's world does not have yet (that work went into the old day and the host's new day undid it). Ended by the
+// 2 am timeout (someone, maybe the host, is stuck), the guests go on at once.
+function mistrimulti_clock_wake_ok(day) {
+    var r = __mistrimulti_runtime();
+    var v = r.clock.vote;
+    return mistrimulti_clock_day_done(day) && (r.mode == "host" || v.d > day || v.n < v.m);
+}
+
 // Free to start an end of day or a clock jump: no menu, cutscene, end of day or wake-up in progress.
 function mistrimulti_clock_free() {
     return !game_paused() && !MIST.is_running() && !CLOCK.time_stopped && instance_exists(obj_ari)
@@ -123,10 +133,9 @@ function mistrimulti_clock_time_advance(value, clock) {
     if (!r.enabled || ARI == undefined || !is_struct(r.clock) || r.clock.owner != ARI) return undefined;
     var c = r.clock;
     c.local_run = value > 0;
-    if (c.local_run) c.step = value; // GAME_SECONDS_PER_FRAME, also needed while this game is paused
     if (r.mode == "host") {
+        c.w_at = mistrimulti_clock_advance(c);
         if (c.others == 0) return undefined; // alone: the host's own clock is the world clock
-        if (c.run) c.w = min(c.w + c.step, MISTRIMULTI_CLOCK_LAST);
     }
     if (value <= 0) return undefined;
     var target = mistrimulti_clock_target();
@@ -186,7 +195,7 @@ function mistrimulti_clock_end_sequence() {
     try {
         if (r.enabled && is_struct(c) && c.hold != undefined) {
             if (r.mode == "host") mistrimulti_clock_evaluate(total_days());
-            if (!mistrimulti_clock_day_done(total_days())) {
+            if (!mistrimulti_clock_wake_ok(total_days())) {
                 c.holding = true;
                 return;
             }
@@ -321,7 +330,7 @@ function mistrimulti_clock_sleep_tick(day) {
     }
     // A guest whose host has been gone for a while is not kept on the black end-of-day screen.
     var abandoned = c.alone_at != 0 && get_timer() - c.alone_at >= MISTRIMULTI_CLOCK_FORCE / 2;
-    if (c.holding && (done || abandoned)) mistrimulti_clock_release();
+    if (c.holding && (mistrimulti_clock_wake_ok(day) || abandoned)) mistrimulti_clock_release();
     // One day behind the host (away, in a menu or cutscene while the others slept, or the 2 am timeout).
     if (done && c.eod_day != day && c.bed_day != day && c.forced_day != day && day >= c.vote.d - 1
         && mistrimulti_clock_free()) {
@@ -351,6 +360,16 @@ function mistrimulti_clock_host_day() {
     c.adv = max(c.adv, day - 1);
 }
 
+// World time runs in real time at the host's day speed, as the guests extrapolate it, not per host frame: a long host frame
+// (a room load) or a host below 60 fps would otherwise leave every guest's clock ahead for the rest of the day. Returns the
+// timer of this advance (0 while world time stands still).
+function mistrimulti_clock_advance(c) {
+    if (c.others == 0 || !c.run) return 0;
+    var now = get_timer();
+    if (c.w_at != 0) c.w = min(c.w + (now - c.w_at) / 1000000 * 86400 / (MINUTES_PER_DAY * 60), MISTRIMULTI_CLOCK_LAST);
+    return now;
+}
+
 function mistrimulti_clock_sample() {
     var c = __mistrimulti_runtime().clock;
     var rate = c.run && c.w < MISTRIMULTI_CLOCK_LAST ? 86400 / (MINUTES_PER_DAY * 60) : 0;
@@ -366,7 +385,10 @@ function mistrimulti_clock_host_tick(day) {
     if (c.day != day) mistrimulti_clock_host_day();
     var awake = mistrimulti_clock_state() == "awake";
     if (c.others == 0) {
-        if (awake) c.w = CLOCK.time;
+        // Alone: W follows the host's clock, but never back. A host that was paused while the others played (a menu, its
+        // window out of focus) and is left alone by a drop jumps to W when free, as with company; a guest back from the drop
+        // would otherwise find its clock standing still until W caught up.
+        if (awake) c.w = max(c.w, CLOCK.time);
         c.run = false;
     } else {
         // W runs while anyone's own clock runs. It follows a forward jump (a cutscene everyone saw)
