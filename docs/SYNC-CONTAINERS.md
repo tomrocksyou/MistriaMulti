@@ -12,7 +12,7 @@ host exactly once or refused as a whole.
 | Thing | Decision |
 | --- | --- |
 | Chests, fridges, turn-in boxes (any furniture node with `interaction_chest`) | Host-owned. Replicated to every guest. |
-| Apiaries and terrariums (furniture nodes with `factory`): the bees and bugs inside | Host-owned like chests (the host's machine is the one that produces at its day change, `NewDay.gml`, and is saved). The request and its reward are the ranch's (`docs/SYNC-RANCH.md`). |
+| Apiaries and terrariums (furniture nodes with `factory`): the bees and bugs inside | Host-owned like chests (the host's machine is the one that produces at its day change, `NewDay.gml`, and is saved). The request and its reward are the ranch's (`docs/SYNC-RANCH.md`). A machine asks for an item only while it is full, and the game drops the request when the menu of the player who emptied it closes (`Factories.gml`, `factory_node_set_full`); that menu is the guest's, so when a guest's move leaves the host's machine not full, the host drops the request (and the tier) at once, and the ranch's world record takes that to every player (`test_machine_forgets_its_request_when_not_full`). |
 | **Shipping bins** | Host-owned and synced like chests; the **host** sells them once at its end of day, into the shared wallet. See below. |
 | Items on the ground (`obj_item`) | Host-owned table with ids, published 2 s after they appear. |
 | Gifts between players | An entry in the same table that only the recipient can claim (F9). |
@@ -224,9 +224,8 @@ through the player record. `store.purchase`, `store.stock` and `items.give` are 
 - Crafting from storage on a guest consumes from its replica and is sent as a take; if it is refused (another player took the
   same items at the same instant) the crafting result cannot be undone. A take from a chest in another place is not refused
   (see Crafting).
-- A machine (apiary, terrarium) that a guest leaves not full keeps the host's pending request until the host's game draws the
-  machine again (entering the farm runs `factory_node_set_full`, which clears it); the game clears it when the menu of the player
-  who took the bee out closes, and that menu is the guest's.
+- A guest that takes a bee out of a machine and puts it back before closing the menu loses the machine's request (the host
+  drops it as soon as the take arrives); the game keeps it, since the machine is full again when that menu closes.
 - Moving items between players through the same chest at the same instant is correct but can look jumpy (a refused move
   returns the items a moment later).
 - Entries in a location other than the host's are only spawned when someone enters it.
