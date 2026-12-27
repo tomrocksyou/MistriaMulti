@@ -1176,8 +1176,19 @@ function __mistrimulti_ranch_place_paid(rc, rec, pay, item) {
     __mistrimulti_ranch_say("You no longer had it, so it was not placed.");
 }
 
+// Hand feeding drops animal beads for the player who fed: the pet always, its treat's tier + 1 (obj_pet), a farm animal only for a
+// feeder with Currency of Care (obj_player_animal). The host fed it for this player, so they are given here, on the yes.
+function __mistrimulti_ranch_feed_beads(d) {
+    var proto = ITEM_PROTOTYPES[d.it];
+    var n = 0;
+    if (d.i == PET_ID) n = proto.pet_treat != undefined ? proto.pet_treat.tier + 1 : 0;
+    else if (ARI.perk_active(Perk.CurrencyOfCare)) n = item_prototype_to_beads(proto);
+    if (n > 0) ARI.give_item(ItemId.AnimalCurrency, n);
+}
+
 function __mistrimulti_ranch_reply_effects(rc, p, result) {
     if (result[$ "xp"] == true) ARI.gain_xp(Skill.Ranching, ANIMAL_XP.feed);
+    if (p.a == "feed") __mistrimulti_ranch_feed_beads(p.d);
     if (p.a == "treat") __mistrimulti_ranch_say("The animal took the treat.");
     if (p.a == "adopt") {
         ARI.animal_variant_unlocks[p.kind].insert(p.variant);
