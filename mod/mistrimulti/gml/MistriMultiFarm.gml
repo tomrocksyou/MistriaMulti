@@ -173,14 +173,17 @@ function mistrimulti_farm_proto_syncable(id) {
             return true;
         case ObjectCategory.Furniture:
             return proto.fence == true || proto.sprinkler != undefined;
+        case ObjectCategory.Breakable:
+            // The farm's weeds (grow_back_new_day), leaf piles and wilted plants (wilt_crops). Never a chest (the mines').
+            return proto[$ "chest"] == undefined;
     }
     return false;
 }
 
-// Crops, trees, stumps, rocks and dig sites are written on even cells; the others anywhere.
+// Crops, trees, stumps, rocks, breakables and dig sites are written on even cells; the others anywhere.
 function mistrimulti_farm_even(cat) {
     return cat == ObjectCategory.Crop || cat == ObjectCategory.Tree || cat == ObjectCategory.Stump
-        || cat == ObjectCategory.Rock || cat == ObjectCategory.DigSite;
+        || cat == ObjectCategory.Rock || cat == ObjectCategory.DigSite || cat == ObjectCategory.Breakable;
 }
 
 // Number of state values in a record, and how many of the leading ones are part of the signature (the daily
@@ -192,6 +195,7 @@ function mistrimulti_farm_value_count(cat) {
         case ObjectCategory.Grass: return 5;
         case ObjectCategory.Stump:
         case ObjectCategory.Rock:
+        case ObjectCategory.Breakable:
         case ObjectCategory.Furniture:
             return 2;
     }
@@ -223,6 +227,7 @@ function mistrimulti_farm_values(cat, node) {
                 node[$ "has_fruit"] == true ? 1 : 0, mistrimulti_farm_num((node[$ "variant_idx"] ?? 0) * 100)];
         case ObjectCategory.Stump:
         case ObjectCategory.Rock:
+        case ObjectCategory.Breakable:
             return [mistrimulti_farm_num(node[$ "hitpoints"]), mistrimulti_farm_num((node[$ "variant_idx"] ?? 0) * 100)];
         case ObjectCategory.Grass:
             return [mistrimulti_farm_num((node[$ "variant_idx"] ?? 0) * 100), mistrimulti_farm_num(node[$ "offset_x"]),
@@ -258,6 +263,7 @@ function mistrimulti_farm_set_values(grid, node, cat, v) {
             break;
         case ObjectCategory.Stump:
         case ObjectCategory.Rock:
+        case ObjectCategory.Breakable:
             node.hitpoints = v[0];
             node.variant_idx = v[1] / 100;
             break;
@@ -819,7 +825,7 @@ function mistrimulti_farm_guest_change(ls, ni, was, node, old) {
         if (planted) entry = ["a", mistrimulti_farm_record(node)];
     } else if (node == undefined && was != 0) {
         var gone = was - 1;
-        if (gone == ObjectCategory.Grass) entry = ["c", x, y];
+        if (gone == ObjectCategory.Grass || gone == ObjectCategory.Breakable) entry = ["c", x, y];
         else if (gone == ObjectCategory.Crop || gone == ObjectCategory.Furniture) entry = ["r", x, y];
     } else if (node != undefined && was == ObjectCategory.Furniture + 1 && object_id_to_object_category(node.object_id) == ObjectCategory.Furniture) {
         // A furniture piece changed in place: a charged sprinkler. The fifth value says whether it was empty before (the
@@ -1286,7 +1292,7 @@ function mistrimulti_farm_op_edit(f, ls, peer, data, res) {
         if (ni == undefined || !mistrimulti_farm_reach(peer, ls, e[1], e[2])) continue;
         var node = mistrimulti_farm_node_at(ls.grid, ni);
         var cat = node == undefined ? -1 : object_id_to_object_category(node.object_id);
-        if (e[0] == "c" && cat == ObjectCategory.Grass) mistrimulti_farm_erase(ls, ni);
+        if (e[0] == "c" && (cat == ObjectCategory.Grass || cat == ObjectCategory.Breakable)) mistrimulti_farm_erase(ls, ni);
         else if (e[0] == "r" && cat == ObjectCategory.Crop && node.ctx == 0) mistrimulti_farm_erase(ls, ni);
         else if (e[0] == "r" && cat == ObjectCategory.Furniture && node.prototype.destructable != false) mistrimulti_farm_erase(ls, ni);
         else if (e[0] == "s" && cat == ObjectCategory.Furniture && node.prototype.sprinkler != undefined && array_length(e) >= 4
