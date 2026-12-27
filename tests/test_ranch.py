@@ -930,6 +930,28 @@ def test_house_upgrade_bought_while_the_host_is_inside():
     print("PASS: a house upgrade a guest buys while the host is inside is made when the host leaves (or saves); guests see it at once")
 
 
+def test_expansion_bought_while_the_host_is_on_the_farm():
+    # Camera.gml sets the farm's view bound when the room starts: 1504 px wide until the farm is expanded. The game's own
+    # "farm expand" command widens it when it expands the farm with the player standing on it (BuggerInitialize.gml);
+    # otherwise the host walks into the new land off the edge of its screen.
+    world = make_world(22, loss=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    go(world, TOWN_LOCATION)
+    place_one(world, 0, FARM)
+    settle(world, 4000)
+    camera = world.games[0].node.interp.builtins["CAMERA"]
+    g1.items[ITEM_HAY] = 3
+    g1.gold -= 700
+    g1.items[ITEM_HAY] -= 3
+    g1.expand_farm()
+    settle(world, 5000)
+    assert host.expanded and g2.expanded
+    assert camera.room_view_bound_width == 2400, "the host's view still stops at the old edge of the farm"
+    assert world.games[1].node.interp.builtins["CAMERA"].room_view_bound_width == 1504, "a guest in town keeps its camera"
+    assert_clean(world)
+    print("PASS: a farm expansion a guest buys while the host is on the farm widens the host's view")
+
+
 def test_house_variant_bought_while_the_host_publishes():
     world = make_world(20, plan=dict(PLAN, gold=5000), latency=250)
     host, g1, g2 = fakes(world)

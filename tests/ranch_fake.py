@@ -553,6 +553,8 @@ class Fake:
             "BLUEPRINT_PROTOTYPES": A([G(size=G(x=4, y=4)), G(size=G(x=4, y=4))]), "GRIDS": self.grids, "GRID": G(dyn_index=None),
             "DECOR": self.decor, "ARI": self.ari, "PET": self.pet_state, "PET_ID": -1, "FACTORIES": self.factories,
             "FARM_EXPANDED": False, "CURRENT_LOCATION_ID": FARM, "GAME_STATS": self.stats,
+            # Camera.gml: on the farm the view stops at 1504 px until the farm is expanded (set when the room starts)
+            "CAMERA": G(room_view_bound_width=1504), "room_width": lambda: 2400,
             "ANIMAL_HEART_POINTS": G(base_value=2, feed=A([1, 2, 3, 4])), "ANIMAL_XP": G(feed=5),
             "EXPANSION_COST": G(gold=700, items=make_list([G(item_id=ITEM_HAY, count=3)])),
             "fiddle_get": lambda path: pet_fiddle[path],
