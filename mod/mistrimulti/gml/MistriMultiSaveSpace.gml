@@ -241,6 +241,25 @@ function mistrimulti_savespace_version_ok(info) {
     return false;
 }
 
+// Load Game > Multiplayer as a guest. The game's Load menu lists every multiplayer save as its own entry (each journal save has its
+// own file, Interact.gml; Setup.gml lists them all): older downloads of the host's world and other hosts' worlds too. Only the save
+// just downloaded (the newest save of the world the launcher reported, as New Game's join enters it) is the host's world as it is
+// now: another world was left 2 s later with words about a new world, an older copy was played days behind the host. The player is
+// told which save to pick and stays in the Load menu. Nothing reported (an older launcher): any save, as before.
+function mistrimulti_savespace_hosts_save(load_state) {
+    var id = __mistrimulti_savespace()[$ "joined_world"];
+    if (!is_real(id) || id <= 0) return true;
+    var world = mistrimulti_savespace_joined_world();
+    if (!is_struct(world) || string(world[$ "game_ident"]) != string(id)) return true;
+    if (string(load_state[$ "game_ident"]) == string(id) && load_state.loader[$ "save_path"] == world.loader[$ "save_path"]) return true;
+    var header = world.loader.load_file("header");
+    var farm = is_struct(header) && is_string(header[$ "farm_name"]) && header.farm_name != "" ? "\"" + header.farm_name + "\"" : "the host's farm";
+    mmapi_log_info("mistrimulti", "Load menu: " + string(load_state.loader[$ "save_path"]) + " is not the save just downloaded (" + string(world.loader[$ "save_path"]) + "): not entered.");
+    mistrimulti_savespace_popup("mistrimulti/not_hosts_save_title", mistrimulti_menu_t("This save is not the host's world as it is now. Choose the newest save of "
+        + farm + " in the list: it was just downloaded from the host."));
+    return false;
+}
+
 // New Game -> Multiplayer. A guest enters the host's world (downloaded by the manager or at game start).
 // A host with an earlier multiplayer world chooses between continuing it and starting a new one.
 function mistrimulti_savespace_enter_multiplayer(new_state) {
@@ -415,7 +434,9 @@ function mistrimulti_title_enter_game(load_state) {
             return;
         }
         if (load_state.type == LoadStateId.New) { mistrimulti_savespace_choose("new", load_state); return; }
-        // Load Game > Multiplayer as a guest: the version check of New Game's join (the Load menu stays, so the space does too).
+        // Load Game > Multiplayer as a guest: only the save just downloaded from the host, then the version check of New Game's join
+        // (the Load menu stays, so the space does too).
+        if (load_state.type == LoadStateId.Load && s.active && mistrimulti_savespace_mode() == "join" && !mistrimulti_savespace_hosts_save(load_state)) return;
         if (load_state.type == LoadStateId.Load && s.active && mistrimulti_savespace_mode() == "join"
             && !mistrimulti_savespace_version_ok(load_state.loader.load_file("info"))) return;
     } catch (e) { mmapi_log_error("mistrimulti", "enter_game wrapper failed: " + string(e)); }
@@ -484,6 +505,7 @@ function mistrimulti_local_missing(value, ctx) {
         case "mistrimulti/opt_build_host": return "Host only";
         case "mistrimulti/no_world_title": return "No world to join yet";
         case "mistrimulti/version_title": return "Different game versions";
+        case "mistrimulti/not_hosts_save_title": return "Not the host's world";
         case "mistrimulti/no_world_body": return "The host's world was not found on this computer. Choose Multiplayer and Join a game again.";
         case "mistrimulti/offline_title": return "Multiplayer is offline";
         case "mistrimulti/offline_version_body": return "The game was updated and MistriaMulti has not been updated for it yet.";
