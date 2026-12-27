@@ -286,7 +286,7 @@ function mistrimulti_menu_begin(kind, arg) {
     m.flow = {
         kind: kind, arg: arg, role: "", stage: "", next: "", next_arg: "", pause: 0, since: get_timer(), seq: 0, popup: undefined,
         input: undefined, input_kind: "", input_got: false, input_closed: 0, hosts: [], pass: "", room: "", ip: "", port: 7777,
-        scan_before: 0, wait_text: "", err: 0, note: "", idle: 0,
+        scan_before: 0, wait_text: "", err: 0, note: "", idle: 0, slot_tries: 0,
     };
     __mistrimulti_savespace().choosing = true;
     mistrimulti_menu_ui("choose");
@@ -538,11 +538,17 @@ function mistrimulti_menu_join(ip, port) {
     var f = __mistrimulti_menu().flow;
     f.ip = ip;
     f.port = port;
-    var fields = { host: ip, port: string(port) };
+    f.slot_tries = 0;
+    mistrimulti_menu_join_send(f);
+    mistrimulti_menu_wait("Connecting to " + ip + "..." + MISTRIMULTI_FIREWALL_HINT, "wait_join");
+}
+
+// The join command for the host in f (address, port, password, room code).
+function mistrimulti_menu_join_send(f) {
+    var fields = { host: f.ip, port: string(f.port) };
     if (f.pass != "") fields.password = f.pass;
     if (f.room != "") fields.room = f.room;
     f.seq = mistrimulti_menu_send("join", fields);
-    mistrimulti_menu_wait("Connecting to " + ip + "..." + MISTRIMULTI_FIREWALL_HINT, "wait_join");
 }
 
 function mistrimulti_menu_pick_host(index) {
@@ -601,7 +607,7 @@ function mistrimulti_menu_retry() {
         var f = mistrimulti_menu_popup_gone();
         if (f == undefined) return;
         if (f.err == 26 || f.err == 21) { f.input_kind = "password"; mistrimulti_menu_show_later("input", false); return; }
-        if ((f.err == 48 || f.err == 49) && f.role == "join" && mistrimulti_menu_valid_ip(f.ip)) { mistrimulti_menu_join(f.ip, f.port); return; }   // press Join again
+        if ((f.err == 48 || f.err == 49 || f.err == 23) && f.role == "join" && mistrimulti_menu_valid_ip(f.ip)) { mistrimulti_menu_join(f.ip, f.port); return; }   // press Join again
         if (f.role == "host") { mistrimulti_menu_show_later("host", false); return; }
         if (f.err == 3 || f.err == 5) { f.input_kind = f.input_kind == "" ? "ip" : f.input_kind; mistrimulti_menu_show_later("input", false); return; }
         mistrimulti_menu_scan();
@@ -715,6 +721,15 @@ function mistrimulti_menu_tick() {
                 f.pause = 12;
                 f.next = "play";
             } else if (st.state == "error") {
+                // The host refused the player number the launcher picked (another guest has it, or this install's last session still
+                // does); the launcher picks another one on each try. Try again quietly, the "Connecting..." screen stays.
+                if (st.err == 23 && f.slot_tries < 6) {
+                    f.slot_tries++;
+                    mistrimulti_menu_log("player number in use on " + f.ip + ": trying another one (" + string(f.slot_tries) + ")");
+                    f.since = now;
+                    mistrimulti_menu_join_send(f);
+                    return;
+                }
                 if (st.err == 26 || st.err == 21) f.input_kind = "password";
                 mistrimulti_menu_fail(st.err);
             } else if (now - f.since > 90000000) {
