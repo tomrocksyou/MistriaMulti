@@ -61,7 +61,7 @@ function __mistrimulti_ranch_carry(rc) {
             var ids = struct_get_names(rc.pending);
             for (var i = 0; i < array_length(ids); i++) {
                 var p = rc.pending[$ ids[i]];
-                if ((p.a == "pet" || p.a == "rename" || p.a == "move") && p.key != "" && is_struct(p[$ "d"])) carry[$ p.key] = { d: p.d, tries: 0 };
+                if ((p.a == "pet" || p.a == "rename" || p.a == "move" || p.a == "ribbon") && p.key != "" && is_struct(p[$ "d"])) carry[$ p.key] = { d: p.d, tries: 0 };
             }
         }
         if (is_struct(rc[$ "known"])) {
@@ -73,6 +73,7 @@ function __mistrimulti_ranch_carry(rc) {
                 // Only a pet is inferred (asking twice is harmless: the host answers "already"). A name that differs is not:
                 // a world session that starts over is repaired from the host's state, not the other way round.
                 if (a.has_been_pat == true && !k.p) carry[$ "pet:" + names[i]] = { d: { a: "pet", i: a.idx }, tries: 0 };
+                if (__mistrimulti_ranch_ribbon(a) > (k[$ "ft"] ?? 0)) carry[$ "ribbon:" + names[i]] = { d: { a: "ribbon", i: a.idx, t: __mistrimulti_ranch_ribbon(a) }, tries: 0 };
             }
         }
         var n = array_length(struct_get_names(carry));
@@ -304,7 +305,14 @@ function __mistrimulti_ranch_animal_record(a) {
     return { i: a.idx, k: a.kind, v: a.variant, s: a.sex, n: a.name, h: a.heart_points, d: a.days_old,
         u: a.unhappy_days, e: a.has_eaten == true, p: a.has_been_pat == true, o: a.has_been_outside == true,
         pd: a.production_days, t: a.ate_breeding_treat == true, w: a.breeding_with ?? -1,
-        x: a.is_incubating == true, c: a.cosmetic ?? "", bd: a.birthday };
+        x: a.is_incubating == true, c: a.cosmetic ?? "", bd: a.birthday, ft: __mistrimulti_ranch_ribbon(a) };
+}
+
+// The best Animal Festival prize of an animal (QuestLog.gml, submit_animal: festival_tier = max(festival_tier ?? 0, tier); Animal.gml
+// saves it, AnimalMenu.gml shows the ribbon or trophy). The animal is the farm's, so the prize is too, whoever entered it.
+function __mistrimulti_ranch_ribbon(a) {
+    var t = a[$ "festival_tier"];
+    return is_real(t) ? clamp(floor(t), 0, 15) : 0;
 }
 
 function __mistrimulti_ranch_variant_ok(kind, variant) {
@@ -323,6 +331,7 @@ function __mistrimulti_ranch_animal_valid(rec) {
     if (typeof(rec[$ "e"]) != "bool" || typeof(rec[$ "p"]) != "bool" || typeof(rec[$ "o"]) != "bool") return false;
     if (typeof(rec[$ "t"]) != "bool" || typeof(rec[$ "x"]) != "bool") return false;
     if (!__mistrimulti_ranch_text(rec[$ "c"], 48) || !is_real(rec[$ "bd"]) || rec.bd < 0 || rec.bd > 1000000000) return false;
+    if (rec[$ "ft"] != undefined && !__mistrimulti_ranch_int(rec.ft, 0, 15)) return false;
     return rec.c == "" || ANIMAL_PROTOTYPES[rec.k].cosmetics.contains_key(rec.c);
 }
 
@@ -340,6 +349,7 @@ function __mistrimulti_ranch_set_fields(a, rec) {
     a.is_incubating = rec.x;
     a.cosmetic = rec.c == "" ? undefined : rec.c;
     a.birthday = rec.bd;
+    if (rec[$ "ft"] != undefined) a.festival_tier = rec.ft > 0 ? rec.ft : undefined;
 }
 
 function __mistrimulti_ranch_manger_ids(inventory) {
@@ -404,7 +414,7 @@ function __mistrimulti_ranch_note(rc, a, bid) {
     var value = 0;
     try { value = a.sell_value(); }
     catch (e) { value = 0; }
-    rc.known[$ string(a.idx)] = { b: bid, n: a.name, p: a.has_been_pat == true, v: value };
+    rc.known[$ string(a.idx)] = { b: bid, n: a.name, p: a.has_been_pat == true, v: value, ft: __mistrimulti_ranch_ribbon(a) };
 }
 
 // Takes an animal out of its building without the side effects of a sale (no treat drops, no gold).
@@ -444,24 +454,30 @@ function __mistrimulti_ranch_upsert(rc, b, rec) {
         }
         var typed = a.name;
         var petted = a.has_been_pat == true;
+        var ribbon = __mistrimulti_ranch_ribbon(a);
         // A change this player made that the watch has not reported yet: the last host state it knows differs from the animal.
         // Found in the game: a pet made while the connection was cut could not be asked (the event layer was down), and the
         // host's records after the reconnect came before the watch's next look, so they wiped it on both sides.
         var k = rc.known[$ string(a.idx)];
         var new_name = is_struct(k) && typed != k.n;
         var new_pet = is_struct(k) && petted && !k.p;
+        var new_ribbon = is_struct(k) && ribbon > (k[$ "ft"] ?? 0);
         __mistrimulti_ranch_set_fields(a, rec);
         var host_name = a.name;
         var host_pet = a.has_been_pat == true;
+        var host_ribbon = __mistrimulti_ranch_ribbon(a);
         var keep_name = new_name || __mistrimulti_ranch_asking(rc, "rename:" + string(a.idx));
         var keep_pet = petted && (new_pet || __mistrimulti_ranch_asking(rc, "pet:" + string(a.idx)));
+        var keep_ribbon = ribbon > host_ribbon && (new_ribbon || __mistrimulti_ranch_asking(rc, "ribbon:" + string(a.idx)));
         if (keep_name) a.name = typed;              // the host has not seen the new name yet
         if (keep_pet) a.has_been_pat = true;        // nor this player's pet
+        if (keep_ribbon) a.festival_tier = ribbon;  // nor the prize this player's entry won
         __mistrimulti_ranch_note(rc, a, __mistrimulti_ranch_bid(b));
         // What is known is the host's state, so the watch still reports what the host has not seen.
         var kn = rc.known[$ string(a.idx)];
         if (new_name && host_name != typed) kn.n = host_name;
         if (new_pet && !host_pet) kn.p = false;
+        if (keep_ribbon) kn.ft = host_ribbon;
         return;
     }
     __mistrimulti_ranch_note(rc, a, __mistrimulti_ranch_bid(b));
@@ -793,6 +809,7 @@ function mistrimulti_ranch_request(from, data, ctx) {
         else if (a == "adopt") res = __mistrimulti_ranch_do_adopt(rc, data);
         else if (a == "sell") res = __mistrimulti_ranch_do_sell(rc, data);
         else if (a == "rename") res = __mistrimulti_ranch_do_rename(rc, data);
+        else if (a == "ribbon") res = __mistrimulti_ranch_do_ribbon(rc, data);
         else if (a == "move") res = __mistrimulti_ranch_do_move(rc, data);
         else if (a == "collect") res = __mistrimulti_ranch_do_collect(rc, data, from);
         else if ((a == "place" || a == "pick") && from != r.id && !mistrimulti_build_allowed(from)) res = { ok: false, why: "host_only" };
@@ -965,6 +982,17 @@ function __mistrimulti_ranch_do_rename(rc, d) {
     return { ok: true };
 }
 
+// The guest's entry was judged at the Animal Festival: the farm's animal keeps the best prize (a lower one takes nothing away).
+function __mistrimulti_ranch_do_ribbon(rc, d) {
+    if (!__mistrimulti_ranch_int(d[$ "i"], 0, MISTRIMULTI_RANCH_I32) || !__mistrimulti_ranch_int(d[$ "t"], 1, 15)) return __mistrimulti_ranch_no("bad_request");
+    var a = find_animal(d.i, true);
+    if (a == undefined) return __mistrimulti_ranch_no("gone");
+    if (d.t <= __mistrimulti_ranch_ribbon(a)) return { ok: true };
+    a.festival_tier = d.t;
+    __mistrimulti_ranch_publish_animal(rc, a);
+    return { ok: true };
+}
+
 function __mistrimulti_ranch_do_move(rc, d) {
     if (!__mistrimulti_ranch_int(d[$ "i"], 0, MISTRIMULTI_RANCH_I32) || !__mistrimulti_ranch_text(d[$ "b"], 24)) return __mistrimulti_ranch_no("bad_request");
     // The daycare ("dc") is a place like a barn: in or out of it is a move (see the daycare section).
@@ -1101,7 +1129,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     if (p.key != "") struct_remove(rc.inflight, p.key);
     if (rc.busy == ctx.id) rc.busy = "";
     if (p.a == "pick") return __mistrimulti_ranch_pick_answer(rc, p, result, ctx);
-    var reported = p.a == "pet" || p.a == "rename" || p.a == "move";
+    var reported = p.a == "pet" || p.a == "rename" || p.a == "move" || p.a == "ribbon";
     if (reported) mistrimulti_trace("ranch", "answer " + p.key + ": lost " + string(ctx.lost) + " expired " + string(ctx.expired)
         + " result " + (is_struct(result) ? json_stringify(result) : string(result)), 100);
     if (reported && p.key != "" && (ctx.lost || ctx.expired || !is_struct(result) || result[$ "why"] == "not_in_world")) {
@@ -1113,7 +1141,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
         // The host restarted or forgot the answer: nothing was charged. A sale is decided by the next snapshot.
         if (p.a == "sell") array_push(rc.unresolved, { i: p.i, g: p.g });
         else if (ctx.expired && p.a == "place" && (p.d[$ "t"] == "f" || p.d[$ "t"] == "b")) __mistrimulti_ranch_unsure_add(rc, p);
-        else if (p.a != "pet" && p.a != "rename" && p.a != "move" && p.a != "collect" && p.a != "world") __mistrimulti_ranch_say("The host did not confirm that.");
+        else if (!reported && p.a != "collect" && p.a != "world") __mistrimulti_ranch_say("The host did not confirm that.");
         mistrimulti_event_emit("ranch_resync", {}, 0);
         return true;
     }
@@ -1125,7 +1153,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
         if (p.a == "sell") ARI.modify_gold(-p.g);
         else if (is_struct(p[$ "give"])) __mistrimulti_ranch_give(p.give);
         var text = __mistrimulti_ranch_why(result[$ "why"]);
-        if (text != "" && p.a != "pet" && p.a != "rename" && p.a != "move") __mistrimulti_ranch_say(text);
+        if (text != "" && !reported) __mistrimulti_ranch_say(text);
         return true;
     }
     if (p.a == "sell") {
@@ -1226,6 +1254,7 @@ function __mistrimulti_ranch_watch_animals(rc) {
             }
             else if (a.name != k.n && string_length(a.name) >= 1 && string_length(a.name) <= MISTRIMULTI_RANCH_NAME_MAX) __mistrimulti_ranch_ask(rc, "rename:" + key, { a: "rename", i: a.idx, n: a.name }, {});
             else if (bid != k.b) __mistrimulti_ranch_ask(rc, "move:" + key, { a: "move", i: a.idx, b: bid, f: k.b }, {});
+            else if (__mistrimulti_ranch_ribbon(a) > (k[$ "ft"] ?? 0)) __mistrimulti_ranch_ask(rc, "ribbon:" + key, { a: "ribbon", i: a.idx, t: __mistrimulti_ranch_ribbon(a) }, {});
         }
     }
     __mistrimulti_ranch_watch_daycare(rc, seen);
