@@ -154,6 +154,8 @@ function mistrimulti_terrain_resync() {
 
 // Host only, once per request id: a guest's rain spell, where the guest is. The host's copy of that grid is watered as the
 // game's water_all does it (every dry soil tile can_water_node allows: not under a rug), then sent to everyone.
+// Not checked, on purpose: the spell, the mana and how often. The host cannot see them, and the game lets a player cast it again
+// there whenever it has the mana, so any limit would refuse real casts (docs/SYNC-BUILDINGS.md, the rain spell).
 function mistrimulti_terrain_rain(player, data, ctx) {
     var r = __mistrimulti_runtime();
     var peer = r.peers[player];

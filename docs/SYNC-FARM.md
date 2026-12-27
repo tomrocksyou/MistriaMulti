@@ -86,6 +86,16 @@ farm takes about a second. No node gets an added field: the game serialises ever
   saplings, a charge that only goes up, and removes only plain crops and removable fences and sprinklers. The answer lists
   the host's state of each cell, which corrects a refused prediction; a refused planting also comes back as the item to give
   back (`rf`), given once by the requester's `on_reply`.
+  A fence or sprinkler needs free cells on the host, as the game's own placement does (`furniture_test_flag_mask`,
+  `can_write_object_on_node`: no object on any cell). Before, the host took whatever was anchored there for a stale copy and
+  erased it (a crop, a rock, a weed, a sprinkler, a tree's known cell), and two players putting the same fence on one tile
+  spent two fences for one; now such a fence is refused and given back.
+  A pick-up, a cut or a charge (`r`, `c`, `s`) is reported when the scanner reaches it, which can be seconds later (a slow
+  pass once the player has left the room, a full event queue). The player may have walked on or out of the door by then, and
+  a refused removal left the item with the player and the object on the farm (a doubled fence or sprinkler). The host keeps
+  where each guest has been (room and position, every half second, for 30 s) and takes these three from a guest that is in
+  reach now or was within that time. A planting or a growth stays checked against where the guest is now: a refused planting
+  is undone and given back.
   A charge is sent as `["s", x, y, supply, 1]` when the guest's sprinkler was empty before (the only charge the game allows,
   `Interact.gml`: `essence_supply <= 0`; the stone's `essence_charge` becomes the supply). If the host's sprinkler is already
   charged (another player or the host was first), the charge is refused and the stone with that `essence_charge` comes back
@@ -103,7 +113,8 @@ farm takes about a second. No node gets an added field: the game serialises ever
 ### Host validation
 
 A request must come from an `active` peer; the location must be synchronised; the peer's last frame must be in that
-location (`room` equals the location id and `:undefined`) and within 128 pixels of the cell; coordinates and records are
+location (`room` equals the location id and `:undefined`) and within 128 pixels of the cell (for a pick-up, cut or charge
+edit: now, or at one of the host's half-second samples of that peer in the last 30 s, see above); coordinates and records are
 checked for type, whole numbers, range and length; a tool must be an item of the right type (`ToolType`) and pass the quality
 gate of `chop_node` / `pick_node`; the node must exist and be of a category the action works on (`can_interact` for
 harvests; trunk cells for trees). The request payload is never trusted for counts, items or state.
@@ -256,7 +267,14 @@ hook pages. None of it ran. In order of risk:
 * The host's perks decide crop and tree growth for everyone (the growth code reads `ARI.perk_*` where it runs).
 * The scanner reports at most 256 pending edits per location; further ones are left to the digests.
 * The host does not know a guest's spells or mana: growth reported by a guest is trusted as a spell, as a tool's ownership is
-  (only its shape is checked).
+  (only its shape is checked). The same holds for a guest's Summon Rain (`terrain_rain`, `MistriMultiTerrain.gml`): the host
+  checks only that the guest is active and in that grid's room, then waters every dry soil tile there. No limit is safe: the
+  game lets a player cast it again on the farm or in a greenhouse whenever it has the mana (`can_cast_spell`:
+  `is_rain_spell_target` is true there), every player casts with its own mana, and the spells and mana in a guest's record are
+  the guest's own word and can be older than the cast. A once-a-day or cooldown rule would refuse real casts (their soil would
+  stay dry on the host, and so would their crops), so a modified client can water a farm or greenhouse it stands in for free.
+* A guest's pick-up, cut or charge is taken if the guest stood within reach in that location at some time in the last 30 s
+  (above), so a modified client that lies about where it is can remove fences there; it can lie about its position anyway.
 
 ## Tests
 
@@ -271,6 +289,8 @@ the grid, nodes, tools, inventory and the rules of the game's scripts):
 | guest harvest | Two guests race for one crop (one yield, in the right inventory, with 10% loss and 20% duplication), regrowing crop, bush, fruit tree, out of reach |
 | guest tools | Axe, pickaxe and shovel are decided by the host; the swinger gets the yield; wrong tool, reach and unreleased charge ask for nothing |
 | guest edits | Planting, weeds, fences, sprinkler charge; racing, unsound and sapling plantings undone and refunded |
+| fence on a taken tile | A guest's fence on the host's new rock, or the same fence both put on one tile at once: the host's node stays, the guest gets the fence back |
+| pick up and leave | A fence picked up and a weed cut just before walking out of the farm are gone for everyone, and the fence is not doubled |
 | season end yield once | A ripe crop that wilts at a season change drops its harvest in the host's game only, also when the host's digests repair the sleeping guests' farms |
 | breakables shared | Weeds cut by a guest or the host are gone for everyone, the ground is replanted, the host's new weeds and wilted plants reach the guests |
 | guest growth spell | A guest's spell on a crop, a sapling, a bush and a weed reaches the host and everyone and survives the digests; forged growth (younger, other flags, past the last stage, wrong hitpoints) is refused |
@@ -301,6 +321,8 @@ Two game instances (host and guest), the same save, both on the farm unless stat
 7. Guest: plant a seed and a sapling (host sees them), cut weeds with a sword sweep, place and pick up a fence, charge a
    sprinkler with an essence stone. Cast the growth spell over young crops, a sapling and weeds: they grow on the host too, the guest
    can harvest the ripened crop, and they are still grown a minute later. Plant on a tile the host has changed in the meantime: the plant disappears and the seed returns.
+   Pick up a fence right by the farmhouse door and walk straight in: a minute later the fence is gone on the host and stays gone
+   for the guest, which holds it once. Put a fence where the host has just planted: it disappears and comes back to the guest.
 8. Stand at the far edge of the farm and harvest something near the host: refused, nothing changes.
 9. Sleep (host, or both). Next morning: both farms show the same growth, new weeds, forageables and dig sites; nothing the guest
    grew locally survives. On the last day of a season leave a ripe crop that does not grow in the next season: the next morning

@@ -93,7 +93,11 @@ The game also waters on its own, in one game only:
   until it could be sent. The host checks that the guest is active and its room key is that grid's, waters every tile the game's
   `can_water_node` allows (dry soil without a rug) on its own copy, and sends that grid to everybody. Without this a guest's rain
   watered only its own copy: the host's soil, which decides the growth overnight, stayed dry, and the host's rain never showed on
-  the guests.
+  the guests. Not checked, on purpose: that the guest knows the spell, had the mana, or how often it casts. The host cannot see
+  a guest's spells or mana (its record is the guest's own word and can be older than the cast), and the game lets a player cast
+  Summon Rain again on the farm or in a greenhouse whenever it has the mana, each player with its own; a once-a-day or cooldown
+  rule would refuse real casts and leave their soil dry on the host. A modified client can therefore water a grid it stands in
+  for free (`docs/SYNC-FARM.md`, known limitations).
 * **A guest's own new day** (`mistrimulti_terrain_resync`, every Boot tick). `new_day()` dries the soil and waters some of it again from that game's own `Perk.WellWatered`
   chance and forecast. A guest whose `total_days()` changes sends `terrain_hello`; the host streams the farm and every greenhouse
   to that guest alone, so a guest that leaves the end-of-day menu after the host's snapshot does not keep its own morning soil.
