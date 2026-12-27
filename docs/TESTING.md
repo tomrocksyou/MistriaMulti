@@ -125,7 +125,7 @@ fingerprint, damaged and oversized key stores); the deny list (fingerprints, add
 (snapshot bursts, a packet flood, a HELLO flood, reply sizes); 3 700 hostile datagrams including correctly tagged ones with
 impossible headers; the guest side (missing and wrong passwords, a host without the right tag, RESYNC, a silent host);
 `auth.cfg` parsing and absurd arguments. `test_trust_gml.py` covers binding, approval, refusal and bans, legacy records, uploads
-from a slot that changed hands, the snapshot uid check the feature handlers ask (`r.trust_bound`), bounded identities, a damaged `trust.json`, per-guest event limits (nothing lost, nobody starved),
+and character choices from a slot that changed hands, a crashed player coming back while a newcomer holds its old slot, the snapshot uid check the feature handlers ask (`r.trust_bound`), bounded identities, a damaged `trust.json`, per-guest event limits (nothing lost, nobody starved),
 host pinning on the guest, and 4 000 hostile event frames. `test_launcher*.py` check that `password=` reaches `auth.cfg` and the
 real helper, and that an unusable one stops multiplayer.
 

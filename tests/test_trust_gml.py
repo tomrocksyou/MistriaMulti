@@ -221,6 +221,103 @@ def test_upload_requires_the_verified_install():
     print("PASS: an upload is stored only while the slot still belongs to the install the record is bound to")
 
 
+def ask(node, uid):
+    """A new game session of the guest, entered through New Game: with a record on the host it is asked (profile_exists)."""
+    node.interp.call("mistrimulti_player_reset_session")
+    return node.call("mistrimulti_event_emit", "profile_request", {"world": "world_1", "uid": uid, "intent": "new"}, 0)
+
+
+def choose(node, uid, keep, gen=0):
+    return node.call("mistrimulti_event_emit", "profile_choice", {"world": "world_1", "uid": uid, "keep": keep, "gen": gen}, 0)
+
+
+def test_choice_requires_the_verified_install():
+    """The answer to "You have a character here" (profile_choice) counts only while the slot is still the install the identity is
+    bound to. A guest that vanished while asked (crash, network loss: no goodbye frame) leaves its session behind, and whoever takes
+    the slot after the helper expired it can claim the uid and epoch from earlier frames. The player's own answer still counts."""
+    world = make_world(49)
+    host, guest, other = (world.games[i].node for i in range(3))
+    connected(world, host)
+    uid = guest.rt["uid"]
+    profile = {"v": 1, "uid": uid, "world": "world_1", "inventory": ["sword"]}
+    assert request(guest, uid)
+    world.run(3000)
+    host.store[uid] = {"revision": 1, "data": profile}
+    guest.calls.clear()
+    assert ask(guest, uid)
+    world.run(3000)
+    session = host.rt["player_sessions"][1]
+    assert session["asking"] is True and guest.rt["character_phase"] == "ask", (dict(session), guest.rt["character_phase"])
+    # Another install holds slot 1 now and answers with the vanished guest's uid and epoch: nothing is handed out or changed.
+    host.verdict(1, FP_C, gen=2)
+    for keep in (1, 2, 0):
+        assert choose(guest, uid, keep, gen=1)
+        world.run(3000)
+    assert not any(c[0] in ("restore", "fresh") for c in guest.calls), guest.calls
+    session = host.rt["player_sessions"][1]
+    assert session["asking"] is True and not session["replaced"] and not session["swapped"], dict(session)
+    assert host.store[uid] == {"revision": 1, "data": profile}
+    assert not any("/history" in path or ".swap" in path for path in host.files), sorted(host.files)
+    # The player's own install (the slot reports it again): its answer is honoured, keep and start over alike.
+    host.verdict(1, FP_A, gen=3)
+    assert choose(guest, uid, 1)
+    world.run(3000)
+    assert ("restore", profile) in guest.calls and host.rt["player_sessions"][1]["asking"] is False, guest.calls
+    guest.calls.clear()
+    assert ask(guest, uid)
+    world.run(3000)
+    assert host.rt["player_sessions"][1]["asking"] is True
+    assert choose(guest, uid, 0)
+    world.run(3000)
+    assert guest.calls == [("fresh",)] and host.rt["player_sessions"][1]["replaced"] is True, guest.calls
+    print("PASS: a character choice counts only from the install the identity is bound to; the player's own choice still counts")
+
+
+def test_a_crashed_player_comes_back_through_another_slot():
+    """A guest's game vanished (crash, network loss: no goodbye frame), so its record session stays with slot 1. After the helper
+    expired the slot, a newcomer took it and has no record session of its own yet (its identity waits for the host's approval). The
+    player who crashed comes back through slot 3: the session of slot 1's previous player is not "already connected"."""
+    world = make_world(50)
+    host, guest, other = (world.games[i].node for i in range(3))
+    connected(world, host)
+    uid = guest.rt["uid"]
+    profile = {"v": 1, "uid": uid, "world": "world_1", "inventory": ["sword"]}
+    assert request(guest, uid)
+    world.run(3000)
+    host.store[uid] = {"revision": 1, "data": profile}
+    # The game and its helper vanish without a word; the host's helper expires the silent slot after 10 s.
+    world.games.pop(1)
+    world.net.helpers[1].alive = False
+    del world.net.helpers[1]
+    world.run(12000)
+    host.verdict(1, FP_A, state=0)
+    assert host.rt["player_sessions"][1]["uid"] == uid and (host.rt["mask"] & 2) == 0
+    # A newcomer takes slot 1 with an identity that has a record made before bindings: it waits for the host's approval (F7).
+    game = world.start(1, TrustNode)
+    game.feature = NamedDriver(game)
+    newcomer = game.node
+    newcomer.rt["uid"] = newcomer_uid = "local:" + "d" * 32
+    host.store[newcomer_uid] = {"revision": 2, "data": {"v": 1, "uid": newcomer_uid, "world": "world_1", "inventory": []}}
+    world.run(1500)
+    host.verdict(1, FP_C, gen=2)
+    assert request(newcomer, newcomer_uid)
+    world.run(3000)
+    assert "approval" in newcomer.errors() and (host.rt["mask"] & 2) != 0, newcomer.errors()
+    assert host.rt["player_sessions"][1]["uid"] == uid, "the crashed player's session is still there"
+    # The player who crashed is back, through slot 3, on its own install.
+    game = world.start(3, TrustNode)
+    game.feature = NamedDriver(game)
+    back = game.node
+    back.rt["uid"] = uid
+    world.run(1500)
+    host.verdict(3, FP_A)
+    assert request(back, uid)
+    world.run(3000)
+    assert back.errors() != "This player identity is already connected.", "the crashed player was locked out"
+    assert ("restore", profile) in back.calls, (back.errors(), back.calls)
+    print("PASS: a player who crashed comes back through another slot while a newcomer holds its old one")
+
+
 def test_snapshot_uid_is_only_a_claim():
     """r.trust_bound is what the feature handlers (request board, seal offers, museum and fish trap parcels, gifts) ask before
     they act for the uid in a guest's snapshot: true only for the uid the slot's verified install is bound to."""
@@ -478,7 +575,8 @@ def test_hostile_frames():
 
 
 TESTS = [test_first_use_binds, test_claim_by_another_install, test_refuse_bans, test_legacy_record_needs_approval,
-         test_upload_requires_the_verified_install, test_snapshot_uid_is_only_a_claim, test_unverified_and_limits_on_identities, test_damaged_trust_file,
+         test_upload_requires_the_verified_install, test_choice_requires_the_verified_install,
+         test_a_crashed_player_comes_back_through_another_slot, test_snapshot_uid_is_only_a_claim, test_unverified_and_limits_on_identities, test_damaged_trust_file,
          test_rate_limits, test_blob_rate, test_guest_pins_the_host, test_hostile_frames]
 
 if __name__ == "__main__":

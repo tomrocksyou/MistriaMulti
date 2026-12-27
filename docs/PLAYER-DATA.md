@@ -88,7 +88,8 @@ character's first upload replaces the primary files, after which the old ones ar
 `profile_request` with `intent: "new"` and an existing record, the host answers `profile_exists {chars}` instead of the record, the
 guest asks, then sends `profile_choice {world, uid, keep, gen}` (`keep` 1 = the current character, 2 = the earlier character `gen`,
 0 = a new one) and the host answers with the record or `profile_start`. The host acts only on a choice for a question it asked this
-session (same slot, epoch and identity); anything else is ignored.
+session (same slot, epoch and identity) while the slot is still the install the identity is bound to (`docs/SECURITY.md`); anything
+else is ignored.
 
 ### Connection drops
 

@@ -205,7 +205,11 @@ function mistrimulti_player_request(player, data) {
     }
     for (var i = 1; i < 8; i++) {
         var existing = r.player_sessions[i];
-        if (i != player && (r.mask & (1 << i)) != 0 && is_struct(existing) && existing.uid == data.uid) {
+        // Only while that slot still holds the game the session was made for: a game that vanished (crash, no goodbye frame)
+        // leaves its session behind, and once someone else took the slot the player must be able to come back elsewhere.
+        var occupant = r.peers[i];
+        if (i != player && (r.mask & (1 << i)) != 0 && is_struct(existing) && existing.uid == data.uid
+            && is_struct(occupant) && occupant[$ "epoch"] == existing.epoch && occupant[$ "uid"] == existing.uid) {
             return mistrimulti_event_emit("profile_error", { peer_epoch: peer.epoch, message: "This player identity is already connected." }, player);
         }
     }
@@ -245,6 +249,10 @@ function mistrimulti_player_choice(player, data) {
     var session = r.player_sessions[player];
     if (data[$ "world"] != r.world_key || data[$ "uid"] != peer[$ "uid"] || !is_real(data[$ "keep"]) || data.keep < 0 || data.keep > 2) return true;
     if (!is_struct(session) || session.epoch != peer[$ "epoch"] || session.uid != data.uid || session.asking != true) return true;
+    // As for an upload: the uid and epoch are only claims (every frame shows them), the slot may have changed hands since the
+    // question was asked. The install the identity is bound to is the one that was asked, so its own answer always passes.
+    var bound = r[$ "trust_bound"];
+    if (bound != undefined && !bound(player, data.uid)) return true;
     var saved = mistrimulti_player_load(data.uid);
     if (data.keep == 2) {
         // An earlier character of this world becomes the current one (once: a send that is retried must not swap back).
