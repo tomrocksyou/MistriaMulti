@@ -25,6 +25,7 @@ from test_event_features import FeatureNode
 
 NAMES = ["apple", "bread", "sword", "coin", "potion"]
 CAP = {"apple": 99, "bread": 99, "sword": 1, "coin": 999, "potion": 20}
+TAGS = {"apple": ("bugs",), "bread": ("bugs", "bee")}      # stand-ins for a bug and a bee (a terrarium takes bugs, no bees)
 SIZE = 6            # slots per chest
 ROOM = "farm:undefined"
 
@@ -41,7 +42,7 @@ def make_item(name, infusion=None):
     item["name"] = name
     item["infusion"] = infusion
     item["auto_use"] = False
-    item["prototype"] = gml.GStruct(max_stack=CAP[name])
+    item["prototype"] = gml.GStruct(max_stack=CAP[name], tags=gml.GStruct(contains=lambda tag: tag in TAGS.get(name, ())))
     item["serialize"] = lambda: gml.from_json(item_json(name, infusion))
     item["partial_eq"] = lambda other: other["item_id"] == item["item_id"] and other["infusion"] == infusion
     item["clone"] = lambda: make_item(name, infusion)
@@ -203,7 +204,8 @@ class ContainerNode(FeatureNode):
         grid = gml.GStruct(location_id=0, dyn_index=None, parent_node=None)
         if inside:
             grid = self.dyn_grids[5 if self.slot == 1 else 0] if self.dyn_grids else self.add_building(64, 52, 5 if self.slot == 1 else 0)
-        proto = (gml.GStruct(interaction_chest=None, factory=gml.GStruct(inventory_size=4)) if machine
+        proto = (gml.GStruct(interaction_chest=None, factory=gml.GStruct(inventory_size=4, legal_tags=gml.GArray(["bugs"]),
+                                                                         illegal_tags=gml.GArray(["bee"]))) if machine
                  else gml.GStruct(interaction_chest=gml.GStruct(shipping_bin=bin)))
         node = gml.GStruct(prototype=proto, inventory=inv.struct, top_left_x=key_xy[0], top_left_y=key_xy[1], parent_grid=grid)
         node["inv"] = inv
@@ -1172,6 +1174,14 @@ def test_machine_contents_are_shared():
     converged(world, "machine")
     assert g1.inv(M).total("apple") == 3
     conserved(world, "apple", 4, "machine after take")
+    # Only what the terrarium's menu takes: a hostile guest's sword or bee is refused and given back (a full terrarium of
+    # anything else would stop the host's day at factory_rewards_index).
+    for name in ("sword", "bread"):
+        assert g2.player.add(make_item(name), 1) == 0
+        ui_put(world.games[2], M, 2, name, 1)
+        settle(world, 3000)
+        assert host.inv(M).slots[2]["count"] == 0 and g2.player.total(name) == 1, (name, host.inv(M).contents())
+    converged(world, "machine refusals")
     clean(world, "machine")
     print("PASS: apiaries and terrariums are host-owned like chests: what a guest puts in is in the host's machine")
 

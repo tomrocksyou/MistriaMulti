@@ -74,7 +74,7 @@ function __mistrimulti_ct_locate(node) {
 
 function __mistrimulti_ct_chest(key, loc, node, size, host) {
     var c = { k: key, loc: loc, node: node, size: size, rev: host ? 0 : -1, synced: host, hot: 0, open_at: -100000,
-        bin: node.prototype.interaction_chest[$ "shipping_bin"] == true,
+        bin: node.prototype[$ "interaction_chest"] != undefined && node.prototype.interaction_chest[$ "shipping_bin"] == true,
         base: array_create(size, undefined), seen: array_create(size, 0), hold: array_create(size, false), wait: array_create(size, false) };
     for (var i = 0; i < size; i++) {
         var slot = node.inventory.slot(i);
@@ -94,7 +94,8 @@ function __mistrimulti_ct_index(ct) {
     var keys = [];
     for (var i = 0; i < nodes.count() && array_length(keys) < MISTRIMULTI_CT_CHESTS; i++) {
         var node = nodes.get(i);
-        if (node[$ "inventory"] == undefined || node.prototype[$ "interaction_chest"] == undefined) continue;
+        // Chests, fridges and bins, and the apiaries and terrariums (a `factory` keeps its bees or bugs in the same inventory).
+        if (node[$ "inventory"] == undefined || (node.prototype[$ "interaction_chest"] == undefined && node.prototype[$ "factory"] == undefined)) continue;
         var where = __mistrimulti_ct_locate(node);
         var size = node.inventory.size();
         if (where == undefined || struct_exists(chests, where.key) || size < 1 || size > MISTRIMULTI_CT_SLOTS) continue;
@@ -459,10 +460,21 @@ function __mistrimulti_ct_apply(c, tx, saved) {
         }
         if (op.ai >= 0) {
             var put = __mistrimulti_ct_live(tx.items[op.ai]);
-            if (put == undefined || slot.room_for_item(put) < op.an) return false;
+            if (put == undefined || slot.room_for_item(put) < op.an || !__mistrimulti_ct_machine_takes(c.node, put)) return false;
             slot.add(put, op.an);
         }
     }
+    return true;
+}
+
+// A machine (apiary, terrarium) takes only what its menu takes (StorageMenu with_tags: every legal tag, no illegal one): the
+// host's day reads each item of a full machine as a bee or bug (factory_rewards_index). Any other container takes anything.
+function __mistrimulti_ct_machine_takes(node, item) {
+    var f = node.prototype[$ "factory"];
+    if (f == undefined) return true;
+    var tags = item.prototype.tags;
+    for (var i = 0; i < array_length(f.legal_tags); i++) if (!tags.contains(f.legal_tags[i])) return false;
+    for (var j = 0; j < array_length(f.illegal_tags); j++) if (tags.contains(f.illegal_tags[j])) return false;
     return true;
 }
 
