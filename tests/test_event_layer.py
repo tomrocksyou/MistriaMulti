@@ -784,6 +784,29 @@ def test_ack_streams(impl):
     print(f"PASS: [{impl.kind}] cumulative ACKs retire only what every live peer acknowledged for this stream")
 
 
+def test_ack_that_moves_without_catching_up(impl):
+    """A participant that acknowledges nothing for 15 s is set aside once it is in the way (docs/EVENT-LAYER.md, "Hung
+    peers"). Any change of its ACK counted as progress, so a guest whose ACK went back and forth (0, 1, 0, ...) or crept up by
+    one event every ten seconds was never set aside: every queued event waited for it, the host's queue filled and nothing
+    the host sent reached anyone (chests, items, the clock, every feature). Progress now means having caught up with what
+    was queued when it last made progress."""
+    for name, ack_of in (("back and forth", lambda n: n % 2), ("creeping", lambda n: n // 100)):
+        bench = Bench(impl, 0)
+        mine = bench.node.call("mistrimulti_events_debug")["stream"]
+        refused = 0
+        for n in range(500):                                 # 3000 frames: 50 s
+            for _ in range(2):
+                refused += not bench.node.call("mistrimulti_event_emit", "ping", {"pad": "x" * 200, "i": n}, -1)
+            honest = bench.node.ev.next - 1
+            bench.feed(1, bench.frame(1, "1-guest-1", 1, [], acks=[honest] + [0] * 7, streams=[mine] + [""] * 7))
+            bench.feed(2, bench.frame(2, "2-guest-1", 1, [], acks=[ack_of(n)] + [0] * 7, streams=[mine] + [""] * 7))
+        backlog = bench.node.call("mistrimulti_event_backlog")
+        assert refused == 0 and backlog < model.QUEUE_EVENTS // 2, (
+            f"{name}: a guest whose ACK moves without catching up holds the host's queue: {refused} events refused, "
+            f"{backlog} queued")
+    print(f"PASS: [{impl.kind}] a guest whose ACK goes back and forth or creeps up is set aside like a hung one")
+
+
 def test_frames(impl):
     bench = Bench(impl, 1)
     for i in range(300):
@@ -819,6 +842,7 @@ def main():
             test_request_records_survive_stream_churn(impl)
             test_blob_integrity(impl)
             test_ack_streams(impl)
+            test_ack_that_moves_without_catching_up(impl)
             test_frames(impl)
             test_resend_cursor(impl)
         run_scenarios(kind, args.quick)
