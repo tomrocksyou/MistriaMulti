@@ -390,7 +390,7 @@ class Engine:
         e = self
         b = {
             "GRIDS": gml.GArray([g.struct for g in self.grids]), "GRID": self.grids[0].struct, "CURRENT_LOCATION_ID": 0,
-            "LocationId": S(Farm=0, Town=1, Dungeon=2, SmallGreenhouse=3, LargeGreenhouse=4, LEN=5),
+            "LocationId": S(Farm=0, Town=1, Dungeon=2, LEN=3, SmallGreenhouse=40, LargeGreenhouse=41),   # no greenhouse here
             "LOCATIONS": gml.GArray([S(forageables=0, dig_sites=0, serializable=True), S(forageables=3, dig_sites=1, serializable=True),
                                   S(forageables=2, dig_sites=0, serializable=True)]),
             "location_id_to_string": lambda i: ["farm", "town"][i],
