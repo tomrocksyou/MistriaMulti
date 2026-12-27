@@ -9,7 +9,7 @@ which the host has dry does not water it, and that crop does not grow.
 """
 from event_sim import World
 import gml_subset as gml
-from test_event_features import FeatureNode, Driver, SOIL
+from test_event_features import FeatureNode, Driver, SOIL, can_water_node
 
 BED = [(x, y) for x in range(4, 16, 2) for y in range(4, 10, 2)]      # a tilled bed on the farm, the same in every save
 
@@ -19,7 +19,8 @@ class WeatherNode(FeatureNode):
         b = super().builtins()
         self.weather = gml.GStruct(under_spell=False)
         self.day = 1
-        b.update(WEATHER=self.weather, water_all=self.water_all, total_days=lambda: self.day, GRID=self.grid.struct)
+        b.update(WEATHER=self.weather, water_all=self.water_all, total_days=lambda: self.day, GRID=self.grid.struct,
+                 can_water_node=can_water_node)
         return b
 
     def water_all(self, grid, crops_only=False):

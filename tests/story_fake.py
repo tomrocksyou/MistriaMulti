@@ -167,10 +167,14 @@ SCENES.update({
     "festival_morning": dict(target=T_GENERAL, trigger=True, repeat=True, quest_to_start=["spring_quest"], items=[("star_brooch", 1)]),
     "festival_date": dict(target=T_GENERAL, trigger="manual", quest_to_progress="spring_quest", items=[("star_cookie", 1)]),
     "festival_date_hayden": dict(target=T_GENERAL, trigger="manual", quest_to_progress="spring_quest"),
+    # The dragon story's seal scenes, as the game's data has them (break_fire_seal): started by the full tablet (no trigger),
+    # removes the seal door, unlocks Dragon's Breath and raises the mana, and forces Caldarus's and Seridia's heart levels
+    # (heart_level_changes, which the game uses for nothing else: the_unusual_tree_pt_1, break_*_seal, fire_seal, dragon_tablet_pt_4).
+    "break_seal": dict(target=T_DRAGON, trigger="manual", hearts=2, removals=1, spell=11, mana=16),
 })
 WORLD_SCENES = {"fire_seal", "upgrade_the_saturday_market_plaza", "narrows_secret", "alt_scene", "quest_gate", "dragon_day2",
                 "bridge_vision", "chapter_intro", "night_scene", "manual_scene", "or_scene", "unknown_stage_scene", "repeat_scene",
-                "story_mode_scene", "gate_trigger", "inverted_scene", "fact_false_scene", "fact_true_scene"}
+                "story_mode_scene", "gate_trigger", "inverted_scene", "fact_false_scene", "fact_true_scene", "break_seal"}
 
 # villager schedules: name -> list of (from hour, room, activity)
 SCHEDULES = {

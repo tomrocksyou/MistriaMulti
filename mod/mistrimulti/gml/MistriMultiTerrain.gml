@@ -56,6 +56,7 @@ function mistrimulti_tool_targets(value, ctx) {
 function mistrimulti_watch_changes() {
     var r = __mistrimulti_runtime();
     var here = mistrimulti_terrain_here();
+    mistrimulti_terrain_rain_watch(r, here);
     // A watch belongs to the grid it was made in: leaving the room (or entering another) drops it.
     if (here == undefined || r[$ "watch_grid"] != GRID) { r.watches = []; r.watch_grid = GRID; return; }
     for (var i = array_length(r.watches)-1; i >= 0; i--) {
@@ -112,6 +113,24 @@ function mistrimulti_apply_terrain(tile, ref = undefined) {
     return true;
 }
 
+// Summon Rain waters every dry soil tile of the caster's grid at once (Spells.gml cast_spell sets WEATHER.under_spell, then
+// Weather.set_weather runs water_all(GRID)); there is no tool swing to watch. The spell flag stays on until the player leaves
+// the room or the day ends (Weather.on_room_start, on_new_day). Once per cast: the host sends the grid's soil and water to
+// everybody, a guest asks the host to water its copy (the host's soil decides the crops' growth overnight).
+function mistrimulti_terrain_rain_watch(r, here) {
+    var spell = false;
+    try { spell = WEATHER.under_spell == true; } catch (e) {}
+    if (!spell) { r.rain_done = false; return; }
+    if (r[$ "rain_done"] == true || here == undefined) return;
+    var ref = is_string(here.ref) ? here.ref : undefined;
+    if (r.mode == "host") {
+        mistrimulti_terrain_job(r, ref, -1);
+        r.rain_done = true;
+    } else {
+        r.rain_done = mistrimulti_event_request("terrain_rain", ref == undefined ? {} : { l: ref }) != undefined;   // asked again next tick if it could not be sent
+    }
+}
+
 // Event kinds: "terrain" (guest request, host result), "terrain_commit" (host change), "terrain_snapshot",
 // "terrain_rain" and "terrain_hello" (guest requests, answered with snapshots).
 function mistrimulti_terrain_register_events() {
@@ -122,29 +141,19 @@ function mistrimulti_terrain_register_events() {
     mistrimulti_event_register("terrain_hello", { on_request: mistrimulti_terrain_hello });
 }
 
-// The game also waters by itself, in one game only. The rain spell (Spells.gml, Spell.SummonRain) sets WEATHER.under_spell and
-// waters GRID with water_all (Weather.gml set_weather): the host sends that soil to everyone, a guest asks the host to rain on
-// the same grid. A new day (Grid.gml new_day) dries the soil and waters some again from this game's own perk, chance and
-// forecast: a guest whose new day has just run asks for the host's soil. Boot calls this every tick.
+// The game also waters by itself, in one game only. The rain spell is seen by mistrimulti_terrain_rain_watch. A new day
+// (Grid.gml new_day) dries the soil and waters some again from this game's own perk, chance and forecast: a guest whose new day
+// has just run asks for the host's soil. Boot calls this every tick.
 function mistrimulti_terrain_resync() {
     var r = __mistrimulti_runtime();
-    var spell = WEATHER != undefined && WEATHER.under_spell == true;
-    if (spell && r[$ "terrain_spell"] != true) {
-        var here = mistrimulti_terrain_here();
-        if (here != undefined) {
-            var ref = is_string(here.ref) ? here.ref : undefined;
-            if (r.mode == "host") mistrimulti_terrain_job(r, ref, -1);
-            else if (mistrimulti_event_request("terrain_rain", ref == undefined ? {} : { l: ref }) == undefined) spell = false;   // again next tick
-        }
-    }
-    r.terrain_spell = spell;
     var day = total_days();
     if (r.mode == "join" && r[$ "terrain_day"] != undefined && r.terrain_day != day
         && mistrimulti_event_request("terrain_hello", {}) == undefined) return;   // again next tick
     r.terrain_day = day;
 }
 
-// Host only: a guest's rain spell, where the guest is. Watered like the game does it, then sent to everyone.
+// Host only, once per request id: a guest's rain spell, where the guest is. The host's copy of that grid is watered as the
+// game's water_all does it (every dry soil tile can_water_node allows: not under a rug), then sent to everyone.
 function mistrimulti_terrain_rain(player, data, ctx) {
     var r = __mistrimulti_runtime();
     var peer = r.peers[player];
@@ -153,7 +162,16 @@ function mistrimulti_terrain_rain(player, data, ctx) {
     if (ref != undefined && !is_string(ref)) return {};
     var grid = mistrimulti_terrain_grid(ref);
     if (grid == undefined || peer.room != mistrimulti_room_of_grid(grid)) return {};
-    water_all(grid);
+    var width = grid.dims.x div 2;
+    var count = width * (grid.dims.y div 2);
+    for (var i = 0; i < count; i++) {
+        var x = (i mod width) * 2;
+        var y = (i div width) * 2;
+        var tile = mistrimulti_terrain_tile(grid, x, y);
+        if (tile != undefined && tile.g == GroundKind.Soil && !tile.w && can_water_node(grid, grid.node_index_for_cell(x, y))) {
+            mistrimulti_apply_terrain({ x: x, y: y, g: GroundKind.Soil, w: true }, ref);
+        }
+    }
     mistrimulti_terrain_job(r, ref, -1);
     return {};
 }

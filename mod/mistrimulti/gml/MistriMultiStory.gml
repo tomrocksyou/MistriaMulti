@@ -302,6 +302,9 @@ function mistrimulti_story_heart_scene(name) {
 // A cutscene is the world's when the game's data says that it changes the world for everybody: it is part of the main or
 // the dragon story, it removes objects or clears an area, it starts or advances a story quest, or a world gate reads it.
 // Heart events, romance scenes and everything else stay with the player who watched them (docs/SYNC-STORY.md).
+// heart_level_changes alone does not make a main or dragon story scene personal: the game uses it only for the dragons' story
+// levels (the_unusual_tree_pt_1, break_*_seal, fire_seal, dragon_tablet_pt_4), and those scenes open BrokeFireSeal and
+// SeridiaTransformed, remove the seal doors and give Dragon's Breath.
 function __mistrimulti_story_scene_world(st, name) {
     var m = st.smemo[$ name];
     if (m != undefined) return m;
@@ -310,7 +313,8 @@ function __mistrimulti_story_scene_world(st, name) {
     var ok = false;
     if (CUTSCENES.contains_key(name)) {
         var c = CUTSCENES.get(name);
-        var personal = c.romantic_choice_warning != undefined || array_length(c.heart_level_changes) > 0
+        var story = c.test_target == SceneTestTarget.MainStory || c.test_target == SceneTestTarget.DragonStory;
+        var personal = c.romantic_choice_warning != undefined || (array_length(c.heart_level_changes) > 0 && !story)
             || c.test_target == SceneTestTarget.MarriageAndChildren;
         if (mistrimulti_story_heart_scene(name)) personal = true;
         if (!personal) {
@@ -566,6 +570,17 @@ function mistrimulti_story_kit_grant() {
         } catch (e) {
             __mistrimulti_story_warn("The starter kit of scene " + covered[i] + " could not be given: " + string(e));
         }
+    }
+    // The rest of the story so far is the new character's world too: what its scenes unlocked, a spell and the mana to cast it, which
+    // the game gives to whoever sees a scene, is the character's (the dragon story scenes are the only way to learn a spell). Their
+    // items and baths stay the past's: rewards are the claimer's.
+    var given = {};
+    for (var i = 0; i < array_length(covered); i++) given[$ covered[i]] = true;
+    var seen = MIST.scene_history.keys();
+    for (var i = 0; i < array_length(seen); i++) {
+        if (!CUTSCENES.contains_key(seen[i]) || given[$ seen[i]] == true) continue;
+        try { __mistrimulti_story_scene_spell(CUTSCENES.get(seen[i])); }
+        catch (e) { __mistrimulti_story_warn("The spell and mana of scene " + seen[i] + " could not be given: " + string(e)); }
     }
     if (array_length(covered) > 0) mmapi_log_info("mistrimulti", "Starter kit given for: " + json_stringify(covered));
     return covered;

@@ -21,6 +21,7 @@ TOOL = dict(Axe=0, PickAxe=1, Shovel=2, Hoe=3, WateringCan=4)
 GROUND = dict(Grass=0, Dirt=1, Soil=2, RiverBank=3)
 CROP = dict(MANAGED=1, FORAGEABLE=2, NO_HARVEST=4, SPAWN_GROWN=8)
 EVEN = (CAT["Crop"], CAT["Tree"], CAT["Stump"], CAT["Rock"], CAT["DigSite"])
+SPELL = dict(FullRestore=0, SummonRain=1, Growth=2, FireBreath=3, SacredLight=4)
 
 
 class S(gml.GStruct):
@@ -58,6 +59,7 @@ OBJECTS = [
     # breakable.toml: the farm's weeds (respawned by grow_back_new_day) and the wilted plant a season change leaves; one slash each
     ("weed", "Breakable", dict(size=2, hp=1)),
     ("wilted_plant", "Breakable", dict(size=2, hp=1)),
+    ("grass_large", "Grass", dict(size=1)),
 ]
 OBJ_ID = {name: i for i, (name, _c, _f) in enumerate(OBJECTS)}
 ITEMS = ["axe", "axe_gold", "pickaxe", "pickaxe_gold", "shovel", "turnip", "strawberry", "mushroom", "berry", "wood",
@@ -66,6 +68,16 @@ ITEMS = ["axe", "axe_gold", "pickaxe", "pickaxe_gold", "shovel", "turnip", "stra
 # fiddle items/other/materials.toml: essence stones charge 1, 5, 10, 20 or 40 days (`essence_charge`), all different.
 CHARGE = {"essence_stone_small": 5, "essence_stone": 10}
 ITEM_ID = {name: i for i, name in enumerate(ITEMS)}
+
+
+def stages(values):
+    """A prototype's List of the stage on each day (day_to_stage): get, try_get, last and find_lazy, as List.gml has them."""
+    values = list(values)
+    return S(get=lambda i: values[i], try_get=lambda i: values[i] if 0 <= i < len(values) else None,
+             last=lambda: values[-1], find_lazy=lambda v: values.index(v) if v in values else None)
+
+
+IN_SEASON = gml.GArray([True, True, True, True])
 
 
 def make_prototypes():
@@ -77,17 +89,20 @@ def make_prototypes():
         if cat == "Crop":
             # Crops.gml: one sprite per stage (the last stage is the last of day_to_stage); `seasons` is one flag per season.
             p.update(harvest=ITEM_ID[f["harvest"]], count=f["count"], max_stage=f["max_stage"], managed_regrow_days=2,
-                     post_harvest_day_to_stage=S(get=lambda i, m=f["max_stage"]: m - 1) if f["regrow"] else None,
+                     day_to_stage=stages(range(f["max_stage"] + 1)),
+                     post_harvest_day_to_stage=stages([f["max_stage"] - 1, f["max_stage"]]) if f["regrow"] else None,
                      sprites=gml.GArray([0] * (f["max_stage"] + 1)), seasons=gml.GArray(f.get("seasons", [True] * 4)))
         elif cat == "Tree":
             # Trees.gml: tree_node_new_day sets hitpoints to max_hitpoints.get(stage).
             p.update(minimum_quality=f["minimum_quality"], stump_id=OBJ_ID[f["stump_id"]], hp=f["hp"],
                      max_hitpoints=S(get=lambda i, hp=f["hp"]: hp[int(i)], count=lambda hp=f["hp"]: len(hp)))
-            p.update(fruit_data=S(harvest=ITEM_ID["fruit"], positions=gml.GArray([0, 1])))     # two of them
+            p.update(fruit_data=S(harvest=ITEM_ID["fruit"], positions=gml.GArray([0, 1]),     # two of them
+                                  seasons=S(contains=lambda season: True)),
+                     day_to_stage=stages([0, 0, 1, 1, 2, 2, 3, 3, 4]))                        # as new_day below
         elif cat in ("Stump", "Rock", "Breakable"):
             p.update(minimum_quality=f.get("minimum_quality", 0), hp=f["hp"])
         elif cat == "Bush":
-            p.update(harvest=ITEM_ID[f["harvest"]], count=f["count"], regrow_days=f["regrow_days"])
+            p.update(harvest=ITEM_ID[f["harvest"]], count=f["count"], regrow_days=f["regrow_days"], seasons=IN_SEASON)
         elif cat == "Furniture":
             p.update(fence=f["fence"], sprinkler=f["sprinkler"], destructable=True, cardinals=gml.GArray([0, 1]))
         protos.append(p)
@@ -214,6 +229,8 @@ class Engine:
         self.node = None
         self.calls = []
         self.shakes = []        # (kind, trauma) of every node shake the GML asked for
+        self.hooks = {}         # MMAPI event name -> the handlers registered with mmapi_on
+        self.ari = S(x=0, y=0)  # obj_ari, where the player stands in pixels
 
     # -- helpers for the tests --
     def put(self, loc, name, x, y, ctx=None, **fields):
@@ -380,12 +397,15 @@ class Engine:
         e = self
         b = {
             "GRIDS": gml.GArray([g.struct for g in self.grids]), "GRID": self.grids[0].struct, "CURRENT_LOCATION_ID": 0,
-            "LocationId": S(Farm=0, Town=1, Dungeon=2, LEN=3),
+            "LocationId": S(Farm=0, Town=1, Dungeon=2, LEN=3, SmallGreenhouse=40, LargeGreenhouse=41),   # no greenhouse here
             "LOCATIONS": gml.GArray([S(forageables=0, dig_sites=0, serializable=True), S(forageables=3, dig_sites=1, serializable=True),
                                   S(forageables=2, dig_sites=0, serializable=True)]),
             "location_id_to_string": lambda i: ["farm", "town"][i],
             "ObjectCategory": S(CAT), "ObjectId": S(DigSite=OBJ_ID["dig_site"], DigSiteDestroyed=OBJ_ID["dig_site_destroyed"],
-                                                    GrassSmall=OBJ_ID["grass_small"], GrassMedium=OBJ_ID["grass_medium"], GrassLarge=-7),
+                                                    GrassSmall=OBJ_ID["grass_small"], GrassMedium=OBJ_ID["grass_medium"],
+                                                    GrassLarge=OBJ_ID["grass_large"]),
+            "Spell": S(SPELL), "CALENDAR": S(season=lambda: 0), "tree_node_new_day": self.tree_node_new_day,
+            "obj_ari": "obj_ari", "instance_find": lambda obj, n: e.ari,
             "NODE_PROTOTYPES": PROTOS, "ITEM_PROTOTYPES": ITEM_PROTOS, "ToolType": S(TOOL), "QualityId": S(LEN=6),
             "TerrainKind": S(Ground=1), "GroundKind": S(GROUND), "TileFlag": S(Placeable=1),
             "CropFlag": S(CROP), "ItemId": S(LEN=len(ITEMS)), "ItemUse": S(PlantSeed=1, PlantSapling=2),
@@ -415,7 +435,8 @@ class Engine:
             "List": lambda: (lambda items: S(count=lambda: len(items), get=lambda i: items[i], push=items.append))([]),
             "point_distance": lambda a, b, c, d: ((a - c) ** 2 + (b - d) ** 2) ** 0.5,
             "abs": abs, "round": lambda v: int(v + 0.5) if v >= 0 else -int(-v + 0.5), "clamp": lambda v, lo, hi: max(lo, min(hi, v)),
-            "mmapi_filter": lambda *a: None, "mmapi_override": lambda *a: None, "mmapi_on": lambda *a: None,
+            "mmapi_filter": lambda *a: None, "mmapi_override": lambda *a: None,
+            "mmapi_on": lambda hook, fn: e.hooks.setdefault(hook, []).append(fn),
             # The farm has no buildings with an inside here (tests/test_buildings.py adds them).
             "DYNAMIC_GRIDS": S(get=lambda i: None, count=lambda: 0), "get_buildings": lambda: S(count=lambda: 0, get=lambda i: None),
         }
@@ -438,6 +459,63 @@ class Engine:
             g.erase(node)
             if stage != 0:
                 g.write(x, y, OBJ_ID["wilted_plant"])
+
+    def tree_node_new_day(self, grid, node):
+        """Trees.gml: a day more, the stage of that day and its hitpoints (max_hitpoints.get(stage))."""
+        node["day_count"] += 1
+        stage = node["prototype"].day_to_stage["try_get"](node["day_count"])
+        if stage is not None:
+            node["stage"] = stage
+        node["hitpoints"] = node["prototype"].max_hitpoints["get"](node["stage"])
+
+    # -- the Growth spell in the caster's own game --
+    def cast_growth(self):
+        """cast_spell(Spell.Growth) in Spells.gml once its chained stages are done (level_up_crop, level_up_grass,
+        level_up_tree, level_up_bush): the 6x6 cells around the caster, each node once; a tree only through the cell
+        three to the right of and below its top-left corner. Then the MMAPI's spells.cast_done event."""
+        g = self.grids[self.location]
+        x0, y0 = int(self.ari.x) // 16 * 16 // 8, int(self.ari.y) // 16 * 16 // 8
+        done = []
+        for xx in range(x0 - 2, x0 + 4):
+            for yy in range(y0 - 2, y0 + 4):
+                i = g.index(xx, yy)
+                if i is None:
+                    return              # the game stops the whole spell here (and the event does not fire)
+                node = g.struct["node_parent"][i]
+                if node is None or any(node is d for d in done):
+                    continue
+                proto = node["prototype"]
+                cat = proto.category_id
+                if cat == CAT["Crop"]:
+                    done.append(node)
+                    days = proto.post_harvest_day_to_stage if node["regrow_cycle"] else proto.day_to_stage
+                    top = days["last"]()
+                    if node["stage"] != top:
+                        node["day_count"], node["stage"] = days["find_lazy"](top), top
+                    if node["ctx"] & CROP["MANAGED"]:
+                        node["managed_timer"] = None
+                elif cat == CAT["Grass"]:
+                    done.append(node)
+                    x, y = node["top_left_x"], node["top_left_y"]
+                    keep = {k: node[k] for k in ("variant_idx", "stunt_growth", "offset_x", "offset_y")}
+                    g.erase(node)
+                    tall = g.write_raw(x, y, OBJ_ID["grass_large"])
+                    tall.update(keep)
+                    done.append(tall)
+                elif cat == CAT["Tree"] and xx == node["top_left_x"] + 3 and yy == node["top_left_y"] + 3:
+                    done.append(node)
+                    if node["stage"] == proto.day_to_stage["last"]():
+                        if not node["has_fruit"]:
+                            node["has_fruit"], node["fruiting_days"] = True, 0
+                    else:
+                        node["day_count"] = proto.day_to_stage["find_lazy"](node["stage"] + 1)
+                        node["stage"] += 1
+                        self.tree_node_new_day(g.struct, node)
+                elif cat == CAT["Bush"]:
+                    done.append(node)
+                    node["day_count"] = max(node["day_count"], proto.regrow_days)
+        for fn in self.hooks.get("spells.cast_done", []):
+            fn(SPELL["Growth"])
 
     # -- the game's daily growth, run by whichever game executes it --
     def new_day(self):
@@ -1143,6 +1221,65 @@ def test_bulk():
     print(f"PASS: {n} new weeds and a mass removal on the host converge within the event budgets (frames <= 16 KB)")
 
 
+def cast_growth(game):
+    """The player casts Growth where it stands."""
+    e = game.node.engine
+    e.ari = S(x=game.feature.x, y=game.feature.y)
+    e.cast_growth()
+
+
+def test_growth_spell():
+    """Growth (cast_spell in Spells.gml) grows every crop to its last stage, makes weeds tall, ripens bushes and takes a tree
+    one stage up, in the 6x6 cells around the caster. A guest's spell must grow the host's world too: otherwise the host
+    refuses the harvest of the crop that looks ripe, the digests take the growth back, and the mana is lost."""
+    world = setup_world(61)
+    games = [world.games[i].node for i in range(3)]
+    host, g1, g2 = games
+    for g in games:
+        e = g.engine
+        e.put(0, "turnip", 14, 12, stage=1, day_count=1)
+        e.put(0, "strawberry", 16, 12, stage=3, regrow_cycle=True)
+        e.put(0, "grass_small", 13, 15, variant_idx=0.25, offset_x=1, offset_y=0, stunt_growth=False)
+        e.put(0, "grass_medium", 13, 14, variant_idx=0.5, offset_x=0, offset_y=-1, stunt_growth=True)
+        e.put(0, "berry_bush", 16, 14, day_count=0)
+        g.call("mistrimulti_farm_register_hooks")
+    world.run(5000)
+    assert_same(world, "initial")
+    # Guest 1 casts at cell (15, 15): the cells from (12, 12) to (17, 17), with the young oak's centre at (15, 17).
+    place(world.games[1], 15, 15)
+    cast_growth(world.games[1])
+    world.run(4000)
+    for g in games:
+        e = g.engine
+        turnip, berry, oak = e.at(0, 14, 12), e.at(0, 16, 12), e.at(0, 12, 14)
+        assert (turnip["stage"], berry["stage"]) == (4, 4), (g.slot, "the guest's Growth spell did not grow this game's crops",
+                                                           turnip["stage"], berry["stage"])
+        assert e.at(0, 13, 15)["object_id"] == e.at(0, 13, 14)["object_id"] == OBJ_ID["grass_large"], (g.slot, "weeds not grown")
+        assert e.at(0, 16, 14)["day_count"] == 3 and oak["stage"] == 1, (g.slot, "bush or tree not grown")
+        assert e.at(0, 4, 6)["stage"] == 2, (g.slot, "a crop outside the spell grew")
+    assert_same(world, "after the guest's Growth spell")
+    # The crop it grew is ripe for the host too: another guest harvests it.
+    place(world.games[2], 15, 13)
+    assert g2.engine.interact(g2.engine.at(0, 14, 12)) is True
+    world.run(3000)
+    assert g2.engine.inventory == {"turnip": 1}, ("the grown turnip was not harvested", g2.engine.inventory)
+    assert host.engine.at(0, 14, 12) is None
+    # A guest cannot grow cells far from where it stands.
+    place(world.games[2], 18, 19)
+    g2.call("mistrimulti_event_request", "farm_act", S(a="grow", l=0, x=4, y=8))
+    world.run(3000)
+    assert host.engine.at(0, 4, 6)["stage"] == 2, "a grow request from far away was accepted"
+    # The host's own spell reaches the guests (its scanner sees the growth).
+    place(world.games[0], 5, 9)
+    cast_growth(world.games[0])
+    world.run(4000)
+    assert all(g.engine.at(0, 4, 6)["stage"] == 4 for g in games), "the host's Growth spell did not reach the guests"
+    assert_same(world, "after the host's Growth spell")
+    assert_clean(world)
+    print("PASS: a guest's Growth spell grows the crops, weeds, bush and tree around it in every game, and the grown crop "
+          "can be harvested; the host's own spell reaches the guests")
+
+
 def charge(game, stone, x=10, y=0):
     """Interact.gml: a held essence stone charges an essence machine only while its essence_supply <= 0; the stone is
     popped from the inventory and the supply SET to the stone's essence_charge."""
@@ -1393,3 +1530,4 @@ if __name__ == "__main__":
     test_guest_growth_spell()
     test_breakables_shared()
     test_season_end_yield_once()
+    test_growth_spell()

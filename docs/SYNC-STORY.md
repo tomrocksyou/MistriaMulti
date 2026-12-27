@@ -70,10 +70,21 @@ A cutscene counts as **the world's** (`__mistrimulti_story_scene_world`) when th
   the plaza, ...) and of the aliases `BrokeFireSeal`, `SeridiaTransformed`, `SaturdayMarketUnlocked` are walked, aliases and
   `or` groups included, and every `SeenCutscene` found is a world scene.
 
-It is **personal** when it has a `romantic_choice_warning`, any `heart_level_changes`, `test_target == MarriageAndChildren`, or it
-is a villager's heart event (its name ends in `_hearts`, `mistrimulti_story_heart_scene`; all 54 in the game's data do) (this wins
-over everything above), and also when it is none of the things above (the default: a scene nobody can prove to be
-the world's stays private).
+It is **personal** when it has a `romantic_choice_warning`, `heart_level_changes` outside the main and dragon story,
+`test_target == MarriageAndChildren`, or it is a villager's heart event (its name ends in `_hearts`, `mistrimulti_story_heart_scene`;
+all 54 in the game's data do) (this wins over everything above), and also when it is none of the things above (the default: a
+scene nobody can prove to be the world's stays private).
+
+`heart_level_changes` on a main or dragon story scene does not make it personal. The game uses the field only for the dragons'
+story levels ("used for seridia and caldarus heart progression until level 6", `cutscenes.toml`): `the_unusual_tree_pt_1`,
+`break_water_seal`, `break_earth_seal`, `break_fire_seal`, `fire_seal`, `dragon_tablet_pt_4`. These are the world's story:
+`break_fire_seal` opens `BrokeFireSeal` (Caldarus becomes a villager, `Npc.gml` `npc_is_unlocked`), removes the seal door, gives
+Dragon's Breath and mana 16; `dragon_tablet_pt_4` opens `SeridiaTransformed` (Seridia becomes a villager); the `break_*_seal`
+scenes open the `broke_*_seal` aliases that `post_water_seal`, `post_earth_seal`, request-board entries and a shop read. A seal
+scene is started by the full tablet, which only one player finishes (`docs/SYNC-SEALS.md`), so while these counted as personal
+the other players never had the seal broken, never met Caldarus or Seridia as villagers and never learned Dragon's Breath. The
+forced heart levels themselves stay the viewer's: a player who gets such a scene silently keeps their own hearts
+(`test_dragon_story_scene_with_forced_hearts_reaches_everybody`).
 
 ### World facts (T2) and world gates
 
@@ -335,7 +346,7 @@ scripts as an id except test code and the `lightweight_hoe_copper` helper, so **
 | `day_zero` | wake-up scene that ends in the player's house; effects: spell/mana if the data says | not replayed; spell and mana from the data are part of the kit |
 | `farm_introduction` | the first tools, seeds, the tool tutorial (`post_scene_tutorial`) | **kit**: its `given_items`, baths, spell, mana; its tutorial popup once the editor is done |
 | `adeline_quest_board` | the first story quest | the quest comes from the story mirror as before; its items are part of the kit **only if the host already ran it** |
-| `the_unusual_tree_pt_1` and everything later | the story | not owed (the existing rule); unchanged |
+| `the_unusual_tree_pt_1` and everything later | the story | not owed (the existing rule), except the spell and mana a scene gives (below) |
 
 Watching the scene again (option a) was rejected: its triggers (room area, quest task, day) and requirements are data that cannot be
 verified, replaying a world scene a second time double-applies its object removals and quest steps, and the guest would still be
@@ -355,6 +366,13 @@ mechanism is unchanged for later story scenes.
   through the game's own `mist_give_items_after_scene` (item ids, quantities, infusions, requirements; the bed when the pockets
   are full), `baths`, the spell and the mana, and queues `post_scene_tutorial`. A scene with `requires_story_mode` is skipped when
   the story mode is off.
+* **Spells and mana of the story so far.** Every other scene in the new character's starting history (the host's, as
+  `mistrimulti_progress_new_scenes` hands it out) gives its `spell_to_unlock` and `mana_to_set` (the same guard as the game: mana
+  only rises), not its items or baths. The dragon story scenes are the only way to learn a spell (`full_restore`,
+  `post_water_seal`, `post_earth_seal`, `break_fire_seal`, `priestess_quarters_pt_2`); because they are in the history they never
+  play for the newcomer and the story sync never applies them, so before this a new character in a world past a seal kept 0
+  mana and no spell for good (`test_starterkit.py` `test_story_spells_of_the_past_are_the_new_characters`). A character made
+  before this change is not topped up.
 * **Ledger.** The world fact `mm_kit` (JSON list of the scenes covered, `[]` when nothing was owed) is written *before* anything is
   given, so a failure loses a gift rather than repeating it, and a second call does nothing. It travels in the progress section
   `story_rewards` as `kit` (see `docs/SYNC-PROGRESS.md`); a restored record replaces it, a record from before the kit has none,
@@ -689,13 +707,14 @@ six villagers with schedules, rooms and activities, a hundred chapter quests, ta
 to start, scenes with items and baths, a roommate model that fails for a villager who is neither a spouse nor a pet, as the
 game's `roommate_to_sleep` does, and the game's scene eligibility and `clean_up_scene` (repeat switch, history, `give_items_once`,
 baths, a second removal that erases another object, `quest_to_start` for a quest that is not active, the blackboard flag, and the
-mailbox: `Inbox.on_new_day`, the first reading that starts or progresses a quest). 54 scenarios:
+mailbox: `Inbox.on_new_day`, the first reading that starts or progresses a quest). 55 scenarios:
 
 | Scenario | What it shows |
 | --- | --- |
 | start, host progress, guest progress | steps mirrored by both sides, each game's quest log changed once, rewards personal, personal and festival quests never cross |
 | same step race | three players take the same step, the same scene, fact, counter, relative scene effect: one step in the world |
 | world scenes | objects, area, spell, quest and gate scenes reach every game once; heart events, wedding, dates stay private |
+| dragon story scenes with forced hearts | a broken seal (`break_fire_seal`'s shape: no trigger, removes the door, Dragon's Breath, mana, the dragons' heart levels) watched by the host or by a guest reaches the other players: history (the gate), door, spell, mana |
 | facts and counters | only gate facts, only upwards, survive an older host save |
 | late join, away and back, guest restart | arrival after everything, a guest silent for more than 10 s, a restarted guest with an older and with a *newer* save |
 | host restart | guests' progress returns once; a claim in flight during the restart is not lost or doubled |
@@ -728,9 +747,9 @@ mailbox: `Inbox.on_new_day`, the first reading that starts or progresses a quest
 the host's ledger replaced by the player's) and the spouse registry (only marriages, one per player, several players per
 villager, told to every game, break-ups, restarts, a player who is away, a late joiner, a hostile `spouses` list).
 
-`python3 tests/mutate_story.py` breaks the GML in 44 ways and fails if any test still passes: the 20 rules of the story and the
+`python3 tests/mutate_story.py` breaks the GML in 45 ways and fails if any test still passes: the 21 rules of the story and the
 villagers (personal quests accepted, the story lowered, a stage that does not exist, no broadcast, no completion, boxes left, acting
-during a scene, no snapshot, heart events as world, the festival quest mirrored, a villager moved in sight, a plan on the wrong day, a
+during a scene, no snapshot, heart events as world, a dragon story scene with forced hearts kept private, the festival quest mirrored, a villager moved in sight, a plan on the wrong day, a
 claim repeated, a refusal repeated, a spoofed delta, an unknown schedule, an old mirror kept for a new host, merging before knowing it
 fits, activities steered in sight, guests that cannot tell the host they are ahead), nine for the rewards (a player's own step paid
 again, a story quest started by a reward, the ledger not moved, the past owed to a new character, scene items or baths missing, the

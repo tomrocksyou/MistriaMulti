@@ -39,6 +39,7 @@ SCENES = {
     "adeline_quest_board": dict(items=[("board_letter", 1)]),
     "dragon_day2": dict(items=[("dragon_scale", 1)]),
     "story_only": dict(items=[("story_gift", 1)], story_mode=True),
+    "post_water_seal": dict(items=[("seal_shard", 1)], spell=5, mana=16),   # a dragon story scene (post_water_seal: Summon Rain, 8)
 }
 FIRST_DAY = ["prologue", "day_zero", "farm_introduction"]       # what the host's first day left in the history of the world
 
@@ -240,6 +241,22 @@ def test_later_day_and_other_worlds():
     G.run_until(world, lambda: alice.rt["player_ready"], 30000, "ready")
     assert alice.ledger == FIRST_DAY and "board_letter" not in alice.bag
     print("PASS: the kit is the first-day scenes only, on any day; a host that is not there yet owes nothing; the story mode is respected")
+
+
+def test_story_spells_of_the_past_are_the_new_characters():
+    """The world's story is past a dragon seal when a new character arrives. The game gives the spell and the mana of a scene to
+    whoever sees it (Mist.clean_up_scene), and the dragon story scenes are the only way to learn a spell (cutscenes.toml:
+    full_restore, post_water_seal, post_earth_seal, break_fire_seal, priestess_quarters_pt_2). Found by reading
+    mistrimulti_progress_new_scenes: the new character starts with the host's history, so those scenes never play for it and the
+    story sync never applies them; it kept the new game's 0 mana and no spell for good, and could not cast anything (Sacred Light
+    is needed on the dark mines floors, which are each player's own). Its items stay the past's (rewards are the claimer's)."""
+    world, host, alice = join(9, history=FIRST_DAY + ["dragon_day2", "post_water_seal"])
+    calls = alice.engine.calls
+    assert ("spell", 5) in calls and alice.engine.ari["mana_max"] == 16, ("the story's spell and mana", calls, alice.engine.ari["mana_max"])
+    assert "seal_shard" not in alice.bag and "dragon_scale" not in alice.bag, ("the later scenes' items are not owed", alice.bag)
+    assert ("spell", 5) not in host.engine.calls, "the host is not touched"
+    no_errors(world)
+    print("PASS: a new character in a world past a dragon seal has the spells and mana the story gave (not its items)")
 
 
 def test_rejoin_gets_nothing():

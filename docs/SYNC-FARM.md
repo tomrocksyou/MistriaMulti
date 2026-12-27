@@ -97,6 +97,8 @@ farm takes about a second. No node gets an added field: the game serialises ever
   stage (`sprites`), or its managed regrow timer cleared; a tree a stage on with that stage's `max_hitpoints`, or a grown tree's
   fruit; a bush whose `day_count` becomes `regrow_days`; a weed the next size with the same look. Anything else is put back.
   Without this the spell's growth stayed on the caster's screen until the next digest took it back (its mana spent for nothing).
+  The host's own spell is found by its scanner and published like any of its changes; a crop the spell ripened can then be
+  harvested by any player.
 
 ### Host validation
 
@@ -253,6 +255,8 @@ hook pages. None of it ran. In order of risk:
 * The tree shake's bug and shake-item rolls (`renderer.has_bug`, `has_shake_item`) are per game.
 * The host's perks decide crop and tree growth for everyone (the growth code reads `ARI.perk_*` where it runs).
 * The scanner reports at most 256 pending edits per location; further ones are left to the digests.
+* The host does not know a guest's spells or mana: growth reported by a guest is trusted as a spell, as a tool's ownership is
+  (only its shape is checked).
 
 ## Tests
 
@@ -274,6 +278,7 @@ the grid, nodes, tools, inventory and the rules of the game's scripts):
 | rejoin and gap | A guest that re-enters its world, or was cut off beyond the 10 s expiry, is brought up to date |
 | hostile input | Forged and malformed requests, results, deltas, digests, chunks and wants; no errors, nothing changes |
 | bulk | Hundreds of changes at once stay within the event budgets and the 16 KB frame |
+| growth spell | A guest's Growth spell grows the crops, weeds, bush and tree around it in every game, and the grown crop can be harvested; a request from far away is refused; the host's own spell reaches the guests |
 
 It cannot show that GameMaker runs the GML like the interpreter (array copy-on-write, `json_parse` number types), that the hooks
 behave as assumed above, or the frame time.
@@ -294,8 +299,8 @@ Two game instances (host and guest), the same save, both on the farm unless stat
 5. Guest: dig an archaeology spot with the shovel and with the pickaxe. The artifact is the guest's.
 6. Both press harvest on the same crop within a second: only one gets the yield, the other's game stays quiet.
 7. Guest: plant a seed and a sapling (host sees them), cut weeds with a sword sweep, place and pick up a fence, charge a
-   sprinkler with an essence stone. Cast the growth spell over young crops, a sapling and weeds: they grow on the host too, and are
-   still grown a minute later. Plant on a tile the host has changed in the meantime: the plant disappears and the seed returns.
+   sprinkler with an essence stone. Cast the growth spell over young crops, a sapling and weeds: they grow on the host too, the guest
+   can harvest the ripened crop, and they are still grown a minute later. Plant on a tile the host has changed in the meantime: the plant disappears and the seed returns.
 8. Stand at the far edge of the farm and harvest something near the host: refused, nothing changes.
 9. Sleep (host, or both). Next morning: both farms show the same growth, new weeds, forageables and dig sites; nothing the guest
    grew locally survives. On the last day of a season leave a ripe crop that does not grow in the next season: the next morning

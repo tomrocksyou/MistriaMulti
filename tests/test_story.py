@@ -310,6 +310,29 @@ def test_world_scenes():
     print("PASS: world cutscenes change every game once (objects, area, spell); heart events and romance scenes stay private")
 
 
+def test_dragon_story_scene_with_forced_hearts_reaches_everybody():
+    # The game marks the dragon story's own scenes with heart_level_changes (Caldarus's and Seridia's story-driven levels:
+    # the_unusual_tree_pt_1, break_water/earth/fire_seal, fire_seal, dragon_tablet_pt_4; cutscenes.toml: "used for seridia and
+    # caldarus heart progression until level 6"). They are the world's story: break_fire_seal opens BrokeFireSeal (Caldarus
+    # becomes a villager, Npc.gml npc_is_unlocked), removes the seal door, unlocks Dragon's Breath and raises the mana to 16;
+    # dragon_tablet_pt_4 opens SeridiaTransformed. Only the player who finished the tablet can play them.
+    for viewer in (0, 1):
+        world = make_world(31 + viewer, loss=0.05, jitter=30)
+        wait_ready(world)
+        play(world, viewer, "break_seal", 2)
+        settle(world, 6000)
+        for n in nodes(world):
+            if n.slot == viewer:
+                continue
+            f = n.fake
+            assert "break_seal" in f.history, (viewer, n.slot, "the seal stays unbroken for this player: Caldarus never unlocked")
+            assert f.removals == 1, (viewer, n.slot, "the seal door is still there", f.removals)
+            assert f.spells == [11] and f.ari["mana_max"] == 16, (viewer, n.slot, "no Dragon's Breath", f.spells, f.ari["mana_max"])
+        assert_converged(world, "seal broken by %d" % viewer)
+        assert_clean(world)
+    print("PASS: a dragon story scene that forces the dragons' hearts (a seal broken) reaches every player: gate, door, spell, mana")
+
+
 def test_facts_and_counters():
     saves = {}
     world = make_world(4, saves=saves, loss=0.05, jitter=30)
