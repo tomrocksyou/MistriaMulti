@@ -16,16 +16,17 @@ import gml_subset as gml
 from gml_subset import GArray, GStruct
 
 GML = Path(__file__).resolve().parent.parent / "mod/mistrimulti/gml/MistriMultiPlayerData.gml"
-SKILLS, PERKS, SPELLS, NPCS, ARMOR, ITEMS = 3, 4, 2, 2, 2, 5
+SKILLS, PERKS, SPELLS, NPCS, ARMOR = 3, 4, 2, 2, 2
 MAX_XP = [100, 200, 300]
 UID, WORLD = "local:alice", "w1"
-NAMES = ["hoe", "turnip", "egg", "pearl", "unknown_item"]     # ItemId order in this game; the last one is ItemId.UnknownItem
-UNKNOWN = 4
+NAMES = ["hoe", "turnip", "egg", "pearl", "unknown_item", "fortified_ring", "tireless_hat"]     # ItemId order in this game
+ITEMS, UNKNOWN = len(NAMES), 4                                                                # ItemId.LEN, ItemId.UnknownItem
+A_DAY_WELL_SPENT = 2
 
 
 def interp():
     it = gml.Interpreter({
-        "Skill": GStruct(LEN=SKILLS), "Perk": GStruct(LEN=PERKS), "Spell": GStruct(LEN=SPELLS), "NpcId": GStruct(LEN=NPCS),
+        "Skill": GStruct(LEN=SKILLS), "Perk": GStruct(LEN=PERKS, ADayWellSpent=A_DAY_WELL_SPENT), "Spell": GStruct(LEN=SPELLS), "NpcId": GStruct(LEN=NPCS),
         "ArmorSlot": GStruct(LEN=ARMOR), "ItemId": GStruct(LEN=ITEMS, UnknownItem=UNKNOWN), "MAX_SKILL_LEVEL_COSTS": GArray(MAX_XP),
         # The game's prototypes: 999 unless the item is a tool or armor (Items.gml); Unknown Item is a plain item.
         "ITEM_PROTOTYPES": GArray([GStruct(max_stack=999 if i == UNKNOWN else 99) for i in range(ITEMS)]),
@@ -288,6 +289,10 @@ def restorable(it, st):
     """What mistrimulti_player_restore needs of the engine on top of holding_game()."""
     ari = it.builtins["ARI"]
     ari.update(presets=GStruct(set=lambda i, p: None), preset_index_selected=0, deserialize_pronouns=lambda p: None)
+    # Ari.gml: the maxima add the equipment's Fortified/Tireless bonus (none here); a perk counts while owned and switched on.
+    ari.update(get_max_health=lambda: ari["base_health"], get_max_stamina=lambda: ari["base_stamina"],
+               perks_active=GArray([True] * PERKS), perk_active=lambda p: ari["perks"][int(p)] and ari["perks_active"][int(p)],
+               perk_value=lambda p: 10 if ari["perk_active"](p) else 0)
     for npc in it.builtins["NPCS"]:
         npc.update(report_hearts=lambda: None, report_relationship=lambda: None)
     it.builtins["T2R"]["write"] = lambda k, v: None
@@ -372,6 +377,54 @@ def test_restore_on_a_later_day_is_rested():
     print("PASS: a record from an earlier day starts the new day with full health and stamina")
 
 
+def test_later_day_rest_is_the_games_night():
+    """What the game's night does to the player (NewDay.gml new_day_non_grid): stamina to get_max_stamina() (the base plus the
+    Tireless equipment bonus), plus A Day Well Spent's value when the day ended at 5% of that or less; health to
+    get_max_health() (the base plus the Fortified bonus); one mana point, never past mana_max (set_mana). The equipment and the
+    perks are the record's, so they count only once restored: before, the game holds the host's character (a guest's copy of
+    the world). The restore used the base values, before the equipment was restored, and gave no mana."""
+    it, st = holding_game()
+    restorable(it, st)
+    ari = it.builtins["ARI"]
+    for field in it.call("mistrimulti_player_stat_fields"):
+        ari[field] = 10
+    gear = Bag(size=ARMOR)
+    ari.update(armor=gear.struct, get_max_health=lambda: ari["base_health"] + (25 if "fortified_ring" in gear.names else 0),
+               get_max_stamina=lambda: ari["base_stamina"] + (30 if "tireless_hat" in gear.names else 0))
+    st.bag.names[:] = ["hoe"]
+
+    def left_at_night(stamina, mana, perk):
+        """The player's record, taken on day 5; then the host's character is back in this game, as in a guest's new session."""
+        it.builtins["CALENDAR"]["time"] = 5
+        gear.names[:] = ["fortified_ring", "tireless_hat"]
+        ari["perks"] = GArray([i == A_DAY_WELL_SPENT and perk for i in range(PERKS)])
+        ari.update(health_current=3, base_health=100, stamina_current=stamina, base_stamina=120, mana_current=mana, mana_max=10)
+        rec = gml.from_json(json.loads(checkpoints(it, st)[0]))
+        gear.names.clear()
+        ari["perks"] = GArray([False] * PERKS)
+        ari.update(health_current=50, stamina_current=50, mana_current=0)
+        return rec
+
+    def vitals():
+        return ari["health_current"], ari["stamina_current"], ari["mana_current"]
+
+    rec = left_at_night(stamina=2, mana=3, perk=True)
+    assert it.call("mistrimulti_player_restore", rec) is True
+    assert vitals() == (3, 2, 3), "the same day: what the player had " + str(vitals())
+    it.builtins["CALENDAR"]["time"] = 6
+    assert it.call("mistrimulti_player_restore", rec) is True
+    assert vitals() == (125, 150 + 10, 4), "the night with the record's equipment, A Day Well Spent and a mana point: " + str(vitals())
+    rec = left_at_night(stamina=50, mana=10, perk=True)
+    it.builtins["CALENDAR"]["time"] = 6
+    assert it.call("mistrimulti_player_restore", rec) is True
+    assert vitals() == (125, 150, 10), "not exhausted: no bonus; mana stays at its maximum " + str(vitals())
+    rec = left_at_night(stamina=2, mana=0, perk=False)
+    it.builtins["CALENDAR"]["time"] = 6
+    assert it.call("mistrimulti_player_restore", rec) is True
+    assert vitals() == (125, 150, 1), "without the perk: no bonus " + str(vitals())
+    print("PASS: a record from an earlier day starts the day as the game's night leaves it: equipment maxima, A Day Well Spent, one mana")
+
+
 # ---- the gift history is kept by item name, as the game's own save keeps it -----------------------------------------------------
 
 def hash_set(keys):
@@ -446,5 +499,6 @@ if __name__ == "__main__":
     test_restore_while_a_menu_holds_items()
     test_seal_tablet_offering_slots_hold_items()
     test_restore_on_a_later_day_is_rested()
+    test_later_day_rest_is_the_games_night()
     test_gift_history_is_saved_by_item_name()
     test_gift_history_of_older_records_still_loads()
