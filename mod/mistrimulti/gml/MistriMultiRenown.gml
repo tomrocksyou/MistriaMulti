@@ -148,8 +148,11 @@ function mistrimulti_renown_delta(value, ctx) {
     var r = __mistrimulti_runtime();
     try {
         if (!r.enabled || !is_real(value) || !is_struct(ctx) || ARI == undefined || ctx[$ "player"] != ARI) return undefined;
-        if (!r.player_ready || r.character_pending) return undefined;
+        if (r.character_pending) return undefined;
         var w = __mistrimulti_renown();
+        // A guest whose host is lost (its record session paused, player_ready false) still plays and may sleep: its own gains are
+        // queued and sent when the host is back (the tick flushes again once player_ready returns), or the pool never gets them.
+        if (!r.player_ready && (r.mode != "join" || w.known == undefined)) return undefined;
         var kind = __mistrimulti_renown_kind(__mistrimulti_renown_current(), value);
         if (kind == "carrier") return undefined; // already part of the pool
         var d = floor(value);
