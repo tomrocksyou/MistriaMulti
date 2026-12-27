@@ -622,8 +622,10 @@ class EventLayer:
                     ev.ack_at[p] = r.ticks
                     ev.ack_seen[p] = ack
                 continue
-            if ack != ev.ack_seen[p] or ack >= ev.next - 1:
-                ev.ack_seen[p] = ack
+            # Progress is having caught up with everything queued at the last progress: an ACK that only moves (back and
+            # forth, or one event at a time) would hold every event, and the whole queue, for good.
+            if ack >= ev.ack_seen[p]:
+                ev.ack_seen[p] = ev.next - 1
                 ev.ack_at[p] = r.ticks
                 continue
             if r.ticks - ev.ack_at[p] < STALL_TICKS:
