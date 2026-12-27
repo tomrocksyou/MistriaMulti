@@ -1146,6 +1146,24 @@ def test_gift_needs_the_bound_install():
     print("PASS: a guest that claims another player's uid cannot take a gift meant for that player")
 
 
+def test_record_edits_need_the_bound_install():
+    """A host's stored record follows a guest's chest moves (crash safety) by the slot's player session. The session outlives a
+    guest that dropped without a goodbye: another install that gets the slot and names the old player in its snapshot must not edit
+    that player's record (putting things in a chest would take them out of it)."""
+    world = make_world(112, chests={A: {0: ("apple", 2)}}, jitter=20)
+    host = world.games[0].node
+    store_record(world, 2, {"bread": 3})
+    settle(world, 4000)
+    # Slot 2 is another install now: MistriMultiTrust.gml no longer binds it to uid-2, which its snapshot still names.
+    host.rt["trust_bound"] = lambda slot, uid: int(slot) != 2
+    world.games[2].node.player.slots[1]["add"](make_item("bread"), 3)
+    ui_put(world.games[2], A, 1, "bread", 3)
+    settle(world, 3000)
+    assert host_chest_total(world, "bread") == 3
+    assert record_totals(world) == {"bread": 3}, ("another install emptied a player's stored record", record_totals(world))
+    print("PASS: a slot whose install is not bound to the player its snapshot names does not edit that player's stored record")
+
+
 def test_shipping_bins_are_shared():
     # Bins are host-owned like chests: any player puts items in or takes them back. At the end of the day the HOST sells
     # them once (the proceeds go to the shared wallet, tests/test_wallet.py); a guest's own sale of its copy pays nothing.
@@ -1249,6 +1267,7 @@ def main():
     test_the_hosts_lost_items_are_not_made_again_by_a_guest()
     test_gift()
     test_gift_needs_the_bound_install()
+    test_record_edits_need_the_bound_install()
     test_shipping_bins_are_shared()
     test_loot_seed()
     test_loot_seed_names_the_floor()

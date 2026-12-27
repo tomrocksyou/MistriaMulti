@@ -544,6 +544,10 @@ function mistrimulti_ct_record_apply(player, flows) {
         var session = r.player_sessions[player];
         var peer = r.peers[player];
         if (r.mode != "host" || !is_struct(session) || !is_struct(peer) || session.uid != peer[$ "uid"]) return false;
+        // The session outlives a guest that dropped without a goodbye: not for another install that took the slot and names
+        // the same player (MistriMultiTrust.gml).
+        var bound = r[$ "trust_bound"];
+        if (bound != undefined && !bound(player, session.uid)) return false;
         var saved = mistrimulti_player_load(session.uid);
         if (saved == undefined || !is_array(saved.data[$ "inventory"])) return false;
         var changed = false;
