@@ -11,7 +11,7 @@ its day and the proceeds go to the pool. Code: `mod/mistrimulti/gml/MistriMultiW
 | --- | --- |
 | Who owns the gold? | The host: `pool` (and `debt`, below). A guest's gold is a mirror. |
 | How do changes reach the host? | Every gold change goes through `Ari.modify_gold`, which the MMAPI hook `player.gold_delta` filters. The filter turns each change into a signed delta: applied directly on the host, sent as an exactly-once `wallet_tx` request from a guest. |
-| What does a guest show? | `balance + its own deltas the host has not answered yet`, so the HUD moves at once and never double counts. The game's own `set_gold` (absolute, does not re-enter the filter) is used to keep the HUD equal to that value. |
+| What does a guest show? | `balance - debt + its own deltas the host has not answered yet` (never below 0), so the HUD moves at once and never double counts. The debt counts because income pays it first: a guest's sale while the pool owes 300 shows nothing until the debt is paid, as on the host. The filter returns the difference to that value to the game, and the game's own `set_gold` (absolute, does not re-enter the filter) keeps the HUD equal to it. |
 | Can the pool go negative? | Never. The host validates every spend against the pool. |
 | Two players spend the same gold at the same moment | The first is applied, the second takes the pool to 0 and the rest is a **debt**. Income pays the debt before it adds to the pool. No gold is created from nothing; pool - debt always equals the start plus all changes. |
 | A purchase decided before another player's spend arrived | The same: the game decides a purchase when its menu is built (`StoreMenu.update_prices` unlocks Buy when the basket fits the gold and is not called again when the gold changes; the carpenter's popups and the bathhouse check when they open), then hands over the goods and asks for the whole price. The pool is charged the whole price; what it cannot pay is debt. The game itself shows 0, as its `set_gold` does. |
@@ -29,6 +29,8 @@ its day and the proceeds go to the pool. Code: `mod/mistrimulti/gml/MistriMultiW
   composes: the host applies each exactly once (the event layer's request ids), in the order it receives them.
 - *The host's answer carries the balance, not "+5"*, so applying it is idempotent and corrects any local drift. The host's stream
   is ordered, so the balance in any host message includes exactly the answered deltas; the guest adds the ones still unanswered.
+  With the debt in it: the host's rule keeps the pool at 0 while there is a debt and pays the debt before the pool grows, so
+  `pool - debt` is a single balance and the unanswered deltas can be added to it in any order.
 - *Why not block the purchase until the host agrees?* The game decides, spends and hands over goods inside one frame
   (`StoreMenu`: `store.purchase` "nothing can abort", then `modify_gold`); a filter cannot refuse a purchase that the game already
   completed. The debt makes an overdraw harmless to the pool instead.
@@ -189,12 +191,13 @@ runs when gold is corrected, which the game does on every change anyway.
 ## Tests
 
 ```sh
-python3 tests/test_wallet.py          # about 80 s: 20 scenarios, see below
+python3 tests/test_wallet.py          # about 80 s: 21 scenarios, see below
 python3 tests/mutate_wallet.py        # breaks the code on purpose in 17 places; each must be caught
 ```
 
 `test_wallet.py` runs the real GML on the event layer over the lossy network simulation: the mirror and ordering; concurrent
-spending (never negative, debt, repayment); a purchase decided before another player's spend arrived (guest and host: debt); 250 random changes under 12-20% loss and duplication (exactly once); an overdraw fuzz
+spending (never negative, debt, repayment); a purchase decided before another player's spend arrived (guest and host: debt); a
+guest's income while the pool owes a debt (its HUD stays at the expected balance); 250 random changes under 12-20% loss and duplication (exactly once); an overdraw fuzz
 (conservation: pool - debt = start + applied changes); a guest away beyond the expiry; joining and re-entering guests; host
 restart with commit, stale commit and damaged commit; hostile requests; the filter's guards; bins shared; the day end with three
 bins, host first, guest first, under loss and over two days; every player's shipping count after host-first and guest-first days.
