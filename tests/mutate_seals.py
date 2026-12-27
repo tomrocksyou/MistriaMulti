@@ -42,6 +42,8 @@ MUTATIONS = [
      ["test_guest_held_until_synced"]),
     ("guests never mirror the host", "    if (sl.known == \"\") return;\n    var want", "    return;\n    var want",
      ["test_guest_offer_applied_once"]),
+    ("offer asked while a record is on its way", "    if (r[$ \"player_revision\"] != r[$ \"player_saved_revision\"]) return false;\n", "",
+     ["test_offer_waits_for_the_last_record"]),
 ]
 
 raw = GML.read_bytes()
