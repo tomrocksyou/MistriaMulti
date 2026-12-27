@@ -17,6 +17,7 @@ wf_connect_ms resd 1
 wf_host_flags resd 1
 wf_host_id resd 1
 wf_got_id resd 1
+wf_tick resq 1
 wf_path1 resb 1100
 wf_path2 resb 1100
 ifc_req resb 16
@@ -130,19 +131,36 @@ FN wf_recv_exact
     mov r12d, edx
     mov r13d, r8d
     xor r14d, r14d
+    mov r15d, r13d          ; what is left of this wait (r13d again after every arrival)
 .loop:
     cmp r14d, r12d
     jae .ok
+    mov rax, [wf_tick]      ; the launcher's heartbeat must go on while a download blocks its loop (docs/SYNC-MENU.md)
+    test rax, rax
+    jz .wait
+    call rax
+.wait:
+    mov ebx, r15d
+    cmp ebx, 1000
+    jbe .slice
+    mov ebx, 1000
+.slice:
     mov rax, [wf_sock]
     mov [wf_pfd], eax
     mov word [wf_pfd+4], POLLIN
     mov word [wf_pfd+6], 0
     lea rcx, [wf_pfd]
     mov edx, 1
-    mov r8d, r13d
+    mov r8d, ebx
     call sys_poll
     cmp rax, EINTR
     je .loop
+    test rax, rax
+    jnz .ready
+    sub r15d, ebx
+    jnz .loop
+    jmp .fail
+.ready:
     cmp eax, 1
     jne .fail
     mov rcx, [wf_sock]
@@ -155,6 +173,7 @@ FN wf_recv_exact
     test rax, rax
     jle .fail
     add r14d, eax
+    mov r15d, r13d
     jmp .loop
 .ok:
     mov eax, 1

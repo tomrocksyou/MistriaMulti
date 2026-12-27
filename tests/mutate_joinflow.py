@@ -64,13 +64,18 @@ GUEST_MUTATIONS = [
 
 # (file, old, new, tests) for the assembly half; only run with --asm. NASM sources of the Linux programs (the Windows twins are the same text).
 ASM_MUTATIONS = [
-    ("the server ignores the host's world note", "linux/launcher.asm", "    cmp dword [wh_id], 0\n    je .anyworld\n    mov rcx, r13\n    call wf_name_id\n    cmp eax, [wh_id]                    ; the mod named the world being played: only that world's saves count\n    jne .each\n.anyworld:", "", "test_world_info"),
+    ("the server ignores the host's world note", "linux/launcher.asm", "    cmp dword [wh_id], 0\n    je .anyworld\n    mov rcx, r13\n    call wf_name_id\n    cmp eax, [wh_id]\n    jne .each\n.anyworld:", "", "test_world_info"),
     ("an unsaved world gets someone else's save", "linux/launcher.asm", "    cmp dword [wh_id], 0\n    je .sendhdr\n    mov byte [wf_hdr+5], 4", "    jmp .sendhdr\n    mov byte [wf_hdr+5], 4", "test_world_info"),
     ("the world info is added after signing", "linux/launcher.asm", "    call wh_fill_hdr\n    call wa_sign_header\n    lea rcx, [wf_hdr]\n    mov edx, 144\n    call wf_send_all\n    test eax, eax\n    jz .free", "    call wa_sign_header\n    call wh_fill_hdr\n    lea rcx, [wf_hdr]\n    mov edx, 144\n    call wf_send_all\n    test eax, eax\n    jz .free", "test_world_info"),
     ("the discovery answer says nothing about the world", "linux/launcher.asm", "    call wh_disc_flags\n    mov rcx, [disc_sock]", "    mov rcx, [disc_sock]", "test_world_info"),
     ("a stop leaves the world note behind", "linux/menu.inc", "FN sess_stop\n    call wh_forget\n", "FN sess_stop\n", "test_menu_world_note_and_join"),
-    ("the guest does not report the world info", "linux/menu.inc", "    mov eax, [wf_host_id]               ; which world", "    xor eax, eax                        ; which world", "test_menu_world_note_and_join"),
+    ("the guest does not report the world info", "linux/menu.inc", "    mov eax, [wf_host_id]\n    mov [sv_hw], eax", "    xor eax, eax\n    mov [sv_hw], eax", "test_menu_world_note_and_join"),
     ("the guest client ignores status 4", "linux/net.inc", "    cmp eax, 4\n    je .unsaved\n", "", "test_menu_world_note_and_join"),
+    ("a download stops the launcher's heartbeat", "linux/menu.inc", "    lea rax, [sv_status_tick]\n    mov [wf_tick], rax\n", "", "test_menu_download_keeps_heartbeat"),
+    ("the download client never calls the heartbeat", "linux/net.inc", "    mov rax, [wf_tick]      ; the launcher's heartbeat must go on while a download blocks its loop (docs/SYNC-MENU.md)\n    test rax, rax\n    jz .wait\n    call rax\n.wait:", ".wait:", "test_menu_download_keeps_heartbeat"),
+    ("a rejoin takes a new slot", "linux/menu.inc", "    cmp dword [sv_slot_busy], 0\n    je .slot\n.pick:", "    jmp .pick\n.pick:", "test_menu_rejoin_at_once"),
+    ("a slot another player holds is tried again", "linux/menu.inc", "    mov dword [sv_slot_busy], 1\n", "", "test_menu_rejoin_at_once"),
+    ("the world server queues few guests", "linux/launcher.asm", "    mov edx, 8              ; one connection is served at a time", "    mov edx, 4              ; one connection is served at a time", "test_world_server_queue"),
     ("a note id of zero filter accepts any digits", "common/textutil.inc", "    cmp rax, 0x7fffffff\n    ja .no\n    inc ecx\n    cmp ecx, 12\n    jb .l\n.e: test ecx, ecx", "    inc ecx\n    cmp ecx, 12\n    jb .l\n.e: test ecx, ecx", "test_world_info"),
 ]
 

@@ -240,8 +240,11 @@ class JoinedHost:
     """A scripted host in front of a real guest helper: answers the UDP join handshake (tests/mmauth.py) on `port` and then
     serves the world over TCP 7775 to the one client that proves the session key, exactly as the real host would."""
 
-    def __init__(self, port, data, name=b"game-77-autosave.sav", code=0x4D495354, password=b""):
+    def __init__(self, port, data, name=b"game-77-autosave.sav", code=0x4D495354, password=b"", delay=0.0, pace=0.0):
+        """delay: seconds before the challenge (a host still sending the world to another guest); pace: seconds over which the
+        world is sent (a slow link)."""
         import threading
+        self.delay, self.pace = delay, pace
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.bind(("127.0.0.1", port))
         self.tcp = socket.socket()
@@ -266,7 +269,11 @@ class JoinedHost:
 
     def run_udp(self):
         self.udp.settimeout(0.3)
+        beat, seq, guest = 0.0, 0, None
         while not self.stop:
+            if guest and self.sk and time.monotonic() - beat > 0.5:      # a real host's helper sends its state at least once a second
+                beat, seq = time.monotonic(), seq + 1
+                self.udp.sendto(mmauth.data_packet(self.sk, 1, 0, seq, self.host.code, b'{"active":false}'), guest)
             try:
                 packet, source = self.udp.recvfrom(4096)
             except OSError:
@@ -280,7 +287,7 @@ class JoinedHost:
                 if reply:
                     self.udp.sendto(reply, source)
                 if slot is not None:
-                    self.slot, self.sk = slot, self.host.sessions[source][1]
+                    self.slot, self.sk, guest = slot, self.host.sessions[source][1], source
 
     def run_tcp(self):
         self.tcp.settimeout(0.3)
@@ -294,10 +301,14 @@ class JoinedHost:
                 try:
                     if self.sk is None:
                         continue
+                    time.sleep(self.delay)
                     host = mmauth.WorldHost(conn, mmauth.world_key(self.sk), slots=[self.slot])
                     if host.handshake():
                         host.reply(mmauth.world_header(0, self.data, name=self.name))
-                        conn.sendall(self.data)
+                        step = max(1, len(self.data) // 40) if self.pace else len(self.data)
+                        for at in range(0, len(self.data), step):
+                            conn.sendall(self.data[at:at + step])
+                            time.sleep(self.pace / 40)
                         self.served += 1
                     else:
                         host.refuse()

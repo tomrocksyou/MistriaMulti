@@ -103,6 +103,7 @@ sv_phase resd 1
 sv_scan resd 1
 sv_helper_ok resd 1
 sv_prev_slot resd 1
+sv_slot_busy resd 1
 sv_cmd resd 1
 sv_deadline resq 1
 sv_last_write resq 1
@@ -117,6 +118,7 @@ sv_t_room resb 16
 sv_tmp resb 48
 sv_ipbuf resb 20
 sv_json resb 4096
+sv_path resb 1100
 sv_hw resd 1
 sv_hf resd 1
 sv_dw resd 1
@@ -278,11 +280,11 @@ FN sv_status_write
     cmp eax, -1
     je .d
     mov r13d, eax
-    lea rcx, [p1]
+    lea rcx, [sv_path]      ; not p1: this also runs inside a world download (wf_tick), which keeps its folder in p1
     lea rdx, [mod_dir]
     lea r8, [n_menustat]
     call path2
-    lea rcx, [p1]
+    lea rcx, [sv_path]
     lea rdx, [sv_json]
     mov r8d, r13d
     call write_file
@@ -535,7 +537,13 @@ FN sv_join
     lea rdx, [room_default]
 .room:
     call str_copy
-    lea rcx, [sv_tmp]
+    mov edx, [sv_prev_slot]     ; keep the slot of the last try: the host replaces this install's own old session in it at
+    test edx, edx               ; once, but refuses the same install in a second slot until the old one expires (10 s)
+    jz .pick
+    cmp dword [sv_slot_busy], 0
+    je .slot
+.pick:
+    lea rcx, [sv_tmp]           ; first join, or the last slot belongs to another player (23): another one
     call guid_hex
     movzx eax, byte [guid]
     xor edx, edx
@@ -550,6 +558,7 @@ FN sv_join
     div ecx
     inc edx
 .slot:
+    mov dword [sv_slot_busy], 0
     mov [cfg_player], edx
     mov [sv_prev_slot], edx
     mov eax, [cfg_port]
@@ -663,6 +672,10 @@ FN sv_join_step
     call sv_json_num
     test eax, eax
     jle .wait
+    cmp eax, 3                  ; busy: another player holds the slot, the next join picks another
+    jne .rejected
+    mov dword [sv_slot_busy], 1
+.rejected:
     add eax, ER_REJ_BASE
     mov r13d, eax
     call sess_stop
@@ -932,6 +945,8 @@ FN sv_poll
 END_FN
 
 FN menu_prepare
+    lea rax, [sv_status_tick]
+    mov [wf_tick], rax
     mov dword [sv_seq], 0
     mov dword [sv_scan], 0
     mov dword [sv_session], 0

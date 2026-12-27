@@ -991,7 +991,7 @@ FN disc_start
     test rax, rax
     jnz .tcpfail
     mov rcx, r12
-    mov edx, 4
+    mov edx, 8              ; one connection is served at a time: up to seven guests joining at once wait in the queue
     call sys_listen
     test rax, rax
     jnz .tcpfail

@@ -1229,7 +1229,7 @@ FN disc_start
     test eax, eax
     jnz .tcpfail
     mov rcx, r12
-    mov edx, 1
+    mov edx, 8              ; one connection is served at a time: up to seven guests joining at once wait in the queue
     call listen
     test eax, eax
     jnz .tcpfail

@@ -234,7 +234,7 @@ every invalid-configuration fallback including a missing, non-executable or inst
 `--mistrimulti-direct`, other programs, Proton style and `PATH` game commands, the `--configure` prompts, 40 fuzzed
 configuration files, the helper dying with the launcher (`PR_SET_PDEATHSIG`), the discovery responder (valid 64-byte queries
 only), the world server (newest valid save, SHA-256, junk requests, a client that resets the connection, a silent client) and the
-download client against it (seven sizes up to 5 MB), the backup folder date arithmetic against Python's `gmtime`, a guest refreshing the world at start, the manager's scan with a fake host and a
+download client against it (seven sizes up to 5 MB), six guests queued behind a download in progress, the backup folder date arithmetic against Python's `gmtime`, a guest refreshing the world at start, the manager's scan with a fake host and a
 fake `tailscale`, `host`, `join` (by IP, interactive, every bad input), `steam-setup` and `save-solo`, and how the game folder
 is found (`~/.config`, `XDG_CONFIG_HOME`, Steam `compatdata`, `STEAM_COMPAT_DATA_PATH`) including the Proton `C:/...` bridge path.
 `tests/test_world_linux.py` is the native twin of `tests/test_world.py` (the same cases against the manager's `--fetch`).

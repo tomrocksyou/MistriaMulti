@@ -702,6 +702,52 @@ def test_world_second_guest_waits():
         sb.cleanup()
 
 
+def test_world_server_queue():
+    """Seven guests may join at the same moment. The server sends to one at a time; the other six must wait in the queue (the
+    client's challenge wait covers that), not find the port closed and report a firewall problem (41)."""
+    sb = Sandbox()
+    waiting = []
+    try:
+        sb.mp.mkdir(parents=True)
+        data = os.urandom(20_000_000)          # far more than the socket buffers hold: the server stays busy until it is read
+        (sb.mp / "game-5-1.sav").write_bytes(data)
+        sb.config("mode=host\r\nport=47894\r\n")
+        proc = sb.steam(["--slow"])
+        assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists())
+        wk6 = mmauth.world_key(os.urandom(32))
+        (sb.mod / "bridge_0" / "world_6.key").write_bytes(wk6)
+        assert wait_for(lambda: worldserver_cases.probe(2)[:4] == b"MSWR", 10), "the world server never started"
+        first = socket.create_connection(worldserver_cases.ADDRESS, timeout=20)
+        cnonce = os.urandom(16)
+        first.sendall(mmauth.world_request(6, cnonce))
+        hnonce = mmauth.recv_exact(first, 32)[16:]
+        first.sendall(mmauth.world_proof(wk6, 6, cnonce, hnonce))
+        time.sleep(0.5)                         # the server is now stuck sending to the first guest
+        refused = 0
+        for _ in range(6):
+            s = socket.socket()
+            s.settimeout(3)                     # the client's connect wait
+            try:
+                s.connect(worldserver_cases.ADDRESS)
+                s.sendall(mmauth.world_request(2, os.urandom(16), version=1))     # answered at once with the old-version refusal
+                waiting.append(s)
+            except OSError:
+                refused += 1
+                s.close()
+        assert refused == 0, f"{refused} of six guests found the world port closed while another guest downloaded"
+        assert len(mmauth.recv_exact(first, 144 + len(data))) == 144 + len(data)
+        first.close()
+        for s in waiting:
+            s.settimeout(20)
+            assert len(mmauth.recv_exact(s, 112)) == 112, "a queued guest never got an answer"
+        finish(proc)
+        print("world server: six guests queue behind a download in progress and are all answered")
+    finally:
+        for s in waiting:
+            s.close()
+        sb.cleanup()
+
+
 def test_guest_refreshes_world():
     sb = Sandbox()
     try:
@@ -1579,6 +1625,118 @@ def test_menu_join_failures():
         pair.close()
 
 
+def test_menu_download_keeps_heartbeat():
+    """The world download blocks the launcher's loop: a host still busy with another guest's download answers after up to 30 s, and a
+    slow link takes as long as it takes. The heartbeat in menu/status.json must keep moving all the while, or the mod calls the
+    launcher dead (40 s without a beat while downloading) and the join fails although the world is arriving."""
+    sb = Sandbox()
+    host = None
+    try:
+        long_game(sb)
+        data = os.urandom(400_000)
+        host = worldserver_cases.JoinedHost(47893, data, delay=5, pace=5)
+        proc = start_menu_game(sb)
+        seq = menu_cmd(sb, cmd="join", host="127.0.0.1", port="47893")
+        seen = []                               # (time, hb, state) of every status read while the command runs
+        end = time.monotonic() + 45
+        while time.monotonic() < end:
+            try:
+                st = menu_status(sb)
+            except (OSError, ValueError):
+                continue
+            if st["seq"] == seq:
+                seen.append((time.monotonic(), st["hb"], st["state"], st["err"]))
+                if st["state"] in ("ready", "error"):
+                    break
+            time.sleep(0.1)
+        assert seen and seen[-1][2] == "ready", seen[-3:]
+        assert (sb.mp / "game-77-autosave.sav").read_bytes() == data
+        loading = [s for s in seen if s[2] == "downloading"]
+        assert loading and loading[-1][0] - loading[0][0] > 8, "the scripted host should keep the download going for about 10 s"
+        changes = [t for (t, hb), (_, prev) in zip([(s[0], s[1]) for s in loading[1:]], [(s[0], s[1]) for s in loading[:-1]]) if hb != prev]
+        marks = [loading[0][0]] + changes + [seen[-1][0]]
+        gap = max(b - a for a, b in zip(marks, marks[1:]))
+        assert gap < 3, f"the heartbeat stood still for {gap:.1f} s during the download"
+        menu_cmd(sb, cmd="stop")
+        proc.terminate()
+        proc.communicate(timeout=30)
+        print("menu download: the heartbeat moves about once a second while the world downloads (a busy host, a slow link)")
+    finally:
+        if host:
+            host.close()
+        sb.cleanup()
+
+
+class SlotHolder:
+    """Another player (tests/mmauth.py) holding a slot on a real host: joins and keeps sending its state."""
+
+    def __init__(self, slot, port=7777, code=0x4D495354):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.settimeout(1.5)
+        self.addr, self.guest, self.stop = ("127.0.0.1", port), mmauth.Guest(code, slot), False
+        self.sock.sendto(self.guest.hello(), self.addr)
+        self.sock.sendto(self.guest.proof(self.sock.recvfrom(4096)[0]), self.addr)
+        assert self.guest.welcome(self.sock.recvfrom(4096)[0]), "the other player could not join"
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        seq = 0
+        while not self.stop:
+            seq += 1
+            for packet in self.guest.seal(seq, b'{"active":true}'):
+                self.sock.sendto(packet, self.addr)
+            time.sleep(0.3)
+
+    def close(self):
+        self.stop = True
+        self.thread.join(timeout=3)
+        self.sock.close()
+
+
+def test_menu_rejoin_at_once():
+    """Leaving and joining again at once: the host still counts the old session for up to 10 s, and the same install may not hold two
+    slots. The guest keeps its player slot, so the host replaces the old session and the join works the first time. A slot that
+    another player holds is refused once (23) and the next try takes another one."""
+    pair = MenuPair().start()
+    host, guest = pair.host, pair.guest
+    holder = None
+
+    def slot():
+        return json.loads((guest.mod / "control.json").read_text())["id"]
+
+    def mask():
+        return json.loads((host.mod / "bridge_0" / "status.json").read_text())["mask"]
+    try:
+        menu_wait(host, menu_cmd(host, cmd="host"), ("hosting",))
+        st = menu_wait(guest, menu_cmd(guest, cmd="join", host="127.0.0.1"), ("ready", "error"))
+        assert st["state"] == "ready", st
+        first = slot()
+        assert wait_for(lambda: mask() & (1 << first), 10), "the host does not see the guest"
+        for attempt in range(3):
+            menu_wait(guest, menu_cmd(guest, cmd="stop"), ("idle",))
+            st = menu_wait(guest, menu_cmd(guest, cmd="join", host="127.0.0.1"), ("ready", "error"))
+            assert st["state"] == "ready" and st["err"] == 0, (attempt, st)
+            assert slot() == first, (attempt, slot(), first)
+        assert wait_for(lambda: mask() == 1 << first, 10), mask()             # one session, not two
+        # another player takes that slot while this guest is away: refused once, then another slot
+        menu_wait(guest, menu_cmd(guest, cmd="stop"), ("idle",))
+        assert wait_for(lambda: not mask() & (1 << first), 20), "the host never let the old session go"
+        holder = SlotHolder(first)
+        st = menu_wait(guest, menu_cmd(guest, cmd="join", host="127.0.0.1"), ("ready", "error"))
+        assert st["state"] == "error" and st["err"] == 23, st
+        st = menu_wait(guest, menu_cmd(guest, cmd="join", host="127.0.0.1"), ("ready", "error"))
+        assert st["state"] == "ready" and slot() != first, (st, slot())
+        assert wait_for(lambda: mask() & (1 << slot()) and mask() & (1 << first), 10), mask()
+        print("menu rejoin: leaving and joining again at once works the first time (same slot, the host replaces the old session); "
+              "a slot another player took is refused once and the next try uses another")
+    finally:
+        if holder:
+            holder.close()
+        pair.close()
+
+
 def test_menu_world_note_and_join():
     """The host's note about the world it plays (menu/world.txt) decides which save a guest gets, and the guest's status says which world
     the host plays now and which one arrived (hw, hf, dw) so the mod can compare them before it enters. A note belongs to a session."""
@@ -2195,11 +2353,12 @@ def test_update_command_fuzz():
 
 ALL = [test_host, test_time_stamps, test_helper_args, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune,
        test_configure, test_fuzz, test_discovery_responder, test_scan, test_scan_tailscale, test_world_server,
-       test_world_info, test_world_round_trip, test_world_second_guest_waits, test_guest_refreshes_world, test_helper_dies_with_launcher, test_steam_probe_and_identity,
+       test_world_info, test_world_round_trip, test_world_second_guest_waits, test_world_server_queue, test_guest_refreshes_world, test_helper_dies_with_launcher, test_steam_probe_and_identity,
        test_data_dir_discovery_and_proton, test_exit_codes_and_signals,
        test_manager_host_and_steam_setup, test_manager_join, test_manager_join_interactive, test_manager_save_solo,
        test_password, test_manager_password,
-       test_menu_standby, test_menu_host_and_stop, test_menu_helper_arguments, test_menu_scan_and_join, test_menu_join_failures, test_menu_world_note_and_join,
+       test_menu_standby, test_menu_host_and_stop, test_menu_helper_arguments, test_menu_scan_and_join, test_menu_join_failures, test_menu_download_keeps_heartbeat, test_menu_rejoin_at_once,
+       test_menu_world_note_and_join,
        test_menu_command_validation, test_menu_helper_missing, test_menu_overrides_launcher_cfg,
        test_update_run_ok, test_update_needs_momi_and_failures, test_update_one_at_a_time_busy_and_cancel, test_update_timeout_and_missing_program,
        test_release_check, test_release_check_never_delays_or_breaks_the_game, test_release_check_needs_manifest_and_honours_opt_out,
