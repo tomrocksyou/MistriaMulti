@@ -49,7 +49,9 @@ class G(gml.GStruct):
 STORY, CROWN, HEART = 0, 1, 5
 (R_OR, R_SEEN, R_FACT, R_FIRE, R_SERIDIA, R_MARKET, R_SUPPLY, R_INVERT) = range(8)
 R_QSTAGE, R_QACTIVE, R_QDONE = 12, 13, 14
-R_LEN = 15
+# The game's romance kinds (Requirements.gml), at the indices tests/test_heart_unlocks.py gives them.
+R_PARTNER, R_BESTF, R_DATING, R_DATING_SOMEONE, R_SPOUSE, R_HAS_SPOUSE, R_HAS_FIANCE, R_HAS_BF = range(16, 24)
+R_LEN = 24
 QT_CUTSCENE = 1
 CHEST = 0
 FARM, HOME, TOWN, BEACH = 0, 1, 2, 3
@@ -72,7 +74,9 @@ ENUMS = {
     "WorldMod": G(LEN=4),
     "Requirement": G(LEN=R_LEN, Or=R_OR, SeenCutscene=R_SEEN, WorldFactIs=R_FACT, BrokeFireSeal=R_FIRE,
                      SeridiaTransformed=R_SERIDIA, SaturdayMarketUnlocked=R_MARKET, SuppliedItems=R_SUPPLY, Invert=R_INVERT,
-                     QuestIsAtStage=R_QSTAGE, QuestIsActive=R_QACTIVE, CompletedQuest=R_QDONE),
+                     QuestIsAtStage=R_QSTAGE, QuestIsActive=R_QACTIVE, CompletedQuest=R_QDONE,
+                     IsPartner=R_PARTNER, IsBestFriend=R_BESTF, IsDating=R_DATING, IsDatingSomeone=R_DATING_SOMEONE,
+                     IsSpouse=R_SPOUSE, HasSpouse=R_HAS_SPOUSE, HasFiance=R_HAS_FIANCE, HasBestFriend=R_HAS_BF),
     "QuestQueryType": G(Cutscene=QT_CUTSCENE, Other=0),
     "SupplyType": G(Chest=CHEST, Seal=1),
     "ObjectId": G(TurnInBox=TURN_IN_BOX),
@@ -418,6 +422,17 @@ class Fake:
             sub = A([None] * R_LEN)
             sub[R_QSTAGE] = A([G(quest=q, stage=st) for q, st in d["or_needs"].items()])
             req[R_OR] = A([sub])
+        # Romance requirements (kind index -> value), at the top or in "or" groups, as cutscenes.toml writes them.
+        for kind, value in d.get("romance", {}).items():
+            req[kind] = A(value) if isinstance(value, list) else value
+        if d.get("or_romance"):
+            groups = []
+            for group in d["or_romance"]:
+                sub = A([None] * R_LEN)
+                for kind, value in group.items():
+                    sub[kind] = A(value) if isinstance(value, list) else value
+                groups.append(sub)
+            req[R_OR] = A(groups)
         trig = d.get("trigger")
         self.cut[name] = G(romantic_choice_warning=d.get("warning"), heart_level_changes=A([1] * d.get("hearts", 0)),
                            test_target=d["target"], object_removals=A([1] * d.get("removals", 0)),

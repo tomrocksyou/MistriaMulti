@@ -119,8 +119,14 @@ rewritten by the game every morning (`T2R.update_daily`): quest facts, `had_item
 children facts, skill levels. The mod restores the field and then **clears the facts the daily update would only ever set**
 (for quests and cutscenes), writes `<npc>_has_met` / `<npc>_is_ex` / `<npc>_status` itself, and runs `T2R.update_daily()` once.
 The gift facts `good_gifts_given`, `has_given_any_hated_gift` and `gave_<npc>_good_birthday_gift` are carried in the progress
-section `gifts`. Other facts that cannot be derived from a field and that the data files write (date counters such as
-`da_<npc>_<date>`, dialogue progress) are personal in nature and are **not carried**: a guest starts with the host's values.
+section `gifts`. The wedding and family facts `wedding_flower_color`, `wedding_cake_flavor`, `wedding_dinner_dish` (the choices
+the wedding scene shows, `setup_room.gml`), `post_10h_progression` (how far the wedding planning talks have come) and
+`pending_stork_visit` (a child asked for; the stork dream `great_bird_1` plays at a night only while it is true, and the talk has
+already taken the Mystical Feather) and `disabled_break_up_content` (the break-up choice the proposal writes, `AriUtils.gml`
+`process_proposal`; the exes' break-up letters in `letters.toml` and talks in `break_up.c.toml` need it false) are carried in
+the progress section `romance` (`facts`). Other facts that cannot be derived
+from a field and that the data files write (date counters such as `da_<npc>_<date>`, dialogue progress) are personal in nature and
+are **not carried**: a guest starts with the host's values.
 
 The quest a festival starts and ends by itself is personal as well, whatever its category (section `quests`; an active one
 carries the day it was captured and is only restored on that day).
@@ -166,7 +172,7 @@ Why this is safe, from the game's scripts (`gamesrc`): every romance decision re
 | `Npc.is_spouse/is_fiance/is_dating/is_roommate` (`Npc.gml:614-637`), `Ari.spouse/fiance` (`Ari.gml:971-995`) | `<npc>_status` of this game | each player's game sees its own spouse; the others see a villager |
 | proposal prompt (`par_NPC.gml:1211-1236`): ring, 10 hearts, dating, no fiancé or spouse | this player's status and hearts | each player proposes independently |
 | `process_proposal`, wedding date picker (`AriUtils.gml:570-656`) | `ARI.proposal_date`, `ARI.wedding_date` (personal) | each player has their own wedding day |
-| wedding: requested on waking when `CALENDAR.time == ARI.wedding_date` without an eligibility check (`AriUtils.gml:85-88`), sets `spouse` at its end (`Mist.gml:1012-1016`), ends the day (`Mist.gml:925-941`) | this player's fiancé | the second player's wedding plays in their own game only, like the first's; it ends that player's day (`docs/SYNC-CLOCK.md`: they wait for the host's day to end). A guest who missed the wedding morning (away, or joined that morning: the wake-up runs at the load, before the restore) would stay engaged forever, so the `romance` restore moves a past wedding day of a player who is still engaged to the next morning `date_eligible_for_wedding` allows (its proposal window ignored) (`mistrimulti_progress_missed_wedding`). The guest's load itself would run the wake-up with the *host's* wedding day and due child (the downloaded save is normally the host's end-of-day autosave, and `Game.gml` runs `load_game` and `TAXI.arrive` in one call): at `save.game_loaded` a guest's loader gives the player file without `wedding_date` and `pending_child` (`mistrimulti_progress_guest_load`), so the host's wedding or birth never plays in a guest's game |
+| wedding: requested on waking when `CALENDAR.time == ARI.wedding_date` without an eligibility check (`AriUtils.gml:85-88`), sets `spouse` at its end (`Mist.gml:1012-1016`), ends the day (`Mist.gml:925-941`) | this player's fiancé | the second player's wedding plays in their own game only, like the first's; it ends that player's day (`docs/SYNC-CLOCK.md`: they wait for the host's day to end). A guest who missed the wedding morning (away, or joined that morning: the wake-up runs at the load, before the restore) would stay engaged forever, so the `romance` restore moves a past wedding day of a player who is still engaged to the next morning `date_eligible_for_wedding` allows (its proposal window ignored) (`mistrimulti_progress_missed_wedding`). The guest's load itself would run the wake-up with the *host's* wedding day and due child (the downloaded save is normally the host's end-of-day autosave, and `Game.gml` runs `load_game` and `TAXI.arrive` in one call): at `save.game_loaded` a guest's loader gives the player file without `wedding_date` and `pending_child` (`mistrimulti_progress_guest_load`), so the host's wedding or birth never plays in a guest's game. The same load the morning after the host's wedding would hand the guest the host's wedding photo (the scene stores `ARI.quest_artifacts` `wedding_photo_index`, `Mist.gml:1016`, and the wake-up gives the card and its popup, `AriUtils.gml:181-188`): that entry is left out of a guest's player file too (the guest's own quest artifacts come with its `misc` record) |
 | romantic-choice heart events (`romantic_choice_warning`; skipping one sets `best_friend` unless dating, `Mist.gml:557-571`) and every heart event (`check_cutscene_eligible` refuses a seen scene, `Mist.gml:288`) | this game's scene history | dating goes through the villager's heart events, so a new character must not inherit the host's (below) |
 | roommate schedule and bed at a new day (`NpcDatabase.gml:321-345`, `roommate_to_sleep`, `spouse_wake_position`, `NpcUtils.gml:152-195`), bed offsets (`Furniture.gml:1925-1943`), `spouse_slept_in_double_bed_night_before` (`EndDay.gml:83-88`) | this game's spouse and `ARI.last_bed_used` (personal) | the villager sleeps next to *this* player's bed in each spouse's game |
 | sleeping (`Interact.gml:720-731`, `MistriMultiClock.gml`), `held_child`, children (`Children.gml`, `NewDay.gml:184-189`, `Npc.gml:651-671`), spouse lines (`TextboxMenu.gml:214`), relationship page (`RelationshipsMenu.gml:16`) | this game's spouse and `ARI.children` (personal) | children, the spouse in the sleep scene, spouse dialogue and lunch/gifts (data files, keyed on the same facts) belong to each player in their own game |
@@ -189,7 +195,12 @@ event kind (so an older host's message is not an error) and is ignored.
 has had its effects on the world), but **without the host's private romance scenes**: a cutscene with a romantic choice, a heart
 level change or the marriage-and-children test target, unless the world depends on it (a world gate reads it, it belongs to the main
 or dragon story, removes objects or starts or advances a story quest). Otherwise a guest could never see a heart event the host
-had seen, and could not date a villager the host dated. The story sync owns the classification and lends it to the progress
+had seen, and could not date a villager the host dated. A cutscene whose requirements ask about the player's own romance or best
+friend (`is_dating`, `is_dating_someone`, `is_partner`, `is_spouse`, `is_best_friend`, `has_spouse`, `has_fiance`, `has_best_friend`,
+also inside "or" groups) is one of them too: `engagement_tutorial` (the only source of the engagement ring recipe scroll),
+`elsie_dating_tutorial` (the Inn Menu and Picnic Set that unlock the first dates) and `great_bird_0` (the only source of the Mystical
+Feather that starts a child) play once (`cutscenes.toml`), so a new character who inherited the host's viewing could never craft a
+ring to propose, nor have a child. The story sync owns the classification and lends it to the progress
 records (`story_new_character_scenes` in the runtime); without it (or if it fails) the whole history is kept as before.
 
 ### Registry
@@ -232,7 +243,7 @@ A progress file is `{ "v": 1, "revision": n, "data": { "v": 1, "uid", "world", "
 | `almanac` | `acquired` (item names), `sold` and `killed` (name → count), `legendary` (seasons), `bans` (item names) |
 | `seen` | `tutorials` (names), `scenes` (cutscene names, romance scenes included) |
 | `cosmetics` | `outfits`, `seen`, `animal_variants`, `animal_cosmetics` (kind → names), `pet_sets`, `pet_skins`, `songs`, `song_overrides`, `dyn_song_overrides`, `bell_sound` |
-| `romance` | `dates`, `history`, `wedding_date`, `proposal_date`, `no_break_ups`, `no_break_up_letters`, `festival_partner`, `pending_child`, `children`, `met`, `ex` |
+| `romance` | `dates`, `history`, `wedding_date`, `proposal_date`, `no_break_ups`, `no_break_up_letters`, `festival_partner`, `pending_child`, `children`, `met`, `ex`, optionally `facts` (the wedding and family world facts above, name -> value as the game wrote it, a new game's value left out; a fact the record lacks is restored with a new game's value) |
 | `inbox` | `letters`: `{ path, read, items_taken }` |
 | `quests` | `active` (`name`, `task`, `board`), `done`, `times`, `manual`, `board_read` (non-story quests only) |
 | `counters` | `stats` (name → number), `spoken` (villager → number) |
@@ -394,13 +405,16 @@ being able to run either. Each of these must be confirmed in the game (the check
    no cutscene runs; replacing `ARI.*` arrays and sets by new objects is safe (nothing caches the old ones).
 7. A struct key is a valid name for `[$ name]` lookups with the names above; the `Date`/`Tutorial`/... names are unique.
 8. The Rust-backed saver ignores nothing we rely on: this feature adds nothing to the game's own save files.
+9. `T2R.read` of a world fact nobody wrote returns its `t2.meta.toml` default, and the data's `post_10h_progression = 0` test passes
+   for the default `false` (the first wedding planning talk of a new game needs it); writing `undefined` leaves a fact unset.
 
 ## Tests
 
 `python3 tests/test_progress.py` (about 3 minutes) runs the real GML of the progress, player-sync, player-data (storage) and
 identity files over the event layer and its simulated network, with only the game faked: every section round trip, defaults,
 validation of 43 malformed sections and records, migration, readiness gating, a new guest, delta uploads, returning guests in
-other slots and accounts, a core-only record, crash between checkpoints, damaged/foreign/newer records, an interrupted host write,
+other slots and accounts, gift facts and the wedding, family and break-up facts (a new character has none of the host's, a returning guest
+gets its own, an older record loads), a core-only record, crash between checkpoints, damaged/foreign/newer records, an interrupted host write,
 refused and oversized sections, protocol abuse and replays, the flush, the save commit and rollback (including restarts, missing,
 damaged and foreign commits, two generations), the spouse
 registry (only marriages, several players per villager, one spouse per player, break-ups, restarts, a player who is away, a late joiner, a hostile
@@ -409,7 +423,8 @@ record in multi-chunk blobs, and a section that fails to restore. It also needs 
 `python3 tests/test_event_layer.py` to keep passing. `python3 tests/test_romance.py` covers the same villager: two players date and
 marry them (lossy network), a guest marrying the host's spouse changes no host data and no other record, an old `romance_revoke`
 is ignored, rejoin and host restarts (records in any order), a first spouse leaving while the second is away, a new character
-without the host's romance scenes, and the farm house in `MistriMultiStory.gml`; `python3 tests/mutate_romance.py` breaks those
+without the host's romance scenes (heart events, and the engagement tutorial, dating tutorial and family planning dream), and the farm
+house in `MistriMultiStory.gml`; `python3 tests/mutate_romance.py` breaks those
 rules one at a time. None of this runs the real game.
 
 ## In-game checklist
@@ -437,9 +452,15 @@ Use two game installs (or one plus the `tests/test_live_game.py` peer), a host w
    the host's game (or has the bed if the host has no spouse); spouse dialogue, lunch, gifts and the kiss appear only for A and B.
    `mistrimulti.progress` on the host lists both under `spouses`. A divorces: the villager stays at the farm (B's spouse). A guest
    marries the host's spouse: the host's game still treats them as its spouse. A new guest of a host who has seen a villager's
-   heart events gets those heart events. The full farm check is in `docs/SYNC-STORY.md`, checklist 23 to 30. Dating or engaged is
+   heart events gets those heart events; of a host who is married, gets Elsie's dating tutorial (Inn Menu) once dating, the
+   engagement tutorial (ring recipe) at 10 hearts and the great bird dream (Mystical Feather) once married. The full farm check is
+   in `docs/SYNC-STORY.md`, checklist 23 to 30. Dating or engaged is
    not a spouse (`spouses` stays empty).
-9. **Children / pending child** of a guest survive a rejoin; `report_children_facts` shows the right facts.
+9. **Children / pending child** of a guest survive a rejoin; `report_children_facts` shows the right facts. A guest who gave the
+   Mystical Feather to their spouse (family planning) and rejoins before sleeping still gets the stork dream that night. A guest
+   who chose flowers, cake and dinner in the wedding planning talks and rejoins before the wedding sees those at the wedding (not
+   the host's), and a new guest of a married host gets the planning talks once engaged. A guest who proposed with break-up
+   letters turned off and rejoins gets no break-up letter from its exes the next morning.
 10. **Host save commit.** Guests play; the host sleeps (autosave). Check `commits/game-<id>-autosave_sav.json` exists and holds the
     guests' records. Let a guest gain items, then kill the host game without saving and load that autosave: the guest returns to the
     committed state, and `commits/discarded.json` holds the newer one. Repeat with a manual slot.

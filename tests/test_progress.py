@@ -711,7 +711,10 @@ def test_validation():
                     dict(sections["romance"], children=[{}] * 5), dict(sections["romance"], no_break_ups=1),
                     dict(sections["romance"], history=[{"date": "park"}]),
                     dict(sections["romance"], pending_child={"utero": "spouse"}),
-                    dict(sections["romance"], children=[dict(sections["romance"]["children"][0], name="n" * 65)])],
+                    dict(sections["romance"], children=[dict(sections["romance"]["children"][0], name="n" * 65)]),
+                    dict(sections["romance"], facts=[]), dict(sections["romance"], facts={"": 5}),
+                    dict(sections["romance"], facts={"wedding_cake_flavor": "x" * 97}),
+                    dict(sections["romance"], facts={"post_10h_progression": {"a": 1}})],
         "inbox": [{"letters": [{"path": "x", "read": 1, "items_taken": False}]}, {"letters": [{"read": True, "items_taken": False}]},
                   {"letters": [{"path": "x", "read": True, "items_taken": False}] * 1025}],
         "quests": [dict(sections["quests"], active=[{"name": "q", "task": -1, "board": {}}]),
@@ -988,6 +991,101 @@ def test_gift_facts_are_the_players():
     finally:
         Engine.host_progress = original
     print("PASS: gift facts (good gifts, hated gift, good birthday gifts) are carried in the player's record; an older record still loads")
+
+
+ROMANCE_FACTS_HOST = {"wedding_flower_color": "red", "wedding_cake_flavor": "lemon", "wedding_dinner_dish": "vegetable_soup",
+                      "post_10h_progression": 3}
+
+
+def test_wedding_and_family_plans_are_the_players():
+    """t2 wedding_planning.c.toml: once engaged, three talks with the fiance a day apart (post_10h_progression 0 -> 3; the first
+    needs 0) write the flowers, cake and dinner the wedding scene shows (setup_room.gml reads wedding_flower_color,
+    wedding_cake_flavor, wedding_dinner_dish). family_planning.c.toml writes pending_stork_visit; that talk takes the Mystical
+    Feather (par_NPC.gml) and the stork dream great_bird_1, which starts the child, plays at a night only while the fact is true.
+    These are world facts: a guest's world copy holds the host's. A new character must not start with the host's plans (the
+    talks would never come and the wedding would show the host's choices); a returning guest gets its own back (the wedding is 5
+    to 14 days after the proposal, and a guest who left before the night of the family planning talk lost the feather for nothing)."""
+    original = Engine.host_progress
+
+    def with_romance_facts(self):
+        original(self)
+        self.facts.update(ROMANCE_FACTS_HOST)
+    Engine.host_progress = with_romance_facts
+    names = list(ROMANCE_FACTS_HOST) + ["pending_stork_visit"]
+    new_game = {"wedding_flower_color": None, "wedding_cake_flavor": None, "wedding_dinner_dish": None,
+                "post_10h_progression": False, "pending_stork_visit": False}       # t2.meta.toml
+    try:
+        world = make_world(32, guests=1)
+        host, alice = nodes(world)
+        world.run(4000)
+        assert wait_ready(world, alice) is True
+        f = alice.engine.facts
+        got = {k: f.get(k) for k in names}
+        assert got == new_game, "a new character has the host's wedding plans: " + str(got)
+        f.update({"wedding_flower_color": "pink", "wedding_cake_flavor": "chocolate", "post_10h_progression": 2,
+                  "pending_stork_visit": True})
+        alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])
+        world.run(12000)
+        alice2, creating = rejoin(world, 1)
+        assert creating is False
+        f2 = alice2.engine.facts
+        got = {k: f2.get(k) for k in names}
+        assert got == {"wedding_flower_color": "pink", "wedding_cake_flavor": "chocolate", "wedding_dinner_dish": None,
+                       "post_10h_progression": 2, "pending_stork_visit": True}, "the guest has the host's plans: " + str(got)
+        # A record written before these facts were carried still loads (no plans).
+        path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json"
+        old = json.loads(host.fs.files[path])
+        old["data"]["sections"]["romance"].pop("facts", None)
+        host.fs.files[path] = json.dumps(old)
+        alice3, creating = rejoin(world, 1)
+        assert creating is False and alice3.state["almanac"]["sold"] == {"bread": 1}
+        assert {k: alice3.engine.facts.get(k) for k in names} == new_game
+        no_errors(world)
+    finally:
+        Engine.host_progress = original
+    print("PASS: wedding plans (flowers, cake, dinner, the planning talks) and an asked stork visit are carried in the player's "
+          "record, a new character has none of the host's; an older record still loads")
+
+
+def test_break_up_choice_is_the_players():
+    """AriUtils.gml process_proposal writes the world fact disabled_break_up_content (disable_break_ups or
+    disable_break_up_letters, which the settings offer only before an engagement); the break-up letters of every ex
+    (letters.toml <npc>_break_up) and the exes' follow-up talks (break_up.c.toml) need it false. A guest's world copy holds
+    the host's: a guest who proposed with break-up letters turned off would get them after a rejoin, and a guest whose host
+    turned them off would not get its own."""
+    original = Engine.host_progress
+
+    def host_turned_them_off(self):
+        original(self)
+        self.facts["disabled_break_up_content"] = True
+    try:
+        Engine.host_progress = host_turned_them_off
+        world = make_world(33, guests=1)
+        host, alice = nodes(world)
+        world.run(4000)
+        assert wait_ready(world, alice) is True
+        assert alice.engine.facts.get("disabled_break_up_content") is False, "a new character has the host's break-up choice"
+        alice.engine.facts["cara_is_ex"] = True                # its own proposal, break-up letters on
+        alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])
+        world.run(12000)
+        alice2, creating = rejoin(world, 1)
+        assert creating is False and alice2.engine.facts.get("disabled_break_up_content") is False
+        no_errors(world)
+        Engine.host_progress = original
+        world = make_world(34, guests=1)
+        host, alice = nodes(world)
+        world.run(4000)
+        assert wait_ready(world, alice) is True
+        alice.engine.facts["disabled_break_up_content"] = True  # its own proposal, break-up letters off
+        alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])
+        world.run(12000)
+        alice2, creating = rejoin(world, 1)
+        assert creating is False and alice2.engine.facts.get("disabled_break_up_content") is True, \
+            "the guest's break-up choice is lost at a rejoin"
+        no_errors(world)
+    finally:
+        Engine.host_progress = original
+    print("PASS: the break-up choice made at a proposal is the player's: kept at a rejoin, not taken from the host")
 
 
 def test_migration_from_core_only_record():
@@ -1525,6 +1623,34 @@ def test_guest_load_skips_the_hosts_wedding():
     print("PASS: a guest loading the host's wedding-morning save does not play the host's wedding or birth")
 
 
+def test_guest_load_skips_the_hosts_wedding_photo():
+    """Mist.gml: the end of the wedding scene stores ARI.quest_artifacts "wedding_photo_index", and the scene ends the day, so
+    the host's end-of-day autosave (what a guest loads) holds it. The next wake_up_sequence takes it at the end of its chain
+    (AriUtils.gml:181-188: a wedding photo card of the last DATE_PHOTOS entry into the bag, and its picture popup). A guest who
+    joins on the morning after the host's wedding runs that wake-up on the host's player file (LoadGame.gml:249 builds
+    ARI.quest_artifacts from it), a second after the load and before its own record arrives: it would get the host's wedding
+    photo. On a guest the loader's player file comes without that entry (the guest's own comes with its misc section); the
+    host's own load keeps it."""
+    FILESYSTEMS.clear(); ENGINES.clear()
+    for mode, kept in (("join", False), ("host", True)):
+        node = ProgressNode(5, "epoch0005", World(1, {}).clock, lambda *a: None)
+        node.rt["mode"] = mode
+        path = "C:/saves/game-777-autosave.sav"
+        player = {"name": "Host", "quest_artifacts": {"wedding_photo_index": 4, "festival": {"last_tier": 2}}, "gold": 9}
+        loader = GStruct(save_path=path, vault_id=3, cannot_be_ran=False)
+        loader["load_file"] = lambda name: gml.from_json(json.loads(json.dumps(player if name == "player" else {"date": 131})))
+        node.interp.builtins["Game"] = GStruct(unique_identifier=777, load_state=GStruct(loader=loader))
+        node.call("mistrimulti_progress_game_loaded", node.data({"save_path": path}))
+        got = loader["load_file"]("player")                    # what load_game then reads (LoadGame.gml: files.player)
+        artifacts = make_map(got["quest_artifacts"])           # ARI.quest_artifacts = MapWrap(files.player.quest_artifacts)
+        photo = artifacts["get"]("wedding_photo_index")        # the wake-up's try_take
+        assert (photo is not None) is kept, (mode, dict(artifacts["inner"]))
+        assert dict(artifacts["get"]("festival")) == {"last_tier": 2} and got["name"] == "Host" and got["gold"] == 9, \
+            "nothing else of the save changes"
+        assert node.warnings == [], node.warnings[:3]
+    print("PASS: a guest loading the save of the morning after the host's wedding is not given the host's wedding photo")
+
+
 def restart_keep_engine(world, slot):
     game = world.start(slot)
     game.feature = Driver(game)
@@ -1547,6 +1673,8 @@ def main():
     test_new_guest_and_deltas()
     test_returning_guest_identities_and_slots()
     test_gift_facts_are_the_players()
+    test_wedding_and_family_plans_are_the_players()
+    test_break_up_choice_is_the_players()
     test_migration_from_core_only_record()
     test_crash_between_checkpoints()
     test_progress_answers_survive_a_drop()
@@ -1563,6 +1691,7 @@ def main():
     test_restore_failure_is_contained()
     test_missed_wedding_is_held_the_next_day()
     test_guest_load_skips_the_hosts_wedding()
+    test_guest_load_skips_the_hosts_wedding_photo()
     print("ALL PASS")
 
 
