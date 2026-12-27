@@ -267,11 +267,15 @@ function mistrimulti_dg_run_event(player, data, ctx) {
     return true;
 }
 
-// game.new_day: a day's mines are over; the next entry starts a new run.
+// game.new_day: a day's mines are over; the next entry starts a new run. Not under a guest that is inside already: every
+// game runs its own new_day() when its player leaves the end-of-day screens, so a guest can wake and walk into the mines
+// before the host's day starts (docs/SYNC-CLOCK.md). That run ends like any other, once the mine is empty.
 function mistrimulti_dg_new_day(ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
-    if (r.mode == "host") mistrimulti_dg_new_run(d);
+    if (r.mode != "host") return;
+    for (var i = 1; i < 8; i++) if (d.at[i] != undefined) return;
+    mistrimulti_dg_new_run(d);
 }
 
 // The host sends the run to a game that joined, and forgets where a game that left was.
@@ -385,7 +389,11 @@ function mistrimulti_dg_build_begin(ctx) {
             mistrimulti_dg_special_enter(d, flr);
             return;
         }
-        if (level[$ "is_side_room"] == true || (level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)) return;
+        if (level[$ "is_side_room"] == true || (level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)) {
+            // the player's own room, but still inside the run
+            mistrimulti_dg_special_enter(d, flr);
+            return;
+        }
         d.f = flr;
         d.st = "build";
         d.key = mistrimulti_dg_floor_key(d.my_run, flr);
@@ -396,8 +404,9 @@ function mistrimulti_dg_build_begin(ctx) {
     }
 }
 
-// A seal room, the priestess's quarters or Seridia's chamber: static rooms with no monsters and no record. The host
-// is only told that this player is still inside the run, so the run does not end under a player who stays there.
+// A seal room, the priestess's quarters or Seridia's chamber (static rooms with no monsters and no record), or a room of the
+// run this game does not share (a side room). The host is only told that this player is still inside the run, so the run
+// does not end under a player who stays there.
 function mistrimulti_dg_special_enter(d, flr) {
     d.sp = flr;
     mistrimulti_dg_special_send(d, false);
@@ -624,8 +633,12 @@ function mistrimulti_dg_request(from, data, ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
     var refuse = { ok: false };
-    if (r.mode != "host" || !is_struct(data) || !is_string(data[$ "o"]) || !mistrimulti_dg_ok(d) || !mistrimulti_dg_int(from, 0, 7)) return refuse;
-    if (from > 0 && !(is_struct(r.peers[from]) && r.peers[from][$ "active"] == true)) return refuse;
+    if (r.mode != "host" || !is_struct(data) || !is_string(data[$ "o"]) || !mistrimulti_dg_int(from, 0, 7)) return refuse;
+    // The mines switched themselves off here (too many errors): every game plays its floors by its own rules.
+    if (!mistrimulti_dg_ok(d)) return { ok: false, o: data.o, off: true };
+    // Presence ("here") also counts from a frame sent during a room change, which is not active for a second (Boot's room
+    // settling): leaving a floor and arriving in a seal or side room are announced by the room-build hook, exactly then.
+    if (from > 0 && !(is_struct(r.peers[from]) && (r.peers[from][$ "active"] == true || data.o == "here"))) return refuse;
     var res = refuse;
     try {
         var o = data.o;
@@ -911,6 +924,11 @@ function mistrimulti_dg_reply(from, res, ctx) {
             } else if (d.f >= 0 && d.st == "live") {
                 mistrimulti_dg_rejoin(d, false);
             }
+            return;
+        }
+        if (res[$ "off"] == true) {
+            // the host's mines are switched off: this floor is this game's own
+            if (d.f >= 0) mistrimulti_dg_unsync(d);
             return;
         }
         var o = res[$ "o"];
