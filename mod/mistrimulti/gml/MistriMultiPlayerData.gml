@@ -41,11 +41,16 @@ function mistrimulti_player_menu_items() {
 }
 
 // A record taken now would be wrong, so none is taken and the host's last one stays: a menu holds items (the record would miss
-// them), or a donation is unanswered (the host may have taken the items out of the stored record; this one still has them).
+// them), or a donation or a seal offering is unanswered (the host may have taken the items out of the stored record; this one
+// still has them).
 function mistrimulti_player_items_unsettled() {
     var r = __mistrimulti_runtime();
     var mm = r[$ "museum"];
     if (is_struct(mm) && mm.stream == r.ev.stream && mm.pending != "") return true;
+    var sl = r[$ "seals"];
+    if (is_struct(sl) && sl.stream == r.ev.stream) {
+        for (var i = 0; i < array_length(sl.offers); i++) if (sl.offers[i].ask || sl.offers[i].id != undefined) return true;
+    }
     return array_length(mistrimulti_player_menu_items()) > 0;
 }
 
