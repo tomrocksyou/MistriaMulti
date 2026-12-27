@@ -118,6 +118,7 @@ function __mistrimulti_ranch_reset(rc) {
     rc.use = undefined;       // the item being used this frame
     rc.world_known = undefined;
     rc.world_defer = undefined;
+    rc.hu_due = 0;            // host: a house upgrade a guest bought while the host stood in the house, made when it leaves
     rc.pet_known = false;
     rc.photo_keys = {};       // index in DATE_PHOTOS -> { e, key } (see "date photos")
     rc.photo_out = undefined; // guest: a photo being hung whose picture is still being sent { data, item, until }
@@ -759,6 +760,7 @@ function __mistrimulti_ranch_host_tick(r, rc) {
     if (rc.n mod 10 == 0) __mistrimulti_ranch_watch_own(rc);
     if (rc.n mod 40 == 15) __mistrimulti_ranch_ledger_check(rc);
     if (rc.n mod 10 == 5) __mistrimulti_ranch_picks_check(rc);
+    if (rc.n mod 10 == 0) __mistrimulti_ranch_house_due(rc, false);
     if (r.mask == 0) return;
     __mistrimulti_photo_queue_tick(rc);
     if (array_length(rc.snaps) > 0 && __mistrimulti_ranch_snapshot(rc, rc.snaps[0])) array_delete(rc.snaps, 0, 1);
@@ -1415,6 +1417,8 @@ function mistrimulti_ranch_save_guard(ctx) {
     if (!r.enabled || r.mode != "host" || r.world_path == "") return undefined;
     try { __mistrimulti_photo_return(__mistrimulti_ranch(), undefined); }
     catch (e) { __mistrimulti_ranch_warn("A date photo on its way could not be kept: " + string(e)); }
+    try { __mistrimulti_ranch_house_due(__mistrimulti_ranch(), true); }
+    catch (e) { __mistrimulti_ranch_warn("A house upgrade could not be built before the save: " + string(e)); }
     try { save_text_file(r.world_path + "/ranch.json", json_stringify({ v: 1, day: total_days(), pool: __mistrimulti_ranch().pool })); }
     catch (e) { __mistrimulti_ranch_warn("The barn products could not be saved."); }
     return undefined;
@@ -2822,7 +2826,7 @@ function __mistrimulti_ranch_do_factory(rc, d, from) {
 // ---- the world record: expansion, house, floors, machines, pet ------------------------------------------------------
 
 function __mistrimulti_ranch_world_record() {
-    var rec = { fx: FARM_EXPANDED == true, hu: DECOR.size_upgrade, uf: DECOR.upper_floor == true, hv: DECOR.variant,
+    var rec = { fx: FARM_EXPANDED == true, hu: __mistrimulti_ranch_house_size(__mistrimulti_ranch()), uf: DECOR.upper_floor == true, hv: DECOR.variant,
         dc: {}, fa: [], pet: { u: false } };
     for (var i = 0; i < LocationId.LEN; i++) {
         if (!is_home_location(i)) continue;
@@ -2988,6 +2992,19 @@ function __mistrimulti_ranch_watch_world(rc) {
     }
 }
 
+// Host: the house size it has, counting an upgrade bought for it that is not built yet.
+function __mistrimulti_ranch_house_size(rc) {
+    return max(DECOR.size_upgrade, rc.hu_due);
+}
+
+// Host: the game rebuilds the house only when the room starts (Decor.gml setup_room, on_room_start), and upgrades it only from
+// the carpenter's shop, never with the player inside (obj_ryis_store.gml). An upgrade a guest bought while the host stands in
+// the house is built when the host has left it, or before the host's save (now) so that the save holds what was paid for.
+function __mistrimulti_ranch_house_due(rc, now) {
+    if (rc.hu_due <= DECOR.size_upgrade || (!now && is_home_location(CURRENT_LOCATION_ID))) return;
+    DECOR.apply_house_upgrade(GRIDS[LocationId.PlayerHome], rc.hu_due);
+}
+
 // Host: accept the change only if it is the very next step of what the host has.
 function __mistrimulti_ranch_do_world(rc, d) {
     var w = d[$ "w"];
@@ -2995,10 +3012,11 @@ function __mistrimulti_ranch_do_world(rc, d) {
         if (FARM_EXPANDED == true) return __mistrimulti_ranch_no("already");
         expand_farm();
     } else if (w == "hu") {
-        if (!__mistrimulti_ranch_int(d[$ "v"], 1, HomeUpgrade.LEN - 1) || d.v != DECOR.size_upgrade + 1) return __mistrimulti_ranch_no("already");
-        DECOR.apply_house_upgrade(GRIDS[LocationId.PlayerHome], d.v);
+        if (!__mistrimulti_ranch_int(d[$ "v"], 1, HomeUpgrade.LEN - 1) || d.v != __mistrimulti_ranch_house_size(rc) + 1) return __mistrimulti_ranch_no("already");
+        rc.hu_due = d.v;
+        __mistrimulti_ranch_house_due(rc, false);
     } else if (w == "uf") {
-        if (DECOR.upper_floor == true || DECOR.size_upgrade != HomeUpgrade.LargeWestEast) return __mistrimulti_ranch_no("already");
+        if (DECOR.upper_floor == true || __mistrimulti_ranch_house_size(rc) != HomeUpgrade.LargeWestEast) return __mistrimulti_ranch_no("already");
         DECOR.upper_floor = true;
     } else if (w == "hv") {
         if (!__mistrimulti_ranch_int(d[$ "v"], 0, HomeVariant.LEN - 1) || d.v == DECOR.variant || DECOR.upper_floor != true) return __mistrimulti_ranch_no("already");
