@@ -77,7 +77,7 @@ work inside closures), so they happen locally and the guest's tick notices the d
 | The farm expansion, while the host stands on the farm | applied at once; the host's view is widened as the game's own "farm expand" command does (`Camera.gml` sets the bound only when the room starts). The new ground tiles show when the host enters the farm again |
 | Host refuses (already sold, expecting, already bought) | the sale's gold is taken back, or the purchase (gold and items) is given back, **once**, from the cost the game's data defines |
 | Answer lost because the host restarted, or forgotten (`expired`) | a sale waits for the first complete snapshot of the host after the answer: if the animal is still there the sale did not happen and the gold is taken back; if it is gone, it stands. An expired answer was applied (the host sold it, or refused it and kept it), so the animal stops being watched at once: before this the guest still had it in its copy of the host's state, took the gold back straight away, asked the sale again (refused as gone) and took the gold back a second time. Test: `test_sale_with_expired_answer` |
-| Never decided: the connection was cut, the answer was lost, or the host had counted the player out for a moment (`not_in_world`) | the action is asked again (up to 30 times, a second apart) until the host decides; meanwhile host records keep this player's pet and typed name. Found in the game: a pet made during a 15 s outage was lost on both sides. Kept through a new session of the guest only for the world (the host frame's world key) and the day it was made in: a guest that left for the title screen and came back days later, or joined another world, does not replay an old rename, move or pet |
+| Never decided: the connection was cut, the answer was lost, or the host had counted the player out for a moment (`not_in_world`) | the action is asked again (up to 30 times, a second apart) until the host decides; meanwhile host records keep this player's pet and typed name. Found in the game: a pet made during a 15 s outage was lost on both sides. The farm pet's "petted" flag (in the world record) is kept the same way, while the host's last record said not petted or the pet is being asked, and through a new session of the guest; before this every world record overwrote it (`test_farm_pet_petted_during_an_outage`). Kept through a new session of the guest only for the world (the host frame's world key) and the day it was made in: a guest that left for the title screen and came back days later, or joined another world, does not replay an old rename, move or pet |
 | A move asked again after someone else moved the animal (another player, or the host meanwhile) | refused like a daycare move: the move names where the guest saw the animal (`f`), the later move stands and the guest's animal goes back where the host has it |
 | Host state arrives before the guest's tick noticed | the changes are reported first (`watch` runs before every barn and world message is applied), and an animal in a pending sale is not recreated |
 
@@ -281,7 +281,7 @@ python3 tests/mutate_daycare.py        # seventeen daycare rules broken in turn
 `tests/ranch_fake.py` is the stand-in for the game (animals, barns, a farm grid, house decor, a pet, apiaries, an
 inventory), one per simulated game; the GML runs unmodified in `tests/gml_subset.py` over the simulated helpers and lossy
 network (5 to 20 % loss, duplicates, jitter) with one host and two guests. The tests cover: snapshot and changes,
-rejoin, a guest away for 14 s, host restart (an unanswered feed, an unanswered sale, placements of the lost session), undecided
+rejoin, a guest away for 14 s, host restart (an unanswered feed, an unanswered sale, placements of the lost session), a sale whose answer expired, undecided
 actions of an earlier day or another world not replayed, a move asked again after a later move,
 payment exactly once under loss and duplication and under races (feed, adoption, sale, expansion, house upgrade,
 placement on one tile, a machine), refusals that cost nothing, products pooled/collected once/kept across a save, pet, treat
@@ -292,7 +292,7 @@ a site from the save removed at the host's crafting table (`test_site_from_the_s
 while the host is inside (`test_house_upgrade_bought_while_the_host_is_inside`), the expansion while the host is on the farm
 (`test_expansion_bought_while_the_host_is_on_the_farm`),
 room rules, the single-player no-op, and hostile requests and records (about forty malformed requests, bad and forged
-state: no change and no exception). `python3 tests/mutate_ranch.py` breaks 26 rules of the GML in turn (charge twice,
+state: no change and no exception). `python3 tests/mutate_ranch.py` breaks 30 rules of the GML in turn (charge twice,
 no refund, no veto, no price check, no room check, no beads, the guest's perks ignored, a rename, a cosmetic or a festival ribbon not reported, ...)
 and requires the tests to notice each one.
 What the tests cannot show is the real game: everything they run against is the faked part.
