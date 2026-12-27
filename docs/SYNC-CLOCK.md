@@ -26,7 +26,10 @@ Nothing here has run in the real game yet. The tests run the GML against a stubb
 
 The host keeps W in its clock state (`r.clock.w`, game seconds since midnight, 6 am = 21600, 2 am = 93600):
 
-- **Alone** (no guest has entered the world), W simply follows the host's clock and the mod changes nothing.
+- **Alone** (no guest has entered the world, or all of them left), W follows the host's clock and the mod changes nothing,
+  except that W never goes back: a host that was paused (a menu, its window out of focus) while the others played and is
+  then left alone by a drop jumps to W when it is free, as it would with company. Before, W fell back to the host's
+  stopped clock and a guest back from the drop saw its own clock stand still until W had caught up.
 - **With guests**, W advances in real time at the host's day speed (`86400 / (MINUTES_PER_DAY * 60)` game seconds per
   real second, measured with `get_timer`) while *any* player's clock runs: the host's own (not paused, not stopped,
   awake) or a guest's, from its `clock_report`. W stops at 2 am. It does not advance per host frame: the guests
@@ -114,6 +117,7 @@ hides a node. The nodes are rebuilt if the game rebuilt ANCHOR.
 | Case | Behaviour |
 | --- | --- |
 | Cancel | "Get up" (or Back) in the waiting popup: state back to `awake`, the counter drops. Not possible after `eod`. |
+| Disconnect while the host is paused | The host, alone, keeps W where it was; it jumps there when free. Back, the guest's clock waits only for the time it played alone. |
 | Disconnect while others sleep | The host stops counting the player when its helper expires it (10 s). If everyone else is asleep the day ends. Back with the same session, the player is one day behind and ends that day when free. |
 | A guest's host disappears while the guest is held | After 30 s alone the guest's held day ends locally (no save); the warning then asks to rejoin. |
 | Late join during a vote | The newcomer counts as soon as it has entered the world, so the day waits for them. It arrives at the saved time (6 am) and jumps to W. |
@@ -242,6 +246,8 @@ the end-of-day menu with a Next Day delay, `new_day` and the host save. Scenario
   mid-vote and the guests' state is kept, guest clocks never go back.
 - `test_host_frame_drops`: 20 host room loads of 0.4 s each (the host's game frozen) leave the clocks within 150 game
   seconds of each other.
+- `test_guest_drop_while_host_paused`: the host sits in a menu while the guest plays, the guest drops past the 10 s
+  expiry and comes back: its clock runs on (it waits only for the seconds it played alone) and the host jumps to W.
 - `test_clock_untrusted_input`: malformed or forged clock, vote, weather, report and sleep data is ignored.
 
 Every scenario checks that no clock ever went backwards within a day, `new_day` ran exactly once per game and
