@@ -65,6 +65,10 @@ MUTATIONS = [
      ["test_heart_requests_are_personal"]),
     ("the random pool is not filtered", "        for (var i = 0; i < array_length(names); i++) if (held[$ names[i]] != true) array_push(kept, names[i]);",
      "        for (var i = 0; i < array_length(names); i++) array_push(kept, names[i]);", ["test_random_play_under_faults", "test_one_board_for_everyone"]),
+    ("the day's pick reads the host's quest log only", "        __mistrimulti_rb_lend(b, done);\n        return value;", "        return value;",
+     ["test_follow_up_request_after_another_players_request"]),
+    ("the other players' done requests stay in the host's quest log after the pick",
+     "    try { __mistrimulti_rb_unlend(__mistrimulti_rb()); }", "    try { }", ["test_follow_up_request_after_another_players_request"]),
 ]
 
 original = RB.read_text(encoding="utf-8")

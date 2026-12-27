@@ -751,6 +751,10 @@ def test_follow_up_request_after_another_players_request():
     new_day(world, 4)
     assert "fetch_next" not in host_board(world) and "fetch_a" not in host.completed and "fetch_next" not in host.completed
     check(world, "follow-up done")
+    host.create_request_board(4)                          # the pick alone, before any tick: its own end gives the quests back
+    assert "fetch_a" not in host.completed and "fetch_next" not in host.completed, host.completed
+    settle(world)
+    check(world, "follow-up rebuilt")
     clean(world, "follow-up")
     print("PASS: a request that needs another one done appears for the world when any player did that one")
 

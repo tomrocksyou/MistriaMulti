@@ -42,6 +42,7 @@ function mistrimulti_requests_register_events() {
 
 function mistrimulti_requests_register_hooks() {
     mmapi_filter("request_board.fetch_pool", mistrimulti_requests_fetch_pool);
+    mmapi_on("request_board.fetch_pool_ready", mistrimulti_requests_pool_ready);
 }
 
 // Per world session (the event stream changes when the game enters a world).
@@ -50,7 +51,7 @@ function __mistrimulti_rb() {
     var b = r[$ "requests"];
     if (!is_struct(b) || b.stream != r.ev.stream) {
         b = { stream: r.ev.stream, board: undefined, v: 0, src: "", list: undefined, shown: [], ledger: undefined,
-            pending: {}, asks: {}, snaps: array_create(8, false), dirty: false, resync: false, refused: 0, hearts: undefined };
+            pending: {}, asks: {}, snaps: array_create(8, false), dirty: false, resync: false, refused: 0, hearts: undefined, lent: [] };
         r.requests = b;
     }
     return b;
@@ -208,8 +209,9 @@ function __mistrimulti_rb_ledger_set(b, q, uid) {
 }
 
 // Every request some player holds: taken through the board (ledger), active or done in the host's quest log, active or done in
-// any player's stored progress record (players who are away count too).
-function __mistrimulti_rb_held(b) {
+// any player's stored progress record (players who are away count too). `done`, when given, gets the quests the other players'
+// records have done.
+function __mistrimulti_rb_held(b, done = undefined) {
     var r = __mistrimulti_runtime();
     var held = {};
     var ledger = __mistrimulti_rb_ledger(b);
@@ -230,8 +232,14 @@ function __mistrimulti_rb_held(b) {
         if (!is_struct(quests)) continue;
         var active = quests[$ "active"];
         if (is_array(active)) for (var j = 0; j < array_length(active); j++) if (is_struct(active[j]) && __mistrimulti_rb_name(active[j][$ "name"])) held[$ active[j].name] = true;
-        var done = quests[$ "done"];
-        if (is_array(done)) for (var j = 0; j < array_length(done); j++) if (__mistrimulti_rb_name(done[j])) held[$ done[j]] = true;
+        var finished = quests[$ "done"];
+        if (is_array(finished)) {
+            for (var j = 0; j < array_length(finished); j++) {
+                if (!__mistrimulti_rb_name(finished[j])) continue;
+                held[$ finished[j]] = true;
+                if (done != undefined) done[$ finished[j]] = true;
+            }
+        }
     }
     return held;
 }
@@ -273,22 +281,56 @@ function __mistrimulti_rb_filter(b, names) {
 
 // request_board.fetch_pool (host): the requests some player holds leave the random pool before the game picks the day's
 // requests, so the day still gets its full number of random requests.
+//
+// Some random requests need another one done first (request_board.toml, completed_quest: request_for_uncommon_bait after
+// request_for_common_bait, the rare bait after the uncommon one, the uncommon and rare pheromones likewise, golden duck mayonnaise
+// after duck mayonnaise, beet soup after Tali's beet soup challenge). The game checks that against the local quest log only
+// (Requirements.gml), so the follow-up of a request a guest did would never reach the world's board, and nobody can do the first
+// one again (it is held): the chain would stop for the world. For the pick, the host's completed set also holds the personal
+// quests the other players' records have done; request_board.fetch_pool_ready, emitted by the same create_request_board call
+// right after the pick, takes them out again (and the next tick, should that event not come). They are held, so the pick
+// leaves them out anyway.
 function mistrimulti_requests_fetch_pool(value, ctx) {
     var r = __mistrimulti_runtime();
     try {
         if (!r.enabled || r.mode != "host" || !is_struct(value) || ARI == undefined || !r.player_ready) return undefined;
         var pool = value[$ "random_pool"];
         if (pool == undefined) return undefined;
-        var held = __mistrimulti_rb_held(__mistrimulti_rb());
+        var b = __mistrimulti_rb();
+        var done = {};
+        var held = __mistrimulti_rb_held(b, done);
         var kept = [];
         var names = __mistrimulti_rb_names(pool);
         for (var i = 0; i < array_length(names); i++) if (held[$ names[i]] != true) array_push(kept, names[i]);
         value.random_pool = ListFromArray(kept);
+        __mistrimulti_rb_lend(b, done);
         return value;
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_requests_pool", "mistrimulti", "The request pool could not be filtered: " + string(e));
     }
     return undefined;
+}
+
+function __mistrimulti_rb_lend(b, done) {
+    __mistrimulti_rb_unlend(b);
+    var names = struct_get_names(done);
+    for (var i = 0; i < array_length(names); i++) {
+        var q = names[i];
+        if (!__mistrimulti_rb_takeable(q) || QUEST_LOG.completed.contains(q)) continue;
+        QUEST_LOG.completed.insert(q);
+        array_push(b.lent, q);
+    }
+}
+
+function __mistrimulti_rb_unlend(b) {
+    for (var i = 0; i < array_length(b.lent); i++) QUEST_LOG.completed.remove(b.lent[i]);
+    b.lent = [];
+}
+
+// request_board.fetch_pool_ready (every game; only the host lends).
+function mistrimulti_requests_pool_ready(ctx) {
+    try { __mistrimulti_rb_unlend(__mistrimulti_rb()); }
+    catch (e) { mmapi_warn_rate_limited("mistrimulti_requests_lent", "mistrimulti", "The day's request pick could not be closed: " + string(e)); }
 }
 
 // ---- host: claims ------------------------------------------------------------------------------------------------------------
@@ -512,6 +554,7 @@ function mistrimulti_requests_tick() {
     if (!r.enabled || ARI == undefined || !r.player_ready || r.character_pending || QUEST_LOG == undefined || REQUEST_BOARD == undefined) return;
     try {
         var b = __mistrimulti_rb();
+        if (array_length(b.lent) > 0) __mistrimulti_rb_unlend(b);
         var menu = __mistrimulti_rb_menu_open();
         if (r.mode == "host") {
             if (!__mistrimulti_rb_open(b)) return;
