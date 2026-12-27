@@ -73,8 +73,9 @@ function __mistrimulti_ct_locate(node) {
 }
 
 function __mistrimulti_ct_chest(key, loc, node, size, host) {
+    // eod: the game's own end of day changes it (the sale empties a shipping bin, Monday fills the Lost and Found).
     var c = { k: key, loc: loc, node: node, size: size, rev: host ? 0 : -1, synced: host, hot: 0, open_at: -100000,
-        bin: node.prototype.interaction_chest[$ "shipping_bin"] == true,
+        eod: node.prototype.interaction_chest[$ "shipping_bin"] == true || node[$ "lost_and_found"] == true,
         base: array_create(size, undefined), seen: array_create(size, 0), hold: array_create(size, false), wait: array_create(size, false) };
     for (var i = 0; i < size; i++) {
         var slot = node.inventory.slot(i);
@@ -102,6 +103,22 @@ function __mistrimulti_ct_index(ct) {
         chests[$ where.key] = is_struct(old) && old.node == node && old.size == size ? old
             : __mistrimulti_ct_chest(where.key, where.loc, node, size, r.mode == "host");
         array_push(keys, where.key);
+    }
+    // The Lost and Found in town is one box for everybody too, but no furniture node: a storage menu on LOST_AND_FOUND, which
+    // the game fills on Mondays with the items left on the ground. Found in the tests: a guest's box was its copy of the host's
+    // save, and the host's items in it could be taken a second time.
+    if (LOST_AND_FOUND != undefined && array_length(keys) < MISTRIMULTI_CT_CHESTS) {
+        if (!is_struct(ct[$ "lf"]) || ct.lf.inventory != LOST_AND_FOUND) {
+            ct.lf = { inventory: LOST_AND_FOUND, prototype: { interaction_chest: {} }, lost_and_found: true };
+        }
+        var lf_key = string(LocationId.Town) + ":lost_and_found";
+        var lf_size = LOST_AND_FOUND.size();
+        var lf_old = ct.chests[$ lf_key];
+        if (lf_size >= 1 && lf_size <= MISTRIMULTI_CT_SLOTS && !struct_exists(chests, lf_key)) {
+            chests[$ lf_key] = is_struct(lf_old) && lf_old.node == ct.lf && lf_old.size == lf_size ? lf_old
+                : __mistrimulti_ct_chest(lf_key, LocationId.Town, ct.lf, lf_size, r.mode == "host");
+            array_push(keys, lf_key);
+        }
     }
     ct.chests = chests;
     ct.keys = keys;
@@ -822,11 +839,12 @@ function __mistrimulti_ct_collect(ct) {
                     __mistrimulti_ct_resync(c);
                 }
             } else if (sleeping) {
-                // The end-of-day sequence empties this game's copy of every shipping bin on its own; that is not the
-                // player's move. The host sells the bins (once, into the shared wallet) and decides what they hold.
+                // The end-of-day sequence empties this game's copy of every shipping bin on its own (and fills the Lost and
+                // Found on Mondays); that is not the player's move. The host sells the bins (once, into the shared wallet),
+                // fills its box and decides what they hold.
                 c.base[i] = st;
                 c.seen[i] = slot.updates;
-                if (c.bin) emptied = true;
+                if (c.eod) emptied = true;
             } else {
                 array_push(dirty, { i: i, pre: c.base[i], now: st, u: slot.updates });
             }
@@ -920,7 +938,7 @@ function __mistrimulti_ct_apply_pack(c, data) {
         var s = states[j];
         // A slot with a request in flight takes the host's answer from that request's result. A bin that this game's end of
         // day just emptied is not an edit of the player: the host's state replaces it as it is.
-        var ref = c.bin && __mistrimulti_ct_sleeping() ? __mistrimulti_ct_state(c.node.inventory.slot(s.i)) : c.base[s.i];
+        var ref = c.eod && __mistrimulti_ct_sleeping() ? __mistrimulti_ct_state(c.node.inventory.slot(s.i)) : c.base[s.i];
         if (!c.hold[s.i] && !c.wait[s.i]) __mistrimulti_ct_reconcile(c, s.i, s.st, ref);
     }
     return true;

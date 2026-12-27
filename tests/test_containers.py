@@ -508,7 +508,7 @@ def test_chest_inside_a_building():
     # The barn is numbered differently in guest 1, yet the chest has the same key in every game.
     assert g1.dyn_grids and list(g1.dyn_grids) == [5] and list(host.dyn_grids) == [0]
     keys = [sorted(n.rt["ct"]["keys"]) for n in (host, g1, g2)]
-    assert keys[0] == keys[1] == keys[2] == ["0:10,10", "0:b64_52/4,4"], keys
+    assert keys[0] == keys[1] == keys[2] == ["0:10,10", "0:b64_52/4,4", "1:lost_and_found"], keys
     # Guest 1 is in the barn and takes from the chest; the host and guest 2 follow.
     world.games[1].feature.room = IN_ROOM
     ui_take(world.games[1], IN, 0, 4)
