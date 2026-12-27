@@ -40,6 +40,8 @@ MUTATIONS = [
     return is_real(v);''', ["test_hostile_input"]),
     ("snapshot not sent to joiner", '''    if (r.enabled && r.mode == "host" && joined) __mistrimulti_ranch_want_snapshot(__mistrimulti_ranch(), slot);''', '''    if (false) __mistrimulti_ranch_want_snapshot(__mistrimulti_ranch(), slot);''', ["test_furniture"]),
     ("room not checked", '''    return is_struct(peer) && peer[$ "room"] == room;''', '''    return true;''', ["test_room_rules"]),
+    ("the Animal Festival ribbon is not in the animal record", ''', ft: __mistrimulti_ranch_ribbon(a) };''', ''' };''', ["test_animal_festival_ribbon"]),
+    ("a guest's ribbon is not reported", '''            else if (__mistrimulti_ranch_ribbon(a) > (k[$ "ft"] ?? 0)) __mistrimulti_ranch_ask(rc, "ribbon:" + key''', '''            else if (false) __mistrimulti_ranch_ask(rc, "ribbon:" + key''', ["test_animal_festival_ribbon"]),
 ]
 
 original = GML.read_text()

@@ -1172,7 +1172,7 @@ def test_animal_festival_ribbon():
     for f in (host, g1, g2):
         assert f.find_animal(1001).festival_tier == 3 and f.find_animal(2001).festival_tier == 1, (
             f.find_animal(1001).festival_tier, f.find_animal(2001).festival_tier)
-    g2.find_animal(1001).festival_tier = 3             # next year: entered again by the other guest, second place this time
+    g2.find_animal(1001).festival_tier = 3             # next year, the other guest's entries: second place (the game keeps the best)
     g2.find_animal(2001).festival_tier = 2
     settle(world, 6000)
     for f in (host, g1, g2):

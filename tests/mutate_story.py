@@ -118,6 +118,12 @@ MUTATIONS = [
      ["test_guest_spouse_moves_in"]),
     ("a villager nobody can marry is moved in",
      [("        if (is_struct(kind) && kind[$ \"dateable\"] == false) continue;\n", "")], ["test_bad_registry_changes_nobody"]),
+    ("a festival's scenes count as world scenes",
+     [("    for (var i = 0; i < array_length(list); i++) if (__mistrimulti_story_quest_world(st, list[i])) return true;",
+       "    for (var i = 0; i < array_length(list); i++) if (QUESTS.get(list[i]) != undefined && QUESTS.get(list[i]).category == QuestCategory.Story) return true;")],
+     ["test_festival_scenes_are_the_players_own"]),
+    ("a new character starts with the host's first festival dates",
+     [("    if (st.festival_dates[$ name] == true) return true;\n", "")], ["test_new_character_without_the_hosts_festival_dates"]),
     ("Fridays use the ordinary roommate schedule",
      [("    if (CALENDAR.day_type() == Day.Friday) return \"Schedules/roommate_schedule_friday\";\n", "")],
      ["test_move_in_waits_while_the_player_looks"]),
@@ -140,6 +146,8 @@ PROGRESS_MUTATIONS = [
      ["test_sections_round_trip"]),
     ("a ledger with a level of zero is accepted",
      [(" || level < 1 || level > 1000000) return false;", " || level > 1000000) return false;")], ["test_validation"]),
+    ("a festival date partner comes back on any later day",
+     [(" || !partner_today ? undefined", " ? undefined")], ["test_festival_date_partner_is_for_its_day"]),
 ]
 
 PROGRESS_RUNNER = "import sys, test_progress as t\nfor n in sys.argv[1:]: getattr(t, n)()"

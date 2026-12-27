@@ -78,7 +78,7 @@ MUTATIONS = [
      "    if (mistrimulti_story_heart_scene(name)) return true;\n", "",
      ["test_heart_event_read_by_a_world_gate_is_not_inherited"]),
     (STORY, "story-quest romance scenes are dropped",
-     " && !__mistrimulti_story_quests_in(c.quest_to_start)\n", "\n",
+     " && !__mistrimulti_story_quests_in(st, c.quest_to_start)\n", "\n",
      ["test_romance_scene_filter"]),
     (STORY, "the filter is not lent to the progress records",
      "    r.story_new_character_scenes = mistrimulti_story_new_character_scenes;\n", "",
