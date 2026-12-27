@@ -556,6 +556,17 @@ function mistrimulti_story_kit_grant() {
             __mistrimulti_story_warn("The starter kit of scene " + covered[i] + " could not be given: " + string(e));
         }
     }
+    // The rest of the story so far is the new character's world too: what its scenes unlocked, a spell and the mana to cast it, which
+    // the game gives to whoever sees a scene, is the character's (the dragon story scenes are the only way to learn a spell). Their
+    // items and baths stay the past's: rewards are the claimer's.
+    var given = {};
+    for (var i = 0; i < array_length(covered); i++) given[$ covered[i]] = true;
+    var seen = MIST.scene_history.keys();
+    for (var i = 0; i < array_length(seen); i++) {
+        if (!CUTSCENES.contains_key(seen[i]) || given[$ seen[i]] == true) continue;
+        try { __mistrimulti_story_scene_spell(CUTSCENES.get(seen[i])); }
+        catch (e) { __mistrimulti_story_warn("The spell and mana of scene " + seen[i] + " could not be given: " + string(e)); }
+    }
     if (array_length(covered) > 0) mmapi_log_info("mistrimulti", "Starter kit given for: " + json_stringify(covered));
     return covered;
 }
