@@ -1675,6 +1675,29 @@ def test_view_requirements_the_mirror_cannot_break():
     print("PASS: held scene: a scene that needs a world fact to be true is held like any other")
 
 
+def test_dragonsworn_tablet_recipes_for_everybody():
+    # obj_seal_tablet.gml (Seal.Final): reading the Dragonsworn Tablet at its last step completes "the_dragonsworn_tablet", starts
+    # "breaking_the_final_seal" and teaches the reader the four Dragon Forge recipes that this next step needs ("Craft the
+    # necessary items at the Dragon Forge and offer them", quests/story_quests.toml). The tablet can be read only while the quest
+    # is at stage 0 or 2, so the players the mirror brings up to the finished quest can never learn them in their own game.
+    saves = {i: {**default_save(), "quests": {"arrival": 1, "the_dragonsworn_tablet": 2}} for i in range(3)}
+    world = make_world(61, saves=saves, loss=0.05, jitter=30)
+    wait_ready(world)
+    settle(world, 3000)
+    host, g1, g2 = nodes(world)
+    g1.fake.read_tablet()
+    settle(world, 8000)
+    for n in (host, g2):
+        assert stage_of(n, "the_dragonsworn_tablet") == "done" and stage_of(n, "breaking_the_final_seal") == 0
+        assert n.fake.known_recipes() == ["fang", "horn", "core", "powder"], \
+            f"player {n.slot} has the final seal to break but cannot forge its items: {n.fake.known_recipes()}"
+    for n in (host, g1, g2):
+        assert sorted(n.fake.recipe_popups) == [0, 1, 2, 3], (n.slot, n.fake.recipe_popups)
+    paid_once(host, g1, g2)
+    assert_clean(world)
+    print("PASS: the Dragon Forge recipes of the Dragonsworn Tablet reach every player once, not only its reader")
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     only = sys.argv[1:]
