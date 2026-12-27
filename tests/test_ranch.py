@@ -307,6 +307,12 @@ def test_cosmetic_set_by_a_guest():
     settle(world, 8000)
     looks = [f.find_animal(2001).cosmetic for f in (host, g1, g2)]
     assert looks == [None] * 3, looks
+    # One the host does not know (another version of the game) is refused: the host's goes back on and is not asked again.
+    g1.find_animal(2001).cosmetic = "crown"
+    settle(world, 4000)
+    looks = [f.find_animal(2001).cosmetic for f in (host, g1, g2)]
+    assert looks == [None] * 3, looks
+    assert world.games[1].node.call("mistrimulti_ranch_debug")["pending"] == 0
     assert_same_animals(world, "cosmetic")
     assert_clean(world)
     print("PASS: a cosmetic a guest puts on (or takes off) an animal is shared and stays")

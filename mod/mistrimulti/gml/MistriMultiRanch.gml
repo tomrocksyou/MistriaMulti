@@ -61,7 +61,7 @@ function __mistrimulti_ranch_carry(rc) {
             var ids = struct_get_names(rc.pending);
             for (var i = 0; i < array_length(ids); i++) {
                 var p = rc.pending[$ ids[i]];
-                if ((p.a == "pet" || p.a == "rename" || p.a == "move") && p.key != "" && is_struct(p[$ "d"])) carry[$ p.key] = { d: p.d, tries: 0 };
+                if ((p.a == "pet" || p.a == "rename" || p.a == "move" || p.a == "look") && p.key != "" && is_struct(p[$ "d"])) carry[$ p.key] = { d: p.d, tries: 0 };
             }
         }
         if (is_struct(rc[$ "known"])) {
@@ -405,7 +405,7 @@ function __mistrimulti_ranch_note(rc, a, bid) {
     var value = 0;
     try { value = a.sell_value(); }
     catch (e) { value = 0; }
-    rc.known[$ string(a.idx)] = { b: bid, n: a.name, p: a.has_been_pat == true, v: value };
+    rc.known[$ string(a.idx)] = { b: bid, n: a.name, p: a.has_been_pat == true, v: value, c: a.cosmetic ?? "" };
 }
 
 // Takes an animal out of its building without the side effects of a sale (no treat drops, no gold).
@@ -444,6 +444,7 @@ function __mistrimulti_ranch_upsert(rc, b, rec) {
             if (a.is_present() && a.instance == undefined) spawn_animal(a);
         }
         var typed = a.name;
+        var look = a.cosmetic;
         var petted = a.has_been_pat == true;
         // A change this player made that the watch has not reported yet: the last host state it knows differs from the animal.
         // Found in the game: a pet made while the connection was cut could not be asked (the event layer was down), and the
@@ -451,18 +452,22 @@ function __mistrimulti_ranch_upsert(rc, b, rec) {
         var k = rc.known[$ string(a.idx)];
         var new_name = is_struct(k) && typed != k.n;
         var new_pet = is_struct(k) && petted && !k.p;
+        var new_look = is_struct(k) && (look ?? "") != k.c;
         __mistrimulti_ranch_set_fields(a, rec);
         var host_name = a.name;
+        var host_look = a.cosmetic ?? "";
         var host_pet = a.has_been_pat == true;
         var keep_name = new_name || __mistrimulti_ranch_asking(rc, "rename:" + string(a.idx));
         var keep_pet = petted && (new_pet || __mistrimulti_ranch_asking(rc, "pet:" + string(a.idx)));
         if (keep_name) a.name = typed;              // the host has not seen the new name yet
         if (keep_pet) a.has_been_pat = true;        // nor this player's pet
+        if (new_look || __mistrimulti_ranch_asking(rc, "look:" + string(a.idx))) a.cosmetic = look;     // nor the cosmetic put on here
         __mistrimulti_ranch_note(rc, a, __mistrimulti_ranch_bid(b));
         // What is known is the host's state, so the watch still reports what the host has not seen.
         var kn = rc.known[$ string(a.idx)];
         if (new_name && host_name != typed) kn.n = host_name;
         if (new_pet && !host_pet) kn.p = false;
+        if (new_look && host_look != (look ?? "")) kn.c = host_look;
         return;
     }
     __mistrimulti_ranch_note(rc, a, __mistrimulti_ranch_bid(b));
@@ -795,6 +800,7 @@ function mistrimulti_ranch_request(from, data, ctx) {
         else if (a == "adopt") res = __mistrimulti_ranch_do_adopt(rc, data);
         else if (a == "sell") res = __mistrimulti_ranch_do_sell(rc, data);
         else if (a == "rename") res = __mistrimulti_ranch_do_rename(rc, data);
+        else if (a == "look") res = __mistrimulti_ranch_do_look(rc, data);
         else if (a == "move") res = __mistrimulti_ranch_do_move(rc, data);
         else if (a == "collect") res = __mistrimulti_ranch_do_collect(rc, data, from);
         else if ((a == "place" || a == "pick") && from != r.id && !mistrimulti_build_allowed(from)) res = { ok: false, why: "host_only" };
@@ -967,6 +973,17 @@ function __mistrimulti_ranch_do_rename(rc, d) {
     return { ok: true };
 }
 
+// A cosmetic put on (or taken off, "") in the guest's journal; any of the kind's cosmetics, as the game's popup offers.
+function __mistrimulti_ranch_do_look(rc, d) {
+    if (!__mistrimulti_ranch_int(d[$ "i"], 0, MISTRIMULTI_RANCH_I32) || !__mistrimulti_ranch_text(d[$ "c"], 48)) return __mistrimulti_ranch_no("bad_request");
+    var a = find_animal(d.i, false);
+    if (a == undefined || a.stable == undefined) return __mistrimulti_ranch_no("gone");
+    if (d.c != "" && !a.prototype.cosmetics.contains_key(d.c)) return __mistrimulti_ranch_no("bad_request");
+    a.cosmetic = d.c == "" ? undefined : d.c;
+    __mistrimulti_ranch_publish_animal(rc, a);
+    return { ok: true };
+}
+
 function __mistrimulti_ranch_do_move(rc, d) {
     if (!__mistrimulti_ranch_int(d[$ "i"], 0, MISTRIMULTI_RANCH_I32) || !__mistrimulti_ranch_text(d[$ "b"], 24)) return __mistrimulti_ranch_no("bad_request");
     // The daycare ("dc") is a place like a barn: in or out of it is a move (see the daycare section).
@@ -1103,7 +1120,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     if (p.key != "") struct_remove(rc.inflight, p.key);
     if (rc.busy == ctx.id) rc.busy = "";
     if (p.a == "pick") return __mistrimulti_ranch_pick_answer(rc, p, result, ctx);
-    var reported = p.a == "pet" || p.a == "rename" || p.a == "move";
+    var reported = p.a == "pet" || p.a == "rename" || p.a == "move" || p.a == "look";
     if (reported) mistrimulti_trace("ranch", "answer " + p.key + ": lost " + string(ctx.lost) + " expired " + string(ctx.expired)
         + " result " + (is_struct(result) ? json_stringify(result) : string(result)), 100);
     if (reported && p.key != "" && (ctx.lost || ctx.expired || !is_struct(result) || result[$ "why"] == "not_in_world")) {
@@ -1115,7 +1132,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
         // The host restarted or forgot the answer: nothing was charged. A sale is decided by the next snapshot.
         if (p.a == "sell") array_push(rc.unresolved, { i: p.i, g: p.g });
         else if (ctx.expired && p.a == "place" && (p.d[$ "t"] == "f" || p.d[$ "t"] == "b")) __mistrimulti_ranch_unsure_add(rc, p);
-        else if (p.a != "pet" && p.a != "rename" && p.a != "move" && p.a != "collect" && p.a != "world") __mistrimulti_ranch_say("The host did not confirm that.");
+        else if (!reported && p.a != "collect" && p.a != "world") __mistrimulti_ranch_say("The host did not confirm that.");
         mistrimulti_event_emit("ranch_resync", {}, 0);
         return true;
     }
@@ -1125,9 +1142,10 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     if (result[$ "ok"] != true) {
         // Refused: put back what the game already took, or take back what it already gave.
         if (p.a == "sell") ARI.modify_gold(-p.g);
+        else if (p.a == "look" && result[$ "why"] != "not_in_world") __mistrimulti_ranch_look_back(rc, p.d.i);
         else if (is_struct(p[$ "give"])) __mistrimulti_ranch_give(p.give);
         var text = __mistrimulti_ranch_why(result[$ "why"]);
-        if (text != "" && p.a != "pet" && p.a != "rename" && p.a != "move") __mistrimulti_ranch_say(text);
+        if (text != "" && !reported) __mistrimulti_ranch_say(text);
         return true;
     }
     if (p.a == "sell") {
@@ -1141,6 +1159,13 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     }
     __mistrimulti_ranch_reply_effects(rc, p, result);
     return true;
+}
+
+// Guest: a cosmetic the host refused. The host's one goes back on (asking again would be refused again).
+function __mistrimulti_ranch_look_back(rc, idx) {
+    var a = find_animal(idx, false);
+    var k = rc.known[$ string(idx)];
+    if (a != undefined && is_struct(k)) a.cosmetic = k.c == "" ? undefined : k.c;
 }
 
 // Guest: a placement the host applied whose answer expired from its cache (docs/EVENT-LAYER.md). Whether it was a yes is not
@@ -1239,6 +1264,8 @@ function __mistrimulti_ranch_watch_animals(rc) {
             }
             else if (a.name != k.n && string_length(a.name) >= 1 && string_length(a.name) <= MISTRIMULTI_RANCH_NAME_MAX) __mistrimulti_ranch_ask(rc, "rename:" + key, { a: "rename", i: a.idx, n: a.name }, {});
             else if (bid != k.b) __mistrimulti_ranch_ask(rc, "move:" + key, { a: "move", i: a.idx, b: bid, f: k.b }, {});
+            // The journal's cosmetic popup (AnimalMenu: selected_animal.cosmetic).
+            else if ((a.cosmetic ?? "") != k.c) __mistrimulti_ranch_ask(rc, "look:" + key, { a: "look", i: a.idx, c: a.cosmetic ?? "" }, {});
         }
     }
     __mistrimulti_ranch_watch_daycare(rc, seen);
