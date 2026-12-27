@@ -90,7 +90,11 @@ def test_refused_records():
     bad("unknown romance status", lambda r: r["relations"][0].update(status="married"))
     bad("partial status name", lambda r: r["relations"][0].update(status="dat"))
     bad("hearts over the limit", lambda r: r["relations"][0].update(hearts=1000001))
-    bad("gift item out of range", lambda r: r["relations"][1].update(gifts=[str(ITEMS)]))
+    bad("negative gift item", lambda r: r["relations"][1].update(gifts=[-1]))
+    bad("fractional gift item", lambda r: r["relations"][1].update(preferences=[1.5]))
+    bad("empty gift item name", lambda r: r["relations"][1].update(gifts=[""]))
+    bad("overlong gift item name", lambda r: r["relations"][1].update(gifts=["x" * 97]))
+    bad("gift item not a name or number", lambda r: r["relations"][1].update(preferences=[{}]))
     bad("gift flag not a bool", lambda r: r["relations"][0].update(gift=0))
     print("PASS: records with skills over their cap, wrong perk or spell tables, bad stats, inventory, armor or relations are refused")
 
@@ -368,6 +372,68 @@ def test_restore_on_a_later_day_is_rested():
     print("PASS: a record from an earlier day starts the new day with full health and stamina")
 
 
+# ---- the gift history is kept by item name, as the game's own save keeps it -----------------------------------------------------
+
+def hash_set(keys):
+    """The game's HashSet (HashSet.gml): a struct whose field names are the keys, so an ItemId reads back as a string ("1")."""
+    inner = list(dict.fromkeys(k if isinstance(k, str) else gml.gml_string(k) for k in keys))
+    return GStruct(keys=lambda: GArray(inner))
+
+
+def gift_game(gifts, preferences):
+    """holding_game() whose villagers have given and known gifts (HashSets of ItemIds), ready for restores."""
+    it, st = holding_game()
+    it.builtins["NPCS"] = GArray(GStruct(heart_points=0, gift_flag=False, talk_flag=False, times_spoken_today=0,
+                                         gifts_given=hash_set(gifts), known_gift_preferences=hash_set(preferences))
+                                 for _ in range(NPCS))
+    restorable(it, st)
+    it.builtins.update({"HashSetFromArray": hash_set, "item_id_to_string": lambda i: NAMES[int(i)]})
+    for field in it.call("mistrimulti_player_stat_fields"):
+        it.builtins["ARI"][field] = 10
+    st.bag.names[:] = ["hoe"]
+    return it, st
+
+
+def gift_keys(it, npc):
+    n = it.builtins["NPCS"][npc]
+    return list(n["gifts_given"]["keys"]()), list(n["known_gift_preferences"]["keys"]())
+
+
+def test_gift_history_is_saved_by_item_name():
+    """The game's own save keeps gifts_given and known_gift_preferences as item names (Npc.gml serialize: item_id_to_string;
+    deserialize: string_to_item_id_or_unknown), because ItemId numbers move when an update adds items. The record kept the
+    numbers, so after such an update a returning player's known likes (the gossip menu) and the 'every loved and liked gift
+    given' check (Requirements.gml AllNpcGiftsDiscovered) pointed at other items."""
+    it, st = gift_game(["1", "3"], ["3"])
+    rec = json.loads(checkpoints(it, st)[0])
+    assert (rec["relations"][0]["gifts"], rec["relations"][0]["preferences"]) == (["turnip", "pearl"], ["pearl"]), rec["relations"][0]
+    assert valid(it, rec) is True
+    # A game update adds an item before the turnip: the turnip is now 2 and the pearl 4. Another item was removed.
+    moved = ["hoe", "acorn", "turnip", "egg", "pearl", "unknown_item"]
+    it.builtins.update({"try_string_to_item_id": lambda s: moved.index(s) if s in moved else None,
+                        "ItemId": GStruct(LEN=len(moved), UnknownItem=5)})
+    it.builtins["ITEM_PROTOTYPES"].append(GStruct(max_stack=999))
+    rec["relations"][1]["gifts"].append("removed_item")
+    assert it.call("mistrimulti_player_restore", gml.from_json(rec)) is True, "an item that no longer exists refuses nothing"
+    assert gift_keys(it, 0) == (["2", "4"], ["4"]), gift_keys(it, 0)
+    assert gift_keys(it, 1) == (["2", "4"], ["4"]), "an item that no longer exists is left out: " + str(gift_keys(it, 1))
+    print("PASS: the gift history is saved by item name and finds the items again after an update moves their numbers")
+
+
+def test_gift_history_of_older_records_still_loads():
+    """Records written before the names hold the numbers (as strings, as HashSet.keys() gives them, or as numbers): they load as
+    before. A number past ItemId.LEN (an update removed items) is left out instead of making the whole record unreadable."""
+    it, st = gift_game([], [])
+    rec = json.loads(checkpoints(it, st)[0])
+    rec["relations"][0].update(gifts=["1", 3], preferences=["3"])
+    rec["relations"][1].update(gifts=["2", str(ITEMS + 3)], preferences=[ITEMS])
+    assert valid(it, rec) is True
+    assert it.call("mistrimulti_player_restore", gml.from_json(rec)) is True
+    assert gift_keys(it, 0) == (["1", "3"], ["3"]), gift_keys(it, 0)
+    assert gift_keys(it, 1) == (["2"], []), gift_keys(it, 1)
+    print("PASS: older records with numeric gift histories still load; numbers past the item table are left out")
+
+
 if __name__ == "__main__":
     test_valid_record()
     test_refused_records()
@@ -380,3 +446,5 @@ if __name__ == "__main__":
     test_restore_while_a_menu_holds_items()
     test_seal_tablet_offering_slots_hold_items()
     test_restore_on_a_later_day_is_rested()
+    test_gift_history_is_saved_by_item_name()
+    test_gift_history_of_older_records_still_loads()
