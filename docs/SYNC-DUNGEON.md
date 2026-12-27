@@ -38,7 +38,7 @@ still has to be checked there. The Farm package leaves the mines out on purpose 
 | Different floors | Independent: a record per (run, floor). Players on different floors never see each other (the mines' room key carries the run and floor, `mistrimulti_room_key()`). |
 | Projectiles | **Seen by everybody, real only where they were fired.** Every game puts its own monsters' projectiles in its peer frame; the others draw them as harmless pictures (section "Monster projectiles"). |
 | Monsters born on the floor | **Shared.** The sap's children are announced by the game whose copy split, added to the record by the host and spawned in every game (section "Monsters born on the floor"). |
-| Not shared | Side rooms (treasure, ritual), fish and bugs, ground patches (the shroom's hot patch, the sap's sticky patch) and items spawned after the floor was built. The game's own rules apply there. The arena floor **is** shared (below); the seal, priestess and Seridia rooms have nothing to share but keep the run alive. |
+| Not shared | Side rooms (treasure, ritual), fish and bugs, ground patches (the shroom's hot patch, the sap's sticky patch) and items spawned after the floor was built. The game's own rules apply there. The arena floor **is** shared (below); the seal, priestess and Seridia rooms have nothing to share but keep the run alive, and so do the side rooms. |
 
 ## The run
 
@@ -107,10 +107,11 @@ floor to the game's rules for the rest of the wait, so a player is never left wi
 ## Monsters
 
 ```text
-tool/spell hit --> combat.damage (filter): note the full damage, deal at most hp - 1       (so no copy dies by itself)
+tool/spell hit --> combat.damage (filter): note the full damage, deal at most hp - 1       (so no copy dies by itself;
+                                           at 1 health a quarter point, so a hit still shows)
 species step_end takes what it takes (a shell or an invulnerable phase takes nothing)
 next frame, monster.step_end: health below what was expected = damage taken
-        --> dg_act / hit { floor, monster key, max(health lost, noted damage) }
+        --> dg_act / hit { floor, monster key, noted damage if the species took what it was given, else health lost }
 host:   hp -= d. If hp <= 0 the monster is removed from the record and the reporter is the killer: { dead, k: slot }
 result to everybody: { hp } or { dead, k }
         every copy: hit_points = hp (at least 1)
@@ -124,6 +125,16 @@ result to everybody: { hp } or { dead, k }
 - **Damage over time** (venom) is reported by the same step hook; the tick that kills makes its reporter the killer.
 - **Hits the species ignores** (the mushroom's shell, aerial phases) are not reported, because the health did not change. The
   hook reports what the copy actually lost, not what was thrown at it.
+- **Species with their own damage rule.** A rock clod loses 1 to a sword whatever the sword's damage (only its own stones, fire
+  breath and instant kills hurt it fully: `obj_monster_clod.gml` step_end), a sap with hyper armor loses 1, a petrified cat twice
+  the hit (`obj_monster_sap.gml`, `obj_monster_cat.gml`). The filter notes both the hit's size and what it gave the species after the
+  cap. A copy that lost exactly what it was given takes hits as they come, so the full size counts (the cap may have kept some
+  back); a copy that lost something else applied its own rule, so what it lost counts. (The full size was counted for every hit
+  before, so a 16 hp clod died to two copper-sword blows instead of sixteen.) Left over: a clod at 2 health given 1 looks like a
+  species that takes hits as they come and dies to that blow, one blow early.
+- **The last health point.** A copy at 1 health has no whole point left under the cap, so a hit there is dealt as a quarter of
+  a point: the species takes it or ignores it as usual, and a hit it took kills (it was capped to 0 before, so a monster worn
+  down to exactly 1, say a 65 hp mite and a copper sword, could never be killed). The damage number of that last hit reads 0.25.
 - **Health shown elsewhere.** Every copy follows the host's health: when another player wounds the monster your copy's health
   drops (no flinch, no damage number), and it dies when the host says so.
 - Monsters born after the floor was captured (the sap's children) are added to the record: see "Monsters born on the floor".
@@ -258,6 +269,15 @@ monster disappears together and `arena_end` runs on each game. The reward chest 
 its own (gold or silver by its own roll, kept as the trapdoor's `linked_chest`) and its own `arena_end` scene opens it, so
 each player there gets a reward of their own.
 
+**Once a day.** The game offers the arena once a day: `create_dungeon_itinerary` leaves it out once `has_seen_arena_level_today`
+is set, and `DungeonRunner.on_room_start` sets it on the arena floor. The run's itinerary is drawn with the flag forced off (so
+it is the same for everybody), and a player can walk back into the run's arena (up the ladder and down again while another
+player keeps the run, or by the elevator) or meet another arena in the next run. A cleared arena ends again on arrival, so its
+chest paid on every visit. Now `dungeon.room_build_begin` reads the flag before the game sets it (`d.ar`): a player who had an
+arena today before this one still sees the fight end and the ladder open, but the chest the `arena_end` scene unlocks is shown
+open at once (`mistrimulti_dg_arena_step`, every frame), so its opening never ends in loot. A player who had no arena today
+still gets one reward, also on arriving at an arena the others cleared.
+
 ## Boss, seal and priestess floors
 
 Read from the scripts (1.0.8):
@@ -311,11 +331,11 @@ keeps a ladder at its own place (rare; the record says where the others go).
 | The same player comes back in the same run | Joins the run that is going on (the seed is the same, so the itinerary is the same); reconciles with the record: broken rocks stay broken, dead monsters stay dead, hurt monsters stay hurt. |
 | Everybody has left | After 5 s the run ends and the host sends a new one; the next entry gets other floors. |
 | The host leaves the mines, or goes to bed | Nothing changes: the record is in memory, and the host's own game is just another player. |
-| A guest cut off from the host | The grace period is 5 s (counted every frame by `mistrimulti_dungeon_step`: the bridge tick of the features stops while the guest's record session is paused); then the floor is unshared in that game (monsters become killable by themselves again). A short loss only delays results. On return (`on_gap`) the game asks for the record again. |
+| A guest cut off from the host | The grace period is 5 s (counted every frame by `mistrimulti_dungeon_step`: the bridge tick of the features stops while the guest's record session is paused); then the floor is unshared in that game (monsters become killable by themselves again). A short loss only delays results. On return (`on_gap`) the game asks for the record again. A longer loss that ends within the 20 s before the guest goes to the title (`MISTRIMULTI_GUESTSAVE_GRACE_LOST`, the same session resumes) takes the floor up again (`d.back`, `mistrimulti_dg_resume`): the game asks with `rj` as a game already inside the run, reconciles with the record (a monster it killed alone meanwhile comes back) and is met there again; a host that ended the empty run meanwhile and has not used its new one adopts the guest's run, and the guest founds the floor again. Before, the floor stayed the guest's own until the next one: the players did not see each other there, and every monster, rock and chest on it could be taken once on each side. |
 | The host game restarts | It knows nothing. Guests inside the mines see the new host (`on_peer`) and ask again with `rj`: a host nobody has used yet **adopts the run** the guests are in, the first of them founds each floor from what its room holds *now* (the dead stay dead), and the others reconcile. Requests in flight are reported lost by the event layer and are not replayed. |
 | A guest game restarts | A new event stream; it is a new player (a late arrival). |
 | The day changes | The host starts a new run, unless a guest is inside already (it woke before the host's `new_day()`); that run ends once the mine is empty. A guest still in the mines on the old day (held in a menu at 2 am while the host's 60 s timeout ended the day) keeps the run too, until it passes out. |
-| Player in a side room | That room is the game's own; the player is not "on" a shared floor, but is counted inside the run (`sp`), so the run does not end under it. |
+| Player in a side room (treasure, ritual) | That room is the game's own; the player is not "on" a shared floor, but is still in the run (`here` with `sp`, as in a seal room), so the run does not end under a player who is alone in the mines and stays there more than 5 s. Before, it did: the floor after the side room answered `stale`, and every floor below was that player's own, where nobody who came down later met it. |
 | The host's mines switch themselves off (40 errors) | The host answers every mines request with `off`: a guest arriving on a floor, or live on one, unshares it and plays it by the game's rules (it used to wait for a record for ever, its chests refused, or keep monsters only the host could let die). |
 
 ## Events
@@ -477,7 +497,7 @@ MMAPI hook pages. In order of risk:
   Pots and other things the hooks do not gate are not held.
 - **Seal, priestess and Seridia rooms** have no encounter to share (see "Boss, seal and priestess floors"): each player's tablet
   donations, altar items and cutscenes are their own, and the tablets' offerings are not shared. Only the run is kept alive.
-- **Side rooms** (treasure and ritual rooms, depending on perks) are per player.
+- **Side rooms** (treasure and ritual rooms, depending on perks) are per player; they only keep the run alive.
 - **Fish and bugs** in the mines are per player.
 - **Perks that affect combat** (`GenerousInDefeat`, `Treasured`, damage perks) work for the player who owns them, on their own
   copy; the host's accounting uses the damage reported, not the host's perks.
@@ -498,6 +518,8 @@ generator draws from the same `random_set_seed` the GML sets, so a missing or wr
 | seed matters | Floors are seeded from (run seed, floor); another floor gives another layout |
 | two players, one enemy | Health pooled; three simultaneous lethal blows give exactly one killer, one drop set, one xp award, one kill count; every copy removed; ladder scores equal everywhere; under 8 % loss and 6 % duplication |
 | poison and late hit | Venom is reported through the step hook and the lethal tick makes its reporter the killer; a hit the species ignores is not reported |
+| species' own damage | Sword blows on a clod cost it 1 each on every game, a petrified cat loses double; a blow worth the rest still kills once |
+| last health point | Two monsters worn down to exactly 1 health: a hit the species ignores costs nothing, a hit it takes kills, once, for the striker |
 | nodes | Rocks (chip, then break by two players at once: one yield), ore (refused with the weak pickaxe, taken with the better one), a chest, a herb and a dig site opened or taken by two players at once: one yield; a pot erased without the hooks is removed everywhere |
 | ladder | A floor cleared by three players has one ladder, in the same place everywhere; a second claimant is vetoed; a late arrival builds it where the record says |
 | floors apart, leave and rejoin | Three floors at once are independent and have distinct room keys; a player who leaves and returns finds the floor as it was; an empty mine ends the run and the next one is new |
@@ -513,12 +535,15 @@ generator draws from the same `random_set_seed` the GML sets, so a missing or wr
 | silent authority, hostile streams | 16 malformed entries and 8 malformed frames from the authority, a non-authority's claims: nothing moves, no errors; a partitioned authority is replaced within 5 s |
 | kills while following | A follower, another follower and the authority kill under 8 % loss and duplication: exactly one drop set per monster while copies are being moved |
 | arena floor | `DungeonImpl.Enemy` floors are a shared record; every monster killed once; the floor empties on every game |
+| arena reward once a day | Two players clear the arena: one reward each; a third with no arena today arrives later: its reward; one of the first two walks back in: the arena ends, the chest opens empty |
 | projectiles seen by everybody | 5 % loss: the authority's and a follower's shots are drawn by the two other games within 30 px of their track, with their sprite; nobody draws its own; an ended shot goes within 0.25 s; a game that leaves takes its ghosts along; a non-monster sprite is never sent; a volley of 30 sends at most 16 a frame |
 | hostile projectile streams | 14 malformed entries and 13 malformed frames (names of other sprites, unknown sprites, too many entries or names, no counter, another floor): no ghost, no error |
 | projectile failures stay contained | The projectile list raising in one game: after 3 failures the projectiles stop there, its ghosts go, the mines' error count stays 0 and a kill still resolves once |
 | monsters born on the floor | 8 % loss: a follower's sap splits into three children with keys of their own; every game and the record have them; a late arrival gets them; they follow the authority; four simultaneous killing blows: one drop set each, ladder scores equal and unchanged; a sap the host kills splits the same way; forged adds (unknown species, ranges, a living or a dead monster's place) refused |
 | children after a host restart | The floor re-founded by a guest keeps its children as children; the new host's game spawns them; a kill is once and scores nothing |
 | special rooms | Players inside a seal room keep the run for 12 s (longer than the empty-mine time), then go down and share the next floor; leaving the mines from a seal room is noticed; a restarted host adopts the run of a guest that is inside one, in several timings (the guest's announcement in the tick of its join is kept) |
+| side room keeps the run | A guest alone in the mines spends 12 s in a side room: the run lives, the floor after it is shared and the host meets the guest there; leaving the mines from a side room is noticed |
+| floor shared again after an outage | A guest cut off for 17 s (helper expiry, then the grace) plays its floor alone, then takes it up again when the host is back: live, the same room key, the same layout, a kill once; alone in the mines, the host takes the guest's run back and meets it there |
 | new day with a guest inside | A guest in the mines before the host's `game.new_day` keeps its run and floor; the host joins it there; an empty mine still gets a new run at the next day |
 | presence during room changes | With frames not active for a second after each room change: a guest that takes the elevator into a seal room, then side rooms, keeps the run alive; leaving the mines from a side room is told to the host and the empty mine ends the run |
 | host's mines switched off | A guest live on a floor and a guest arriving on one unshare it: its monsters die by themselves, its chest opens |
@@ -526,7 +551,7 @@ generator draws from the same `random_set_seed` the GML sets, so a missing or wr
 | a frozen host releases the hold | The copies stay at one hit point for the hold only; after it a monster dies and a chest opens by the game's rules |
 | an upload the host forgot | A founder whose slices are refused as gone founds the floor again |
 
-`python3 tests/mutate_dungeon.py` breaks the GML in 72 ways (a copy that may die by itself, a remote kill that pays, nobody credited,
+`python3 tests/mutate_dungeon.py` breaks the GML in 79 ways (a copy that may die by itself, a hit on the last health point capped to nothing, a species' own damage rule overridden, a second arena reward in a day, a side room that lets the run end, a floor never taken up again after an outage, a guest that keeps waiting for a host whose mines are off, a new day that ends the run of a guest inside, a monster or rock taken before live, a hold that never ends, a remote kill that pays, nobody credited,
 no seeding, no reconcile, no replay of results, a run that never ends, unchecked ranges, followers that do not move, a host that is not preferred, a frozen authority that is never replaced, an unbounded or non-rotating stream, an unshared arena, special rooms that are not announced, ghosts that are not drawn, moved or removed, any sprite name accepted, a projectile failure that switches the mines off, births not announced, children sharing a key or scoring for the ladder, a record that forgets which monsters are children, ...) and fails if any test still passes.
 
 The test driver models Boot's room settling (a game's frames say `active: false` for 60 ticks after a room change and the mines

@@ -86,6 +86,7 @@ class Mine:
         self.ladder = None
         self.ladder_alive = False
         self.reward_chest = None
+        self.arena = None             # the arena floor's fight: None, "ongoing" or "finished" (DungeonRunner.finished_enemy_floor)
         self.ladder_obj = S(x=0, y=0)
         self.player = S(x=40, y=40)
         self.in_mines = False
@@ -256,11 +257,27 @@ class Mine:
         self.ladder = (x, y)
         self.ladder_obj["x"], self.ladder_obj["y"] = x * 8, y * 8
 
-    def on_room_start(self):
-        """DungeonRunner.on_room_start: how many pieces the floor has and how many must fall."""
+    def on_room_start(self, impl=0):
+        """DungeonRunner.on_room_start: how many pieces the floor has and how many must fall. On an arena floor it also
+        writes the trapdoor's reward chest, locked (gold or silver by the game's own roll), and notes the day's arena."""
         total = len(self.monsters) * MONSTER_POINTS + sum(1 for n in self.nodes_ if n.get("ladder_candidate")) * OBJECT_POINTS
         self.runner["ladder_score_needed"] = max(1, int(total * (0.4 + 0.4 * self.rng.random())))
         self.runner["ladder_score"] = 0
+        if impl == 1:
+            renderer = S(image_speed=0, alive=True, sprite_index="opening", frames=0)
+            renderer["set_sprite"] = lambda spr: renderer.__setitem__("sprite_index", spr)
+            self.reward_chest = S(object_id=OBJ_ID["chest"], prototype=NODE_PROTOS[OBJ_ID["chest"]], top_left_x=0, top_left_y=0,
+                                  is_open=False, is_locked=True, renderer=renderer)
+            self.arena = "ongoing"
+            self.ari["has_seen_arena_level_today"] = True
+
+    def arena_end(self):
+        """Game.gml's step: the arena's last monster gone -> the arena_end scene opens the ladder, unlocks the reward chest and
+        opens it (Std.gml __setup_arena "chest_unlocked": breakable_open_chest)."""
+        if self.arena == "ongoing" and self.in_mines and not any(m.alive for m in self.monsters):
+            self.arena = "finished"
+            self.reward_chest["is_locked"] = False
+            self.open_chest(self.reward_chest)
 
     # -- entering and leaving, as the game's hooks see it ----------------------------------------------------------
     def enter_mines(self):
@@ -274,6 +291,7 @@ class Mine:
     def enter_floor(self, flr, side=False, impl=0):
         """on_dungeon_enter(): the floor's hooks around build_dungeon_room, then the runner's room start."""
         self.monsters = []
+        self.reward_chest, self.arena = None, None
         self.fresh_grid()
         self.ladder_alive = False
         self.ladder = None
@@ -286,11 +304,12 @@ class Mine:
         self.node.call("mistrimulti_dg_build_begin", ctx)
         self.build()
         self.node.call("mistrimulti_dg_floor_built", ctx)
-        self.on_room_start()
+        self.on_room_start(impl)
         self.raw = self.layout()
 
     def leave_mines(self):
         self.runner = None
+        self.reward_chest, self.arena = None, None
         self.monsters = []
         self.fresh_grid()
         self.set_location(HOME)
@@ -307,15 +326,16 @@ class Mine:
         return "dungeon:undefined" + self.node.call("mistrimulti_dg_room_suffix")
 
     # -- monsters (par_monster.gml and the species' step_end) -------------------------------------------------------
-    def strike(self, mon, damage, absorbed=False):
+    def strike(self, mon, damage, absorbed=False, take=None):
         """A tarball resolves against the monster's receiver: the combat.damage filter, then the species takes the damage
-        (unless it ignores the hit: a shell, a phase in which it cannot be hurt)."""
+        (unless it ignores the hit: a shell, a phase in which it cannot be hurt). `take` is a species' own rule for what a
+        tarball costs it (the rock clod's 1 a blow, a petrified cat's double)."""
         if not mon.alive:
             return
         tarball = S(damage=damage, alive=True)
         self.node.call("mistrimulti_dg_damage", tarball, S(parent_id=mon))
         if not absorbed:
-            mon["hit_points"] -= tarball["damage"]
+            mon["hit_points"] -= tarball["damage"] if take is None else take(tarball["damage"])
 
     def poison(self, mon, amount):
         mon["hit_points"] -= amount
@@ -330,6 +350,7 @@ class Mine:
             self.node.call("mistrimulti_dg_monster_step", mon)
             if mon.hit_points <= 0:
                 self.die(mon)
+        self.arena_end()
 
     def die(self, mon):
         """The Dying state and its poof: drops, essence and xp for this game's player, then the instance goes. A sap
@@ -429,7 +450,8 @@ class Mine:
 
     def animate(self):
         """The chest renderer's animation-end callback (Breakables.gml): loot only if the sprite is still the opening one."""
-        for node in list(self.nodes_):
+        chest = self.reward_chest
+        for node in list(self.nodes_) + ([chest] if chest is not None and chest not in self.nodes_ else []):
             rd = node["renderer"]
             if rd["frames"] > 0:
                 rd["frames"] -= 1
@@ -801,6 +823,70 @@ def test_poison_and_late_hit():
     assert (g1.rt["dg"]["hits"], copy_of(world.games[0], k2).hit_points) == before
     clean(world, "poison")
     print("PASS: damage over time is reported through the step hook; the lethal tick makes its reporter the killer")
+
+
+def test_last_health_point():
+    """Every copy is kept at hp - 1 or more by the combat.damage filter. A monster worn down to exactly 1 health (a 65 hp mite
+    and a copper sword: 65 - 8 x 8 = 1; monsters.toml, blacksmithing.toml) had every later hit capped to 0 there: the species
+    took nothing, nothing was reported, and no weapon could kill it."""
+    world = make_world(13, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    for slot in (0, 1):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1))
+    mons = pick_monsters(host.mine, 2)
+    k, k2 = key_of(mons[0]), key_of(mons[1])
+    for key in (k, k2):
+        g1.mine.strike(copy_of(world.games[1], key), copy_of(world.games[1], key).hit_points - 1)
+    world.run(2500)
+    assert [copy_of(world.games[s], key).hit_points for s in (0, 1) for key in (k, k2)] == [1] * 4, "both worn down to 1"
+    drops = total(world, "drops")
+    # A hit the species ignores (a shell) still costs a monster at 1 health nothing.
+    g1.mine.strike(copy_of(world.games[1], k2), 8, absorbed=True)
+    world.run(2500)
+    assert copy_of(world.games[0], k2).hit_points == 1 and copy_of(world.games[1], k2).hit_points == 1
+    # A hit it takes is its last: once, for the player who struck it.
+    g1.mine.strike(copy_of(world.games[1], k), 8)
+    world.run(2500)
+    assert copy_of(world.games[0], k) is None and copy_of(world.games[1], k) is None, "the last health point is struck off"
+    assert total(world, "drops") - drops == 1 and g1.mine.kills == 1 and host.mine.kills == 0
+    host.mine.strike(copy_of(world.games[0], k2), 4)
+    world.run(2500)
+    assert copy_of(world.games[0], k2) is None and copy_of(world.games[1], k2) is None
+    assert total(world, "drops") - drops == 2 and host.mine.kills == 1
+    clean(world, "last health point")
+    print("PASS: a monster worn down to 1 health dies to the next hit it takes, once; a hit it ignores still costs nothing")
+
+
+def test_species_own_damage():
+    """Some species decide what a hit costs them: a rock clod loses 1 to a sword (obj_monster_clod.gml step_end: dmg =
+    from_projectile ? tarball.damage : 1), a sap with hyper armor 1 (obj_monster_sap.gml), a petrified cat twice the hit
+    (obj_monster_cat.gml). The host must count what the species took: it counted the sword's full damage, so a 16 hp clod
+    died to two copper-sword blows instead of sixteen."""
+    world = make_world(13, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    for slot in (0, 1):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1))
+    mons = sorted(pick_monsters(host.mine, 2), key=lambda m: -m.hit_points)
+    k, k2 = key_of(mons[0]), key_of(mons[1])
+    hp = copy_of(world.games[0], k).hit_points
+    assert hp >= 4, "the stub floor needs a monster that outlives three blows of 1"
+    for n, game in enumerate((world.games[1], world.games[0], world.games[1]), 1):     # sword blows on a clod
+        game.node.mine.strike(copy_of(game, k), 8, take=lambda dmg: 1)
+        world.run(2500)
+        assert [copy_of(world.games[s], k).hit_points for s in (0, 1)] == [hp - n] * 2, (n, hp, [copy_of(world.games[s], k).hit_points for s in (0, 1)])
+    hp2 = copy_of(world.games[0], k2).hit_points
+    g1.mine.strike(copy_of(world.games[1], k2), 1, take=lambda dmg: 2 * dmg)                # a petrified cat
+    world.run(2500)
+    assert [copy_of(world.games[s], k2).hit_points for s in (0, 1)] == [hp2 - 2] * 2
+    # A blow worth the rest of a monster's health under the species' own rule still kills it once.
+    drops = total(world, "drops")
+    host.mine.strike(copy_of(world.games[0], k2), 99)
+    world.run(2500)
+    assert copy_of(world.games[0], k2) is None and copy_of(world.games[1], k2) is None and total(world, "drops") - drops == 1
+    clean(world, "species' own damage")
+    print("PASS: the host counts what a species takes from a hit (a clod's 1 a blow, a petrified cat's double), not the hit's size")
 
 
 def test_nodes():
@@ -1713,6 +1799,45 @@ def test_arena_floor_is_shared():
     print("PASS: the arena floor is shared: one record, shared health, one kill per monster, and it empties on every game")
 
 
+def test_arena_reward_once_a_day():
+    """The game offers the arena once a day (create_dungeon_itinerary: can_select_arena = !has_seen_arena_level_today, which
+    DungeonRunner.on_room_start sets) and its chest pays when the last monster is gone (Game.gml runs arena_end, whose
+    "chest_unlocked" opens it). The run's itinerary offers it to everybody, and a player can walk back into the run's arena
+    (up the ladder and down again while another player keeps the run, or by the elevator): there the cleared floor ran
+    arena_end again and the chest paid again, as often as the player liked."""
+    world = make_world(47, guests=2, jitter=30)
+    host, g1, g2 = nodes(world)
+    far(world)
+    floor_with(world, (0, 1), impl=1)
+    for k in sorted(positions(world.games[0])):
+        for slot in (0, 1):
+            c = copy_of(world.games[slot], k)
+            if c is not None:
+                world.games[slot].node.mine.strike(c, 99)
+    world.run(6000)
+    assert [n.mine.items.get("loot", 0) for n in (host, g1)] == [1, 1], "each player in the arena has its reward"
+    # A player who had no arena today arrives at the cleared one: its own reward, as before.
+    go(world, 2, 3, ms=300, impl=1)
+    wait_live(world, (2,))
+    world.run(4000)
+    assert g2.mine.items.get("loot", 0) == 1, g2.mine.items
+    # g1 goes up to the surface and back down to the run's arena (the host keeps the run alive).
+    g1.mine.leave_mines()
+    world.run(1500)
+    run = dg(host)["run"]
+    go(world, 1, 3, ms=300, impl=1)
+    assert dg(g1)["my_run"] == run
+    wait_live(world, (1,))
+    world.run(4000)
+    assert g1.mine.arena == "finished", "the cleared arena ends on arrival, as before (the ladder opens)"
+    assert g1.mine.items.get("loot", 0) == 1, ("a second arena today pays nothing", g1.mine.items)
+    chest = g1.mine.reward_chest
+    assert chest["is_open"] and chest["renderer"]["sprite_index"] == "open" and chest["renderer"]["image_speed"] == 0
+    assert [n.mine.items.get("loot", 0) for n in (host, g2)] == [1, 1]
+    clean(world, "arena once a day")
+    print("PASS: an arena's reward chest pays a player once a day; walking back into the run's arena opens an empty chest")
+
+
 def special_floor(world, slot, flr):
     mine = world.games[slot].node.mine
     mine.room_override = "special"
@@ -1754,6 +1879,40 @@ def test_special_rooms_keep_the_run():
     assert dg(host)["run"] != run, "an empty mine ends the run"
     clean(world, "special rooms")
     print("PASS: players inside a seal, priestess or Seridia room keep the run alive; leaving the mines from there is noticed")
+
+
+def test_side_room_keeps_the_run():
+    """A treasure or ritual side room (DungeonRunner: try_create_side_room, is_side_room; proceed() then goes on to the
+    itinerary's floor) is the player's own, but the player is still inside the run. A player alone in the mines who stayed
+    in one for more than 5 s came out to a floor the host called stale: every floor below was its own, and a player who
+    came down later never met it."""
+    world = make_world(21, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    go(world, 1, 2, ms=300)
+    wait_live(world, (1,))
+    run = dg(g1)["my_run"]
+    g1.mine.enter_floor(3, side=True)                    # the treasure room before floor 3; the host is on the farm
+    world.run(12000)
+    assert dg(g1)["f"] == -1 and ":p1" in g1.mine.room_key(), "the side room is the player's own"
+    assert dg(host)["run"] == run, "the run must not end under a player in a side room"
+    g1.mine.enter_floor(3)
+    wait_live(world, (1,))
+    assert dg(g1)["my_run"] == run
+    go(world, 0, 3, ms=300)                              # the host comes down and meets the guest there
+    wait_live(world, (0, 1))
+    synced(world, (0, 1), "after the side room")
+    assert host.mine.room_key() == g1.mine.room_key()
+    # Leaving the mines from a side room is noticed; with nobody left the run ends as usual.
+    host.mine.leave_mines()
+    g1.mine.enter_floor(4, side=True)
+    world.run(500)
+    g1.mine.leave_mines()
+    world.run(1500)
+    assert dg(host)["at"][1] is None and dg(g1)["sp"] == -1
+    world.run(8000)
+    assert dg(host)["run"] != run, "an empty mine ends the run"
+    clean(world, "side room")
+    print("PASS: a player in a treasure or ritual side room keeps the run alive; the floor after it is shared")
 
 
 def test_special_room_after_host_restart():
@@ -2171,16 +2330,76 @@ def test_lost_host_unshares_the_floor_in_the_real_tick():
     print("PASS: a guest that lost its host mid-floor plays the floor on the game's own rules after the grace, with the real tick gating")
 
 
-TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_monsters_and_rocks_before_the_floor_is_live, test_a_frozen_host_releases_the_hold, test_arena_reward_chest_is_left_alone, test_ladder,
+def test_floor_shared_again_after_an_outage():
+    """A guest whose connection drops for longer than the 5 s grace plays its floor on the game's own rules (the test above).
+    Its game waits 20 s before it sends the player to the title (MistriMultiGuestSave.gml MISTRIMULTI_GUESTSAVE_GRACE_LOST),
+    and a connection back within them resumes the same session. The floor stayed the guest's own until the next floor then:
+    the players no longer saw each other there, and every monster, rock and chest on it could be taken once on each side."""
+    world = make_world(24, guests=1)
+    host, g1 = nodes(world)
+    for slot in (0, 1):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1))
+    game = world.games[1]
+
+    def boot_tick(now):
+        node = game.node
+        node.rt["player_ready"] = node.rt["mask"] & 1 != 0     # paused while the host is gone, resumed when it is back
+        if node.rt["player_ready"]:
+            node.call("mistrimulti_dungeon_tick")
+        node.mine.frame()
+        node.mine.move_shots()
+        node.call("mistrimulti_dungeon_step")
+
+    game.feature.tick = boot_tick
+    world.net.partition(0, 1)
+    world.run(17000)                                     # the helper expires the host (10 s here), then the 5 s grace
+    assert dg(g1)["st"] == "off" and dg(g1)["f"] == -1, (dg(g1)["st"], dg(g1)["f"])
+    world.net.partition(0, 1, on=False)
+    world.run(6000)
+    assert dg(g1)["st"] == "live" and dg(g1)["f"] == 3, ("the floor is shared again", dg(g1)["st"], dg(g1)["f"])
+    assert host.mine.room_key() == g1.mine.room_key(), "the players meet on the floor again"
+    synced(world, (0, 1), "after the outage")
+    k = key_of(pick_monsters(g1.mine)[0])
+    drops = total(world, "drops")
+    g1.mine.strike(copy_of(world.games[1], k), 99)
+    world.run(2500)
+    assert copy_of(world.games[0], k) is None and copy_of(world.games[1], k) is None and total(world, "drops") - drops == 1
+    clean(world, "outage")
+    # Alone in the mines: the host forgot the guest and ended the empty run meanwhile; nobody has used the new one, so the host
+    # takes the guest's run back, the guest founds its floor again, and the host meets it there.
+    world = make_world(25, guests=1)
+    host, g1 = nodes(world)
+    go(world, 1, 3, ms=300)
+    wait_live(world, (1,))
+    run = dg(g1)["my_run"]
+    game = world.games[1]
+    game.feature.tick = boot_tick
+    world.net.partition(0, 1)
+    world.run(17000)
+    assert dg(host)["run"] != run and dg(g1)["st"] == "off"
+    world.net.partition(0, 1, on=False)
+    world.run(6000)
+    assert dg(g1)["st"] == "live" and dg(host)["run"] == run, (dg(g1)["st"], dg(host)["run"], run)
+    go(world, 0, 3, ms=300)
+    wait_live(world, (0, 1))
+    synced(world, (0, 1), "the guest's run taken back")
+    clean(world, "outage alone")
+    print("PASS: a guest whose host comes back within the 20 s takes its floor up again: shared, met, exactly once")
+
+
+TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit,
+         test_last_health_point, test_species_own_damage, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_monsters_and_rocks_before_the_floor_is_live, test_a_frozen_host_releases_the_hold, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
          test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_an_upload_the_host_forgot_starts_over, test_different_rooms_are_not_shared, test_hostile_input,
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,
          test_stream_budget_and_rotation, test_silent_authority_and_hostile_streams, test_kills_while_following,
-         test_arena_floor_is_shared, test_special_rooms_keep_the_run, test_special_room_after_host_restart,
-         test_new_day_keeps_the_run_of_a_guest_inside, test_presence_during_room_changes, test_host_mines_switched_off,
+         test_arena_floor_is_shared, test_arena_reward_once_a_day, test_special_rooms_keep_the_run, test_side_room_keeps_the_run,
+         test_special_room_after_host_restart, test_new_day_keeps_the_run_of_a_guest_inside, test_presence_during_room_changes, test_host_mines_switched_off,
          test_projectiles_are_seen_by_everybody, test_hostile_projectile_streams, test_projectile_failures_stay_contained,
          test_monsters_born_on_the_floor_are_shared,
-         test_children_survive_a_host_restart, test_lost_host_unshares_the_floor_in_the_real_tick]
+         test_children_survive_a_host_restart, test_lost_host_unshares_the_floor_in_the_real_tick,
+         test_floor_shared_again_after_an_outage]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]

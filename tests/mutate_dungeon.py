@@ -15,8 +15,11 @@ GML = ROOT / "mod/mistrimulti/gml/MistriMultiDungeon.gml"
 MUTATIONS = [
     ("an int64 monster state is sent as 0", '''            is_real(st) || is_int64(st) ? clamp(floor(real(st)), 0, 63) : 0,''',
      '''            is_real(st) ? clamp(floor(st), 0, 63) : 0,''', ["test_followers_move_with_the_authority"]),
-    ("a copy may die by itself", '''        tarball.damage = max(0, min(amount, mon.hit_points - 1));''', '''        tarball.damage = tarball.damage;''',
+    ("a copy may die by itself", '''        tarball.damage = max(0, min(amount, mon.hit_points >= 2 ? mon.hit_points - 1 : mon.hit_points / 4));''', '''        tarball.damage = tarball.damage;''',
      ["test_two_players_one_enemy", "test_loss_matrix"]),
+    ("a hit on the last health point is capped to nothing", '''mon.hit_points - 1 : mon.hit_points / 4));''', '''mon.hit_points - 1 : 0));''', ["test_last_health_point"]),
+    ("a species' own damage rule is overridden by the hit's size", '''abs(took - given) < 0.01 ? max(took, wanted) : took''', '''max(took, wanted)''',
+     ["test_species_own_damage"]),
     ("a remote kill is not silent", '''    mon.skip_destroy_logic = true;
     instance_destroy(mon);''', '''    instance_destroy(mon);''', ["test_two_players_one_enemy"]),
     ("nobody is the killer", '''        res.k = from;''', '''        res.k = -1;''', ["test_two_players_one_enemy", "test_poison_and_late_hit"]),
@@ -43,7 +46,14 @@ MUTATIONS = [
     ("poison goes unreported", '''        if (now >= expected) return;''', '''        return;''', ["test_poison_and_late_hit"]),
     ("floors share a room key", '''return ":r" + string(d.my_run) + "f" + string(d.f);''', '''return ":r" + string(d.my_run);''', ["test_floors_apart"]),
     ("another room shares the record", '''    if (fl != undefined && fl.rm != room_name) {''', '''    if (false) {''', ["test_different_rooms_are_not_shared"]),
-    ("a lost host does not unshare the floor", '''        if (d.offline > MISTRIMULTI_DG_OFFLINE) mistrimulti_dg_unsync(d);''', '''        d.errors = d.errors;''', ["test_unshared_floors"]),
+    ("a lost host does not unshare the floor", '''    var f = d.f;
+    mistrimulti_dg_unsync(d);
+    d.back = f;''', '''    var f = d.f;
+    d.back = f;''', ["test_unshared_floors", "test_lost_host_unshares_the_floor_in_the_real_tick"]),
+    ("a floor a lost host unshared is never taken up again", '''        if (d.back >= 0 && mistrimulti_dg_online(r)) mistrimulti_dg_resume(d);''', '''        d.errors = d.errors;''',
+     ["test_floor_shared_again_after_an_outage"]),
+    ("a floor taken up again is not asked for as a rejoin", '''    d.retry = 0;
+    d.rejoin = true;''', '''    d.retry = 0;''', ["test_floor_shared_again_after_an_outage"]),
     ("a restarted host does not adopt the run", '''        if (typeof(data[$ "rj"]) == "bool" && data.rj && !d.used && mistrimulti_dg_int(data[$ "seed"], 1, 2147483647)) {''',
      '''        if (false) {''', ["test_host_restart"]),
     # monster movement, the arena and the special rooms
@@ -64,9 +74,16 @@ MUTATIONS = [
     ("a slashed chest is not claimed", '''if (mistrimulti_dg_interact(ctx.node) == true) return false;''', '''''', ["test_slashed_chest_is_claimed"]),
     ("the arena reward chest is part of the record", '''if (node == mistrimulti_dg_reward_chest()) return false;''', '''''', ["test_arena_reward_chest_is_left_alone"]),
     ("the arena floor is not shared", '''(level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)''', '''(level[$ "impl"] == DungeonImpl.Enemy)''', ["test_arena_floor_is_shared"]),
+    ("a second arena in a day pays again", '''            d.ar = is_struct(lv) && lv[$ "impl"] == DungeonImpl.Enemy && ARI.has_seen_arena_level_today == true;''',
+     '''            d.ar = false;''', ["test_arena_reward_once_a_day"]),
+    ("the empty arena chest still pays", '''        chest.is_open = true;
+        var rd = chest[$ "renderer"];''', '''        var rd = undefined;''', ["test_arena_reward_once_a_day"]),
     ("a special room is not announced", '''    mistrimulti_dg_special_send(d, false);
 }''', '''    d.errors = d.errors;
 }''', ["test_special_rooms_keep_the_run"]),
+    ("a side room lets the run end", '''        if (level[$ "is_side_room"] == true || (level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)) {
+            mistrimulti_dg_special_enter(d, flr);''', '''        if (level[$ "is_side_room"] == true || (level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)) {''',
+     ["test_side_room_keeps_the_run"]),
     ("the host does not count players in special rooms", '''        d.at[from] = { run: d.run, f: f, sp: true };''', '''        d.errors = d.errors;''', ["test_special_rooms_keep_the_run"]),
     ("leaving the mines from a special room is not noticed", '''(DUNGEON_RUNNER == undefined || ARI == undefined) && mistrimulti_dg_leave(d)''',
      '''false''', ["test_special_rooms_keep_the_run"]),
