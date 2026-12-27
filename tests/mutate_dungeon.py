@@ -46,7 +46,10 @@ MUTATIONS = [
     ("poison goes unreported", '''        if (now >= expected) return;''', '''        return;''', ["test_poison_and_late_hit"]),
     ("floors share a room key", '''return ":r" + string(d.my_run) + "f" + string(d.f);''', '''return ":r" + string(d.my_run);''', ["test_floors_apart"]),
     ("another room shares the record", '''    if (fl != undefined && fl.rm != room_name) {''', '''    if (false) {''', ["test_different_rooms_are_not_shared"]),
-    ("a lost host does not unshare the floor", '''        if (d.offline > MISTRIMULTI_DG_OFFLINE) mistrimulti_dg_go_offline(d);''', '''        d.errors = d.errors;''', ["test_unshared_floors"]),
+    ("a lost host does not unshare the floor", '''    var f = d.f;
+    mistrimulti_dg_unsync(d);
+    d.back = f;''', '''    var f = d.f;
+    d.back = f;''', ["test_unshared_floors", "test_lost_host_unshares_the_floor_in_the_real_tick"]),
     ("a floor a lost host unshared is never taken up again", '''        if (d.back >= 0 && mistrimulti_dg_online(r)) mistrimulti_dg_resume(d);''', '''        d.errors = d.errors;''',
      ["test_floor_shared_again_after_an_outage"]),
     ("a floor taken up again is not asked for as a rejoin", '''    d.retry = 0;
