@@ -1012,6 +1012,8 @@ def test_wedding_and_family_plans_are_the_players():
         self.facts.update(ROMANCE_FACTS_HOST)
     Engine.host_progress = with_romance_facts
     names = list(ROMANCE_FACTS_HOST) + ["pending_stork_visit"]
+    new_game = {"wedding_flower_color": None, "wedding_cake_flavor": None, "wedding_dinner_dish": None,
+                "post_10h_progression": False, "pending_stork_visit": False}       # t2.meta.toml
     try:
         world = make_world(32, guests=1)
         host, alice = nodes(world)
@@ -1019,7 +1021,7 @@ def test_wedding_and_family_plans_are_the_players():
         assert wait_ready(world, alice) is True
         f = alice.engine.facts
         got = {k: f.get(k) for k in names}
-        assert got == dict.fromkeys(names), "a new character has the host's wedding plans: " + str(got)
+        assert got == new_game, "a new character has the host's wedding plans: " + str(got)
         f.update({"wedding_flower_color": "pink", "wedding_cake_flavor": "chocolate", "post_10h_progression": 2,
                   "pending_stork_visit": True})
         alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])
@@ -1037,7 +1039,7 @@ def test_wedding_and_family_plans_are_the_players():
         host.fs.files[path] = json.dumps(old)
         alice3, creating = rejoin(world, 1)
         assert creating is False and alice3.state["almanac"]["sold"] == {"bread": 1}
-        assert {k: alice3.engine.facts.get(k) for k in names} == dict.fromkeys(names)
+        assert {k: alice3.engine.facts.get(k) for k in names} == new_game
         no_errors(world)
     finally:
         Engine.host_progress = original

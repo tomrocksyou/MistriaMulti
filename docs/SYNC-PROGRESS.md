@@ -119,8 +119,12 @@ rewritten by the game every morning (`T2R.update_daily`): quest facts, `had_item
 children facts, skill levels. The mod restores the field and then **clears the facts the daily update would only ever set**
 (for quests and cutscenes), writes `<npc>_has_met` / `<npc>_is_ex` / `<npc>_status` itself, and runs `T2R.update_daily()` once.
 The gift facts `good_gifts_given`, `has_given_any_hated_gift` and `gave_<npc>_good_birthday_gift` are carried in the progress
-section `gifts`. Other facts that cannot be derived from a field and that the data files write (date counters such as
-`da_<npc>_<date>`, dialogue progress) are personal in nature and are **not carried**: a guest starts with the host's values.
+section `gifts`. The wedding and family facts `wedding_flower_color`, `wedding_cake_flavor`, `wedding_dinner_dish` (the choices
+the wedding scene shows, `setup_room.gml`), `post_10h_progression` (how far the wedding planning talks have come) and
+`pending_stork_visit` (a child asked for; the stork dream `great_bird_1` plays at a night only while it is true, and the talk has
+already taken the Mystical Feather) are carried in the progress section `romance` (`facts`). Other facts that cannot be derived
+from a field and that the data files write (date counters such as `da_<npc>_<date>`, dialogue progress) are personal in nature and
+are **not carried**: a guest starts with the host's values.
 
 The quest a festival starts and ends by itself is personal as well, whatever its category (section `quests`; an active one
 carries the day it was captured and is only restored on that day).
@@ -237,7 +241,7 @@ A progress file is `{ "v": 1, "revision": n, "data": { "v": 1, "uid", "world", "
 | `almanac` | `acquired` (item names), `sold` and `killed` (name → count), `legendary` (seasons), `bans` (item names) |
 | `seen` | `tutorials` (names), `scenes` (cutscene names, romance scenes included) |
 | `cosmetics` | `outfits`, `seen`, `animal_variants`, `animal_cosmetics` (kind → names), `pet_sets`, `pet_skins`, `songs`, `song_overrides`, `dyn_song_overrides`, `bell_sound` |
-| `romance` | `dates`, `history`, `wedding_date`, `proposal_date`, `no_break_ups`, `no_break_up_letters`, `festival_partner`, `pending_child`, `children`, `met`, `ex` |
+| `romance` | `dates`, `history`, `wedding_date`, `proposal_date`, `no_break_ups`, `no_break_up_letters`, `festival_partner`, `pending_child`, `children`, `met`, `ex`, optionally `facts` (the wedding and family world facts above, name -> value as the game wrote it, a new game's value left out; a fact the record lacks is restored with a new game's value) |
 | `inbox` | `letters`: `{ path, read, items_taken }` |
 | `quests` | `active` (`name`, `task`, `board`), `done`, `times`, `manual`, `board_read` (non-story quests only) |
 | `counters` | `stats` (name → number), `spoken` (villager → number) |
@@ -399,13 +403,16 @@ being able to run either. Each of these must be confirmed in the game (the check
    no cutscene runs; replacing `ARI.*` arrays and sets by new objects is safe (nothing caches the old ones).
 7. A struct key is a valid name for `[$ name]` lookups with the names above; the `Date`/`Tutorial`/... names are unique.
 8. The Rust-backed saver ignores nothing we rely on: this feature adds nothing to the game's own save files.
+9. `T2R.read` of a world fact nobody wrote returns its `t2.meta.toml` default, and the data's `post_10h_progression = 0` test passes
+   for the default `false` (the first wedding planning talk of a new game needs it); writing `undefined` leaves a fact unset.
 
 ## Tests
 
 `python3 tests/test_progress.py` (about 3 minutes) runs the real GML of the progress, player-sync, player-data (storage) and
 identity files over the event layer and its simulated network, with only the game faked: every section round trip, defaults,
 validation of 43 malformed sections and records, migration, readiness gating, a new guest, delta uploads, returning guests in
-other slots and accounts, a core-only record, crash between checkpoints, damaged/foreign/newer records, an interrupted host write,
+other slots and accounts, gift facts and the wedding and family facts (a new character has none of the host's, a returning guest
+gets its own, an older record loads), a core-only record, crash between checkpoints, damaged/foreign/newer records, an interrupted host write,
 refused and oversized sections, protocol abuse and replays, the flush, the save commit and rollback (including restarts, missing,
 damaged and foreign commits, two generations), the spouse
 registry (only marriages, several players per villager, one spouse per player, break-ups, restarts, a player who is away, a late joiner, a hostile
@@ -447,7 +454,10 @@ Use two game installs (or one plus the `tests/test_live_game.py` peer), a host w
    engagement tutorial (ring recipe) at 10 hearts and the great bird dream (Mystical Feather) once married. The full farm check is
    in `docs/SYNC-STORY.md`, checklist 23 to 30. Dating or engaged is
    not a spouse (`spouses` stays empty).
-9. **Children / pending child** of a guest survive a rejoin; `report_children_facts` shows the right facts.
+9. **Children / pending child** of a guest survive a rejoin; `report_children_facts` shows the right facts. A guest who gave the
+   Mystical Feather to their spouse (family planning) and rejoins before sleeping still gets the stork dream that night. A guest
+   who chose flowers, cake and dinner in the wedding planning talks and rejoins before the wedding sees those at the wedding (not
+   the host's), and a new guest of a married host gets the planning talks once engaged.
 10. **Host save commit.** Guests play; the host sleeps (autosave). Check `commits/game-<id>-autosave_sav.json` exists and holds the
     guests' records. Let a guest gain items, then kill the host game without saving and load that autosave: the guest returns to the
     committed state, and `commits/discarded.json` holds the newer one. Repeat with a manual slot.

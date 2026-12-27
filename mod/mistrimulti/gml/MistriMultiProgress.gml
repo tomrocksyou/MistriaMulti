@@ -435,6 +435,16 @@ function mistrimulti_progress_defaults_cosmetics() {
 // ---- romance: dates, engagement, marriage, children ---------------------------------------------------------------------------
 // The relationship status itself is part of the core record (hearts and status per NPC); this section holds the rest of the story.
 
+// World facts the game's data writes about this player's own wedding and family (t2 wedding_planning.c.toml,
+// family_planning.c.toml): the flowers, cake and dinner the wedding scene shows (setup_room.gml), the step the wedding planning
+// talks have reached, and the stork visit asked for (great_bird_1, which starts the child, plays at a night only while it is
+// true; the talk has already taken the Mystical Feather). A guest's world copy holds the host's. Kept as the game wrote them.
+// [name, the value a new game starts with (t2.meta.toml)].
+function mistrimulti_progress_romance_facts() {
+    return [["wedding_flower_color", undefined], ["wedding_cake_flavor", undefined], ["wedding_dinner_dish", undefined],
+        ["post_10h_progression", false], ["pending_stork_visit", false]];
+}
+
 function mistrimulti_progress_capture_romance() {
     var history = [];
     for (var i = 0; i < array_length(ARI.date_history); i++) {
@@ -459,11 +469,17 @@ function mistrimulti_progress_capture_romance() {
     if (ARI.pending_child != undefined) {
         pending = { utero: utero_to_string(ARI.pending_child.utero), due_date: ARI.pending_child.due_date };
     }
+    var facts = {};
+    var known = mistrimulti_progress_romance_facts();
+    for (var i = 0; i < array_length(known); i++) {
+        var value = T2R.read(known[i][0]);
+        if (value != undefined && value != known[i][1]) facts[$ known[i][0]] = value;    // a new game's value is left out
+    }
     return { dates: serialize_array_bool(ARI.date_unlocks, date_to_string), history: history,
         wedding_date: ARI.wedding_date, proposal_date: ARI.proposal_date,
         no_break_ups: ARI.disable_break_ups == true, no_break_up_letters: ARI.disable_break_up_letters == true,
         festival_partner: opt_and_then(ARI.festival_date_partner, npc_id_to_string),
-        pending_child: pending, children: children, met: met, ex: ex };
+        pending_child: pending, children: children, met: met, ex: ex, facts: facts };
 }
 
 function mistrimulti_progress_valid_romance(v) {
@@ -494,6 +510,17 @@ function mistrimulti_progress_valid_romance(v) {
         if (!is_struct(c) || !mistrimulti_progress_text_valid(c[$ "id"], 96) || !is_string(c[$ "name"]) || string_length(c.name) > 64
             || !mistrimulti_progress_text_valid(c[$ "skin_tone"], 96) || !mistrimulti_progress_text_valid(c[$ "location"], 96)
             || !mistrimulti_progress_text_valid(c[$ "stage"], 96) || !mistrimulti_progress_real_valid(c[$ "birthday"])) return false;
+    }
+    // Optional (a record from before it has none): fact name -> a flag, a number or a short text.
+    var facts = v[$ "facts"];
+    if (is_nullish(facts)) return true;
+    if (!is_struct(facts)) return false;
+    var names = struct_get_names(facts);
+    if (array_length(names) > 32) return false;
+    for (var i = 0; i < array_length(names); i++) {
+        var value = facts[$ names[i]];
+        if (!mistrimulti_progress_text_valid(names[i], 96) || !(mistrimulti_progress_bool_valid(value)
+            || mistrimulti_progress_real_valid(value) || mistrimulti_progress_text_valid(value, 96))) return false;
     }
     return true;
 }
@@ -542,6 +569,11 @@ function mistrimulti_progress_restore_romance(v) {
         T2R.write(name + "_has_met", mistrimulti_progress_listed(v.met, name) ? true : undefined);
         T2R.write(name + "_is_ex", mistrimulti_progress_listed(v.ex, name) ? true : undefined);
     }
+    // The player's own wedding and family plans replace the host's (a new game's values when the record has none: a new
+    // character, or a record from before them).
+    var facts = is_struct(v[$ "facts"]) ? v.facts : {};
+    var known = mistrimulti_progress_romance_facts();
+    for (var i = 0; i < array_length(known); i++) T2R.write(known[i][0], facts[$ known[i][0]] ?? known[i][1]);
     report_children_facts();
 }
 
