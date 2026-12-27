@@ -66,7 +66,7 @@ removes the held requests from the random pool before the game picks, so the day
 It also lends the host's completed set, for that pick only, the personal quests (heart quests excepted) that the other players'
 records have done and the host has not, so a follow-up request (`completed_quest`, see above) passes as it would in the game of the
 player who did the first one. `request_board.fetch_pool_ready`, emitted at the end of the same `create_request_board` call, takes
-them out again (the next tick does too, should the event not come). The lent quests are held, so the pick leaves them out anyway. The
+them out again (the next tick does too, should the event not come). In solo play the event does nothing. The lent quests are held, so the pick leaves them out anyway. The
 board is published (`rb_state`) after the rebuild, to each joining guest, and in every claim's result.
 
 **Claims (detect, then claim).** Every tick, a game looks at the requests it showed and the requests on the host's board. One that has

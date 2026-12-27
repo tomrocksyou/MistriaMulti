@@ -327,9 +327,12 @@ function __mistrimulti_rb_unlend(b) {
     b.lent = [];
 }
 
-// request_board.fetch_pool_ready (every game; only the host lends).
+// request_board.fetch_pool_ready (every game, solo play too; only the host lends).
 function mistrimulti_requests_pool_ready(ctx) {
-    try { __mistrimulti_rb_unlend(__mistrimulti_rb()); }
+    var r = __mistrimulti_runtime();
+    var b = r[$ "requests"];
+    if (!is_struct(b) || !is_array(b[$ "lent"]) || array_length(b.lent) == 0) return;
+    try { __mistrimulti_rb_unlend(b); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_requests_lent", "mistrimulti", "The day's request pick could not be closed: " + string(e)); }
 }
 
@@ -553,8 +556,8 @@ function mistrimulti_requests_tick() {
     var r = __mistrimulti_runtime();
     if (!r.enabled || ARI == undefined || !r.player_ready || r.character_pending || QUEST_LOG == undefined || REQUEST_BOARD == undefined) return;
     try {
+        mistrimulti_requests_pool_ready(undefined);
         var b = __mistrimulti_rb();
-        if (array_length(b.lent) > 0) __mistrimulti_rb_unlend(b);
         var menu = __mistrimulti_rb_menu_open();
         if (r.mode == "host") {
             if (!__mistrimulti_rb_open(b)) return;

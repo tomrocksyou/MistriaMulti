@@ -69,7 +69,9 @@ MUTATIONS = [
     ("the day's pick reads the host's quest log only", "        __mistrimulti_rb_lend(b, done);\n        return value;", "        return value;",
      ["test_follow_up_request_after_another_players_request"]),
     ("the other players' done requests stay in the host's quest log after the pick",
-     "    try { __mistrimulti_rb_unlend(__mistrimulti_rb()); }", "    try { }", ["test_follow_up_request_after_another_players_request"]),
+     "    try { __mistrimulti_rb_unlend(b); }", "    try { }", ["test_follow_up_request_after_another_players_request"]),
+    ("the pick hook acts in solo play", "    if (!is_struct(b) || !is_array(b[$ \"lent\"]) || array_length(b.lent) == 0) return;\n",
+     "    b = __mistrimulti_rb();\n", ["test_solo_game_is_left_alone"]),
 ]
 
 original = RB.read_text(encoding="utf-8")
