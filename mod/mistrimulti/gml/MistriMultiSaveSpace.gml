@@ -194,6 +194,21 @@ function mistrimulti_savespace_newest_world() {
     return Setup.save_manager.manifest.get(paths[0]);
 }
 
+// The newest world of this player's own, for Continue world. The worlds of the hosts this player joined are downloaded into the
+// same folder and can be newer (the game orders saves by the host's last save); such a save holds the other host's character. A
+// world this player has played as a guest is in the character cache (characters/worlds.json, MistriMultiCharPicker.gml) and skipped.
+function mistrimulti_savespace_own_world() {
+    var index = mistrimulti_data_dir() + "/characters/worlds.json";
+    var cache = file_exists(index) ? try_read_json_file(index) : undefined;
+    var joined = is_struct(cache) && is_struct(cache[$ "worlds"]) ? cache.worlds : {};
+    var paths = Setup.save_manager.get_saves_ordered();
+    for (var i = 0; i < array_length(paths); i++) {
+        var bundle = Setup.save_manager.manifest.get(paths[i]);
+        if (!is_string(joined[$ string(bundle[$ "game_ident"])])) return bundle;
+    }
+    return undefined;
+}
+
 // The downloaded world of this join (its game id, told by the launcher), or the newest one when nothing was told. A guest keeps
 // the worlds of every host it has played with, and the newest of those need not be the one just downloaded.
 function mistrimulti_savespace_joined_world() {
@@ -212,7 +227,7 @@ function mistrimulti_savespace_joined_world() {
 // A host with an earlier multiplayer world chooses between continuing it and starting a new one.
 function mistrimulti_savespace_enter_multiplayer(new_state) {
     var s = __mistrimulti_savespace();
-    var world = mistrimulti_savespace_newest_world();
+    var world = mistrimulti_savespace_own_world();
     if (mistrimulti_savespace_mode() == "join") {
         world = mistrimulti_savespace_joined_world();
         if (world == undefined) {
@@ -233,7 +248,7 @@ function mistrimulti_savespace_enter_multiplayer(new_state) {
 
 function mistrimulti_savespace_host_choice(continue_world, new_state) {
     var s = __mistrimulti_savespace();
-    var world = mistrimulti_savespace_newest_world();
+    var world = mistrimulti_savespace_own_world();
     if (continue_world && world != undefined) s.orig_enter_game(LoadState.Load(world));
     else mistrimulti_savespace_later(mistrimulti_world_options_ask, new_state);   // after this popup has closed
 }

@@ -1462,7 +1462,7 @@ def test_only_a_new_world_is_marked():
     env.interp.functions["mistrimulti_world_options_default"] = lambda: GStruct(hearts="own")
     env.interp.functions["mistrimulti_world_options_pending"] = lambda *a: GStruct(hearts="own")
     sp = env.interp.call("__mistrimulti_savespace")
-    env.interp.functions["mistrimulti_savespace_newest_world"] = lambda: GStruct(path="old")
+    env.interp.functions["mistrimulti_savespace_own_world"] = lambda: GStruct(path="old")
     env.interp.builtins["LoadState"] = GStruct(Load=lambda w: ("load", w["path"]))
     env.interp.call("mistrimulti_savespace_host_choice", True, "STATE")             # Continue world
     assert sp["new_world"] is False and env.title_calls == [("enter_game", ("load", "old"))], (sp["new_world"], env.title_calls)
