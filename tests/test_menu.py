@@ -570,6 +570,28 @@ def test_typed_address_and_errors():
     print("PASS: menu: typed addresses are validated, a missing or wrong password is asked for again, every error has plain words")
 
 
+def test_typed_address_with_leading_zeros():
+    # A player types the host's address zero-padded. The launcher gives it to two readers: the helper (parse_ip, helper/include/core.inc)
+    # reads each part as a decimal number, the Windows launcher's world download (launcher/menu.inc, sv_join_step) uses inet_addr, which
+    # reads a part with a leading zero as octal: "020" is 16. The handshake reached 192.168.1.20 and the download went to 192.168.1.16
+    # (error 41, "the host's firewall may block port 7775"). The address must reach the launcher in the one form both read alike.
+    import socket
+    for typed, plain in (("192.168.001.020", "192.168.1.20"), ("100.064.000.007", "100.64.0.7"), (" 010.0.0.08 ", "10.0.0.8")):
+        env = make()
+        env.launcher.script["join"] = [("joining", 0, "join"), ("ready", 0, "join")]
+        env.begin()
+        env.tap("Join a game")
+        env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+        env.tap("Type an address")
+        env.frames(30)
+        env.type(typed)
+        env.until(lambda: env.entered)
+        host = [c for c in env.launcher.cmds if c["cmd"] == "join"][-1]["host"]
+        assert host == plain, (typed, host)
+        assert socket.inet_ntoa(socket.inet_aton(host)) == host, host     # inet_addr reads it as the helper does
+    print("PASS: menu: a zero-padded typed address is sent as plain decimal, so the handshake and the world download reach the same host")
+
+
 def test_cancel_and_timeouts():
     # cancelling the wait sends stop
     env = make()
@@ -1910,7 +1932,7 @@ def test_abandoned_new_world_options():
 
 
 ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
-       test_typed_address_and_errors, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
+       test_typed_address_and_errors, test_typed_address_with_leading_zeros, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
        test_title_entered_stops_sessions, test_title_entered_stops_a_busy_host, test_texts_and_keys, test_failure_never_reaches_the_game, test_badge,
        test_badge_in_world, test_badge_on_screen_is_robust, test_every_cancel_path_resets_and_can_restart, test_stuck_flags_heal_themselves,
        test_mutation_probe_cancel, test_world_check_before_entering, test_host_publishes_its_world, test_guest_notices_another_world,
