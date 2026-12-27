@@ -87,6 +87,7 @@ function __mistrimulti_story_reset(st) {
     st.festq = {};            // quests the calendar runs in every game
     st.gate_scenes = {};      // cutscenes that a world gate reads
     st.gate_facts = {};       // world facts that a world gate reads
+    st.festival_dates = {};   // the first-time festival date cutscenes (festivals.toml npc_date participants)
     st.qmemo = {};
     st.smemo = {};
     st.view = {};             // world scenes applied here but not yet watched here: name -> game day (the fact "mm_view")
@@ -233,7 +234,22 @@ function __mistrimulti_story_data(st) {
         // Heart-gated world content (MistriMultiHeartUnlocks.gml): the facts saying "a player saw that heart event / has those
         // hearts" are world facts. Guarded like the line above: without that file nothing changes.
         try { var hu = mistrimulti_heart_unlocks_prepare(); for (var i = 0; i < array_length(hu); i++) facts[$ hu[i]] = true; } catch (e) {}
+        // The first-time date of a festival (the shooting star's shooting_star_<npc>): Festival.room_start plays it only while it is
+        // not in the player's history. Guarded: without it nothing else changes.
+        var dates = {};
+        try {
+            for (var i = 0; i < FestivalId.LEN; i++) {
+                var npc_date = FESTIVALS[i].prototype[$ "npc_date"];
+                if (!is_struct(npc_date) || !is_struct(npc_date[$ "participants"])) continue;
+                var who = struct_get_names(npc_date.participants);
+                for (var j = 0; j < array_length(who); j++) {
+                    var scene = npc_date.participants[$ who[j]][$ "cutscene"];
+                    if (is_string(scene)) dates[$ scene] = true;
+                }
+            }
+        } catch (e) {}
         st.festq = festq;
+        st.festival_dates = dates;
         st.gate_scenes = scenes;
         st.gate_facts = facts;
         st.data_ok = true;
@@ -1560,6 +1576,8 @@ function __mistrimulti_story_scene_romance(st, name) {
     // unlocks is shared as a fact (MistriMultiHeartUnlocks.gml), as the world classifier above decides.
     if (mistrimulti_story_heart_scene(name)) return true;
     if (st.gate_scenes[$ name] == true) return false;
+    // The host's first date with a villager at a festival: the newcomer who invites the same villager gets their own first one.
+    if (st.festival_dates[$ name] == true) return true;
     var c = CUTSCENES.get(name);
     if (c.romantic_choice_warning == undefined && array_length(c.heart_level_changes) == 0
         && c.test_target != SceneTestTarget.MarriageAndChildren) return false;
