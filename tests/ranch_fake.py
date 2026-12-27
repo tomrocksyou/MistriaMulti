@@ -38,7 +38,11 @@ ITEM_HAY, ITEM_TREAT, ITEM_APPLE, ITEM_EGG, ITEM_CHAIR, ITEM_LAMP, ITEM_BP, ITEM
     ITEM_WALL_A, ITEM_WALL_B, ITEM_BEE, ITEM_HONEY, ITEM_PET_TREAT, ITEM_SWORD, ITEM_MILK = range(1, 17)
 ITEM_RUG, ITEM_DESK, ITEM_VASE = 17, 18, 19
 ITEM_PHOTO = 20                       # a date photo (Dates.gml: DATES[date].photo_item); the picture is item.date_photo
-ITEM_COUNT = 21
+ITEM_BEAD, ITEM_DISH = 21, 22         # ItemId.AnimalCurrency (animal beads); a cooked dish (a recipe, one star)
+ITEM_COUNT = 23
+# Perk: the ranching perks the ranch code asks about (ARI.perk_active / perk_value; values from fiddle perks.toml)
+PERK_CURRENCY_OF_CARE, PERK_CURRENCY_OF_CARE_THREE, PERK_WELCOME_HOME, PERK_WELCOME_HOME_TWO = 0, 1, 2, 3
+PERK_VALUES = {PERK_WELCOME_HOME: 1, PERK_WELCOME_HOME_TWO: 2}
 # Dates.gml: DATES[date].photo_item; NPC_PROTOTYPES[npc].date_photo_offset (npc 2 has none: not dateable)
 DATE_COUNT, NPC_COUNT = 3, 3
 USE_NONE, USE_PLACE, USE_BLUEPRINT, USE_FLOORING, USE_WALLPAPER = 0, 1, 2, 3, 4
@@ -49,7 +53,9 @@ ENUMS = {
     "LocationId": G(Farm=FARM, PlayerHome=HOME, Town=TOWN, Barn=BARN, LEN=4),
     "ObjectId": G(LEN=16, StableCraftingTable=O_TABLE, Apiary=O_APIARY, TesseraeTree=O_TESSERAE, BabyCradle=O_CRADLE),
     "ObjectCategory": G(Furniture=0, Building=1),
-    "ItemId": G(LEN=ITEM_COUNT, Honeycomb=ITEM_HONEY),
+    "ItemId": G(LEN=ITEM_COUNT, Honeycomb=ITEM_HONEY, AnimalCurrency=ITEM_BEAD),
+    "Perk": G(CurrencyOfCare=PERK_CURRENCY_OF_CARE, CurrencyOfCareThree=PERK_CURRENCY_OF_CARE_THREE,
+              WelcomeHome=PERK_WELCOME_HOME, WelcomeHomeTwo=PERK_WELCOME_HOME_TWO, LEN=4),
     "ItemUse": G(PlaceObject=USE_PLACE, Blueprint=USE_BLUEPRINT, Flooring=USE_FLOORING, Wallpaper=USE_WALLPAPER),
     "AnimalKind": G(LEN=2),
     "Sex": G(LEN=2),
@@ -105,6 +111,7 @@ def item_protos():
     protos[ITEM_DESK] = item_proto(ITEM_DESK, use=USE_PLACE, object=O_DESK)
     protos[ITEM_VASE] = item_proto(ITEM_VASE, use=USE_PLACE, object=O_VASE)
     protos[ITEM_PHOTO] = item_proto(ITEM_PHOTO, use=USE_PLACE, object=O_PHOTO)
+    protos[ITEM_DISH] = item_proto(ITEM_DISH, recipe=G(), stars=1, edible=True)
     return protos
 
 
@@ -127,6 +134,7 @@ class Fake:
         self.items = {}
         self.gold = plan.get("gold", 1000)
         self.xp = 0
+        self.perks = set(plan.get("perks", ()))     # this player's own perks (ARI.perks)
         self.held = None
         self.unlocks = []
         self.expanded = False
@@ -388,6 +396,8 @@ class Fake:
             fake.items[int(i)] = fake.items.get(int(i), 0) + int(n)
         ari.give_item = give_item
         ari.gain_xp = lambda skill, xp: setattr(fake, "xp", fake.xp + xp)
+        ari.perk_active = lambda perk: int(perk) in fake.perks
+        ari.perk_value = lambda perk: PERK_VALUES.get(int(perk), 1) if int(perk) in fake.perks else 0
         ari.held_item = lambda: None if fake.held is None else G(item_id=fake.held, prototype=fake.protos[fake.held], infusion=None)
         return ari
 
@@ -544,7 +554,8 @@ class Fake:
             return make_list(self.buildings)
 
         pet_fiddle = {"ranching/misc/heart_points/pet": 4, "ranching/misc/min_heart_level_for_breeding": 2,
-                      "misc/home_variant_cost": 300, "misc/date_photo_size": A([226, 166])}
+                      "misc/home_variant_cost": 300, "misc/date_photo_size": A([226, 166]),
+                      "perks/welcome_home/value": PERK_VALUES[PERK_WELCOME_HOME], "perks/welcome_home_two/value": PERK_VALUES[PERK_WELCOME_HOME_TWO]}
         interp_real = interp.builtins["real"]          # a number (an int64 becomes a real), as the interpreter has it
         builtins = {
             "get_buildings": get_buildings, "DYNAMIC_GRIDS": G(get=lambda i: self.dynamic.get(int(i)),
@@ -560,6 +571,9 @@ class Fake:
             "fiddle_get": lambda path: pet_fiddle[path],
             "animal_heart_level_to_points": lambda lvl: 100 * lvl, "points_to_animal_heart_level": lambda p: int(p // 100),
             "item_heart_value_for_animal": lambda proto: 6, "spawn_animal": lambda a: None,
+            # AnimalUtils.gml item_prototype_to_beads (crops and fruit trees are not modelled: 1)
+            "item_prototype_to_beads": lambda proto: proto.stars * 2 if proto.stars is not None else
+                proto.animal_feed.tier + 1 if proto.animal_feed is not None else 1,
             "instance_destroy": lambda i: None, "instance_exists": lambda i: False, "instance_find": lambda o, n: G(cell_select=self.cell),
             "obj_ari": "obj_ari", "create_notification": lambda t: fake.notes.append(t),
             "ANCHOR": G(wrap_for_local=lambda t: t), "clamp": lambda v, lo, hi: max(lo, min(hi, v)),

@@ -15,7 +15,8 @@ from event_sim import GmlNode, World
 import gml_subset as gml
 from ranch_fake import (A, G, Fake, FARM, HOME, BARN, LOCATION_NAMES, CHICKEN, COW, SMALL, LARGE, ITEM_HAY, ITEM_TREAT, ITEM_APPLE, ITEM_CHAIR,
                         ITEM_LAMP, ITEM_BP, ITEM_FLOOR_A, ITEM_FLOOR_B, ITEM_WALL_A, ITEM_WALL_B, ITEM_PET_TREAT, ITEM_SWORD,
-                        ITEM_EGG, ITEM_MILK, ITEM_HONEY, O_CHAIR, O_LAMP, O_BARN, O_TABLE, O_APIARY, USE_PLACE)
+                        ITEM_EGG, ITEM_MILK, ITEM_HONEY, O_CHAIR, O_LAMP, O_BARN, O_TABLE, O_APIARY, USE_PLACE, ITEM_BEAD, ITEM_DISH,
+                        PERK_CURRENCY_OF_CARE, PERK_CURRENCY_OF_CARE_THREE, PERK_WELCOME_HOME, PERK_WELCOME_HOME_TWO)
 
 PLAN = {
     "buildings": [(72, 52, 11, LARGE, 4), (100, 52, 12, SMALL, 4)],
@@ -248,6 +249,98 @@ def test_feed_lost_with_host_restart():
     print("PASS: a host restart loses an unanswered feed: nothing charged, state resynchronised, the next feed works")
 
 
+def test_hand_feed_beads():
+    # In the game hand feeding drops animal beads (ItemId.AnimalCurrency) for the player who fed: the pet always, its treat's tier + 1
+    # (obj_pet.gml, "misc_local/feed": create_animal_currency_dance(pet_treat.tier + 1)), a farm animal item_prototype_to_beads(item)
+    # when the feeder has Currency of Care (obj_player_animal.gml, create_animal_currency_dance). A guest's feed is done by the host.
+    world = make_world(41, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    hold(g1, ITEM_PET_TREAT, 1)
+    assert press(world.games[1].node, "misc_local/feed", G(me=g1.pet_state)) is False
+    settle(world, 4000)
+    assert g1.items[ITEM_PET_TREAT] == 0 and host.pet_state.has_eaten is True
+    assert g1.items.get(ITEM_BEAD, 0) == 2, ("feeding the pet a tier 1 treat drops 2 beads", g1.items.get(ITEM_BEAD, 0))
+    # A farm animal: beads only for a feeder with the perk (hay is tier 0: one bead).
+    g1.perks.add(PERK_CURRENCY_OF_CARE)
+    hold(g1, ITEM_HAY, 1)
+    hold(g2, ITEM_HAY, 1)
+    assert feed_press(world.games[1].node, 1001) is False and feed_press(world.games[2].node, 1002) is False
+    settle(world, 5000)
+    assert host.find_animal(1001).has_eaten is True and host.find_animal(1002).has_eaten is True
+    assert g1.items[ITEM_HAY] == 0 and g2.items[ITEM_HAY] == 0
+    assert g1.items.get(ITEM_BEAD, 0) == 3, g1.items.get(ITEM_BEAD, 0)
+    assert g2.items.get(ITEM_BEAD, 0) == 0 and host.items.get(ITEM_BEAD, 0) == 0
+    assert_clean(world)
+    print("PASS: hand feeding: the guest who fed receives the beads the game drops (the pet always, a farm animal with the perk)")
+
+
+def test_dish_fed_with_currency_of_care_three():
+    # With Currency of Care III the game lets a player hand-feed cooked dishes (obj_player_animal.gml, "misc_local/feed": a recipe
+    # that is not animal feed is refused only `if !ARI.perk_active(Perk.CurrencyOfCareThree)`). The perk is the feeding guest's own.
+    world = make_world(45, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    g1.perks.update({PERK_CURRENCY_OF_CARE, PERK_CURRENCY_OF_CARE_THREE})
+    settle(world, 4000)
+    hold(g1, ITEM_DISH, 1)
+    assert feed_press(world.games[1].node, 1001) is False
+    settle(world, 4000)
+    assert host.find_animal(1001).has_eaten is True and host.find_animal(1001).heart_points == 6, host.find_animal(1001).heart_points
+    assert g1.items[ITEM_DISH] == 0 and g1.items.get(ITEM_BEAD, 0) == 2, (g1.items.get(ITEM_DISH), g1.items.get(ITEM_BEAD))
+    assert not any("accept" in n for n in g1.notes), g1.notes
+    # Without the perk the game offers no feed; a press that reaches the host anyway is refused and costs nothing.
+    hold(g2, ITEM_DISH, 1)
+    feed_press(world.games[2].node, 1002)
+    settle(world, 4000)
+    assert host.find_animal(1002).has_eaten is False and g2.items[ITEM_DISH] == 1
+    assert_same_animals(world, "dish")
+    assert_clean(world)
+    print("PASS: a guest with Currency of Care III hand-feeds a cooked dish; without it the dish is refused for free")
+
+
+def test_pet_renamed_by_a_guest():
+    # The journal renames the pet in the game itself (AnimalMenu.gml: the name field's popup sets selected_animal.name, PET.name for
+    # the pet). The pet is shared, so its new name must reach the host and the others, and a host world record sent before the
+    # host heard of it must not put the old name back.
+    world = make_world(42, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    g1.pet_state.name = "Biscuit"
+    host.pet_state.heart_points = 30          # a change of the host's own: a world record is on its way meanwhile
+    settle(world, 6000)
+    names = (host.pet_state.name, g1.pet_state.name, g2.pet_state.name)
+    assert names == ("Biscuit",) * 3, names
+    assert g1.pet_state.heart_points == 30 and g2.pet_state.heart_points == 30
+    assert_clean(world)
+    print("PASS: the pet renamed by a guest keeps its new name, for everyone")
+
+
+def test_cosmetic_set_by_a_guest():
+    # The journal dresses an adult animal in the game itself (AnimalMenu.gml spawn_animal_cosmetic_popup: selected_animal.cosmetic is
+    # set to an unlocked cosmetic, or to none). Animals are shared: the host and the others must see it, and the host's records (each
+    # barn is sent again every few seconds) must not take it off.
+    world = make_world(43, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    g1.find_animal(2001).cosmetic = "bow"
+    settle(world, 8000)
+    looks = [f.find_animal(2001).cosmetic for f in (host, g1, g2)]
+    assert looks == ["bow"] * 3, looks
+    g2.find_animal(2001).cosmetic = None          # taken off by another guest
+    settle(world, 8000)
+    looks = [f.find_animal(2001).cosmetic for f in (host, g1, g2)]
+    assert looks == [None] * 3, looks
+    # One the host does not know (another version of the game) is refused: the host's goes back on and is not asked again.
+    g1.find_animal(2001).cosmetic = "crown"
+    settle(world, 4000)
+    looks = [f.find_animal(2001).cosmetic for f in (host, g1, g2)]
+    assert looks == [None] * 3, looks
+    assert world.games[1].node.call("mistrimulti_ranch_debug")["pending"] == 0
+    assert_same_animals(world, "cosmetic")
+    assert_clean(world)
+    print("PASS: a cosmetic a guest puts on (or takes off) an animal is shared and stays")
+
+
 def test_treat_and_manger():
     world = make_world(4, loss=0.05, jitter=30)
     host, g1, g2 = fakes(world)
@@ -368,6 +461,31 @@ def test_adopt_and_sell():
     for seed in range(5, 11):
         _adopt_and_sell(seed)
     print("PASS: adoption pays on the host's yes only; sales stand once, a duplicate sale is taken back")
+
+
+def test_adopted_with_welcome_home():
+    # A bought animal starts with the buyer's Welcome Home hearts (AdoptionMenu.gml adopt_animal_to_building calls Animal.gml
+    # initialize_new_animal_for_ari: Welcome Home II, else Welcome Home, adds animal_heart_level_to_points(perk value); perks.toml:
+    # 1 and 2 heart levels). A guest's purchase is made by the host: the bonus is the buying guest's perk, never the host's.
+    world = make_world(44, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    g1.perks.update({PERK_WELCOME_HOME, PERK_WELCOME_HOME_TWO})
+    host.perks.add(PERK_WELCOME_HOME)
+    settle(world, 4000)
+    menus = {}
+    for n in (1, 2):
+        menus[n] = G()
+        world.games[n].node.hook("mistrimulti_ranch_menu_opened", G(kind=7, menu=menus[n]))
+    menus[1]["adopt_animal_to_building"](11 + g1.shift, COW, 0, "red", 400, "Calf")
+    menus[2]["adopt_animal_to_building"](12 + g2.shift, CHICKEN, 1, "brown", 200, "Bud")
+    settle(world, 5000)
+    hearts = {a.name: a.heart_points for f in (host,) for b in f.buildings for a in b.stable.stalls.data if a is not None}
+    assert hearts.get("Calf") == 200, ("Welcome Home II: two heart levels", hearts)
+    assert hearts.get("Bud") == 0, ("no perk, no bonus (the host's perk is not the buyer's)", hearts)
+    assert g1.gold == 600 and g2.gold == 600, (g1.gold, g2.gold)     # 200 x tier multiplier 2 for both
+    assert_same_animals(world, "adopt with a perk")
+    assert_clean(world)
+    print("PASS: an animal a guest buys starts with that guest's Welcome Home hearts")
 
 
 def test_sale_with_lost_answer():

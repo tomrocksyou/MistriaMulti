@@ -65,7 +65,7 @@ function __mistrimulti_ranch_carry(rc) {
             var ids = struct_get_names(rc.pending);
             for (var i = 0; i < array_length(ids); i++) {
                 var p = rc.pending[$ ids[i]];
-                if ((p.a == "pet" || p.a == "rename" || p.a == "move") && p.key != "" && is_struct(p[$ "d"])) carry[$ p.key] = { d: p.d, tries: 0, asked_day: p[$ "asked_day"], asked_world: p[$ "asked_world"] };
+                if ((p.a == "pet" || p.a == "rename" || p.a == "move" || p.a == "look") && p.key != "" && is_struct(p[$ "d"])) carry[$ p.key] = { d: p.d, tries: 0, asked_day: p[$ "asked_day"], asked_world: p[$ "asked_world"] };
             }
         }
         if (is_struct(rc[$ "known"])) {
@@ -125,6 +125,7 @@ function __mistrimulti_ranch_reset(rc) {
     rc.world_defer = undefined;
     rc.hu_due = 0;            // host: a house upgrade a guest bought while the host stood in the house, made when it leaves
     rc.pet_known = false;
+    rc.pet_name = undefined;  // guest: the pet's name as the host last said
     rc.photo_keys = {};       // index in DATE_PHOTOS -> { e, key } (see "date photos")
     rc.photo_out = undefined; // guest: a photo being hung whose picture is still being sent { data, item, until }
     rc.photo_wants = [];      // guest: frames waiting for their picture { key, node, grid }
@@ -410,7 +411,7 @@ function __mistrimulti_ranch_note(rc, a, bid) {
     var value = 0;
     try { value = a.sell_value(); }
     catch (e) { value = 0; }
-    rc.known[$ string(a.idx)] = { b: bid, n: a.name, p: a.has_been_pat == true, v: value };
+    rc.known[$ string(a.idx)] = { b: bid, n: a.name, p: a.has_been_pat == true, v: value, c: a.cosmetic ?? "" };
 }
 
 // Takes an animal out of its building without the side effects of a sale (no treat drops, no gold).
@@ -449,6 +450,7 @@ function __mistrimulti_ranch_upsert(rc, b, rec) {
             if (a.is_present() && a.instance == undefined) spawn_animal(a);
         }
         var typed = a.name;
+        var look = a.cosmetic;
         var petted = a.has_been_pat == true;
         // A change this player made that the watch has not reported yet: the last host state it knows differs from the animal.
         // Found in the game: a pet made while the connection was cut could not be asked (the event layer was down), and the
@@ -456,18 +458,22 @@ function __mistrimulti_ranch_upsert(rc, b, rec) {
         var k = rc.known[$ string(a.idx)];
         var new_name = is_struct(k) && typed != k.n;
         var new_pet = is_struct(k) && petted && !k.p;
+        var new_look = is_struct(k) && (look ?? "") != k.c;
         __mistrimulti_ranch_set_fields(a, rec);
         var host_name = a.name;
+        var host_look = a.cosmetic ?? "";
         var host_pet = a.has_been_pat == true;
         var keep_name = new_name || __mistrimulti_ranch_asking(rc, "rename:" + string(a.idx));
         var keep_pet = petted && (new_pet || __mistrimulti_ranch_asking(rc, "pet:" + string(a.idx)));
         if (keep_name) a.name = typed;              // the host has not seen the new name yet
         if (keep_pet) a.has_been_pat = true;        // nor this player's pet
+        if (new_look || __mistrimulti_ranch_asking(rc, "look:" + string(a.idx))) a.cosmetic = look;     // nor the cosmetic put on here
         __mistrimulti_ranch_note(rc, a, __mistrimulti_ranch_bid(b));
         // What is known is the host's state, so the watch still reports what the host has not seen.
         var kn = rc.known[$ string(a.idx)];
         if (new_name && host_name != typed) kn.n = host_name;
         if (new_pet && !host_pet) kn.p = false;
+        if (new_look && host_look != (look ?? "")) kn.c = host_look;
         return;
     }
     __mistrimulti_ranch_note(rc, a, __mistrimulti_ranch_bid(b));
@@ -616,6 +622,7 @@ function __mistrimulti_ranch_session(rc) {
     rc.deferred = {};
     rc.world_known = undefined;
     rc.world_defer = undefined;
+    rc.pet_name = undefined;
 }
 
 // Kept actions are asked again only in the world and on the day they were made in. Without this a guest that left for the title
@@ -815,6 +822,7 @@ function mistrimulti_ranch_request(from, data, ctx) {
         else if (a == "adopt") res = __mistrimulti_ranch_do_adopt(rc, data);
         else if (a == "sell") res = __mistrimulti_ranch_do_sell(rc, data);
         else if (a == "rename") res = __mistrimulti_ranch_do_rename(rc, data);
+        else if (a == "look") res = __mistrimulti_ranch_do_look(rc, data);
         else if (a == "move") res = __mistrimulti_ranch_do_move(rc, data);
         else if (a == "collect") res = __mistrimulti_ranch_do_collect(rc, data, from);
         else if ((a == "place" || a == "pick") && from != r.id && !mistrimulti_build_allowed(from)) res = { ok: false, why: "host_only" };
@@ -866,10 +874,11 @@ function __mistrimulti_ranch_do_pet(rc, d) {
     return { ok: true };
 }
 
-// The same test the game's interaction uses (animal_feed of the right size, or anything edible).
-function __mistrimulti_ranch_can_eat(a, proto) {
+// The same test the game's interaction uses (animal_feed of the right size, or anything edible). dishes: the feeder has Currency of
+// Care III, which lets cooked dishes be fed.
+function __mistrimulti_ranch_can_eat(a, proto, dishes) {
     if (proto.soulbind != undefined) return false;
-    if (proto.recipe != undefined && !proto.tags.contains("animal_feed")) return false;
+    if (!dishes && proto.recipe != undefined && !proto.tags.contains("animal_feed")) return false;
     if (proto.edible || proto.tags.contains("animals_can_eat")) return true;
     return proto.animal_feed != undefined && proto.animal_feed.animal_size == a.prototype.core.size;
 }
@@ -885,7 +894,7 @@ function __mistrimulti_ranch_do_feed(rc, d) {
         if (proto.pet_treat == undefined || !proto.pet_treat.pet_kinds[a.pet_kind()]) return __mistrimulti_ranch_no("refused");
         __mistrimulti_ranch_hearts(a, ANIMAL_HEART_POINTS.base_value + ANIMAL_HEART_POINTS.feed[proto.pet_treat.tier]);
     } else {
-        if (d.it == a.prototype.breeding.treat || !__mistrimulti_ranch_can_eat(a, proto)) return __mistrimulti_ranch_no("refused");
+        if (d.it == a.prototype.breeding.treat || !__mistrimulti_ranch_can_eat(a, proto, d[$ "c3"] == true)) return __mistrimulti_ranch_no("refused");
         __mistrimulti_ranch_hearts(a, item_heart_value_for_animal(proto));
         res.xp = true;
     }
@@ -957,6 +966,10 @@ function __mistrimulti_ranch_do_adopt(rc, d) {
     baby.name = d.n;
     baby.birthday = seasons(CALENDAR.season()) + days(CALENDAR.day());
     baby.cosmetic = variant.default_cosmetic;
+    // The buyer's Welcome Home perk (initialize_new_animal_for_ari): 1 is Welcome Home, 2 Welcome Home II; the hearts are the game's data.
+    var wh = d[$ "wh"];
+    if (wh == 1) baby.heart_points += animal_heart_level_to_points(fiddle_get("perks/welcome_home/value"));
+    else if (wh == 2) baby.heart_points += animal_heart_level_to_points(fiddle_get("perks/welcome_home_two/value"));
     b.stable.register(baby);
     if (baby.is_present() && baby.instance == undefined) spawn_animal(baby);
     __mistrimulti_ranch_publish(rc, b, -1, 0);
@@ -979,10 +992,21 @@ function __mistrimulti_ranch_do_sell(rc, d) {
 }
 
 function __mistrimulti_ranch_do_rename(rc, d) {
-    if (!__mistrimulti_ranch_int(d[$ "i"], 0, MISTRIMULTI_RANCH_I32) || !is_string(d[$ "n"]) || string_length(d.n) < 1 || string_length(d.n) > MISTRIMULTI_RANCH_NAME_MAX) return __mistrimulti_ranch_no("bad_request");
+    if (!__mistrimulti_ranch_int(d[$ "i"], -1, MISTRIMULTI_RANCH_I32) || !is_string(d[$ "n"]) || string_length(d.n) < 1 || string_length(d.n) > MISTRIMULTI_RANCH_NAME_MAX) return __mistrimulti_ranch_no("bad_request");
     var a = find_animal(d.i, false);
     if (a == undefined) return __mistrimulti_ranch_no("gone");
     a.name = d.n;
+    __mistrimulti_ranch_publish_animal(rc, a);
+    return { ok: true };
+}
+
+// A cosmetic put on (or taken off, "") in the guest's journal; any of the kind's cosmetics, as the game's popup offers.
+function __mistrimulti_ranch_do_look(rc, d) {
+    if (!__mistrimulti_ranch_int(d[$ "i"], 0, MISTRIMULTI_RANCH_I32) || !__mistrimulti_ranch_text(d[$ "c"], 48)) return __mistrimulti_ranch_no("bad_request");
+    var a = find_animal(d.i, false);
+    if (a == undefined || a.stable == undefined) return __mistrimulti_ranch_no("gone");
+    if (d.c != "" && !a.prototype.cosmetics.contains_key(d.c)) return __mistrimulti_ranch_no("bad_request");
+    a.cosmetic = d.c == "" ? undefined : d.c;
     __mistrimulti_ranch_publish_animal(rc, a);
     return { ok: true };
 }
@@ -1131,7 +1155,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     if (p.key != "") struct_remove(rc.inflight, p.key);
     if (rc.busy == ctx.id) rc.busy = "";
     if (p.a == "pick") return __mistrimulti_ranch_pick_answer(rc, p, result, ctx);
-    var reported = p.a == "pet" || p.a == "rename" || p.a == "move";
+    var reported = p.a == "pet" || p.a == "rename" || p.a == "move" || p.a == "look";
     if (reported) mistrimulti_trace("ranch", "answer " + p.key + ": lost " + string(ctx.lost) + " expired " + string(ctx.expired)
         + " result " + (is_struct(result) ? json_stringify(result) : string(result)), 100);
     if (reported && p.key != "" && (ctx.lost || ctx.expired || !is_struct(result) || result[$ "why"] == "not_in_world")) {
@@ -1143,7 +1167,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
         // The host restarted or forgot the answer: nothing was charged. A sale is decided by the next snapshot.
         if (p.a == "sell") array_push(rc.unresolved, { i: p.i, g: p.g });
         else if (ctx.expired && p.a == "place" && (p.d[$ "t"] == "f" || p.d[$ "t"] == "b")) __mistrimulti_ranch_unsure_add(rc, p);
-        else if (p.a != "pet" && p.a != "rename" && p.a != "move" && p.a != "collect" && p.a != "world") __mistrimulti_ranch_say("The host did not confirm that.");
+        else if (!reported && p.a != "collect" && p.a != "world") __mistrimulti_ranch_say("The host did not confirm that.");
         mistrimulti_event_emit("ranch_resync", {}, 0);
         return true;
     }
@@ -1153,9 +1177,10 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     if (result[$ "ok"] != true) {
         // Refused: put back what the game already took, or take back what it already gave.
         if (p.a == "sell") ARI.modify_gold(-p.g);
+        else if (p.a == "look" && result[$ "why"] != "not_in_world") __mistrimulti_ranch_look_back(rc, p.d.i);
         else if (is_struct(p[$ "give"])) __mistrimulti_ranch_give(p.give);
         var text = __mistrimulti_ranch_why(result[$ "why"]);
-        if (text != "" && p.a != "pet" && p.a != "rename" && p.a != "move") __mistrimulti_ranch_say(text);
+        if (text != "" && !reported) __mistrimulti_ranch_say(text);
         return true;
     }
     if (p.a == "sell") {
@@ -1169,6 +1194,13 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     }
     __mistrimulti_ranch_reply_effects(rc, p, result);
     return true;
+}
+
+// Guest: a cosmetic the host refused. The host's one goes back on (asking again would be refused again).
+function __mistrimulti_ranch_look_back(rc, idx) {
+    var a = find_animal(idx, false);
+    var k = rc.known[$ string(idx)];
+    if (a != undefined && is_struct(k)) a.cosmetic = k.c == "" ? undefined : k.c;
 }
 
 // Guest: a placement the host applied whose answer expired from its cache (docs/EVENT-LAYER.md). Whether it was a yes is not
@@ -1206,8 +1238,19 @@ function __mistrimulti_ranch_place_paid(rc, rec, pay, item) {
     __mistrimulti_ranch_say("You no longer had it, so it was not placed.");
 }
 
+// Hand feeding drops animal beads for the player who fed: the pet always, its treat's tier + 1 (obj_pet), a farm animal only for a
+// feeder with Currency of Care (obj_player_animal). The host fed it for this player, so they are given here, on the yes.
+function __mistrimulti_ranch_feed_beads(d) {
+    var proto = ITEM_PROTOTYPES[d.it];
+    var n = 0;
+    if (d.i == PET_ID) n = proto.pet_treat != undefined ? proto.pet_treat.tier + 1 : 0;
+    else if (ARI.perk_active(Perk.CurrencyOfCare)) n = item_prototype_to_beads(proto);
+    if (n > 0) ARI.give_item(ItemId.AnimalCurrency, n);
+}
+
 function __mistrimulti_ranch_reply_effects(rc, p, result) {
     if (result[$ "xp"] == true) ARI.gain_xp(Skill.Ranching, ANIMAL_XP.feed);
+    if (p.a == "feed") __mistrimulti_ranch_feed_beads(p.d);
     if (p.a == "treat") __mistrimulti_ranch_say("The animal took the treat.");
     if (p.a == "adopt") {
         ARI.animal_variant_unlocks[p.kind].insert(p.variant);
@@ -1261,6 +1304,8 @@ function __mistrimulti_ranch_watch_animals(rc) {
             }
             else if (a.name != k.n && string_length(a.name) >= 1 && string_length(a.name) <= MISTRIMULTI_RANCH_NAME_MAX) __mistrimulti_ranch_ask(rc, "rename:" + key, { a: "rename", i: a.idx, n: a.name }, {});
             else if (bid != k.b) __mistrimulti_ranch_ask(rc, "move:" + key, { a: "move", i: a.idx, b: bid, f: k.b }, {});
+            // The journal's cosmetic popup (AnimalMenu: selected_animal.cosmetic).
+            else if ((a.cosmetic ?? "") != k.c) __mistrimulti_ranch_ask(rc, "look:" + key, { a: "look", i: a.idx, c: a.cosmetic ?? "" }, {});
         }
     }
     __mistrimulti_ranch_watch_daycare(rc, seen);
@@ -1274,6 +1319,10 @@ function __mistrimulti_ranch_watch_animals(rc) {
         __mistrimulti_ranch_ask(rc, "sell:" + names[m], { a: "sell", i: id }, { i: id, g: was.v });
     }
     if (PET.unlocked() && PET.has_been_pat == true && !rc.pet_known) __mistrimulti_ranch_ask(rc, "pet:-1", { a: "pet", i: PET_ID }, {});
+    // The journal renames the pet too (AnimalMenu: PET.name).
+    if (PET.unlocked() && is_string(rc.pet_name) && PET.name != rc.pet_name && string_length(PET.name) >= 1 && string_length(PET.name) <= MISTRIMULTI_RANCH_NAME_MAX) {
+        __mistrimulti_ranch_ask(rc, "rename:-1", { a: "rename", i: PET_ID, n: PET.name }, {});
+    }
 }
 
 // ---- hooks ---------------------------------------------------------------------------------------------
@@ -1377,7 +1426,9 @@ function __mistrimulti_ranch_press_feed(rc, subject) {
     var item = ARI.held_item();
     if (!is_struct(me) || item == undefined) return undefined;
     var treat = !__mistrimulti_ranch_is_pet(me) && item.item_id == me.prototype.breeding.treat;
-    __mistrimulti_ranch_ask_paid(rc, { a: treat ? "treat" : "feed", i: me.idx, it: item.item_id }, {});
+    var data = { a: treat ? "treat" : "feed", i: me.idx, it: item.item_id };
+    if (ARI.perk_active(Perk.CurrencyOfCareThree)) data.c3 = true;      // this player may feed cooked dishes
+    __mistrimulti_ranch_ask_paid(rc, data, {});
     return false;
 }
 
@@ -1410,8 +1461,9 @@ function mistrimulti_ranch_adopt_wrapper(building_idx, animal_kind, sex, variant
     var rc = __mistrimulti_ranch();
     var b = __mistrimulti_ranch_stable_by_dyn(building_idx);
     if (b == undefined || !is_string(name)) return;
+    var wh = ARI.perk_active(Perk.WelcomeHomeTwo) ? 2 : (ARI.perk_active(Perk.WelcomeHome) ? 1 : 0);
     __mistrimulti_ranch_ask_paid(rc, { a: "adopt", k: animal_kind, v: variant, s: sex, n: string_copy(name, 1, MISTRIMULTI_RANCH_NAME_MAX),
-        b: __mistrimulti_ranch_bid(b) }, { kind: animal_kind, variant: variant });
+        b: __mistrimulti_ranch_bid(b), wh: wh }, { kind: animal_kind, variant: variant });
 }
 
 // The building site needs the host to finish it (its materials are the host's to count). The host's own menu opens; its
@@ -2961,7 +3013,10 @@ function __mistrimulti_ranch_apply_world(rc, rec) {
         }
         __mistrimulti_ranch_apply_factories(rec.fa);
         if (rec.pet[$ "u"] == true && PET.unlocked()) {
-            PET.name = rec.pet.n;
+            // A name typed here that the host has not seen yet (not reported, or its answer still due) stays, as for the barns.
+            var typed = is_string(rc.pet_name) && (PET.name != rc.pet_name || __mistrimulti_ranch_asking(rc, "rename:-1"));
+            if (!typed) PET.name = rec.pet.n;
+            rc.pet_name = rec.pet.n;
             PET.heart_points = rec.pet.h;
             PET.has_eaten = rec.pet.e;
             PET.has_been_pat = rec.pet.p;

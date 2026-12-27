@@ -10,11 +10,11 @@ never run in the real game.** The assumptions that only the game can confirm are
 | --- | --- | --- |
 | Animals in barns and coops: name, hearts, fed, petted, age, production counter, treat and pairing, babies in the making, birthday, cosmetic | host | host publishes each barn; guests apply it |
 | Hand feeding, breeding treats, feed in the mangers, adopting | host | **paid action**: vetoed on the guest, the host decides, the guest pays on the "yes" |
-| Petting, renaming, moving between barns, selling | host | **reported action**: the game does it locally, the guest tells the host, a refusal is undone once |
+| Petting, renaming, dressing (the journal's cosmetic), moving between barns, selling | host | **reported action**: the game does it locally, the guest tells the host, a refusal is undone once |
 | The daycare (Hayden's shop): which animals are there, and their state | host | in the world record; putting an animal in or taking one out is a **reported move** to or from the place `dc` (see below) |
 | Animal products | host | pooled in the barn, handed to whoever walks in first, once |
 | Daily animal work (hearts, ageing, production, breeding) | host | guests never produce: `animal.production_gate` is false for them |
-| The farm pet: name, hearts, fed, petted | host | in the world record; feeding is a paid action, petting a reported one |
+| The farm pet: name, hearts, fed, petted | host | in the world record; feeding is a paid action, petting and renaming (the journal) reported ones |
 | Furniture, blueprints, floors, wallpapers | host | **paid action** |
 | New and removed buildings | host | announced to guests when the host finishes or removes one; guests cannot finish, rename or remove them |
 | Apiaries and terrariums: the request and its reward | host | the request is in the world record (up to 256 machines); handing over the item is a paid action |
@@ -45,11 +45,14 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
    (`busy`), so the same held item cannot be promised twice.
 3. The host validates against its own state and the game's data (the animal exists and is not fed, the tile is free, the
    item matches the object, the price is `buy_price * tier multiplier`, the requester is in that room), applies it as the
-   game would, and replies `{ ok, pay: { g, it: [{ i, n }] }, ... }`.
+   game would, and replies `{ ok, pay: { g, it: [{ i, n }] }, ... }`. An adoption carries the buyer's Welcome Home perk
+   (`wh`: 0, 1 or 2 for none, Welcome Home, Welcome Home II): the new animal starts with that guest's bonus hearts, read
+   from the game's perk data, never with the host's. A hand feed says when the guest has Currency of Care III (`c3`), which
+   lets the game feed cooked dishes; without it the host refuses a dish, as the game's own check does.
 4. The layer calls `on_reply` once per request id. Only there does the guest pay (`pay`), and it receives what the host
    says it earned (`items`, `ret`, `xp`). A floor or wallpaper keeps its infusion (Quality: 10% on the sale price), as the game keeps it
    (`AriFsm.gml`, `Decor.gml`): the request carries it (`inf`), the host stores it with the covering, and the covering it
-   replaced comes back with its own (`ri`).
+   replaced comes back with its own (`ri`). A hand feed also gives the guest the animal beads the game drops for the player who fed (the pet: its treat's tier + 1, always; a farm animal: `item_prototype_to_beads` with the guest's own Currency of Care perk), worked out on the guest from the item it fed.
 
 | Situation | Result |
 | --- | --- |
@@ -62,7 +65,8 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
 
 ### Reported actions: the game acts first, the host decides
 
-Selling, renaming, moving (between barns, and in or out of the daycare), petting, farm expansion, house upgrades. The game gives no seam before these (the menus do the
+Selling, renaming (an animal, or the pet: `i` is `PET_ID`), dressing an animal (`look`: a cosmetic of its kind, or `""` for none;
+a refused one is taken off again), moving (between barns, and in or out of the daycare), petting, farm expansion, house upgrades. The game gives no seam before these (the menus do the
 work inside closures), so they happen locally and the guest's tick notices the difference between its animals or
 `FARM_EXPANDED`/`DECOR` and what the host last said, then sends a request (once per key while one is in flight).
 
@@ -205,6 +209,8 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
 * Finishing a building is the host's job (a guest is told to ask); its materials sit in a turn-in box that is a container.
   A finished building's interior (greenhouse crops and water, furniture, chests) is shared by the features in
   `docs/SYNC-BUILDINGS.md`.
+* The pet's look (variant, cosmetic) and its job are not in the world record: each game keeps its own, and a job's finds are
+  made by every game's own pet (each player gets them). A cosmetic changed on an animal in the daycare is not reported.
 * Babies are named in the popup of whoever sleeps; the host's name wins. Animals standing outside at night are judged by the
   host's copy.
 * A treat-fed animal a guest puts in the daycare drops its treat in that guest's own game (the game's menu does it, as for a
@@ -261,12 +267,14 @@ rejoin, a guest away for 14 s, host restart (an unanswered feed, an unanswered s
 actions of an earlier day or another world not replayed, a move asked again after a later move,
 payment exactly once under loss and duplication and under races (feed, adoption, sale, expansion, house upgrade,
 placement on one tile, a machine), refusals that cost nothing, products pooled/collected once/kept across a save, pet, treat
-and pairing, manger arrays edited in place, floors and wallpapers with the old covering returned (and their infusion,
+and pairing, the beads of a hand feed and the guest's own perks (Currency of Care III dishes, Welcome Home), the pet renamed
+and an animal dressed by a guest, manger arrays edited in place, floors and wallpapers with the old covering returned (and their infusion,
 `test_decor_keeps_its_infusion`), blueprint to building, a site's turn-in box thrown out once (`test_site_materials_thrown_out_once`),
 a site from the save removed at the host's crafting table (`test_site_from_the_save_removed_by_the_host`), a house upgrade bought
 while the host is inside (`test_house_upgrade_bought_while_the_host_is_inside`), the expansion while the host is on the farm
 (`test_expansion_bought_while_the_host_is_on_the_farm`),
 room rules, the single-player no-op, and hostile requests and records (about forty malformed requests, bad and forged
-state: no change and no exception). `python3 tests/mutate_ranch.py` breaks seventeen rules of the GML in turn (charge twice,
-no refund, no veto, no price check, no room check, ...) and requires the tests to notice each one.
+state: no change and no exception). `python3 tests/mutate_ranch.py` breaks 24 rules of the GML in turn (charge twice,
+no refund, no veto, no price check, no room check, no beads, the guest's perks ignored, a rename or a cosmetic not reported, ...)
+and requires the tests to notice each one.
 What the tests cannot show is the real game: everything they run against is the faked part.
