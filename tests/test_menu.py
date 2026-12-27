@@ -693,6 +693,31 @@ def test_title_entered_stops_sessions():
     print("PASS: menu: returning to the title screen stops a running host or join, and sends nothing when idle")
 
 
+def test_title_entered_stops_a_busy_host():
+    """A host's launcher sends the world to a joining guest without beating (the upload blocks its loop for as long as it takes).
+    A host who quits to the title meanwhile must still stop hosting once the launcher is free again; before, the stale heartbeat
+    made the mod skip the stop and the host stayed hosting (helper, discovery, world server) at the title screen."""
+    env = make()
+    env.launcher.script["host"] = [("hosting", 0, "host")]
+    env.begin()
+    env.tap("Host a game")
+    env.frames(30)
+    env.tap("Start hosting")
+    env.until(lambda: env.screen_text()[0] == "You are hosting")
+    env.tap("Start playing")
+    env.frames(5)
+    assert env.launcher.session == "host"
+    n = len(env.launcher.cmds)
+    env.launcher.alive = False                                # busy sending the world to a guest
+    env.frames(60 * 6)
+    env.interp.call("mistrimulti_menu_title_entered")        # the host quits to the title screen during the upload
+    env.frames(5)
+    env.launcher.alive = True                                 # the upload is over
+    env.until(lambda: len(env.launcher.cmds) > n, 300)
+    assert env.launcher.cmds[n]["cmd"] == "stop" and env.launcher.session == "none", env.launcher.cmds[n:]
+    print("PASS: menu: a host that quits to the title while its launcher is busy sending the world still stops hosting")
+
+
 def test_texts_and_keys():
     env = make()
     for i in range(200):                                     # the text table does not grow without bound
@@ -1852,7 +1877,7 @@ def test_abandoned_new_world_options():
 
 ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
        test_typed_address_and_errors, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
-       test_title_entered_stops_sessions, test_texts_and_keys, test_failure_never_reaches_the_game, test_badge,
+       test_title_entered_stops_sessions, test_title_entered_stops_a_busy_host, test_texts_and_keys, test_failure_never_reaches_the_game, test_badge,
        test_badge_in_world, test_badge_on_screen_is_robust, test_every_cancel_path_resets_and_can_restart, test_stuck_flags_heal_themselves,
        test_mutation_probe_cancel, test_world_check_before_entering, test_host_publishes_its_world, test_guest_notices_another_world,
        test_new_world_is_saved_early, test_only_a_new_world_is_marked, test_title_entered_forgets_the_world_state,

@@ -193,7 +193,8 @@ heartbeat moving. The mod's own limit for the whole join (90 s from the Join com
   multiplayer world or start a new one; guest: load the downloaded world). `control.json` already says host or join, because the
   launcher wrote it when the session started, so the existing initialisation (`mistrimulti_initialize`) is unchanged.
 - Returning to the title screen (`game.title_entered`) closes the flow and sends `stop` if a session is running, so nobody stays
-  connected as a ghost.
+  connected as a ghost. This does not wait for a moving heartbeat: a host's launcher that is sending the world to a guest reads the
+  stop when the upload is over.
 - Everything is guarded: a popup or file error is logged (`mmapi_log_error`), the flow resets (and sends `stop`), the game goes on.
   Singleplayer is never touched.
 

@@ -36,6 +36,7 @@ MENU_MUTATIONS = [
     ("the world note is rewritten every frame", M, "            m.published = key;\n", "", ["test_host_publishes_its_world"]),
     ("the note carries the wrong id", M, "\"id=\" + key + \"\\n\"", "\"id=\" + string(floor(id) + 1) + \"\\n\"", ["test_host_publishes_its_world"]),
     ("a guest cannot see another world", M, "    if (string(Game.unique_identifier) != theirs) {", "    if (false) {", ["test_guest_notices_another_world"]),
+    ("a busy launcher is not told to stop at the title", M, 'if (m.status != undefined && m.status.state != "stopped" && m.status.session != "none") {', 'if (m.status != undefined && m.alive && m.status.session != "none") {', ["test_title_entered_stops_a_busy_host"]),
     ("Singleplayer leaves the session running", V, "    mistrimulti_menu_leave_multiplayer();   // a session", "    // a session", ["test_singleplayer_ends_the_session"]),
     ("Singleplayer leaves the runtime on", M, "    rt.enabled = false;\n    rt.initialized = false;\n    try {\n        mistrimulti_menu_poll();", "    try {\n        mistrimulti_menu_poll();", ["test_singleplayer_ends_the_session"]),
     ("the guest loads the first world listed", V, "        world = mistrimulti_savespace_joined_world();\n", "", ["test_the_downloaded_world_is_the_one_loaded"]),
