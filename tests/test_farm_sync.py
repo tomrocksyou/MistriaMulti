@@ -1244,14 +1244,14 @@ def test_guest_growth_spell():
     assert_same(world, "growth spell")
     # Only growth is taken: a crop made younger or given other flags, a stage past the last, a bush past its regrow days,
     # a sapling with the hitpoints of another stage and anything out of reach are refused and put back.
-    before = view(host)
+    before = view(world.games[0])
     g1.call("mistrimulti_event_request", "farm_act", {"a": "edit", "l": 0, "e": [
         ["w", ["turnip", 2, 6, 0, 1, 1, 0, -1]], ["w", ["turnip", 4, 6, CROP["NO_HARVEST"], 4, 4, 0, -1]],
         ["w", ["strawberry", 6, 6, 0, 9, 9, 0, -1]], ["w", ["berry_bush", 12, 0, 40]],
         ["w", ["oak", 12, 14, 2, 4, 1, 0, 0, round(host.engine.at(0, 12, 14)["variant_idx"] * 100)]],
         ["w", ["turnip", 8, 8, 0, 4, 4, 0, -1]], ["w", ["stone", 16, 2, 1, 0]]]})
     world.run(4000)
-    assert view(host) == before, "a forged growth changed the host's farm"
+    assert view(world.games[0]) == before, "a forged growth changed the host's farm"
     assert_same(world, "forged growth")
     assert_clean(world)
     print("PASS: a guest's growth spell (crops, sapling, bush, weed) reaches the host and everyone and stays; "

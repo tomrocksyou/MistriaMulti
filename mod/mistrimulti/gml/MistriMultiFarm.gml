@@ -806,7 +806,8 @@ function mistrimulti_farm_chunk_event(player, data, ctx) {
 // ---- guest: noticing its own hand-made changes ------------------------------------------------------------------------
 
 // The cell now holds node (undefined: nothing) and held a node of category was - 1 (0: nothing) with signature old. Only
-// plantings, fences and removals with no yield are reported; growth and anything else is the host's to say.
+// plantings, fences and removals with no yield, a sprinkler's charge and a growth spell's growth are reported; the day's
+// growth and anything else is the host's to say.
 function mistrimulti_farm_guest_change(ls, ni, was, node, old) {
     var x = ni mod ls.w;
     var y = ni div ls.w;
@@ -830,6 +831,10 @@ function mistrimulti_farm_guest_change(ls, ni, was, node, old) {
             node.essence_supply = supply;
             entry = ["s", x, y, mistrimulti_farm_num(supply), empty == old ? 1 : 0];
         }
+    } else if (node != undefined && was == object_id_to_object_category(node.object_id) + 1 && mistrimulti_farm_growable(was - 1)) {
+        // A crop, tree, bush or weed grew where it stands, mid-day: this player's growth spell (Spells.gml, Spell.Growth:
+        // level_up_crop, level_up_tree, level_up_bush, level_up_grass). The host takes it as growth only.
+        entry = ["w", mistrimulti_farm_record(node)];
     }
     if (entry != undefined && array_length(ls.edits) < 256) array_push(ls.edits, entry);
 }
@@ -1273,6 +1278,10 @@ function mistrimulti_farm_op_edit(f, ls, peer, data, res) {
             mistrimulti_farm_edit_add(f, ls, peer, e[1], res);
             continue;
         }
+        if (e[0] == "w") {
+            mistrimulti_farm_edit_grow(f, ls, peer, e[1], res);
+            continue;
+        }
         var ni = array_length(e) >= 3 ? mistrimulti_farm_cell(ls, e[1], e[2]) : undefined;
         if (ni == undefined || !mistrimulti_farm_reach(peer, ls, e[1], e[2])) continue;
         var node = mistrimulti_farm_node_at(ls.grid, ni);
@@ -1313,6 +1322,54 @@ function mistrimulti_farm_edit_add(f, ls, peer, rec, res) {
         if (item != undefined) array_push(res.rf, [item_id_to_string(item), 1]);
     }
     mistrimulti_farm_touch(f, ls, res, ni);
+}
+
+function mistrimulti_farm_growable(cat) {
+    return cat == ObjectCategory.Crop || cat == ObjectCategory.Tree || cat == ObjectCategory.Bush || cat == ObjectCategory.Grass;
+}
+
+// A growth spell's growth (Spells.gml, Spell.Growth): the node the host has at that place, further on. Nothing else is taken.
+function mistrimulti_farm_edit_grow(f, ls, peer, rec, res) {
+    var id = mistrimulti_farm_check(ls, rec);
+    if (id == undefined) return;
+    var ni = mistrimulti_farm_slot(ls, id, rec[1], rec[2]);
+    var node = mistrimulti_farm_find(ls, rec[1], rec[2]);
+    if (node != undefined && mistrimulti_farm_reach(peer, ls, rec[1], rec[2]) && mistrimulti_farm_grows(node, id, rec)) {
+        mistrimulti_farm_apply(ls, rec, false);
+    }
+    mistrimulti_farm_touch(f, ls, res, ni);
+}
+
+// Whether rec is what the spell makes of node, by the scripts: level_up_crop (the stage and its day on, at most the last stage,
+// the managed regrow timer cleared; flags and regrow cycle kept), level_up_tree (a stage on with that stage's hitpoints, or
+// the fruit of a grown tree), level_up_bush (ready to pick), level_up_grass (the next size, the same look).
+function mistrimulti_farm_grows(node, id, rec) {
+    var cat = object_id_to_object_category(id);
+    if (object_id_to_object_category(node.object_id) != cat || !mistrimulti_farm_growable(cat)) return false;
+    var had = mistrimulti_farm_values(cat, node);
+    var v = [];
+    for (var i = 3; i < array_length(rec); i++) array_push(v, rec[i]);
+    var proto = node.prototype;
+    if (cat == ObjectCategory.Grass) {
+        return mistrimulti_farm_grass_size(id) > mistrimulti_farm_grass_size(node.object_id)
+            && v[0] == had[0] && v[1] == had[1] && v[2] == had[2] && v[3] == had[3];
+    }
+    if (id != node.object_id) return false;
+    if (cat == ObjectCategory.Bush) return had[0] < proto.regrow_days && v[0] == proto.regrow_days;
+    if (cat == ObjectCategory.Crop) {
+        if (v[0] != had[0] || v[3] != had[3] || v[1] < had[1] || v[2] < had[2] || v[1] > array_length(proto.sprites) - 1) return false;
+        return v[1] > had[1] || (v[4] < 0 && had[4] >= 0);
+    }
+    if (v[5] != had[5] || v[0] < had[0] || v[1] < had[1] || v[0] >= proto.max_hitpoints.count()) return false;
+    if (v[0] > had[0]) return v[2] == proto.max_hitpoints.get(v[0]);
+    return v[2] == had[2] && v[4] == 1 && had[4] == 0;
+}
+
+function mistrimulti_farm_grass_size(id) {
+    if (id == ObjectId.GrassSmall) return 1;
+    if (id == ObjectId.GrassMedium) return 2;
+    if (id == ObjectId.GrassLarge) return 3;
+    return 0;
 }
 
 // The essence stone of a refused charge (items/other/materials.toml: every stone has its own essence_charge).
