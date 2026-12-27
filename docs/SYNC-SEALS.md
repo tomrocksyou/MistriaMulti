@@ -50,6 +50,13 @@ inventory (if the player no longer has it, what is left is taken and a notice sa
 immediate checkpoint is asked for. A refusal costs nothing. Paid offers are kept (up to 64) to be checked against a restarted
 host.
 
+**The guest's record.** The host edits the guest's stored record when it takes the items, so a record of the guest that still has
+them must never reach the host after that edit. From Offer until the answer, no record is taken
+(`mistrimulti_player_items_unsettled`, as for a museum donation), and an offer is asked only once the guest's last record is stored
+(`player_revision == player_saved_revision`; until then it waits and the tick asks). Items lying in the tablet's four offering slots
+(the tablet's `inventory`, while its menu is open) are items held by a menu (`mistrimulti_player_menu_items`): no record is taken
+while they are there, and a record restored meanwhile (a host restart) empties the slots first (`docs/PLAYER-DATA.md`).
+
 **State.** The host sends its tablets when their text changes (checked twice a second, which catches the host's own offerings), to
 a game that appears (`on_peer`), on `seal_resync`, and inside every result. Guests accept them only from the host, after
 validation, and rewrite their own `SEAL_INVENTORIES` in place (an open tablet menu keeps working). Once a second they repair their
@@ -82,15 +89,16 @@ player's feet. The mod makes this **level-triggered and exclusive**:
 | Loss, duplication, reordering | The event layer applies each request once and answers it once; the guest pays the difference once |
 | Two players offer for the last slot | Handled in order: the first is taken (and finishes), the second gets `full` and keeps its item |
 | Guest away > 10 s with an answer outstanding | Same session: the answer arrives when it is back; paid once |
-| Guest's game dies after the host took the items | The host already removed them from its stored record; the restarted guest loads that record: no duplicate |
+| Guest's game dies after the host took the items | The host already removed them from its stored record, and no record of the guest was taken since Offer (none was on its way either): the restarted guest loads that record, no duplicate |
+| Guest's game dies with items in the tablet's offering slots | No record was taken while they lay there: the restarted guest loads a record that still has them |
+| Host restarts while a guest's tablet menu holds items | The guest restores its committed record and the slots are emptied first: closing the menu drops nothing twice |
 | Answer lost because the host restarted (`lost`), or forgotten (`expired`) | Asked again with the same key: a lost one once the new host's tablets arrived, an expired one at once. The ledger answers what was taken; nothing is taken twice |
 | Host restarts from a save made **after** the offer | The ledger is committed with that save (`commits/<save>.seals.json`, two generations, day and world checked); a guest's re-check is answered from it: nothing new taken |
 | Host restarts from a save made **before** the offer | On a new host session every paid offer is asked again. The new host takes the items again if the slot still needs them (the guest pays nothing more), or takes less and the guest gets the difference back |
 | Host offers into a tablet a guest is finishing | The host's items go back to the host; the ending runs once |
 | Hostile or malformed request or state | Refused or ignored; nothing changes |
 
-Remaining windows (not closed): a checkpoint captured just before the guest paid that reaches the host afterwards overwrites the
-host's record edit until the next checkpoint (as for chests). Items the player throws away between the offer and the answer cannot
+Remaining windows (not closed): items the player throws away between the offer and the answer cannot
 be taken (a notice says so). A guest that restarts its own game loses its list of paid offers, so a host restart after that cannot
 check them (its record came from the host and agrees with the host's tablets at that time). The ledger keeps the last 512 offers.
 
@@ -136,11 +144,12 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
 
 ## Tests
 
-`python3 tests/test_seals.py`, 14 scenarios on the real GML over the lossy simulated network: offer applied once and seen
+`python3 tests/test_seals.py`, 15 scenarios on the real GML over the lossy simulated network: offer applied once and seen
 everywhere; more than needed and refusals (full, stage, ruins); 20% loss with 15% duplication and jitter over three seeds; the
 race for the last slot; finishing once, the host kept out, hand-over after the finisher leaves, closed after the step; guest away
 14 s; guest's game dies mid-request; host restart with a lost request, from an older save (taken again, and given back), and from
 a save with the committed ledger; joiners and the host's own offering; single player untouched; held before sync; hostile requests
-and states. Every scenario counts each item in every place it can be.
+and states; an offer that waits for the guest's last record. `tests/test_player_record.py` checks that no record is taken while an
+offering is unanswered or the tablet's slots hold items, and that a restored record empties the slots. Every scenario counts each item in every place it can be.
 
 `python3 tests/mutate_seals.py` breaks one rule at a time (15 mutations) and expects a test to fail.
