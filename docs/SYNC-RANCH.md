@@ -47,7 +47,9 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
    item matches the object, the price is `buy_price * tier multiplier`, the requester is in that room), applies it as the
    game would, and replies `{ ok, pay: { g, it: [{ i, n }] }, ... }`.
 4. The layer calls `on_reply` once per request id. Only there does the guest pay (`pay`), and it receives what the host
-   says it earned (`items`, `ret`, `xp`).
+   says it earned (`items`, `ret`, `xp`). A floor or wallpaper keeps its infusion (Quality: 10% on the sale price), as the game keeps it
+   (`AriFsm.gml`, `Decor.gml`): the request carries it (`inf`), the host stores it with the covering, and the covering it
+   replaced comes back with its own (`ri`).
 
 | Situation | Result |
 | --- | --- |
@@ -67,6 +69,8 @@ work inside closures), so they happen locally and the guest's tick notices the d
 | Situation | Result |
 | --- | --- |
 | Host agrees | nothing more (a sale whose real value differs from the guest's is corrected by the difference) |
+| A house upgrade, while the host stands in the house | accepted and told to every guest at once; the host's own house is built when the host has left it, or just before its save (the game rebuilds the house only when the room starts and never upgrades it with the player inside: `Decor.gml` `setup_room`, `obj_ryis_store.gml`). Until then the host's game refuses guests' furniture in the new rooms ("Something is in the way") |
+| The farm expansion, while the host stands on the farm | applied at once; the host's view is widened as the game's own "farm expand" command does (`Camera.gml` sets the bound only when the room starts). The new ground tiles show when the host enters the farm again |
 | Host refuses (already sold, expecting, already bought) | the sale's gold is taken back, or the purchase (gold and items) is given back, **once**, from the cost the game's data defines |
 | Answer lost because the host restarted | a sale waits for the first snapshot of the new host: if the animal is still there the sale did not happen and the gold is taken back; if it is gone, it stands |
 | Never decided: the connection was cut, the answer was lost, or the host had counted the player out for a moment (`not_in_world`) | the action is asked again (up to 30 times, a second apart) until the host decides; meanwhile host records keep this player's pet and typed name. Found in the game: a pet made during a 15 s outage was lost on both sides |
@@ -132,6 +136,19 @@ every 2 s: an entry whose node is gone is announced as removed. Objects placed b
 copy of the save and are not tracked. Picking furniture up, rugs, things on tables and the "who may build" world option:
 `docs/SYNC-FURNITURE.md`.
 
+Building sites (blueprints):
+
+* **A site from the save that the host removes.** The crafting table's "remove building" (`Interact.gml`, StableCraftingTable)
+  takes the site away in the host's game only. A site placed on an earlier day is in no ledger, so the host watches every site
+  whose crafting table it opens (`object.interact`, up to three minutes, like the sites its pickaxe aims at) and announces it
+  when it is gone, also to games that join later (`rc.gone`).
+* **The turn-in box is thrown out once.** Finishing a building drains the recipe from the site's turn-in box and then erases
+  every piece of the site (`remove_blueprint_from_location`); erasing a storage node throws what is still in it on the ground
+  (`GridUtils.gml` `erase_object_node_data`). A guest's turn-in box is a copy of the host's (the chest sync), so a guest
+  empties its copy before it takes a site away (a finished building, a removed site, a lost host session): the host's game
+  alone throws the left-over materials out. Before, every guest's game threw its copy on the farm as well and the drops sync
+  shared it: each guest added a whole set of materials to the world.
+
 ## Hooks
 
 `animal.production_gate`, `animal.product_drops`, `input.take_press`, `furniture.place_guard`, `items.use_guard`,
@@ -168,6 +185,11 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
    grows from a guest's pet, and the guest's own XP is paid locally on the host's yes (feed) or by the game (pet).
 10. `Stable.on_new_day()` really runs on guests and `game.new_day` fires after it; if guests do not run it the repair
     messages simply find nothing to repair.
+11. `game.save_guard` runs before the game writes the house into the save, and the host's house is rebuilt from `DECOR` when it
+    wakes up in it (the room starts again after the night). `CAMERA.room_view_bound_width` and `room_width()` are reachable from
+    a mod as the game's own scripts use them.
+12. The StableCraftingTable node passed to `object.interact` carries `blueprint_id` and `blueprint_top_left_x/y`, as every piece
+    written by `write_blueprint_to_location` does, and a site's turn-in box answers `inventory.slot(i).drain()`.
 
 ## Known limitations
 
@@ -186,8 +208,8 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
   move between barns); the host's copy calls the pairing off without dropping a second one. A daycare menu left open on a
   guest while the host's records change the list shows the old list until it is opened again.
 * A guest cannot give a farm expansion's or a house upgrade's follow-up gifts (recipes) to others: those stay personal.
-* An item thrown away while a paid request is in flight (see above), and a farm expansion applied while the host stands on
-  the farm, are unhandled corners.
+* An item thrown away while a paid request is in flight (see above) is an unhandled corner. A farm expansion applied while the
+  host stands on the farm shows its new ground tiles only when the host enters the farm again.
 * The event queue is shared with every feature; very large barns fall back to blobs, which are slower.
 
 ## In-game checklist
@@ -210,8 +232,14 @@ Two games (host and guest) with a farm that has a coop, a barn, a chicken, a cow
 9. Host finishes a building from the blueprint: it appears for the guest and takes animals.
 10. Host and guest hand the requested item to an apiary: one gets the reward.
 11. Host buys the farm expansion and a house upgrade: a guest not on the farm or at home sees them; a guest standing there
-    sees them after leaving. A guest buys the next upgrade at the carpenter: the host has it, no refund.
-12. Kill the host mid-session, restart it from its save, reconnect: the guest's placements from the lost session are gone,
+    sees them after leaving. A guest buys the next upgrade at the carpenter: the host has it, no refund. Again with the host
+    standing in the house: the walls do not change around the host; it has the new rooms after walking out. A guest buys the
+    expansion with the host on the farm: the host can walk into the new land and the view follows.
+12. A guest builds a site and fills its turn-in box with more than the recipe needs; the host finishes it: the left-over
+    materials lie on the farm once (count them in every game). A site from yesterday's save that the host removes at its
+    crafting table goes from the guest's farm within a few seconds.
+13. A guest lays a Quality floor, another guest replaces it: the Quality floor comes back with its Quality mark.
+14. Kill the host mid-session, restart it from its save, reconnect: the guest's placements from the lost session are gone,
     nothing was charged for unanswered actions.
 
 ## Tests
@@ -229,7 +257,11 @@ network (5 to 20 % loss, duplicates, jitter) with one host and two guests. The t
 rejoin, a guest away for 14 s, host restart (an unanswered feed, an unanswered sale, placements of the lost session),
 payment exactly once under loss and duplication and under races (feed, adoption, sale, expansion, house upgrade,
 placement on one tile, a machine), refusals that cost nothing, products pooled/collected once/kept across a save, pet, treat
-and pairing, manger arrays edited in place, floors and wallpapers with the old covering returned, blueprint to building,
+and pairing, manger arrays edited in place, floors and wallpapers with the old covering returned (and their infusion,
+`test_decor_keeps_its_infusion`), blueprint to building, a site's turn-in box thrown out once (`test_site_materials_thrown_out_once`),
+a site from the save removed at the host's crafting table (`test_site_from_the_save_removed_by_the_host`), a house upgrade bought
+while the host is inside (`test_house_upgrade_bought_while_the_host_is_inside`), the expansion while the host is on the farm
+(`test_expansion_bought_while_the_host_is_on_the_farm`),
 room rules, the single-player no-op, and hostile requests and records (about forty malformed requests, bad and forged
 state: no change and no exception). `python3 tests/mutate_ranch.py` breaks twelve rules of the GML in turn (charge twice,
 no refund, no veto, no price check, no room check, ...) and requires the tests to notice each one.
