@@ -38,6 +38,7 @@ its day and the proceeds go to the pool. Code: `mod/mistrimulti/gml/MistriMultiW
 | --- | --- | --- |
 | `wallet_tx` (request) | guest -> host | `{ d }`: signed whole number, `|d| <= 100,000,000` (a larger change is sent as several requests). Result `{ ok, g: pool, s: debt }`, broadcast to everyone (every guest takes `g`). |
 | `wallet_state` (event) | host -> everyone, or one joining guest | `{ g, s }`: sent when the host's own gold changes (`dirty`, at the next 20 Hz tick) and as a snapshot from `on_peer`. |
+| `wallet_sold` (event) | host -> everyone | `{ s: [[item, count], ...] }` (at most 96 pairs per event): what the host's end-of-day sale added to its `ARI.items_sold`. A guest adds each count to its own `items_sold` (item names checked with `try_string_to_item_id`, counts whole, 1..1,000,000). |
 
 Every field is validated (`is_real`, whole, range) on both sides; a refused request returns `{ ok: false }` and the guest's
 expected value falls back to the host's balance. The pool is capped at 999,999,999 (the limit the player records already
@@ -85,6 +86,25 @@ game's** copy of the world and pays `ARI.modify_gold(total)` (always called, eve
   that the host did not pay. After its end of day the guest asks the host for each bin again and shows the host's contents.
 - Proceeds are credited once however the days interleave (host first, guest first, packet loss): tested.
 
+### What each player has shipped (`ARI.items_sold`)
+
+`sell_shipping_bin_items` also counts every item it sells in `ARI.items_sold`. The count is personal (the progress record carries
+it as `almanac.sold`) and is what the game's shipping goals compare against: crown requests from the board ("Ship 30 crops",
+`quests/crown_quests.toml`), Nora's recipe letters (`letters.toml`, `shipped_item = "potato"`, ...), story stages (`shipped_tag`).
+Before, a guest's count only grew when its own copy of the bins still held the items at its sale; in the usual order the host's
+sale has already emptied that copy, so a guest who took a crown request could never finish it and never got the recipe letters.
+
+Decision: **every player's count holds the whole sale of the shared bins, once** (the bins are the farm's, like the proceeds; this
+is also what the host's count and a guest who slept first always had). How:
+
+- While the end-of-day menu is open and its sequence has not started (the sale runs in the menu's fade, with
+  `end_of_day_sequence` set), each game keeps a copy of `items_sold` (once per day).
+- At the payout (the first gold change of the sequence, right after the sale counted its items) the difference is what this
+  game's sale counted. The **host** sends it as `wallet_sold`. A **guest** puts its count back to the copy: its own copy of the
+  sale never counts.
+- A guest adds the host's `wallet_sold` to its count, and to the copy if its own sale has not run yet, so taking its copy back
+  out keeps the host's. Host first, guest first, or a guest whose day ends later: the sale is counted once.
+
 ## Where gold changes (covered and not covered)
 
 Everything that calls `ARI.modify_gold` is covered by the `player.gold_delta` hook (found by grep in the game's scripts):
@@ -119,6 +139,10 @@ runs when gold is corrected, which the game does on every change anyway.
 7. Wine/Windows file rename over an existing file for the commit (the same helper as the player-record commit).
 8. The mod's `mistrimulti_commit_key` / `mistrimulti_commit_write` (MistriMultiProgress.gml) are loaded in the game; the wallet
    depends on them.
+9. `ANCHOR.get_menu(Menu.Eod)` is defined from the moment the end-of-day menu opens and `ARI.end_of_day_sequence` is still
+   false then (it is set in the menu's fade callback, right before `sell_shipping_bin_items`); the mod's 20 Hz tick runs at least
+   once in that fade (240 frames). `sell_shipping_bin_items` raises `ARI.items_sold` before it calls `modify_gold`, and nothing
+   else changes `items_sold` between the menu opening and the payout.
 
 ## Known limitations
 
@@ -134,6 +158,10 @@ runs when gold is corrected, which the game does on every change anyway.
 - The guest's drained copy of the bins is refilled from the host after its end of day; until then it shows empty bins.
 - Only the host's perks apply to shipping proceeds.
 - Gold the guests' records still carry (`stats.gold`) mirrors the pool and is not used for anything.
+- A guest that is away when the host's `wallet_sold` is sent (beyond the event layer's expiry) or that had not opened its
+  end-of-day menu while the mod ran (no copy kept: its own sale then counts as before) can miss or double that day's count.
+- The guest's earned-gold tally (`TALLIES.gold_earned`, from the game's income log, which the records do not carry) still counts
+  only that game's own sale and rewards.
 
 ## In-game checklist
 
@@ -149,12 +177,15 @@ runs when gold is corrected, which the game does on every change anyway.
 8. Shipping bins: three bins, items put in by the host and the guest; the host sleeps: the whole content sells once, every HUD
    changes by the same amount. The guest sleeps afterwards: no additional gold, no items reappear in the bins. Repeat with the
    guest sleeping first.
-9. `mistrimulti.wallet` (debug agent): `pool`, `debt`, `known`, `queued`, `pending`, `gold`.
+9. Shipping count: a guest takes a crown request "Ship 30 crops" from the board; host and guest put 30 crops in the bins over a
+   few days (host sleeping first and guest sleeping first): the guest's quest shows the progress and can be handed in. A guest who
+   never shipped potatoes gets Nora's baked potato letter the morning after anyone's potatoes sold.
+10. `mistrimulti.wallet` (debug agent): `pool`, `debt`, `known`, `queued`, `pending`, `gold`.
 
 ## Tests
 
 ```sh
-python3 tests/test_wallet.py          # about 20 s: 15 scenarios, see below
+python3 tests/test_wallet.py          # about 80 s: 19 scenarios, see below
 python3 tests/mutate_wallet.py        # breaks the code on purpose in 17 places; each must be caught
 ```
 
@@ -162,4 +193,4 @@ python3 tests/mutate_wallet.py        # breaks the code on purpose in 17 places;
 spending (never negative, debt, repayment); 250 random changes under 12-20% loss and duplication (exactly once); an overdraw fuzz
 (conservation: pool - debt = start + applied changes); a guest away beyond the expiry; joining and re-entering guests; host
 restart with commit, stale commit and damaged commit; hostile requests; the filter's guards; bins shared; the day end with three
-bins, host first, guest first, under loss and over two days.
+bins, host first, guest first, under loss and over two days; every player's shipping count after host-first and guest-first days.
