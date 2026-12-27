@@ -1366,6 +1366,15 @@ function __mistrimulti_story_pay(name, from, to) {
             break;
         }
     }
+    if (name == "the_dragonsworn_tablet") __mistrimulti_story_tablet_recipes();
+}
+
+// Reading the Dragonsworn Tablet at its last step (obj_seal_tablet.gml, Seal.Final) finishes the quest and teaches the reader the
+// four Dragon Forge recipes that the next step, "Breaking the Final Seal", needs. Nobody can read it once the quest is finished,
+// so the players brought up to that step learn them with its rewards; otherwise only the reader could ever finish the story.
+function __mistrimulti_story_tablet_recipes() {
+    var ids = [ItemId.DragonForgedFang, ItemId.DragonForgedHorn, ItemId.DragonForgedCore, ItemId.DragonForgedPowder];
+    for (var i = 0; i < array_length(ids); i++) if (ARI.recipe_unlocks[ids[i]] != true) ARI.unlock_recipe(ids[i]);
 }
 
 // After the pass brought this game up to the mirror. First time in this player's ledger: everything that exists now counts as

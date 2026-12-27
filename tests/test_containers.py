@@ -23,9 +23,9 @@ from event_sim import GmlNode, World
 import gml_subset as gml
 from test_event_features import FeatureNode
 
-NAMES = ["apple", "bread", "sword", "coin", "potion"]
-CAP = {"apple": 99, "bread": 99, "sword": 1, "coin": 999, "potion": 20}
-TAGS = {"apple": ("bugs",), "bread": ("bugs", "bee")}      # stand-ins for a bug and a bee (a terrarium takes bugs, no bees)
+NAMES = ["apple", "bread", "sword", "coin", "potion", "bee"]
+CAP = {"apple": 99, "bread": 99, "sword": 1, "coin": 999, "potion": 20, "bee": 99}
+TAGS = {"apple": ("bugs",), "bread": ("bugs", "bee"), "bee": ("bee",)}   # stand-ins for a bug and a bee (a terrarium takes bugs, no bees)
 SIZE = 6            # slots per chest
 ROOM = "farm:undefined"
 
@@ -61,9 +61,10 @@ class Inv:
         self.slots = [self.make_slot(i) for i in range(size)]
         self.struct["size"] = lambda: len(self.slots)
         self.struct["slot"] = lambda i: self.slots[int(i)]
+        self.struct["total_items"] = lambda: sum(s["count"] for s in self.slots)
 
     def make_slot(self, index):
-        slot = gml.GStruct(item=None, count=0, updates=0, required_tags=gml.GArray(), index=index)
+        slot = gml.GStruct(item=None, count=0, updates=0, required_tags=gml.GArray(), index=index, one_slot=False)
 
         def add(item, count=1):
             if slot["item"] is None:
@@ -81,6 +82,8 @@ class Inv:
         def room(item):
             if slot["count"] != 0 and not slot["item"]["partial_eq"](item):
                 return 0
+            if slot["one_slot"]:            # a machine's slot holds one item (InventorySlot.room_for_item)
+                return 1 if slot["count"] == 0 else 0
             return max(item["prototype"]["max_stack"] - slot["count"], 0)
 
         slot["add"], slot["remove"], slot["room_for_item"] = add, remove, room
@@ -126,6 +129,7 @@ class ContainerNode(FeatureNode):
         self.instances = {}               # uid -> Inst (obj_item)
         self.next_uid = 1
         self.notes = []
+        self.menus = {}                   # Menu value -> the open menu (only the crafting menu is modelled)
         self.overflow = []
         self.lost = []                    # grid.lost_items pushes
         self.seeds = []
@@ -171,7 +175,8 @@ class ContainerNode(FeatureNode):
             "ARI": ari, "obj_ari": self.ari, "obj_item": "obj_item", "GRID": grid,
             "GRIDS": gml.GArray([grid]), "STORAGE_NODES": gml.GStruct(count=lambda: len(self.chest_list),
                                                                        get=lambda i: self.chest_list[int(i)]),
-            "ANCHOR": gml.GStruct(get_menu=lambda t: None, wrap_for_local=lambda s: s), "Menu": gml.GStruct(Storage=1),
+            "ANCHOR": gml.GStruct(get_menu=lambda t: self.menus.get(int(t)), wrap_for_local=lambda s: s),
+            "Menu": gml.GStruct(Storage=1, Crafting=2),
             "deserialize_live_item": live_from_json, "try_string_to_item_id": lambda s: NAMES.index(s) if s in NAMES else None,
             "is_nullish": lambda v: v is None, "abs": abs, "round": lambda v: int(math.floor(v + 0.5)),
             "instance_exists": lambda x: x is self.ari or (isinstance(x, Inst) and x["uid"] in self.instances),
@@ -208,6 +213,26 @@ class ContainerNode(FeatureNode):
                                                                          illegal_tags=gml.GArray(["bee"]))) if machine
                  else gml.GStruct(interaction_chest=gml.GStruct(shipping_bin=bin)))
         node = gml.GStruct(prototype=proto, inventory=inv.struct, top_left_x=key_xy[0], top_left_y=key_xy[1], parent_grid=grid)
+        node["inv"] = inv
+        self.chests[key_xy] = node
+        self.chest_list.append(node)
+        return inv
+
+    def add_machine(self, key_xy, contents=None, size=4):
+        """An apiary or terrarium: a furniture node with an inventory and `factory`, but no `interaction_chest`
+        (Furniture.gml: one item per slot, `one_slot`; placeable on the farm only)."""
+        inv = Inv(size)
+        for s in inv.slots:
+            s["one_slot"] = True
+        for i, name in (contents or {}).items():
+            inv.slots[i]["add"](make_item(name), 1)
+        for s in inv.slots:
+            s["updates"] = 0
+        grid = gml.GStruct(location_id=0, dyn_index=None, parent_node=None)
+        factory = gml.GStruct(inventory_size=size, legal_tags=gml.GArray(["bee"]), illegal_tags=gml.GArray())   # furniture.toml: the apiary
+        node = gml.GStruct(prototype=gml.GStruct(interaction_chest=None, factory=factory),
+                           inventory=inv.struct, top_left_x=key_xy[0], top_left_y=key_xy[1], parent_grid=grid,
+                           production_request=None, production_tier=None, day_count=0, renderer=None)
         node["inv"] = inv
         self.chests[key_xy] = node
         self.chest_list.append(node)
@@ -409,6 +434,17 @@ def ui_take(game, xy, index, n):
     chest["remove"](n)
     assert game.node.player.add(item, n) == 0
     return n
+
+
+def craft(game, uses, makes):
+    """The game's crafting menu (CraftingMenu.gml): it is open while the sequence plays; run_post_sequence then pays with
+    pay_component_costs (Recipe.gml), which takes from the player's inventory first and then from EVERY chest whose
+    `use_in_crafting` is on, wherever that chest is (STORAGE_NODES holds the chests of all places), and gives the result.
+    uses: [(chest xy, slot, n)]; makes: (name, n)."""
+    game.node.menus[2] = gml.GStruct(name="crafting")
+    for xy, index, n in uses:
+        game.node.inv(xy).slots[index]["remove"](n)
+    assert game.node.player.add(make_item(makes[0]), makes[1]) == 0
 
 
 def ui_put(game, xy, index, name, n):
@@ -1198,7 +1234,7 @@ def test_shipping_bins_are_shared():
     print("PASS: shipping bins are host-owned and synced like chests: any player puts in and takes back")
 
 
-def test_machine_contents_are_shared():
+def test_terrarium_contents_are_shared():
     """An apiary or terrarium keeps the bees or bugs put into it in `node.inventory` (Furniture.gml, `factory`); the host's day
     makes it produce only once that inventory is full (NewDay.gml), and the request and reward are the host's
     (MistriMultiRanch.gml). Found by reading: the chest sync left machines out (only `interaction_chest` nodes were indexed), so
@@ -1232,6 +1268,87 @@ def test_machine_contents_are_shared():
     converged(world, "machine refusals")
     clean(world, "machine")
     print("PASS: apiaries and terrariums are host-owned like chests: what a guest puts in is in the host's machine")
+
+
+def test_crafting_takes_from_a_chest_elsewhere():
+    # Crafting uses what is in the chests of every place (Recipe.gml, maximum_fulfillment_for_component and
+    # pay_component_costs walk all of STORAGE_NODES; a chest's "Crafting Storage" switch is on by default, Furniture.gml):
+    # a guest cooking in the farmhouse or forging at the blacksmith takes the ingredients from a chest on the farm. That take
+    # must reach the host's chest, or the chest keeps the ingredients and the player keeps the dish as well.
+    world = make_world(141, chests={A: {0: ("apple", 10)}}, loss=0.05, jitter=30)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    settle(world, 4000)
+    world.games[1].feature.room = "town:undefined"          # at the blacksmith's anvil in town
+    # Without the crafting menu, a take from a chest in another place is refused (no menu can reach it).
+    ui_take(world.games[1], A, 0, 2)
+    settle(world, 5000)
+    assert host.inv(A).contents() == {0: ("apple", None, 10)} and g1.player.total("apple") == 0
+    converged(world, "take from afar")
+    clean(world, "take from afar")
+    craft(world.games[1], [(A, 0, 4)], ("bread", 1))
+    settle(world, 5000)
+    assert g1.player.total("bread") == 1
+    assert host.inv(A).contents() == {0: ("apple", None, 6)}, f"the ingredients came back into the chest: {host.inv(A).contents()}"
+    converged(world, "crafting from afar")
+    conserved(world, "apple", 6, "crafting from afar")
+    clean(world, "crafting from afar")
+    print("PASS: crafting on a guest takes its ingredients from a chest in another place once; a menu take from afar is refused")
+
+
+M = (40, 4)     # an apiary on the farm
+
+
+def test_machine_contents_are_shared():
+    # Apiaries and terrariums keep the bees and bugs a player puts in (Furniture.gml gives the node an inventory of
+    # `factory.inventory_size` one-item slots; NewDay.gml produces only from a FULL machine). The host's machine is the one
+    # that produces and is saved, so what a guest puts in must reach it, and every player must see what is inside.
+    world = make_world(140, loss=0.05, jitter=30)
+    for game in world.games.values():
+        game.node.add_machine(M)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    g1.player.slots[0]["add"](make_item("bee"), 4)
+    settle(world, 4000)
+    for i in range(4):
+        ui_put(world.games[1], M, i, "bee", 1)
+    settle(world, 5000)
+    assert host.inv(M).total("bee") == 4, f"the bees guest 1 put in its apiary never reached the host's: {host.inv(M).contents()}"
+    converged(world, "machine")
+    conserved(world, "bee", 4, "machine")
+    # The host takes one out: every player sees three.
+    host.inv(M).slots[2]["remove"](1)
+    host.player.slots[0]["add"](make_item("bee"), 1)
+    settle(world, 4000)
+    assert g2.inv(M).total("bee") == 3 and g1.inv(M).total("bee") == 3
+    converged(world, "machine, host edit")
+    conserved(world, "bee", 4, "machine, host edit")
+    clean(world, "machine")
+    print("PASS: a machine's contents are the host's: a guest's bees reach the host's apiary, every player sees them")
+
+
+def test_machine_forgets_its_request_when_not_full():
+    # A full machine asks for an item at the start of a day (NewDay.gml: production_request and production_tier, from a FULL
+    # inventory); handing that item over gives the reward of that tier. When the player who took a bee or bug out closes the
+    # menu with the machine no longer full, the game drops the request (Factories.gml, on_close -> factory_node_set_full). A
+    # guest's menu closes in the guest's game, so the host's machine must drop the request itself: otherwise the host and the
+    # other players can still hand the item over and get the full tier from three bees.
+    world = make_world(142, loss=0.05, jitter=30)
+    for game in world.games.values():
+        game.node.add_machine(M, {0: "bee", 1: "bee", 2: "bee", 3: "bee"})
+        game.node.chests[M]["production_request"] = 7
+        game.node.chests[M]["production_tier"] = 1
+    host = world.games[0].node
+    settle(world, 4000)
+    assert host.chests[M]["production_request"] == 7, "test bug: the request is gone before anybody touched the machine"
+    ui_take(world.games[1], M, 3, 1)
+    settle(world, 5000)
+    assert host.inv(M).total("bee") == 3, f"the guest's take never reached the host: {host.inv(M).contents()}"
+    node = host.chests[M]
+    assert node["production_request"] is None and node["production_tier"] is None, \
+        f"the host's machine still asks for an item with 3 bees in it: {node['production_request']}, tier {node['production_tier']}"
+    converged(world, "machine request")
+    conserved(world, "bee", 4, "machine request")
+    clean(world, "machine request")
+    print("PASS: a machine a guest leaves not full forgets what it asked for on the host, as the game does when its menu closes")
 
 
 def test_loot_seed():
@@ -1310,6 +1427,9 @@ def main():
     test_record_edits_need_the_bound_install()
     test_shipping_bins_are_shared()
     test_machine_contents_are_shared()
+    test_terrarium_contents_are_shared()
+    test_machine_forgets_its_request_when_not_full()
+    test_crafting_takes_from_a_chest_elsewhere()
     test_loot_seed()
     test_loot_seed_names_the_floor()
     test_exact_conservation_under_faults()

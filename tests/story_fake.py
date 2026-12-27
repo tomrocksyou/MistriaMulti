@@ -82,7 +82,9 @@ ENUMS = {
     "QuestRewardType": G(Item=R_ITEM, Gold=R_GOLD, Quest=R_QUEST, Renown=R_RENOWN),
     "Activity": G(LEN=ACT_LEN),
     "ActivityState": G(Inactive=STATE_INACTIVE, Active=STATE_ACTIVE, Traveling=STATE_TRAVELING),
+    "ItemId": G(DragonForgedFang=0, DragonForgedHorn=1, DragonForgedCore=2, DragonForgedPowder=3, LEN=4),
 }
+DRAGON_FORGED = ["fang", "horn", "core", "powder"]      # the Dragon Forge recipes, by ItemId
 
 # Macros the game defines over globals; the GML assigns to them.
 PRELUDE = """
@@ -99,6 +101,9 @@ QUEST_DEFS = {
     "dragon": dict(cat=STORY, tasks=2),
     "visions": dict(cat=STORY, tasks=3, cutscenes={1: "bridge_vision"}),
     "spring_quest": dict(cat=STORY, tasks=1),
+    # The end of the dragon story (quests/story_quests.toml): the tablet's last task is read at the tablet itself.
+    "the_dragonsworn_tablet": dict(cat=STORY, tasks=3),
+    "breaking_the_final_seal": dict(cat=STORY, tasks=1),
     "crown_1": dict(cat=CROWN, tasks=2),
     "juniper_heart": dict(cat=HEART, tasks=2),
 }
@@ -245,6 +250,7 @@ class Fake:
         self.bed_log = []                               # villagers put to bed by roommate_to_sleep, in order
         self.swaps_done = []                            # perform_schedule_swap calls (villager, schedule)
         self.spells = []
+        self.recipe_popups = []                         # unlock_recipe popups (item id), in order
         self.facts = {}
         self.history = list(save["scenes"])
         self.completed = list(save["done"])
@@ -284,7 +290,9 @@ class Fake:
             npc["is_roommate"] = lambda i=i: self.is_roommate(i)
             self.npcs.append(npc)
         self.place_all()
+        self.recipe_unlocks = A([False] * len(DRAGON_FORGED))
         self.ari = G(end_of_day_status=None, mana_max=10, learn_spell=lambda s: self.spells.append(int(s)),
+                     recipe_unlocks=self.recipe_unlocks, unlock_recipe=self.unlock_recipe,
                      set_mana=lambda v: None, free_baths=save.get("baths", 0),
                      pending_renown_entries=G(push=lambda e: self.renown.append(e)),
                      spouse=lambda: next((i for i in range(NPC_COUNT) if self.npcs[i]["is_spouse"]()), None))
@@ -362,6 +370,24 @@ class Fake:
             if any(r["type"] == R_RENOWN for r in quest_rewards["_items"]):
                 self.renown.append(name)
             self.grant(quest_rewards)           # the quest-complete popup
+
+    def unlock_recipe(self, item_id, alert=True):
+        """Ari.unlock_recipe: the recipe (and the others with its recipe_key) is known; a "new recipe" popup when alert."""
+        self.recipe_unlocks[int(item_id)] = True
+        if alert:
+            self.recipe_popups.append(int(item_id))
+
+    def known_recipes(self):
+        return [DRAGON_FORGED[i] for i in range(len(DRAGON_FORGED)) if self.recipe_unlocks[i]]
+
+    def read_tablet(self):
+        """obj_seal_tablet.gml, Seal.Final, "inspect" with the_dragonsworn_tablet at stage 2: quest.progress(), complete it, start
+        breaking_the_final_seal, then the conversation's callback teaches the four Dragon Forge recipes (await_popup each)."""
+        assert self.level("the_dragonsworn_tablet") == 2
+        self.hand_in("the_dragonsworn_tablet")
+        self.quest_start("breaking_the_final_seal")
+        for i in range(len(DRAGON_FORGED)):
+            self.unlock_recipe(i)
 
     def level(self, name):
         if name in self.completed:

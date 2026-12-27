@@ -12,13 +12,13 @@ host exactly once or refused as a whole.
 | Thing | Decision |
 | --- | --- |
 | Chests, fridges, turn-in boxes (any furniture node with `interaction_chest`) | Host-owned. Replicated to every guest. |
+| Apiaries and terrariums (furniture nodes with `factory`): the bees and bugs inside | Host-owned like chests (the host's machine is the one that produces at its day change, `NewDay.gml`: only a full machine counts its days, and is saved). The host takes only what the machine's menu takes (`with_tags`: every legal tag, no illegal one), because its day reads each item of a full machine as a bee or bug (`factory_rewards_index`). The request and its reward are the ranch's (`docs/SYNC-RANCH.md`). A machine asks for an item only while it is full, and the game drops the request when the menu of the player who emptied it closes (`Factories.gml`, `factory_node_set_full`); that menu is the guest's, so when a guest's move leaves the host's machine not full, the host drops the request (and the tier) at once, and the ranch's world record takes that to every player (`test_machine_forgets_its_request_when_not_full`). Up to 0.4.18 machines were left out: a guest's bugs stayed in its own copy, the host's machine never filled, and they were gone when the guest left. |
 | **Shipping bins** | Host-owned and synced like chests; the **host** sells them once at its end of day, into the shared wallet. See below. |
 | Items on the ground (`obj_item`) | Host-owned table with ids, published 2 s after they appear. |
 | Gifts between players | An entry in the same table that only the recipient can claim (F9). |
 | Loot rolls (treasure chests, rocks) | Seeded from the host's seed, so the roll depends only on (host seed, source). |
 | Shop stock and prices | Per player and local. See [Shops](#shops). |
 | Player inventories | Stay local to each game; mirrored into the host's record (see [Crash safety](#crash-safety)). |
-| **Apiaries and terrariums** (furniture nodes with a `factory`) | Host-owned and synced like chests: the bees and bugs any player puts in are in the host's machine, which fills and produces on the host's day (`NewDay.gml`: only a full machine counts its days). The host takes only what the machine's menu takes (`with_tags`: every legal tag, no illegal one), because its day reads each item of a full machine as a bee or bug (`factory_rewards_index`). The request and its reward are the ranch's (`docs/SYNC-RANCH.md`). Up to 0.4.18 machines were left out: a guest's bugs stayed in its own copy, the host's machine never filled, and they were gone when the guest left. |
 | Not covered | Auto feeders, seal tablets, the museum, Lost and Found, the player's own bed/closet menus (all other `Menu.Storage` users). |
 
 ### Shipping bins (decision)
@@ -68,7 +68,8 @@ whose content differs from the last authoritative state ("base") is **dirty**.
 
 **Host, applying `chest_tx`** (once per request id, by the event layer): validates shape and ranges (`≤ 8` chests, `≤ 128` ops each,
 `≤ 64` distinct items, counts `1..9999`, no slot twice, known item ids, no self-using items, `≤ 6500` bytes), that the guest is
-in the chest's location, then applies every op in order. An op is: remove `rn` of item A from the slot (the slot must hold at
+in the chest's location (except for a request made while the guest's crafting menu was open, which may take, never put, from a
+chest anywhere: see Crafting below), then applies every op in order. An op is: remove `rn` of item A from the slot (the slot must hold at
 least that many of an equal item), then add `an` of item B (`slot.room_for_item(B) ≥ an`: stack limit, tags, soulbound).
 If any op fails, every touched slot is restored and the request is refused. Because ops are **deltas, not absolute states**, two
 guests taking different amounts from one stack both succeed; the second fails only when not enough is left.
@@ -88,6 +89,17 @@ way back. If the player already moved the items on inside the menus, they are pu
 put into chest B). One request in flight, and everything dirty in one request, means a later put can never reach the host
 before the take it depends on is settled; a refusal undoes both. Requests over the size limits (for example a sort of 54 very
 different stacks) are not sent: the change is undone and a warning is logged.
+
+### Crafting
+
+The game's crafting takes what a recipe needs from the player's inventory first and then from **every** chest whose "Crafting
+Storage" switch is on (on by default), wherever the chest is (`Recipe.gml`, `maximum_fulfillment_for_component` and
+`pay_component_costs` walk all of `STORAGE_NODES`, which holds the chests of every place). On a guest that consumes from the
+replicas and is sent as a take like any other change. A take from a chest in another place would be refused (the player is not
+there) and the chest would get the ingredients back while the player keeps what was made, so: a guest notes that its crafting
+menu (`Menu.Crafting`, which every station opens) was open since its last request and marks the next request `cr: true`; the
+host skips the location check for such a request as long as it only takes. Nothing else changes: the take is applied once or
+refused as a whole.
 
 ### Revisions, joining, gaps
 
@@ -214,8 +226,11 @@ through the player record. `store.purchase`, `store.stock` and `items.give` are 
   other request gives back is cancelled against it. If that other request is accepted instead, the debt stays and one
   stack is duplicated; a warning is logged. The randomised tests with host edits at 20-200 ms intervals under 15-25% loss
   hit this about once in fifty runs; real menu use is far slower.
-- Crafting from nearby storage on a guest consumes from its replica and is sent as a take; if it is refused the crafting
-  result cannot be undone.
+- Crafting from storage on a guest consumes from its replica and is sent as a take; if it is refused (another player took the
+  same items at the same instant) the crafting result cannot be undone. A take from a chest in another place is not refused
+  (see Crafting).
+- A guest that takes a bee out of a machine and puts it back before closing the menu loses the machine's request (the host
+  drops it as soon as the take arrives); the game keeps it, since the machine is full again when that menu closes.
 - Moving items between players through the same chest at the same instant is correct but can look jumpy (a refused move
   returns the items a moment later).
 - Entries in a location other than the host's are only spawned when someone enters it.
