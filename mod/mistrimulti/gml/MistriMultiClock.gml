@@ -81,6 +81,16 @@ function mistrimulti_clock_day_done(day) {
     return is_struct(v) && day <= max(v.a, v.d - 1);
 }
 
+// Whether this game's held end of day may go on to the new day. When everyone slept, a guest waits for the host's own
+// new day: the host still reads its end-of-day summary, and a guest awake before it would water and harvest in a morning
+// the host's world does not have yet (that work went into the old day and the host's new day undid it). Ended by the
+// 2 am timeout (someone, maybe the host, is stuck), the guests go on at once.
+function mistrimulti_clock_wake_ok(day) {
+    var r = __mistrimulti_runtime();
+    var v = r.clock.vote;
+    return mistrimulti_clock_day_done(day) && (r.mode == "host" || v.d > day || v.n < v.m);
+}
+
 // Free to start an end of day or a clock jump: no menu, cutscene, end of day or wake-up in progress.
 function mistrimulti_clock_free() {
     return !game_paused() && !MIST.is_running() && !CLOCK.time_stopped && instance_exists(obj_ari)
@@ -185,7 +195,7 @@ function mistrimulti_clock_end_sequence() {
     try {
         if (r.enabled && is_struct(c) && c.hold != undefined) {
             if (r.mode == "host") mistrimulti_clock_evaluate(total_days());
-            if (!mistrimulti_clock_day_done(total_days())) {
+            if (!mistrimulti_clock_wake_ok(total_days())) {
                 c.holding = true;
                 return;
             }
@@ -320,7 +330,7 @@ function mistrimulti_clock_sleep_tick(day) {
     }
     // A guest whose host has been gone for a while is not kept on the black end-of-day screen.
     var abandoned = c.alone_at != 0 && get_timer() - c.alone_at >= MISTRIMULTI_CLOCK_FORCE / 2;
-    if (c.holding && (done || abandoned)) mistrimulti_clock_release();
+    if (c.holding && (mistrimulti_clock_wake_ok(day) || abandoned)) mistrimulti_clock_release();
     // One day behind the host (away, in a menu or cutscene while the others slept, or the 2 am timeout).
     if (done && c.eod_day != day && c.bed_day != day && c.forced_day != day && day >= c.vote.d - 1
         && mistrimulti_clock_free()) {
