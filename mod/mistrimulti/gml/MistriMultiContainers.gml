@@ -969,6 +969,7 @@ function __mistrimulti_ct_finish(ct, rid, result, how) {
     var tx = ct.txs[$ rid];
     if (tx == undefined) return;
     struct_remove(ct.txs, rid);
+    if (how == 0 || how == 3) mistrimulti_player_record_edited();   // applied: the host edited the stored record too
     var acc = [];
     var subs = {};
     if (is_struct(result) && is_array(result[$ "x"])) {

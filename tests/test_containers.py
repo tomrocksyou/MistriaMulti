@@ -723,6 +723,7 @@ def checkpointing(world, slot):
         return guest.data({"v": 1, "uid": guest.rt["uid"], "world": guest.rt["world_key"], "inventory": slots})
     guest.interp.builtins["mistrimulti_player_capture"] = capture
     guest.interp.builtins["mistrimulti_player_items_unsettled"] = lambda: False
+    guest.interp.functions["mistrimulti_charcache_remember"] = lambda: None     # the Load Game list (MistriMultiCharPicker.gml)
     guest.rt.update(player_ready=True, character_pending=False, player_revision=0, player_saved_revision=0, player_signature="")
     host.rt["player_sessions"][slot] = gml.GStruct(uid=guest.rt["uid"], epoch=guest.rt["epoch"], revision=0)
 
