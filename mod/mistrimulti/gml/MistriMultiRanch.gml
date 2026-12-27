@@ -24,6 +24,7 @@
 #macro MISTRIMULTI_RANCH_DAYCARE "dc"
 #macro MISTRIMULTI_RANCH_GONE_PART 32
 #macro MISTRIMULTI_RANCH_HELD_MAX 400
+#macro MISTRIMULTI_RANCH_PICK_MAX 32      // pieces one pick-up takes away: the host's limit and what every guest applies (fits one event)
 #macro MISTRIMULTI_PHOTO_BYTES 200000
 #macro MISTRIMULTI_PHOTO_SESSION_BYTES 16777216
 #macro MISTRIMULTI_PHOTO_WAIT 1200
@@ -1326,7 +1327,7 @@ function mistrimulti_ranch_result(zero, result, ctx) {
     var rc = __mistrimulti_ranch();
     if (result[$ "a"] == "place") __mistrimulti_ranch_apply_placement(rc, result[$ "rec"]);
     if (result[$ "a"] == "pick" && is_array(result[$ "del"]) && __mistrimulti_ranch_on("join")) {
-        for (var i = 0; i < min(array_length(result.del), 8); i++) __mistrimulti_ranch_remove_local(result.del[i]);
+        for (var i = 0; i < min(array_length(result.del), MISTRIMULTI_RANCH_PICK_MAX); i++) __mistrimulti_ranch_remove_local(result.del[i]);
     }
     return true;
 }
@@ -2459,6 +2460,9 @@ function __mistrimulti_ranch_do_pick(rc, d, from, rid) {
     if (__mistrimulti_furn_farm_owned(t.node) || !array_contains(t.node.prototype.placeable_locations, grid.location_id)) return __mistrimulti_ranch_no("refused");
     var layer = __mistrimulti_furn_layer(t);
     if (layer == undefined) return __mistrimulti_ranch_no("refused");
+    // The game takes the whole layer in one swing; its biggest tables have 16 child cells. Never more than every guest removes
+    // and the requester is given: the host used to erase them all while guests applied 8 and the requester got 16 items.
+    if (array_length(layer) > MISTRIMULTI_RANCH_PICK_MAX) array_delete(layer, MISTRIMULTI_RANCH_PICK_MAX, array_length(layer) - MISTRIMULTI_RANCH_PICK_MAX);
     for (var i = 0; i < array_length(layer); i++) {
         var why = __mistrimulti_furn_blocked(layer[i].node);
         if (why != "") return __mistrimulti_ranch_no(why);
@@ -2519,7 +2523,7 @@ function __mistrimulti_ranch_pick_answer(rc, p, result, ctx) {
     if (p.d[$ "nb"] == 1) return true;     // a placement taken back (__mistrimulti_ranch_place_paid): it was never paid for
     var gv = result[$ "gv"];
     if (!is_array(gv)) return true;
-    for (var i = 0; i < min(array_length(gv), 16); i++) {
+    for (var i = 0; i < min(array_length(gv), MISTRIMULTI_RANCH_PICK_MAX); i++) {
         var e = gv[i];
         if (!is_struct(e) || !__mistrimulti_ranch_int(e[$ "i"], 0, ItemId.LEN - 1) || !__mistrimulti_ranch_text(e[$ "inf"], 48)) continue;
         if (e[$ "x"] == true) {      // hung up again meanwhile
