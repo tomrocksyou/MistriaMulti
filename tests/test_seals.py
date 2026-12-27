@@ -656,11 +656,28 @@ def test_hostile_requests():
     print("PASS: hostile requests and states are refused and change nothing")
 
 
+def test_offer_waits_for_the_last_record():
+    """A record of the guest that the host has not stored yet was taken before Offer and still has the items: stored after the
+    host's edit of the record (the items out), it would put them back. The offer is asked once that record is stored, as the
+    museum's Donate button waits for it."""
+    world = start(15)
+    g1 = world.games[1]
+    g1.node.rt.update(player_revision=3, player_saved_revision=2)
+    assert offer(g1, WATER, {CORAL: 1})
+    world.run(3000)
+    assert host_seal(world, WATER) == {} and g1.node.player.quantity(CORAL) == 5, "asked while a record was on its way"
+    g1.node.rt["player_saved_revision"] = 3
+    run_until(world, lambda: settled(world) and host_seal(world, WATER) == {CORAL: 1}, 5000, "asked once the record is stored")
+    world.run(1000)
+    assert g1.node.player.quantity(CORAL) == 4 and record_count(world, 1, CORAL) == 4, g1.node.player.counts()
+    check_mirrors(world)
+    print("PASS: a guest's offer waits until its last record is stored, so the host's edit of the record is not undone")
+
 TESTS = [test_guest_offer_applied_once, test_more_than_needed_and_refusals, test_lossy_network, test_race_for_the_last_slot,
          test_completion_once_and_handover, test_guest_away_mid_request, test_guest_game_dies_mid_request,
          test_host_restart_lost_request, test_host_restart_rolls_back, test_host_restart_from_saved_ledger,
          test_join_sees_host_tablets_and_host_vanilla, test_single_player_untouched, test_guest_held_until_synced,
-         test_hostile_requests]
+         test_hostile_requests, test_offer_waits_for_the_last_record]
 
 if __name__ == "__main__":
     names = sys.argv[1:]

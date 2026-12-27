@@ -231,6 +231,27 @@ def test_no_record_while_a_donation_is_unanswered():
     print("PASS: no character record is taken between a donation and the host's answer")
 
 
+def test_no_record_while_a_seal_offer_is_unanswered():
+    """Offer on a seal tablet puts the staged items back into the backpack and asks the host (MistriMultiSeals.gml); the host
+    takes them out of the stored record when it fills the tablet. A record taken before the answer still has them: arriving
+    after the host's edit it puts them back, and a guest whose game dies then comes back with items the tablet also holds."""
+    it, st = holding_game()
+    assert len(checkpoints(it, st)) == 2
+    offer = lambda **kw: GStruct(s=0, it=GArray([GStruct(it=GStruct(item_id="turnip"), n=1)]), **kw)
+    st.rt.update(ev=GStruct(stream="s1"), seals=GStruct(stream="s1", offers=GArray([offer(k="n-0", paid=GArray([0]), id="7", ask=False)])))
+    st.bag.names.append("turnip")
+    st.rewards.names.clear()
+    assert checkpoints(it, st) == [], "this record would put an offered item back into the host's stored record"
+    st.rt["seals"]["offers"][0].update(id=None, ask=True)      # its answer expired: asked again with the same key
+    assert checkpoints(it, st) == [], "an offer waiting to be asked again is still unanswered"
+    st.rt["seals"]["offers"][0].update(id=None, ask=False, paid=GArray([1]))   # answered and paid (kept for a restarted host)
+    assert len(checkpoints(it, st)) == 2
+    st.bag.names.append("ring")
+    st.rt["seals"].update(stream="s0", offers=GArray([offer(k="n-1", paid=GArray([0]), id="8", ask=False)]))   # an earlier session
+    assert len(checkpoints(it, st)) == 2
+    print("PASS: no character record is taken between a seal offering and the host's answer")
+
+
 def restorable(it, st):
     """What mistrimulti_player_restore needs of the engine on top of holding_game()."""
     ari = it.builtins["ARI"]
@@ -326,6 +347,7 @@ if __name__ == "__main__":
     test_menus_holding_nothing_do_not_stop_records()
     test_view_wings_menu_does_not_stop_records()
     test_no_record_while_a_donation_is_unanswered()
+    test_no_record_while_a_seal_offer_is_unanswered()
     test_restore_while_a_menu_holds_items()
     test_seal_tablet_offering_slots_hold_items()
     test_restore_on_a_later_day_is_rested()
