@@ -177,14 +177,20 @@ function mistrimulti_terrain_greenhouses() {
     return out;
 }
 
-// slot: one guest, or -1 for everyone.
+// slot: one guest, or -1 for everyone. Asked again while the same send is under way, it starts over: the tiles already behind
+// it went out before this request and may not have reached the game that asks now.
 function mistrimulti_terrain_job(r, ref, slot) {
     var jobs = r[$ "terrain_jobs"];
     if (!is_array(jobs)) {
         jobs = [];
         r.terrain_jobs = jobs;
     }
-    for (var i = 0; i < array_length(jobs); i++) if (jobs[i].ref == ref && jobs[i].slot == slot) return;
+    for (var i = 0; i < array_length(jobs); i++) {
+        if (jobs[i].ref == ref && jobs[i].slot == slot) {
+            jobs[i].cursor = 0;
+            return;
+        }
+    }
     if (array_length(jobs) < 32) array_push(jobs, { ref: ref, slot: slot, cursor: 0 });
 }
 

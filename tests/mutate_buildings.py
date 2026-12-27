@@ -39,16 +39,19 @@ MUTATIONS = [
      '''    var near = peer.room == mistrimulti_room_of_grid(farm) &&''', '''    var near = true &&''', "test_buildings.py", ["test_terrain_inside"]),
     ("terrain of the building applied to the farm", "MistriMultiTerrain.gml",
      '''    if (is_string(ref)) return mistrimulti_grid_by_ref(ref);
-    return is_real(ref)''', '''    if (is_string(ref)) return GRIDS[LocationId.Farm];
-    return is_real(ref)''', "test_buildings.py", ["test_terrain_inside"]),
+    return (is_real(ref)''', '''    if (is_string(ref)) return GRIDS[LocationId.Farm];
+    return (is_real(ref)''', "test_buildings.py", ["test_terrain_inside"]),
     ("no greenhouse snapshot on join", "MistriMultiTerrain.gml",
      '''        for (var h = 0; h < array_length(houses); h++) mistrimulti_terrain_job(''',
      '''        for (var h = 0; h < 0; h++) mistrimulti_terrain_job(''', "test_buildings.py", ["test_terrain_inside"]),
     ("no greenhouse snapshot when walking in", "MistriMultiTerrain.gml",
      '''            if (mistrimulti_room_of_building(houses[k]) == room) mistrimulti_terrain_job(''',
      '''            if (false) mistrimulti_terrain_job(''', "test_buildings.py", ["test_terrain_inside"]),
+    ("greenhouse asked again mid-send: not from the start", "MistriMultiTerrain.gml",
+     '''            jobs[i].cursor = 0;
+''', "", "test_buildings.py", ["test_greenhouse_sent_again_from_the_start"]),
     ("any number is the farm for terrain", "MistriMultiTerrain.gml",
-     '''    return is_real(ref) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;''',
+     '''    return (is_real(ref) || is_int64(ref)) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;''',
      '''    return GRIDS[LocationId.Farm];''', "test_buildings.py", ["test_terrain_inside"]),
     ("chest inside a building: any room of that kind", "MistriMultiContainers.gml",
      '''    if (grid != undefined && grid[$ "dyn_index"] != undefined) return room == mistrimulti_room_of_grid(grid);''',

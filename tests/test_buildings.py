@@ -433,6 +433,26 @@ def test_terrain_inside():
           "snapshot on entering and on (re)joining")
 
 
+def test_greenhouse_sent_again_from_the_start():
+    # A greenhouse's soil and water asked for again while a send of it is under way (a guest joining or re-entering its world
+    # while another one's snapshot is still going out, or walking in again) starts over: merged into the running send, the
+    # tiles already behind it never reached the game that asked.
+    world = setup_world(68, loss=0.02, jitter=20)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    world.run(5000)
+    for slot in (-1, 1):
+        for game in (g1, g2):
+            game.engine.grids[GH].struct["node_terrain_is_watered"][4 * SIDE[GH] + 4] = True     # stale: the host's is dry
+        # A send of the greenhouse is under way, already past (4, 4) (tile 14 of 36), and is asked for again.
+        host.rt["terrain_jobs"] = gml.GArray([gml.GStruct(ref=GH_REF, slot=slot, cursor=20)])
+        host.call("mistrimulti_terrain_job", host.rt, GH_REF, slot)
+        world.run(3000)
+        assert tile(world.games[1], GH, 4, 4) == (SOIL, False), (slot, "the tiles before the running send's place were never sent")
+        if slot == -1:
+            assert tile(world.games[2], GH, 4, 4) == (SOIL, False)
+    assert_clean(world)
+    print("PASS: a greenhouse asked for again while it is being sent is sent again from its first tile")
+
 def test_hostile_input():
     world = setup_world(67, loss=0.02)
     host, g1, g2 = (world.games[i].node for i in range(3))

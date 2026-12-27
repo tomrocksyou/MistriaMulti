@@ -49,19 +49,23 @@ function __mistrimulti_ranch() {
 
 // Guest: this player's own pets, renames and moves that the host has not decided, kept when the session starts over. Found in
 // the game: after a 15 s outage the guest came back as a new session (a new event stream, its queued request gone), and the
-// host's records then wiped the pet made meanwhile on both sides. They are asked again once the host's state has arrived.
+// host's records then wiped the pet made meanwhile on both sides. They are asked again once the host's state has arrived, and
+// only in the world and on the day they were made in (__mistrimulti_ranch_keep_current).
 function __mistrimulti_ranch_carry(rc) {
     var carry = {};
     try {
         if (is_struct(rc[$ "redo"])) {
             var keys = struct_get_names(rc.redo);
-            for (var i = 0; i < array_length(keys); i++) carry[$ keys[i]] = { d: rc.redo[$ keys[i]].d, tries: 0 };
+            for (var i = 0; i < array_length(keys); i++) {
+                var e = rc.redo[$ keys[i]];
+                carry[$ keys[i]] = { d: e.d, tries: 0, asked_day: e[$ "asked_day"], asked_world: e[$ "asked_world"] };
+            }
         }
         if (is_struct(rc[$ "pending"])) {
             var ids = struct_get_names(rc.pending);
             for (var i = 0; i < array_length(ids); i++) {
                 var p = rc.pending[$ ids[i]];
-                if ((p.a == "pet" || p.a == "rename" || p.a == "move") && p.key != "" && is_struct(p[$ "d"])) carry[$ p.key] = { d: p.d, tries: 0 };
+                if ((p.a == "pet" || p.a == "rename" || p.a == "move") && p.key != "" && is_struct(p[$ "d"])) carry[$ p.key] = { d: p.d, tries: 0, asked_day: p[$ "asked_day"], asked_world: p[$ "asked_world"] };
             }
         }
         if (is_struct(rc[$ "known"])) {
@@ -72,7 +76,7 @@ function __mistrimulti_ranch_carry(rc) {
                 if (a == undefined) continue;
                 // Only a pet is inferred (asking twice is harmless: the host answers "already"). A name that differs is not:
                 // a world session that starts over is repaired from the host's state, not the other way round.
-                if (a.has_been_pat == true && !k.p) carry[$ "pet:" + names[i]] = { d: { a: "pet", i: a.idx }, tries: 0 };
+                if (a.has_been_pat == true && !k.p) carry[$ "pet:" + names[i]] = { d: { a: "pet", i: a.idx }, tries: 0, asked_day: total_days(), asked_world: rc[$ "host_world"] };
             }
         }
         var n = array_length(struct_get_names(carry));
@@ -103,6 +107,7 @@ function __mistrimulti_ranch_reset(rc) {
     rc.known = {};            // guest: animal idx -> what the host last said { b, n, p, v }
     rc.synced = false;
     rc.host_stream = "";      // guest: the host session the state above belongs to
+    rc.host_world = "";       // guest: the world that host session plays (its frame's world key)
     rc.fin = undefined;
     rc.got = {};
     rc.busy = "";             // guest: id of the paid request in flight
@@ -590,6 +595,7 @@ function __mistrimulti_ranch_session(rc) {
     var first = rc.host_stream == "";      // the first host session this guest session sees: kept actions stay
     if (!first) __mistrimulti_ranch_revert_applied(rc);
     rc.host_stream = stream;
+    rc.host_world = is_string(host[$ "world"]) ? host.world : "";
     rc.retry = [];
     rc.synced = false;
     rc.known = {};
@@ -598,6 +604,7 @@ function __mistrimulti_ranch_session(rc) {
     rc.pool = {};
     rc.inflight = {};
     if (!first) rc.redo = {};     // another host session: what the old one never decided is not asked again
+    else __mistrimulti_ranch_keep_current(rc);
     rc.unsure = [];
     rc.busy = "";
     rc.photo_out = undefined;     // the photo is still in the bag
@@ -608,6 +615,19 @@ function __mistrimulti_ranch_session(rc) {
     rc.deferred = {};
     rc.world_known = undefined;
     rc.world_defer = undefined;
+}
+
+// Kept actions are asked again only in the world and on the day they were made in. Without this a guest that left for the title
+// screen with a rename, move or pet undecided replayed it when it came back days later, over what happened since, or in another
+// world, on an animal that only shares its number.
+function __mistrimulti_ranch_keep_current(rc) {
+    var keys = struct_get_names(rc.redo);
+    for (var i = 0; i < array_length(keys); i++) {
+        var e = rc.redo[$ keys[i]];
+        if ((e[$ "asked_world"] ?? "") == rc.host_world && e[$ "asked_day"] != undefined && e.asked_day == total_days()) continue;
+        mistrimulti_trace("ranch", "kept action " + keys[i] + " belongs to another world or day: dropped", 100);
+        struct_remove(rc.redo, keys[i]);
+    }
 }
 
 // A game appeared (a new session of a player, or one that came back after 10 seconds): send it everything.
@@ -969,10 +989,14 @@ function __mistrimulti_ranch_do_move(rc, d) {
     if (!__mistrimulti_ranch_int(d[$ "i"], 0, MISTRIMULTI_RANCH_I32) || !__mistrimulti_ranch_text(d[$ "b"], 24)) return __mistrimulti_ranch_no("bad_request");
     // The daycare ("dc") is a place like a barn: in or out of it is a move (see the daycare section).
     if (d.b == MISTRIMULTI_RANCH_DAYCARE || (is_string(d[$ "f"]) && d.f == MISTRIMULTI_RANCH_DAYCARE) || __mistrimulti_ranch_dc_has(find_animal(d.i, true))) return __mistrimulti_ranch_do_daycare(rc, d);
+    if (d[$ "f"] != undefined && !__mistrimulti_ranch_text(d.f, 24)) return __mistrimulti_ranch_no("bad_request");
     var a = find_animal(d.i, false);
     var to = __mistrimulti_ranch_stable_by_id(d.b);
     if (a == undefined || a.stable == undefined || to == undefined) return __mistrimulti_ranch_no("gone");
     if (a.stable == to.stable) return { ok: true };
+    // Someone moved it since the guest saw it (another player, or the host while this move was asked again): as for the
+    // daycare, the later move stands and the guest's animal goes back where the host has it.
+    if (is_string(d[$ "f"]) && d.f != __mistrimulti_ranch_bid(a.stable.building)) return __mistrimulti_ranch_no("gone");
     if (to.prototype.permitted_animal_size != a.prototype.core.size || to.stable.availability() < 1 || !__mistrimulti_ranch_free_stall(to.stable)) return __mistrimulti_ranch_no("no_room");
     var from = a.stable.building;
     __mistrimulti_ranch_unpair(a);
@@ -1007,6 +1031,10 @@ function __mistrimulti_ranch_ask(rc, key, data, extra) {
     extra.a = data.a;
     extra.key = key;
     extra.d = data;
+    if (extra[$ "asked_day"] == undefined) {     // the day and world it was first asked in; a redo keeps them
+        extra.asked_day = total_days();
+        extra.asked_world = rc.host_world;
+    }
     rc.pending[$ rid] = extra;
     if (key != "") rc.inflight[$ key] = rid;
     return rid;
@@ -1107,7 +1135,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     if (reported && p.key != "" && (ctx.lost || ctx.expired || !is_struct(result) || result[$ "why"] == "not_in_world")) {
         // Never decided (the connection was cut, or the host had counted this player out meanwhile): the game already did
         // it here, so ask again. The host answers "already" if it did apply it.
-        rc.redo[$ p.key] = { d: p.d, tries: p[$ "tries"] ?? 0 };
+        rc.redo[$ p.key] = { d: p.d, tries: p[$ "tries"] ?? 0, asked_day: p[$ "asked_day"], asked_world: p[$ "asked_world"] };
     }
     if (ctx.lost || ctx.expired || !is_struct(result)) {
         // The host restarted or forgot the answer: nothing was charged. A sale is decided by the next snapshot.
@@ -1256,20 +1284,24 @@ function mistrimulti_ranch_product_drops(value, ctx) {
     try {
         var rc = __mistrimulti_ranch();
         var bid = __mistrimulti_ranch_bid(ctx.stable.building);
-        var ids = [];
         var lists = [value.normal_products, value.golden_products];
         for (var l = 0; l < 2; l++) {
-            for (var i = 0; i < lists[l].count(); i++) array_push(ids, lists[l].get(i).item_id);
+            var left = [];
+            for (var i = 0; i < lists[l].count(); i++) {
+                var item = lists[l].get(i);
+                if (!__mistrimulti_ranch_pool_add(rc, bid, item.item_id, 1)) array_push(left, item);
+            }
+            lists[l].clear();
+            // What the pool cannot hold (more kinds than it keeps) is dropped by the game as usual instead of being lost.
+            for (var k = 0; k < array_length(left); k++) lists[l].push(left[k]);
         }
-        lists[0].clear();
-        lists[1].clear();
-        for (var j = 0; j < array_length(ids); j++) __mistrimulti_ranch_pool_add(rc, bid, ids[j], 1);
     } catch (e) {
         __mistrimulti_ranch_warn("Products could not be pooled: " + string(e));
     }
     return undefined;
 }
 
+// False when it does not fit: at most 16 kinds of item per building and 999 of each (what a barn record may carry).
 function __mistrimulti_ranch_pool_add(rc, bid, item_id, count) {
     var list = rc.pool[$ bid];
     if (!is_array(list)) {
@@ -1278,11 +1310,14 @@ function __mistrimulti_ranch_pool_add(rc, bid, item_id, count) {
     }
     for (var i = 0; i < array_length(list); i++) {
         if (list[i].i == item_id) {
-            list[i].n = min(list[i].n + count, 999);
-            return;
+            if (list[i].n + count > 999) return false;
+            list[i].n += count;
+            return true;
         }
     }
-    if (array_length(list) < 16) array_push(list, { i: item_id, n: count });
+    if (array_length(list) >= 16) return false;
+    array_push(list, { i: item_id, n: count });
+    return true;
 }
 
 // The host sends everything again after its own day change. A guest runs the same day change on its copy
@@ -3216,7 +3251,7 @@ function __mistrimulti_ranch_redo_tick(rc) {
         if (struct_exists(rc.inflight, key)) continue;
         var e = rc.redo[$ key];
         e.tries++;
-        var rid = __mistrimulti_ranch_ask(rc, key, e.d, { tries: e.tries });
+        var rid = __mistrimulti_ranch_ask(rc, key, e.d, { tries: e.tries, asked_day: e[$ "asked_day"], asked_world: e[$ "asked_world"] });
         if (is_string(rid) && rid != "") struct_remove(rc.redo, key);
         else if (e.tries > MISTRIMULTI_RANCH_REDO_TRIES) {
             struct_remove(rc.redo, key);

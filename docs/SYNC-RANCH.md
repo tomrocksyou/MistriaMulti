@@ -69,7 +69,8 @@ work inside closures), so they happen locally and the guest's tick notices the d
 | Host agrees | nothing more (a sale whose real value differs from the guest's is corrected by the difference) |
 | Host refuses (already sold, expecting, already bought) | the sale's gold is taken back, or the purchase (gold and items) is given back, **once**, from the cost the game's data defines |
 | Answer lost because the host restarted | a sale waits for the first snapshot of the new host: if the animal is still there the sale did not happen and the gold is taken back; if it is gone, it stands |
-| Never decided: the connection was cut, the answer was lost, or the host had counted the player out for a moment (`not_in_world`) | the action is asked again (up to 30 times, a second apart) until the host decides; meanwhile host records keep this player's pet and typed name. Found in the game: a pet made during a 15 s outage was lost on both sides |
+| Never decided: the connection was cut, the answer was lost, or the host had counted the player out for a moment (`not_in_world`) | the action is asked again (up to 30 times, a second apart) until the host decides; meanwhile host records keep this player's pet and typed name. Found in the game: a pet made during a 15 s outage was lost on both sides. Kept through a new session of the guest only for the world (the host frame's world key) and the day it was made in: a guest that left for the title screen and came back days later, or joined another world, does not replay an old rename, move or pet |
+| A move asked again after someone else moved the animal (another player, or the host meanwhile) | refused like a daycare move: the move names where the guest saw the animal (`f`), the later move stands and the guest's animal goes back where the host has it |
 | Host state arrives before the guest's tick noticed | the changes are reported first (`watch` runs before every barn and world message is applied), and an animal in a pending sale is not recreated |
 
 ## Replication
@@ -118,7 +119,9 @@ the player put it until the host answers. Before the host's first snapshot has a
 
 ### Products
 
-With players connected, `animal.product_drops` moves the day's products from the (empty) ground drop into the barn's pool.
+With players connected, `animal.product_drops` moves the day's products from the (empty) ground drop into the barn's pool
+(at most 16 kinds of item per barn and 999 of each, what a barn record carries; whatever does not fit stays in the game's own
+drop instead of being lost).
 The pool travels in the barn record. Walking into the barn (a tick check on `GRID.dyn_index`) sends `collect`; the host
 hands the whole pool to the first request and the winner receives it through `ARI.give_item`. The pool is written to
 `worlds/<world>/ranch.json` whenever the host saves and read back only when the day matches, so it follows the save's
@@ -226,11 +229,12 @@ python3 tests/mutate_daycare.py        # fourteen daycare rules broken in turn
 `tests/ranch_fake.py` is the stand-in for the game (animals, barns, a farm grid, house decor, a pet, apiaries, an
 inventory), one per simulated game; the GML runs unmodified in `tests/gml_subset.py` over the simulated helpers and lossy
 network (5 to 20 % loss, duplicates, jitter) with one host and two guests. The tests cover: snapshot and changes,
-rejoin, a guest away for 14 s, host restart (an unanswered feed, an unanswered sale, placements of the lost session),
+rejoin, a guest away for 14 s, host restart (an unanswered feed, an unanswered sale, placements of the lost session), undecided
+actions of an earlier day or another world not replayed, a move asked again after a later move,
 payment exactly once under loss and duplication and under races (feed, adoption, sale, expansion, house upgrade,
 placement on one tile, a machine), refusals that cost nothing, products pooled/collected once/kept across a save, pet, treat
 and pairing, manger arrays edited in place, floors and wallpapers with the old covering returned, blueprint to building,
 room rules, the single-player no-op, and hostile requests and records (about forty malformed requests, bad and forged
-state: no change and no exception). `python3 tests/mutate_ranch.py` breaks twelve rules of the GML in turn (charge twice,
+state: no change and no exception). `python3 tests/mutate_ranch.py` breaks seventeen rules of the GML in turn (charge twice,
 no refund, no veto, no price check, no room check, ...) and requires the tests to notice each one.
 What the tests cannot show is the real game: everything they run against is the faked part.
