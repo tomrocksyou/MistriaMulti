@@ -194,6 +194,26 @@ function mistrimulti_savespace_newest_world() {
     return Setup.save_manager.manifest.get(paths[0]);
 }
 
+// The newest world of this player's own, for Continue world, or undefined. The folder also holds the worlds of friends this player
+// joined (the launcher downloads a host's world there, and the game lists saves by last_played), so the newest save can be a friend's
+// world. Those are the game ids the guest side remembered in characters/worlds.json (MistriMultiCharPicker.gml); they are skipped.
+function mistrimulti_savespace_host_world() {
+    var joined = {};
+    try {
+        var path = mistrimulti_data_dir() + "/characters/worlds.json";
+        var index = file_exists(path) ? try_read_json_file(path) : undefined;
+        if (is_struct(index) && is_struct(index[$ "worlds"])) joined = index.worlds;
+    } catch (e) { mmapi_log_error("mistrimulti", "The list of joined worlds cannot be read: " + string(e)); }
+    var paths = Setup.save_manager.get_saves_ordered();
+    for (var i = 0; i < array_length(paths); i++) {
+        var bundle = Setup.save_manager.manifest.get(paths[i]);
+        var key = joined[$ string(bundle[$ "game_ident"])];
+        if (is_string(key) && key != "") continue;
+        return bundle;
+    }
+    return undefined;
+}
+
 // The downloaded world of this join (its game id, told by the launcher), or the newest one when nothing was told. A guest keeps
 // the worlds of every host it has played with, and the newest of those need not be the one just downloaded.
 function mistrimulti_savespace_joined_world() {
@@ -209,10 +229,10 @@ function mistrimulti_savespace_joined_world() {
 }
 
 // New Game -> Multiplayer. A guest enters the host's world (downloaded by the manager or at game start).
-// A host with an earlier multiplayer world chooses between continuing it and starting a new one.
+// A host with an earlier multiplayer world of its own chooses between continuing it and starting a new one.
 function mistrimulti_savespace_enter_multiplayer(new_state) {
     var s = __mistrimulti_savespace();
-    var world = mistrimulti_savespace_newest_world();
+    var world = undefined;
     if (mistrimulti_savespace_mode() == "join") {
         world = mistrimulti_savespace_joined_world();
         if (world == undefined) {
@@ -224,6 +244,7 @@ function mistrimulti_savespace_enter_multiplayer(new_state) {
         s.orig_enter_game(LoadState.Load(world));
         return;
     }
+    world = mistrimulti_savespace_host_world();
     if (world == undefined) { mistrimulti_world_options_ask(new_state); return; }
     var mcp = new MultipleChoicePopup("mistrimulti/host_world");
     mcp.option("mistrimulti/continue_world", mistrimulti_savespace_host_choice, [true, new_state]);
@@ -233,7 +254,7 @@ function mistrimulti_savespace_enter_multiplayer(new_state) {
 
 function mistrimulti_savespace_host_choice(continue_world, new_state) {
     var s = __mistrimulti_savespace();
-    var world = mistrimulti_savespace_newest_world();
+    var world = mistrimulti_savespace_host_world();
     if (continue_world && world != undefined) s.orig_enter_game(LoadState.Load(world));
     else mistrimulti_savespace_later(mistrimulti_world_options_ask, new_state);   // after this popup has closed
 }
