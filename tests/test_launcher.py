@@ -462,6 +462,26 @@ def test_world_server():
             sb.cleanup()
 
 
+def test_world_server_discovery_port_taken():
+    """Another program already holds the discovery port (UDP 7776): the host loses only LAN discovery. The world server
+    (TCP 7775) still starts, so guests can download the world, as on Linux."""
+    import socket
+    sb = Sandbox()
+    busy = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        busy.bind(("127.0.0.1" if LOOPBACK else "0.0.0.0", 7776))
+        sb.config("mode=host\r\nport=47884\r\n")
+        proc = sb.steam(["--slow"])
+        assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists(), 30), "helper did not start"
+        assert wait_for(lambda: worldserver_cases.probe(2)[:4] == b"MSWR", 10), "no world server while the discovery port is taken"
+        finish(proc)
+        assert not port_open_tcp(7775), "the world server must stop with the game"
+        print("discovery port taken: the world server still runs and stops with the game")
+    finally:
+        busy.close()
+        sb.cleanup()
+
+
 def test_world_info():
     """The world info extension against the real Windows launcher (cases shared with the Linux test): the host's menu\\world.txt."""
     sb = Sandbox()
@@ -1242,7 +1262,7 @@ def test_release_check_with_curl():
 
 
 ALL = [test_host, test_loopback_override, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune, test_configure, test_fuzz,
-       test_discovery_responder, test_scan, test_world_server, test_world_info, test_guest_refreshes_world, test_helper_dies_with_launcher, test_password,
+       test_discovery_responder, test_scan, test_world_server, test_world_server_discovery_port_taken, test_world_info, test_guest_refreshes_world, test_helper_dies_with_launcher, test_password,
        test_menu_standby, test_menu_host_and_stop, test_menu_scan_and_addresses, test_menu_join, test_menu_join_world_info, test_menu_world_note_lifetime, test_menu_command_validation,
        test_menu_helper_missing, test_menu_overrides_launcher_cfg,
        test_update_run, test_update_failures_and_momi, test_update_cancel_timeout_busy_missing, test_release_check_cache,
