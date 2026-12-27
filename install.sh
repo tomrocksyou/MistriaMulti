@@ -480,20 +480,28 @@ do_update() {
     res downloading 'Downloading the update.'
 
     # ---- mod files: download what differs, verify, assemble a complete new folder
-    MODCHANGED=0 MODNOTE=''
+    # MODFAIL: the mod files cannot be updated (with --result the answer is then "failed" with it, at most 90 characters, which the
+    # game shows). NEWER: the installed version (the mod's manifest, as on Windows) is newer than the published one.
+    MODCHANGED=0 MODNOTE='' MODFAIL='' NEWER=''
     newmod=$TMP/newmod
     dest=''
     if [ -z "$GAMEDIR" ]; then
         MODNOTE='Game folder not found: the mod files were not updated (use MOMI with the downloaded mod folder).'
+        MODFAIL='The game folder was not found, so nothing was updated.'
     else
         dest=$GAMEDIR/mods/mistrimulti
         have=$(installed_mod_version "$dest/manifest.toml")
         if [ -f "$dest/manifest.toml" ] && ! grep -Eq 'name = "Mistria?Multi"' "$dest/manifest.toml"; then
             MODNOTE="Another mod is in $dest: the mod files were not touched."; dest=''
+            MODFAIL="Another mod is in the game's mods/mistrimulti folder, so nothing was updated."
         elif [ -n "$have" ] && [ "$(ver_cmp "$have" "$latest")" = 1 ]; then
             MODNOTE="The mod installed here ($have) is newer than the published $latest: the mod files were not touched."; dest=''
+            NEWER=$have
         fi
     fi
+    # The game's Update button (--result): the programs belong with the mod, so when the mod files cannot be updated nothing is (as
+    # on Windows), and the answer says why instead of "done", which the game shows as "Installed. Restart the game".
+    if [ -n "$RESULT" ] && [ -n "$MODFAIL" ]; then say "$MODFAIL"; ec 13; fi
     if [ -n "$dest" ]; then
         mkdir -p "$newmod"
         changed=0
@@ -521,9 +529,12 @@ do_update() {
         MODCOUNT=$changed MODSTALE=$stale
     fi
 
-    # ---- programs: the Linux tar.gz named in the list, verified by hash
-    PROGCHANGED=0 PROGNOTE='' PROGS=''
-    if [ -s "$TMP/linuxtar" ]; then
+    # ---- programs: the Linux tar.gz named in the list, verified by hash (not older ones than the installed version: they belong
+    # with the mod, which is kept)
+    PROGCHANGED=0 PROGNOTE='' PROGS='' TAR=0
+    if [ -n "$NEWER" ]; then
+        PROGNOTE="The version installed here ($NEWER) is newer than the published $latest: the programs were not touched."
+    elif [ -s "$TMP/linuxtar" ]; then
         read -r thash tname < "$TMP/linuxtar"
         rc=0; fetch "$(url_tar "$latest" "$tname")" "$TMP/linux.tar.gz" 20971520 10 180 || rc=$?
         if [ "$rc" != 0 ]; then say "A download failed ($tname). Nothing was changed."; ec 22; fi
@@ -539,6 +550,7 @@ do_update() {
             f=$TMP/tar/MistriaMulti/$b
             if [ ! -f "$f" ] || [ -L "$f" ] || [ ! -s "$f" ]; then say "$tname does not contain a usable $b. Nothing was changed."; ec 22; fi
         done
+        TAR=1
         for b in $BINS; do
             cmp -s "$TMP/tar/MistriaMulti/$b" "$DIR/$b" 2>/dev/null || { PROGS="$PROGS $b"; PROGCHANGED=$((PROGCHANGED + 1)); }
         done
@@ -555,7 +567,7 @@ do_update() {
         for b in $PROGS; do
             cp "$TMP/tar/MistriaMulti/$b" "$DIR/$b.new" && chmod 755 "$DIR/$b.new" && mv -f "$DIR/$b.new" "$DIR/$b"
         done
-        if [ -s "$TMP/linuxtar" ] && ! cmp -s "$TMP/tar/MistriaMulti/install.sh" "$DIR/mistrimulti-update.sh" 2>/dev/null; then
+        if [ "$TAR" = 1 ] && ! cmp -s "$TMP/tar/MistriaMulti/install.sh" "$DIR/mistrimulti-update.sh" 2>/dev/null; then
             cp "$TMP/tar/MistriaMulti/install.sh" "$DIR/mistrimulti-update.sh.new" && chmod 755 "$DIR/mistrimulti-update.sh.new" \
                 && mv -f "$DIR/mistrimulti-update.sh.new" "$DIR/mistrimulti-update.sh"
         fi

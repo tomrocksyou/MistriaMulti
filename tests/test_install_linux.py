@@ -709,20 +709,26 @@ class UpdateTests(unittest.TestCase):
     def test_result_file_when_the_mod_files_were_not_updated(self):
         """The game's Update button: when the mod files could not be updated (another mod in their folder, or no game folder found),
         the answer is not "done", which the game shows as "Installed. Restart the game"; the game shows the message (90 characters at
-        most) and offers the button again."""
+        most) and offers the button again. Nothing is changed, as on Windows: the programs belong with the mod."""
         self.site.publish("0.9.0", MOD_V2)
         (self.mod / "manifest.toml").write_text('name = "SomethingElse"\n')
+        before = self.snapshot()
         r, f = self.result()
         self.assertEqual((r.returncode, f["state"], f["error"]), (13, "failed", "13"), (r.stdout, f))
-        self.assertIn("not updated", f["message"])
+        self.assertIn("nothing was updated", f["message"])
         self.assertLessEqual(len(f["message"]), 90, f["message"])
-        self.assertIn("SomethingElse", (self.mod / "manifest.toml").read_text())
+        self.assertEqual(self.snapshot(), before, "the programs or the other mod were changed")
         shutil.rmtree(self.game)
+        before = tree(self.dir)
         r, f = self.result()
         self.assertEqual((r.returncode, f["state"], f["error"]), (13, "failed", "13"), (r.stdout, f))
         self.assertIn("game folder was not found", f["message"])
         self.assertLessEqual(len(f["message"]), 90, f["message"])
-        self.assertIn("0.9.0", (self.dir / "mistrimulti-launcher").read_text(), "programs are still updated")
+        self.assertEqual(tree(self.dir), before, "the programs were changed without the mod")
+        # Without --result (a person reads the note) the programs are still updated, as before.
+        r = self.upd("--update")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("0.9.0", (self.dir / "mistrimulti-launcher").read_text())
 
     def test_manager_update_result(self):
         manager = ROOT / "build" / "mistrimulti-manager"
