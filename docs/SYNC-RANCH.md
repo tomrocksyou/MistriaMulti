@@ -10,7 +10,7 @@ never run in the real game.** The assumptions that only the game can confirm are
 | --- | --- | --- |
 | Animals in barns and coops: name, hearts, fed, petted, age, production counter, treat and pairing, babies in the making, birthday, cosmetic | host | host publishes each barn; guests apply it |
 | Hand feeding, breeding treats, feed in the mangers, adopting | host | **paid action**: vetoed on the guest, the host decides, the guest pays on the "yes" |
-| Petting, renaming, moving between barns, selling | host | **reported action**: the game does it locally, the guest tells the host, a refusal is undone once |
+| Petting, renaming, dressing (the journal's cosmetic), moving between barns, selling | host | **reported action**: the game does it locally, the guest tells the host, a refusal is undone once |
 | The daycare (Hayden's shop): which animals are there, and their state | host | in the world record; putting an animal in or taking one out is a **reported move** to or from the place `dc` (see below) |
 | Animal products | host | pooled in the barn, handed to whoever walks in first, once |
 | Daily animal work (hearts, ageing, production, breeding) | host | guests never produce: `animal.production_gate` is false for them |
@@ -62,8 +62,8 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
 
 ### Reported actions: the game acts first, the host decides
 
-Selling, renaming (an animal, or the pet: `i` is `PET_ID`), moving (between barns, and in or out of the daycare), petting, farm
-expansion, house upgrades. The game gives no seam before these (the menus do the
+Selling, renaming (an animal, or the pet: `i` is `PET_ID`), dressing an animal (`look`: a cosmetic of its kind, or `""` for none;
+a refused one is taken off again), moving (between barns, and in or out of the daycare), petting, farm expansion, house upgrades. The game gives no seam before these (the menus do the
 work inside closures), so they happen locally and the guest's tick notices the difference between its animals or
 `FARM_EXPANDED`/`DECOR` and what the host last said, then sends a request (once per key while one is in flight).
 
