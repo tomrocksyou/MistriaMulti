@@ -14,7 +14,7 @@ never run in the real game.** The assumptions that only the game can confirm are
 | The daycare (Hayden's shop): which animals are there, and their state | host | in the world record; putting an animal in or taking one out is a **reported move** to or from the place `dc` (see below) |
 | Animal products | host | pooled in the barn, handed to whoever walks in first, once |
 | Daily animal work (hearts, ageing, production, breeding) | host | guests never produce: `animal.production_gate` is false for them |
-| The farm pet: name, hearts, fed, petted | host | in the world record; feeding is a paid action, petting a reported one |
+| The farm pet: name, hearts, fed, petted | host | in the world record; feeding is a paid action, petting and renaming (the journal) reported ones |
 | Furniture, blueprints, floors, wallpapers | host | **paid action** |
 | New and removed buildings | host | announced to guests when the host finishes or removes one; guests cannot finish, rename or remove them |
 | Apiaries and terrariums: the request and its reward | host | the request is in the world record (up to 256 machines); handing over the item is a paid action |
@@ -62,7 +62,8 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
 
 ### Reported actions: the game acts first, the host decides
 
-Selling, renaming, moving (between barns, and in or out of the daycare), petting, farm expansion, house upgrades. The game gives no seam before these (the menus do the
+Selling, renaming (an animal, or the pet: `i` is `PET_ID`), moving (between barns, and in or out of the daycare), petting, farm
+expansion, house upgrades. The game gives no seam before these (the menus do the
 work inside closures), so they happen locally and the guest's tick notices the difference between its animals or
 `FARM_EXPANDED`/`DECOR` and what the host last said, then sends a request (once per key while one is in flight).
 
