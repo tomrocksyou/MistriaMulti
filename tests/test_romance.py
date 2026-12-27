@@ -304,6 +304,34 @@ def test_romance_scene_filter():
     print("PASS: the host's private romance scenes are left out of a new character; world, story, gate and unknown scenes stay")
 
 
+def test_romance_steps_of_the_host_are_not_inherited():
+    # cutscenes.toml: engagement_tutorial (the only source of the engagement ring recipe scroll), elsie_dating_tutorial (the
+    # Inn Menu and Picnic Set that unlock the first dates) and great_bird_0 (the only source of the Mystical Feather that starts
+    # a child) are no heart events, carry no romantic choice and no heart level change, and play once (can_repeat is false). Each
+    # asks about the player's own romance: is_dating in "or" groups, has_spouse. A new character that inherited the host's
+    # viewing would never get them (Mist.check_cutscene_eligible refuses a seen scene): no ring, so no proposal; no feather,
+    # so no child.
+    added = {
+        "engagement_tutorial": dict(target=0, items=[("engagement_ring_recipe_scroll", 1)],
+                                    or_romance=[{sf.R_DATING: [0]}, {sf.R_DATING: [2]}]),
+        "elsie_dating_tutorial": dict(target=sf.T_GENERAL, items=[("inn_menu", 1)], or_romance=[{sf.R_DATING: [0]}]),
+        "great_bird_0": dict(target=0, items=[("mystical_feather", 1)], romance={sf.R_HAS_SPOUSE: True},
+                             facts=[("family_planning_gate", False)]),
+        "story_for_couples": dict(target=sf.T_MAIN, romance={sf.R_DATING_SOMEONE: True}),     # main story: the world's
+    }
+    sf.SCENES.update(added)
+    try:
+        world = ts.make_world(80, guests=0, loss=0.0)
+        host = ts.nodes(world)[0]
+        names = ["engagement_tutorial", "elsie_dating_tutorial", "great_bird_0", "story_for_couples", "narrows_secret", "date_beach"]
+        kept = list(host.call("mistrimulti_story_new_character_scenes", gml.GArray(names)))
+    finally:
+        for name in added:
+            del sf.SCENES[name]
+    assert kept == ["story_for_couples", "narrows_secret", "date_beach"], kept
+    print("PASS: the host's engagement tutorial, dating tutorial and family planning dream are left out of a new character")
+
+
 def test_heart_event_read_by_a_world_gate_is_not_inherited():
     # Eiland's and Balor's eight-heart events (romantic choices) are read by world mods (the Dragonsworn Glade, Balor's room).
     # What they unlock is shared as a fact (MistriMultiHeartUnlocks.gml, mm_hs_<scene>), and the story's own classifier says a
