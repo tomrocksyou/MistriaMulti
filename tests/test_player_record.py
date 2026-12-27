@@ -297,7 +297,7 @@ def restorable(it, st):
         npc.update(report_hearts=lambda: None, report_relationship=lambda: None)
     it.builtins["T2R"]["write"] = lambda k, v: None
     it.builtins.update({"player_animation_assets_deserialize": lambda look: GStruct(), "build_obj_ari_par_from": lambda p: None,
-                        "local_set_pronouns": lambda p: None, "HashSetFromArray": lambda a: a, "int64": lambda v: v})
+                        "local_set_pronouns": lambda p: None, "HashSetFromArray": lambda a: hash_set(a), "int64": lambda v: v})
     it.load("function mistrimulti_hearts_shared() { return false; } function mistrimulti_progress_core_ready() {}", "restore stub")
 
 

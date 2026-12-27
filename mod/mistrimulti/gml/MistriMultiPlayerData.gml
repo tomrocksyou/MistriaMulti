@@ -193,12 +193,6 @@ function mistrimulti_player_restore(data) {
     for (var i = 0; i < array_length(fields); i++) ARI[$ fields[i]] = data.stats[$ fields[i]];
     ARI.mana_current = int64(data.stats.mana_current);
     ARI.mana_max = int64(data.stats.mana_max);
-    // A record from an earlier day (the host's end-of-day save commits it before this player's own new day; or the player
-    // left at night): the night has passed for this character too, so it starts the day rested, as after the game's night.
-    if (data.day != string(CALENDAR.time)) {
-        ARI.health_current = ARI.base_health;
-        ARI.stamina_current = ARI.base_stamina;
-    }
     // The record has what an open menu holds (none was taken since): the menu must not give it back a second time.
     var held = mistrimulti_player_menu_items();
     for (var i = 0; i < array_length(held); i++) held[i].drain();
@@ -209,6 +203,18 @@ function mistrimulti_player_restore(data) {
     ARI.skill_xp = clone_value(data.xp);
     ARI.perks = clone_value(data.perks);
     ARI.spells_learned = clone_value(data.spells);
+    // A record from an earlier day (the host's end-of-day save commits it before this player's own new day; or the player
+    // left at night): the night has passed for this character too, so it starts the day as the game's night leaves the player
+    // (NewDay.gml new_day_non_grid). The maxima add the record's equipment (Fortified, Tireless) and A Day Well Spent is the
+    // record's perk, so this comes after they are restored. (The perk's on/off switch is the progress record's, restored
+    // after this one: the game's current switch is used, normally on.)
+    if (data.day != string(CALENDAR.time)) {
+        var stamina = ARI.get_max_stamina();
+        if (ARI.perk_active(Perk.ADayWellSpent) && ARI.stamina_current <= stamina * 0.05) stamina += ARI.perk_value(Perk.ADayWellSpent);
+        ARI.stamina_current = stamina;
+        ARI.health_current = ARI.get_max_health();
+        ARI.mana_current = int64(min(ARI.mana_current + 1, ARI.mana_max));
+    }
     for (var i = 0; i < NpcId.LEN; i++) {
         var p = data.relations[i];
         var npc = NPCS[i];

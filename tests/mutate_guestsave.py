@@ -60,6 +60,20 @@ MUTATIONS = [
      '''if (!is_real(value) || value < 0 || value >= ItemId.LEN || value != floor(value)) return false;''', ["test_player_record.py"]),
     ("an older record's gift number past the item table is restored", D, '''} else if (real(value) < ItemId.LEN) array_push(ids, value);''',
      '''} else array_push(ids, value);''', ["test_player_record.py"]),
+    ("an earlier day's record keeps its tiredness", D, '''    if (data.day != string(CALENDAR.time)) {
+        var stamina''', '''    if (false) {
+        var stamina''', ["test_player_record.py"]),
+    ("the night's stamina leaves out the equipment", D, '''        var stamina = ARI.get_max_stamina();''', '''        var stamina = ARI.base_stamina;''',
+     ["test_player_record.py"]),
+    ("the night's health leaves out the equipment", D, '''        ARI.health_current = ARI.get_max_health();''', '''        ARI.health_current = ARI.base_health;''',
+     ["test_player_record.py"]),
+    ("A Day Well Spent is left out", D, '''if (ARI.perk_active(Perk.ADayWellSpent) && ARI.stamina_current''', '''if (false && ARI.stamina_current''',
+     ["test_player_record.py"]),
+    ("A Day Well Spent without an exhausting day", D, ''' && ARI.stamina_current <= stamina * 0.05) stamina +=''', ''') stamina +=''',
+     ["test_player_record.py"]),
+    ("no overnight mana point", D, '''        ARI.mana_current = int64(min(ARI.mana_current + 1, ARI.mana_max));''', '''''', ["test_player_record.py"]),
+    ("the overnight mana point passes the maximum", D, '''int64(min(ARI.mana_current + 1, ARI.mana_max))''', '''int64(ARI.mana_current + 1)''',
+     ["test_player_record.py"]),
     ("the progress record ignores the menus", P, '''    if (mistrimulti_player_items_unsettled()) return false;''', '''''', ["test_player_record.py"]),
     ("any menu flushes", G, ''' || ctx[$ "kind"] != Menu.Settings) return;''', ''') return;''', ["test_final_flush_on_quit_and_return"]),
     ("settings menu does not flush", G, '''        __mistrimulti_guestsave().export_now = true;
