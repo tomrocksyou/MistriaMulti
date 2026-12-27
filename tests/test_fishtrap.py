@@ -635,6 +635,7 @@ def expire_answer(game):
     """What __mistrimulti_ev_result_in does when the host's answer to this guest's request in flight expired from its cache."""
     rid = list(game.node.rt["fishtrap"]["pending"].keys())[0]
     game.node.interp.call("__mistrimulti_ev_result_in", 0, GStruct(k="fishtrap_act", i=rid, f=game.slot, x=True), True)
+    return rid
 
 
 def test_expired_bait_answer_pays_only_a_yes():
@@ -650,10 +651,15 @@ def test_expired_bait_answer_pays_only_a_yes():
     assert press(g1, "misc_local/add_bait") is False
     world.run(500)
     assert host.node.trap() == (5000, "uncommon"), host.node.trap()
-    expire_answer(g1)
+    rid = expire_answer(g1)
     world.net.block(0, 1, False)
     settle(world, 4000)
     assert g1.node.inv[BAIT_U] == START[BAIT_U] - 1, ("an accepted bait was not paid", g1.node.inv)
+    # Asking about the same press again pays nothing more.
+    cid = g1.node.call("mistrimulti_event_request", "fishtrap_act", {"a": "paid", "w": rid})
+    g1.node.rt["fishtrap"]["pending"][cid] = GStruct(a="paid", it=BAIT_U)
+    settle(world, 2000)
+    assert g1.node.inv[BAIT_U] == START[BAIT_U] - 1, ("a bait was paid twice", g1.node.inv)
     check_same(world, "expired yes")
     check_records(world, "expired yes")
     # An ordinary yes (its answer arrives) after the trap was emptied.

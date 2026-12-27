@@ -10,7 +10,9 @@
 //   guest:                  both presses are vetoed (input.take_press) and become one `fishtrap_act` request:
 //     bait  { a: "bait", it: item id }  the host baits its trap (time = the host's clock); the guest's bait is taken only on
 //                                       the host's yes, so a refusal costs nothing. The host also takes the bait out of
-//                                       the guest's stored record at that moment (docs/SYNC-CONTAINERS.md, crash safety).
+//                                       the guest's stored record at that moment (docs/SYNC-CONTAINERS.md, crash safety),
+//                                       and remembers that press so a guest whose answer expired can ask about it.
+//     paid  { a: "paid", w: bait id }   was that bait press the yes the host remembers? Once; a refusal never was.
 //     open  { a: "open", t: time seen } the host checks the trap is ready and holds that bait, rolls the yield once with its own
 //                                       RNG (the game's own rules, __mistrimulti_ft_roll), empties the trap and answers the
 //                                       yield to this player only once (one reply per request id). The yield is added to the
@@ -39,6 +41,7 @@ function __mistrimulti_ft() {
             pub: undefined,             // host: the state last published { t, r }
             snaps: array_create(8, false), // host: slots waiting for the state
             parcels: {},                // host: uid -> { w: open request id, y: yield } until claimed or replaced
+            baits: {},                  // host: uid -> { w: bait request id, it } of the last bait taken, until asked or replaced
             host_stream: "",            // guest: the host session the state below belongs to
             synced: false,              // guest: the host's state has arrived for this host session
             busy: "",                   // guest: the request in flight
@@ -259,8 +262,15 @@ function mistrimulti_fishtrap_request(from, data, ctx) {
         FISH_TRAP_TIMESTAMP = CALENDAR.time;
         FISH_TRAP_RARITY = rarity;
         __mistrimulti_ft_record(from, [[data.it, 1]], -1);
+        ft.baits[$ uid] = { w: ctx.id, it: data.it };
         ft.baited++;
         return { ok: true, a: a, it: data.it, s: __mistrimulti_ft_state() };
+    }
+    if (a == "paid") {
+        var bait = ft.baits[$ uid];
+        if (!is_struct(bait) || !is_string(data[$ "w"]) || bait.w != data.w) return { ok: false, why: "gone", a: a };
+        struct_remove(ft.baits, uid);
+        return { ok: true, a: a, it: bait.it };
     }
     if (a == "open") {
         if (!is_real(data[$ "t"])) return { ok: false, why: "bad", s: __mistrimulti_ft_state() };
@@ -366,14 +376,16 @@ function mistrimulti_fishtrap_reply(from, result, ctx) {
         if (!is_struct(result)) {
             // lost: the host restarted. Its world and this player's record go back to its save together; nothing to settle.
             if (ctx[$ "expired"] != true) return true;
-            // expired: applied, but the answer is gone. A bait is paid; an open's yield is claimed from the host's parcel.
-            if (p.a == "bait") result = { ok: true, a: "bait", it: p.it };
-            else if (p.a == "open") {
-                var cid = mistrimulti_event_request("fishtrap_act", { a: "claim", w: ctx.id });
-                if (cid != undefined) ft.pending[$ cid] = { a: "claim" };
-                else __mistrimulti_ft_warn("The fish trap's yield could not be claimed.");
-                return true;
-            } else return true;
+            // expired: handled, but the answer is gone, and it may have been a refusal (the trap baited first). A bait is paid
+            // only if the host says it took that one; an open's yield is claimed from the host's parcel.
+            var ask = undefined;
+            if (p.a == "bait") ask = { a: "paid", w: ctx.id };
+            else if (p.a == "open") ask = { a: "claim", w: ctx.id };
+            if (ask == undefined) return true;
+            var cid = mistrimulti_event_request("fishtrap_act", ask);
+            if (cid != undefined) ft.pending[$ cid] = p.a == "bait" ? { a: "paid", it: p.it } : { a: "claim" };
+            else __mistrimulti_ft_warn(p.a == "bait" ? "The fish trap's bait could not be settled." : "The fish trap's yield could not be claimed.");
+            return true;
         }
         if (result[$ "ok"] != true) {
             var why = result[$ "why"];
@@ -384,12 +396,14 @@ function mistrimulti_fishtrap_reply(from, result, ctx) {
             else if (why != "gone") __mistrimulti_ft_say("The host could not do that.");
             return true;
         }
-        if (p.a == "bait") {
+        if (p.a == "bait" || p.a == "paid") {
             // The bait leaves the inventory only now, on the host's yes.
             var have = ARI.inventory.item_id_quantity(p.it);
             if (have >= 1) ARI.inventory.remove(p.it, 1);
             else __mistrimulti_ft_warn("The bait was no longer in the inventory when the host baited the trap.");
-            try { TANGO.play("SoundEffects/Tools/SaplingPlant"); } catch (e) { }
+            if (p.a == "bait") {
+                try { TANGO.play("SoundEffects/Tools/SaplingPlant"); } catch (e) { }
+            }
         } else if (__mistrimulti_ft_valid_yield(result[$ "y"])) {
             __mistrimulti_ft_give(result.y);
         }
