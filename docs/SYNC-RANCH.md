@@ -47,7 +47,8 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
    item matches the object, the price is `buy_price * tier multiplier`, the requester is in that room), applies it as the
    game would, and replies `{ ok, pay: { g, it: [{ i, n }] }, ... }`. An adoption carries the buyer's Welcome Home perk
    (`wh`: 0, 1 or 2 for none, Welcome Home, Welcome Home II): the new animal starts with that guest's bonus hearts, read
-   from the game's perk data, never with the host's.
+   from the game's perk data, never with the host's. A hand feed says when the guest has Currency of Care III (`c3`), which
+   lets the game feed cooked dishes; without it the host refuses a dish, as the game's own check does.
 4. The layer calls `on_reply` once per request id. Only there does the guest pay (`pay`), and it receives what the host
    says it earned (`items`, `ret`, `xp`). A hand feed also gives the guest the animal beads the game drops for the player
    who fed (the pet: its treat's tier + 1, always; a farm animal: `item_prototype_to_beads` with the guest's own
