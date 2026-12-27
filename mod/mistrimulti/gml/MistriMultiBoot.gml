@@ -342,10 +342,10 @@ function mistrimulti_read_peers() {
             r.peer_epoch[i] = p.epoch;
             old = undefined;
         }
-        if (is_struct(old)) {
-            p.ghost = old[$ "ghost"];
-            p.look = old[$ "look"];
-        }
+        // This game's own fields (the instance shown for the player, the look its validated events gave) never come from the
+        // frame: a guest naming a number there would have that instance (or every instance of an object) moved and destroyed.
+        p.ghost = is_struct(old) ? old[$ "ghost"] : undefined;
+        p.look = is_struct(old) ? old[$ "look"] : undefined;
         var remember = !is_struct(old) || old[$ "name"] != p[$ "name"] || old[$ "uid"] != p[$ "uid"];
         r.peers[i] = p;
         // Delivers this peer's new events, in order, to the registered handlers.
