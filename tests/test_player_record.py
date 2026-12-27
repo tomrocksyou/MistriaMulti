@@ -19,14 +19,17 @@ GML = Path(__file__).resolve().parent.parent / "mod/mistrimulti/gml/MistriMultiP
 SKILLS, PERKS, SPELLS, NPCS, ARMOR, ITEMS = 3, 4, 2, 2, 2, 5
 MAX_XP = [100, 200, 300]
 UID, WORLD = "local:alice", "w1"
+NAMES = ["hoe", "turnip", "egg", "pearl", "unknown_item"]     # ItemId order in this game; the last one is ItemId.UnknownItem
+UNKNOWN = 4
 
 
 def interp():
     it = gml.Interpreter({
         "Skill": GStruct(LEN=SKILLS), "Perk": GStruct(LEN=PERKS), "Spell": GStruct(LEN=SPELLS), "NpcId": GStruct(LEN=NPCS),
-        "ArmorSlot": GStruct(LEN=ARMOR), "ItemId": GStruct(LEN=ITEMS), "MAX_SKILL_LEVEL_COSTS": GArray(MAX_XP),
-        "ITEM_PROTOTYPES": GArray([GStruct(max_stack=99) for _ in range(ITEMS)]),
-        "try_string_to_item_id": lambda s: {"hoe": 0, "turnip": 1}.get(s),
+        "ArmorSlot": GStruct(LEN=ARMOR), "ItemId": GStruct(LEN=ITEMS, UnknownItem=UNKNOWN), "MAX_SKILL_LEVEL_COSTS": GArray(MAX_XP),
+        # The game's prototypes: 999 unless the item is a tool or armor (Items.gml); Unknown Item is a plain item.
+        "ITEM_PROTOTYPES": GArray([GStruct(max_stack=999 if i == UNKNOWN else 99) for i in range(ITEMS)]),
+        "try_string_to_item_id": lambda s: NAMES.index(s) if s in NAMES else None,
         "Inventory": lambda *a: GStruct(deserialize=lambda slots: None), "is_nullish": lambda v: v is None, "string_pos": lambda sub, s: s.find(sub) + 1, "real": lambda v: float(v),
     })
     it.load("function mistrimulti_valid_character(c) { return is_struct(c); }\n", "stub")
@@ -77,7 +80,8 @@ def test_refused_records():
     bad("gold over the limit", lambda r: r["stats"].__setitem__("gold", 1000000001))
     bad("stat missing", lambda r: r["stats"].pop("renown"))
     bad("stack over max", lambda r: r["inventory"].__setitem__(1, slot("turnip", 100)))
-    bad("unknown item", lambda r: r["inventory"].__setitem__(1, slot("sword", 1)))
+    bad("item id not a string", lambda r: r["inventory"].__setitem__(1, {"required_tags": [], "item": {"item_id": 1}, "count": 1}))
+    bad("unknown item over the Unknown Item's stack", lambda r: r["inventory"].__setitem__(1, slot("sword", 1000)))
     bad("empty slot with a count", lambda r: r["inventory"].__setitem__(2, slot(None, 3)))
     bad("fractional count", lambda r: r["inventory"].__setitem__(1, slot("turnip", 1.5)))
     bad("inventory too small", lambda r: r.update(inventory=r["inventory"][:9]))
@@ -89,6 +93,21 @@ def test_refused_records():
     bad("gift item out of range", lambda r: r["relations"][1].update(gifts=[str(ITEMS)]))
     bad("gift flag not a bool", lambda r: r["relations"][0].update(gift=0))
     print("PASS: records with skills over their cap, wrong perk or spell tables, bad stats, inventory, armor or relations are refused")
+
+
+def test_unknown_item_is_kept_like_the_game_does():
+    """An item this game does not know: a game update renamed or removed it, or it comes from a mod the host does not have. The
+    game's own loader keeps the slot and makes the item ItemId.UnknownItem (LiveItem.gml deserialize_live_item ->
+    string_to_item_id_or_unknown, Items.gml), the 'Unknown Item ... can be thrown away'. Refusing the whole record instead made
+    it unreadable: the returning player got 'The host player record needs recovery.' and every checkpoint of a player already
+    in the world was refused ('The player update was rejected.'), so nothing more was saved."""
+    it = interp()
+    rec = record()
+    rec["inventory"][2] = slot("sword", 1)              # renamed by an update
+    rec["inventory"][3] = slot("modded_berry", 250)     # another mod's item: checked against Unknown Item's stack (999)
+    rec["armor"][1] = slot("removed_ring", 1)
+    assert valid(it, rec) is True
+    print("PASS: a record with items this game does not know is accepted; the game's loader makes them Unknown Items")
 
 
 # ---- an item held by a menu is not in ARI.inventory: no record may be taken then ---------------------------------------------
@@ -352,6 +371,7 @@ def test_restore_on_a_later_day_is_rested():
 if __name__ == "__main__":
     test_valid_record()
     test_refused_records()
+    test_unknown_item_is_kept_like_the_game_does()
     test_no_record_while_a_menu_holds_items()
     test_menus_holding_nothing_do_not_stop_records()
     test_view_wings_menu_does_not_stop_records()
