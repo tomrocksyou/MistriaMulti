@@ -638,6 +638,39 @@ def test_fresh_and_defaults():
     print("PASS: fresh start: a new character gets the game's new-game defaults, none of the host's progress")
 
 
+def test_counters_are_the_achievement_tallies():
+    """Since game 1.0.9 the checks of achievements and quests read TALLIES, a separate saved global (`#macro TALLIES
+    global.__tallies`, LoadGame.gml), not GAME_STATS: Requirements.gml ReachedEssence (`TALLIES.gross_essence`, the 10000-essence
+    achievement) and ReachedEnemiesDefeated (`TALLIES.enemies_killed`). The game counts both in both places (Ari.gml set_essence,
+    par_monster.gml). A guest's game loads the host's TALLIES with the world: the guest's own counters must replace them there
+    too, or the host's essence and kills count for the guest and the guest's own are lost at every join."""
+    FILESYSTEMS.clear(); ENGINES.clear()
+    world = make_world(1, guests=1)
+    node = world.games[1].node
+    node.engine.play()                                    # this player killed 7
+    node.engine.stats["gross_essence"] = 40
+    node.rt["uid"], node.rt["world_key"] = ALICE, WORLD
+    record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
+    other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)
+    other.rt["uid"], other.rt["world_key"] = ALICE, WORLD
+    hosts = GStruct(gold_earned=5000, gross_essence=12000, enemies_killed=99, items_cooked=3, fish_caught=8,
+                    purchases_today=GArray(), purchases_day=4)
+    other.interp.globals["__tallies"] = hosts
+    other.interp.call("mistrimulti_progress_restore", other.data(record))
+    tallies = other.interp.globals["__tallies"]
+    assert (tallies["gross_essence"], tallies["enemies_killed"]) == (40, 7), dict(tallies)
+    assert tallies["gold_earned"] == 5000 and tallies["fish_caught"] == 8, "the tallies of the logs the record does not carry stay"
+    other.interp.call("mistrimulti_progress_fresh")
+    assert (tallies["gross_essence"], tallies["enemies_killed"]) == (0, 0), "a new character has none: " + str(dict(tallies))
+    # Game 1.0.8 has no TALLIES: the counters are restored as before.
+    plain_game = ProgressNode(6, "epoch0006", world.clock, lambda *a: None)
+    plain_game.rt["uid"], plain_game.rt["world_key"] = ALICE, WORLD
+    plain_game.interp.call("mistrimulti_progress_restore", plain_game.data(record))
+    assert plain_game.engine.stats["enemies_killed"] == 7 and plain_game.rt["progress_locked"].get("counters") is None
+    assert "__tallies" not in plain_game.interp.globals
+    print("PASS: a restored character's essence and kills are also the tallies the 1.0.9 achievements and quests read")
+
+
 def test_festival_quest_is_the_players_own():
     """A guest that rejoins during a festival gets its own state of the festival's quest, not the host's copy."""
     world = make_world(96, guests=1)
@@ -1766,6 +1799,7 @@ def main():
     test_sections_round_trip()
     test_restored_quest_task_is_set_up()
     test_fresh_and_defaults()
+    test_counters_are_the_achievement_tallies()
     test_validation()
     test_festival_quest_is_the_players_own()
     test_migration()
