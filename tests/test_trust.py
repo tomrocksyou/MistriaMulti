@@ -503,6 +503,74 @@ def test_identity_keys(env):
     passed("identity keys: registered once, known afterwards, stable host fingerprint, damaged stores survive")
 
 
+def test_full_key_store(env):
+    """A full key store (256 installs) makes room for a newcomer instead of refusing every new friend for good: it drops the
+    oldest install that no character is bound to (trust.json, next to trust_keys.txt) and that is not connected. A bound
+    install is never dropped. When every stored install is bound, or trust.json exists but cannot be read, the newcomer is
+    refused (reason 4) and nothing is dropped. A dropped install that comes back registers again with the same fingerprint."""
+    host = Node(env, "host", 0, keys=True, install_key=True)
+    host_ik = os.urandom(32)
+    host.key_file.write_bytes(host_ik)
+    hfp = mmauth.host_fp(host_ik)
+    trust = host.dir / "trust.json"
+    friend_ik, dropped_ik = os.urandom(32), os.urandom(32)
+    entries = [(os.urandom(16), os.urandom(32)) for _ in range(256)]
+    for index, ik in ((2, friend_ik), (3, dropped_ik)):
+        k = mmauth.guest_key(ik, hfp)
+        entries[index] = (mmauth.guest_fp(k), k)
+
+    def stored():
+        return [line.split(" ")[0] for line in host.keys_file.read_text().splitlines()]
+
+    def bind(fps, **dump):
+        bound = {"local:" + os.urandom(16).hex(): {"fp": fp, "name": f"friend {i}"} for i, fp in enumerate(fps)}
+        trust.write_text(json.dumps({"v": 1, "bound": bound, "denied": []}, **dump))
+
+    host.keys_file.write_bytes("".join(fp.hex() + " " + k.hex() + "\n" for fp, k in entries).encode())    # LF, as the helper writes it
+    bind([entries[0][0].hex(), entries[1][0].hex()], separators=(",", ":"))       # the game's compact trust.json
+    host.start()
+    friend = Wire(host.port, 1, install_key=friend_ik)                           # 2: connected, no character yet
+    assert friend.join() == "ok", "a stored install joins a full store"
+    friend.state({"active": True, "id": 1})
+    newcomer = new_wire(host, 2)
+    got = newcomer.join()
+    assert got == "ok", f"a full store must make room for a new friend: {got}"
+    fps = stored()
+    want = [e[0].hex() for e in entries[:3]] + [e[0].hex() for e in entries[4:]] + [newcomer.guest.fp.hex()]
+    assert fps == want, "the oldest unbound install that is not connected (entry 3) is the one dropped"
+    friend.state({"active": True, "id": 1})
+    back = Wire(host.port, 3, install_key=dropped_ik)
+    assert back.join() == "ok", "a dropped install registers again"
+    assert host.auth(3)["fp"] == entries[3][0].hex() and stored()[-1] == entries[3][0].hex() and entries[4][0].hex() not in stored()
+    for wire in (friend, newcomer, back):
+        wire.close()
+    host.stop()
+    full = host.keys_file.read_text()
+    bind(stored(), indent=1)                                                      # every stored install has a character
+    host.start()
+    late = new_wire(host, 4)
+    assert late.join() == ("reject", mmauth.REJECT_FULL), "a bound install is never dropped"
+    late.close()
+    host.stop()
+    assert host.keys_file.read_text() == full, "a refusal changes nothing"
+    trust.unlink()
+    trust.mkdir()                                                                 # exists but cannot be read: unsure, keep all
+    host.start()
+    late = new_wire(host, 5)
+    assert late.join() == ("reject", mmauth.REJECT_FULL), "an unreadable trust.json drops nothing"
+    late.close()
+    host.stop()
+    assert host.keys_file.read_text() == full
+    trust.rmdir()                                                                 # no trust.json: no character is bound yet
+    before = stored()
+    host.start()
+    late = new_wire(host, 6)
+    assert late.join() == "ok" and stored() == before[1:] + [late.guest.fp.hex()], "without trust.json the oldest install makes room"
+    late.close()
+    host.stop()
+    passed("full key store: the oldest unbound, unconnected install makes room; bound ones are kept; unsure means refuse")
+
+
 def test_deny(env):
     host = Node(env, "host", 0, deny="# the deny list\n").start()
     friend = joined(host, 1)
@@ -958,7 +1026,7 @@ def test_guest_world_key(env):
 
 
 TESTS = [test_basic_join, test_no_handshake, test_hijack, test_password, test_replay_and_tamper, test_identity_keys,
-         test_cookie_expiry, test_deny, test_limits, test_fuzz, test_guest_join, test_guest_rejections, test_guest_resync, test_config, test_world_key, test_world_key_wiped, test_guest_world_key]
+         test_full_key_store, test_cookie_expiry, test_deny, test_limits, test_fuzz, test_guest_join, test_guest_rejections, test_guest_resync, test_config, test_world_key, test_world_key_wiped, test_guest_world_key]
 
 
 def main():
