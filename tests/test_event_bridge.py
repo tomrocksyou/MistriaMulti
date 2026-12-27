@@ -76,7 +76,10 @@ class Proxy(threading.Thread):
             timeout = 0.01 if not self.queue else max(0.0, min(0.01, self.queue[0][0] - time.monotonic()))
             ready, _, _ = select.select([self.front, self.back], [], [], timeout)
             for sock in ready:
-                data, address = sock.recvfrom(4096)
+                try:
+                    data, address = sock.recvfrom(4096)
+                except ConnectionResetError:    # Windows: an earlier send reached a closed port (the host helper restarting)
+                    continue
                 if sock is self.front:
                     self.guest = address
                     self.schedule(self.back, data, self.host)
@@ -156,7 +159,10 @@ class BridgeGame:
         if framed != self.last_frame:
             temp = self.bridge / "tx.tmp"
             temp.write_bytes(framed.encode("utf-8"))
-            os.replace(temp, self.bridge / "tx.frame")
+            try:
+                os.replace(temp, self.bridge / "tx.frame")
+            except PermissionError:     # Windows: the helper is reading tx.frame this instant; the next tick writes it again
+                return
             self.last_frame = framed
 
 

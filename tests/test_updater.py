@@ -112,7 +112,8 @@ class Env:
         self.bins = {}
 
     def set_installed(self, version):
-        (self.game / "mods" / "mistrimulti" / "manifest.toml").write_text(f'name = "MistriaMulti"\nversion = "{version}"\n')
+        # bytes, not text: on Windows write_text would store CRLF, and the copy would no longer match the published file
+        (self.game / "mods" / "mistrimulti" / "manifest.toml").write_bytes(f'name = "MistriaMulti"\nversion = "{version}"\n'.encode())
 
     def publish(self, version="0.2.0", mod=None, bins=None, footer=True, extra=(), raw=None):
         """Writes the site files and latest.txt. `raw` replaces the whole list text."""
