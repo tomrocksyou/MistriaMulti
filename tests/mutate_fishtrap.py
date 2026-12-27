@@ -39,7 +39,7 @@ MUTATIONS = [
     ("yield given twice", '''    for (var i = 0; i < array_length(y); i++) ARI.give_item(y[i][0], y[i][1]);''',
      '''    for (var i = 0; i < array_length(y); i++) ARI.give_item(y[i][0], y[i][1] * 2);''', ["test_open_by_guest_and_by_host"]),
     ("record not edited", '''        mistrimulti_ct_record_apply(player, flows);''', '''        flows = [];''', ["test_guest_baits_host_applies_once"]),
-    ("parcel claimable twice", '''        struct_remove(ft.parcels, peer.uid);
+    ("parcel claimable twice", '''        struct_remove(ft.parcels, uid);
         return { ok: true, a: a, y: parcel.y };''', '''        return { ok: true, a: a, y: parcel.y };''', ["test_expired_answer_is_claimed"]),
     ("expired open not claimed", '''                var cid = mistrimulti_event_request("fishtrap_act", { a: "claim", w: ctx.id });''',
      '''                var cid = undefined;''', ["test_expired_answer_is_claimed"]),
