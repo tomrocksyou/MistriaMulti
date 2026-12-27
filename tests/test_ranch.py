@@ -34,7 +34,7 @@ class RanchNode(GmlNode):
         super().__init__(slot, epoch, clock, log)
 
     def setup(self):
-        self.rt.update(enabled=True, world_path="worlds/w" if self.slot == 0 else "", uid=f"u{self.slot}")
+        self.rt.update(enabled=True, world_path="worlds/w" if self.slot == 0 else "", uid=f"u{self.slot}", world_key="u0_7")
         self.fake = Fake(self, self.plan)
 
     def hook(self, name, *args):
@@ -51,7 +51,7 @@ class Driver:
     def frame(self):
         part = self.node.call("mistrimulti_room_part", self.node.interp.builtins["GRID"])
         room = f"{LOCATION_NAMES[self.node.fake.location]}:{part}"
-        frame = {"epoch": self.node.rt["epoch"], "room": room, "x": 80, "y": 80}
+        frame = {"epoch": self.node.rt["epoch"], "room": room, "x": 80, "y": 80, "world": self.node.rt["world_key"]}
         if self.node.slot == 0 and self.node.rt.get("world_opts") is not None:
             frame["o"] = self.node.rt["world_opts"]        # MistriMultiBoot.gml: the world options for the guests
         return frame
@@ -1157,6 +1157,97 @@ def test_pet_during_an_outage():
         assert_clean(world)
     print("PASS: a pet made while the connection was cut (or refused while the host counted the guest out) reaches the host")
 
+
+def test_undecided_actions_of_another_day_or_world():
+    # A guest's rename the host never decided is kept when its world session starts over (test_pet_during_an_outage), but only
+    # for the world and the day it was made in. A guest that left for the title screen and loaded the world again days later,
+    # or joined another world whose animal has the same number, must not replay it over what the host has now.
+    for case in ("days later", "another world"):
+        world = make_world(41, loss=0.05, jitter=30)
+        host, g1, g2 = fakes(world)
+        guest = world.games[1]
+        settle(world, 4000)
+        world.net.partition(0, 1)
+        settle(world, 1000)
+        g1.find_animal(1001).name = "Daisy"            # the request waits in the cut connection
+        settle(world, 3000)
+        # The guest leaves for the title screen: no world, so no ranch tick, and its frames carry no events (the request is gone).
+        driver, guest.feature = guest.feature, None
+        guest.node.call("mistrimulti_events_reset")
+        settle(world, 12000)
+        if case == "days later":
+            for f in (host, g2):
+                f.day += 3                             # three days pass
+            host.find_animal(1001).name = "Bluebell"   # and the host names her
+        else:
+            for game in world.games.values():
+                game.node.rt["world_key"] = "u0_8"     # the host now plays another world, whose animal 1001 is another cow
+            host.find_animal(1001).name = "Rosie"
+        # The guest joins again: it loads the host's world (its last save) and starts a new world session.
+        g1.day = host.day
+        g1.find_animal(1001).name = host.find_animal(1001).name
+        guest.node.call("mistrimulti_events_reset")
+        world.net.partition(0, 1, False)
+        settle(world, 1500)                            # the ranch runs once the guest is in (its host frame is current)
+        guest.feature = driver
+        settle(world, 20000)
+        want = "Bluebell" if case == "days later" else "Rosie"
+        names = [f.find_animal(1001).name for f in (host, g1, g2)]
+        assert names == [want] * 3, (case, names)
+        assert_same_animals(world, case)
+        assert_clean(world)
+    print("PASS: an undecided rename from an earlier day or another world is not replayed when the guest comes back")
+
+
+def test_move_of_an_animal_moved_since():
+    # A move asked again (the guest's session started over, or the answer was lost) must not undo a later move of the same
+    # animal: as for the daycare, the host refuses a move of an animal that is no longer where the guest saw it.
+    plan = dict(PLAN, buildings=PLAN["buildings"] + [(130, 52, 13, LARGE, 4), (160, 52, 14, LARGE, 4)])
+    for seed in (43, 44):
+        world = make_world(seed, plan=plan, loss=0.05, jitter=30)
+        host, g1, g2 = fakes(world)
+        settle(world, 4000)
+        world.net.partition(0, 1)
+        settle(world, 1000)
+        a = g1.find_animal(1001)                    # the guest's menu moves Bessie to the third barn
+        a.stable.deregister(a)
+        g1.buildings[2].stable.register(a)
+        settle(world, 3000)
+        world.games[1].node.call("mistrimulti_events_reset")     # its session starts over: the move is kept, asked again
+        b = host.find_animal(1001)                  # the host moves her to the fourth barn meanwhile
+        b.stable.deregister(b)
+        host.buildings[3].stable.register(b)
+        settle(world, 10000)
+        world.net.partition(0, 1, False)
+        settle(world, 20000)
+        where = [animals(f)[1001][0] for f in (host, g1, g2)]
+        assert where == ["160:52"] * 3, (seed, where)
+        assert_same_animals(world, "move")
+        assert_clean(world)
+    print("PASS: a guest's move asked again does not undo a later move of the same animal")
+
+
+def test_products_beyond_the_pool():
+    # A barn's pool holds 16 kinds of product. What does not fit stays in the game's own drop instead of vanishing.
+    world = make_world(8, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    node = world.games[0].node
+    kinds = list(range(1, 18))                       # 17 kinds of item
+    value = G(normal_products=make_list_of(kinds[:12]), golden_products=make_list_of(kinds[12:] + [1]))
+    node.hook("mistrimulti_ranch_product_drops", value, G(stable=host.buildings[1].stable))
+    left = [it.item_id for it in value.normal_products.data + value.golden_products.data]
+    pooled = node.call("__mistrimulti_ranch", )["pool"]["100:52"]
+    counts = {}
+    for e in pooled:
+        counts[e["i"]] = counts.get(e["i"], 0) + e["n"]
+    for i in left:
+        counts[i] = counts.get(i, 0) + 1
+    assert counts == {i: 2 if i == 1 else 1 for i in kinds}, (counts, left)
+    assert len(pooled) == 16 and left == [17], (pooled, left)
+    settle(world, 3000)
+    assert_clean(world)
+    print("PASS: products beyond the pool's 16 kinds stay on the ground instead of being lost")
 
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]

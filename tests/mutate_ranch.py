@@ -40,6 +40,11 @@ MUTATIONS = [
     return is_real(v);''', ["test_hostile_input"]),
     ("snapshot not sent to joiner", '''    if (r.enabled && r.mode == "host" && joined) __mistrimulti_ranch_want_snapshot(__mistrimulti_ranch(), slot);''', '''    if (false) __mistrimulti_ranch_want_snapshot(__mistrimulti_ranch(), slot);''', ["test_furniture"]),
     ("room not checked", '''    return is_struct(peer) && peer[$ "room"] == room;''', '''    return true;''', ["test_room_rules"]),
+    ("kept actions of another day or world asked again", '''    else __mistrimulti_ranch_keep_current(rc);
+''', "", ["test_undecided_actions_of_another_day_or_world"]),
+    ("barn move ignores where the guest saw the animal", '''    if (is_string(d[$ "f"]) && d.f != __mistrimulti_ranch_bid(a.stable.building)) return __mistrimulti_ranch_no("gone");
+''', "", ["test_move_of_an_animal_moved_since"]),
+    ("products beyond the pool lost", '''            for (var k = 0; k < array_length(left); k++) lists[l].push(left[k]);''', "", ["test_products_beyond_the_pool"]),
 ]
 
 original = GML.read_text()
