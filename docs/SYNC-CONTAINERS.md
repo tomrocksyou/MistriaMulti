@@ -13,12 +13,13 @@ host exactly once or refused as a whole.
 | --- | --- |
 | Chests, fridges, turn-in boxes (any furniture node with `interaction_chest`) | Host-owned. Replicated to every guest. |
 | **Shipping bins** | Host-owned and synced like chests; the **host** sells them once at its end of day, into the shared wallet. See below. |
+| **Lost and Found** (the box in town, `LOST_AND_FOUND`) | Host-owned and synced like a chest (key `<Town>:lost_and_found`). See below. |
 | Items on the ground (`obj_item`) | Host-owned table with ids, published 2 s after they appear. |
 | Gifts between players | An entry in the same table that only the recipient can claim (F9). |
 | Loot rolls (treasure chests, rocks) | Seeded from the host's seed, so the roll depends only on (host seed, source). |
 | Shop stock and prices | Per player and local. See [Shops](#shops). |
 | Player inventories | Stay local to each game; mirrored into the host's record (see [Crash safety](#crash-safety)). |
-| Not covered | Factories, auto feeders, seal tablets, the museum, Lost and Found, the player's own bed/closet menus (all other `Menu.Storage` users). |
+| Not covered | Factories, auto feeders, seal tablets, the museum, the player's own bed/closet menus (all other `Menu.Storage` users). |
 
 ### Shipping bins (decision)
 
@@ -41,6 +42,20 @@ end-of-day sequence calls `sell_shipping_bin_items()` in every game that runs it
   (no "take back" of items the player never had).
 - Order does not matter: whoever sleeps first, the host's sale happens once, when the host's own end of day runs.
 - Limitation: if the host never ends the day, nothing is sold; items put in after the host's sale wait for the next day.
+
+### Lost and Found (decision)
+
+The game keeps one inventory for the box in town (`LOST_AND_FOUND`, saved in the host's player file; `obj_lost_and_found.gml`
+opens a storage menu on it) and on Mondays moves the items left on the ground in town-like places into it, with two "dingy"
+items (`NewDay.gml`). It is a town facility, so it is one box: `__mistrimulti_ct_index` adds it as a chest that is not a furniture
+node. Found in the tests: before, a guest's box was its copy of the host's save, and the host's items in it could be taken a
+second time; items lost by anyone (they become the host's lost items, see World items) only reached the host's box.
+
+- The host's Monday fills its box and the change is announced like any chest change.
+- A guest's own end of day also fills its replica (its private leftovers and its own two dingy items). As for the bins, that is
+  not the player's move: it is not sent, and the guest asks for the host's box again. So the world gets the host's two dingy
+  items per week, as a single game does.
+- The box is not opened through `object.interact`, so there is no lazy refresh on open; the replica follows the host's events.
 
 ## Chests: protocol
 
@@ -204,7 +219,7 @@ through the player record. `store.purchase`, `store.stock` and `items.give` are 
 
 - Chests inside player buildings (barn, coop, greenhouse, mini museum) are keyed by the building's place on the farm, not by
   the game's own grid number, and only a player in that building may use them (`docs/SYNC-BUILDINGS.md`). Items lying on the
-  ground inside a building are still not shared (`MistriMultiDrops.gml`).
+  ground inside a building are shared under the same name (World items, 10).
 
 - Hostile guests: structure, ranges and capacity are validated; **provenance is not** (the host cannot check that a guest owned
   what it puts into a chest or claims to have dropped). Same as the rest of the player data.
@@ -239,3 +254,5 @@ through the player record. `store.purchase`, `store.stock` and `items.give` are 
 11. Break a rock and open a dungeon treasure chest on both players' games (same node, same day): same loot; random drops
     elsewhere still vary.
 12. `mistrimulti.containers` and `mistrimulti.drops` (debug agent) show chests/synced/transactions and table/tracked/pending.
+13. Lost and Found (after it is unlocked): the host takes an item from the box, a guest then opens it: the item is gone there too.
+    A guest takes an item: the host's box loses it. On a Monday, after both slept, every game shows the same box.
