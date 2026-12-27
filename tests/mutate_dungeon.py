@@ -67,6 +67,10 @@ MUTATIONS = [
     ("a slashed chest is not claimed", '''if (mistrimulti_dg_interact(ctx.node) == true) return false;''', '''''', ["test_slashed_chest_is_claimed"]),
     ("the arena reward chest is part of the record", '''if (node == mistrimulti_dg_reward_chest()) return false;''', '''''', ["test_arena_reward_chest_is_left_alone"]),
     ("the arena floor is not shared", '''(level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)''', '''(level[$ "impl"] == DungeonImpl.Enemy)''', ["test_arena_floor_is_shared"]),
+    ("a second arena in a day pays again", '''            d.ar = is_struct(lv) && lv[$ "impl"] == DungeonImpl.Enemy && ARI.has_seen_arena_level_today == true;''',
+     '''            d.ar = false;''', ["test_arena_reward_once_a_day"]),
+    ("the empty arena chest still pays", '''        chest.is_open = true;
+        var rd = chest[$ "renderer"];''', '''        var rd = undefined;''', ["test_arena_reward_once_a_day"]),
     ("a special room is not announced", '''    mistrimulti_dg_special_send(d, false);
 }''', '''    d.errors = d.errors;
 }''', ["test_special_rooms_keep_the_run"]),

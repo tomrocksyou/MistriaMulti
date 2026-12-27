@@ -99,6 +99,8 @@ function mistrimulti_dg_state() {
             mnames: undefined, hits: 0, lost: 0,
             // special rooms (seal, priestess, Seridia): the floor number this game is in, or -1
             sp: -1,
+            // on an arena floor: this player had an arena today before this one (its reward chest stays empty)
+            ar: false,
             // monster stream: elected authority (-1 none), the monsters being followed, what this game streams
             au: -1, fol: {}, fseq: -1, fau: -1, seen: array_create(8, undefined), out: [], out_at: 0, cnt: 0, cur: 0,
             // monsters born on the floor (the sap's children): adds waiting for the host's answer, by request id
@@ -376,6 +378,17 @@ function mistrimulti_dg_build_begin(ctx) {
     var d = mistrimulti_dg_state();
     mistrimulti_dg_leave(d);
     mistrimulti_dg_unsync(d);
+    // The game offers the arena once a day (create_dungeon_itinerary); the run's itinerary offers it to everybody. Whether this
+    // player had one already is read here, before DungeonRunner.on_room_start notes this one.
+    d.ar = false;
+    if (mistrimulti_dg_ok(d)) {
+        try {
+            var lv = ctx[$ "level"];
+            d.ar = is_struct(lv) && lv[$ "impl"] == DungeonImpl.Enemy && ARI.has_seen_arena_level_today == true;
+        } catch (e) {
+            mistrimulti_dg_fail(d, e);
+        }
+    }
     if (!mistrimulti_dg_ok(d) || d.my_run == 0 || !mistrimulti_dg_online(r)) return;
     try {
         var level = ctx[$ "level"];
@@ -1764,12 +1777,32 @@ function mistrimulti_dg_lost_step(r, d) {
     catch (e) { mistrimulti_dg_fail(d, e); }
 }
 
+// An arena floor for a player who had an arena today before this one (walked back into the run's arena, or the next run's):
+// no second reward. The chest the arena_end scene unlocks and opens (Std.gml __setup_arena "chest_unlocked") is shown open at
+// once, so its opening animation never ends in loot (Breakables.gml pays only at the end of the opening sprite).
+function mistrimulti_dg_arena_step(d) {
+    try {
+        if (!mistrimulti_dg_in_dungeon()) return;
+        var chest = mistrimulti_dg_reward_chest();
+        if (chest == undefined || chest[$ "is_open"] == true || chest[$ "is_locked"] != false) return;
+        chest.is_open = true;
+        var rd = chest[$ "renderer"];
+        if (rd != undefined && instance_exists(rd)) {
+            rd.set_sprite(chest.prototype.chest.open_sprite);
+            rd.image_speed = 0;
+        }
+    } catch (e) {
+        mistrimulti_dg_fail(d, e);
+    }
+}
+
 // Every game frame (Boot calls it before the 20 Hz bridge tick): the ghosts move smoothly between samples.
 function mistrimulti_dungeon_step() {
     var r = __mistrimulti_runtime();
     var d = r[$ "dg"];
     if (!is_struct(d)) return;
     mistrimulti_dg_lost_step(r, d);
+    if (d.ar && mistrimulti_dg_ok(d)) mistrimulti_dg_arena_step(d);
     if (d.pn == 0 || d.perr >= MISTRIMULTI_DG_SHOT_ERRORS) return;
     try {
         var keys = struct_get_names(d.pg);

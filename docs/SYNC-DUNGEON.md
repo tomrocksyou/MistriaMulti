@@ -254,6 +254,15 @@ monster disappears together and `arena_end` runs on each game. The reward chest 
 its own (gold or silver by its own roll, kept as the trapdoor's `linked_chest`) and its own `arena_end` scene opens it, so
 each player there gets a reward of their own.
 
+**Once a day.** The game offers the arena once a day: `create_dungeon_itinerary` leaves it out once `has_seen_arena_level_today`
+is set, and `DungeonRunner.on_room_start` sets it on the arena floor. The run's itinerary is drawn with the flag forced off (so
+it is the same for everybody), and a player can walk back into the run's arena (up the ladder and down again while another
+player keeps the run, or by the elevator) or meet another arena in the next run. A cleared arena ends again on arrival, so its
+chest paid on every visit. Now `dungeon.room_build_begin` reads the flag before the game sets it (`d.ar`): a player who had an
+arena today before this one still sees the fight end and the ladder open, but the chest the `arena_end` scene unlocks is shown
+open at once (`mistrimulti_dg_arena_step`, every frame), so its opening never ends in loot. A player who had no arena today
+still gets one reward, also on arriving at an arena the others cleared.
+
 ## Boss, seal and priestess floors
 
 Read from the scripts (1.0.8):
@@ -506,6 +515,7 @@ generator draws from the same `random_set_seed` the GML sets, so a missing or wr
 | silent authority, hostile streams | 16 malformed entries and 8 malformed frames from the authority, a non-authority's claims: nothing moves, no errors; a partitioned authority is replaced within 5 s |
 | kills while following | A follower, another follower and the authority kill under 8 % loss and duplication: exactly one drop set per monster while copies are being moved |
 | arena floor | `DungeonImpl.Enemy` floors are a shared record; every monster killed once; the floor empties on every game |
+| arena reward once a day | Two players clear the arena: one reward each; a third with no arena today arrives later: its reward; one of the first two walks back in: the arena ends, the chest opens empty |
 | projectiles seen by everybody | 5 % loss: the authority's and a follower's shots are drawn by the two other games within 30 px of their track, with their sprite; nobody draws its own; an ended shot goes within 0.25 s; a game that leaves takes its ghosts along; a non-monster sprite is never sent; a volley of 30 sends at most 16 a frame |
 | hostile projectile streams | 14 malformed entries and 13 malformed frames (names of other sprites, unknown sprites, too many entries or names, no counter, another floor): no ghost, no error |
 | projectile failures stay contained | The projectile list raising in one game: after 3 failures the projectiles stop there, its ghosts go, the mines' error count stays 0 and a kill still resolves once |
