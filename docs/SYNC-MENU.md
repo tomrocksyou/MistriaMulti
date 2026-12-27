@@ -226,6 +226,18 @@ and the New Game wrapper (`mistrimulti_title_enter_game`) ignores the button whi
   session running with no title screen in between. Choosing Singleplayer then sends `stop` and switches the multiplayer runtime off
   (`mistrimulti_menu_leave_multiplayer`). Starting to host or join again also forgets the choices of an abandoned New world.
 
+## Continue world is the host's own world
+
+`multiplayer/saves` holds both the worlds this player hosts and the worlds of friends it joined: the launcher downloads a host's world
+there under the host's own file name (`game-<id>-...sav`), and the game lists saves by `info.last_played`, newest first
+(`SaveManager.get_saves_ordered`). "Continue world" used to take the newest save, so a player who had joined a friend who saved later
+than this player last played its own world continued **the friend's world**, as the friend's character, and hosted it to others.
+Now `mistrimulti_savespace_host_world` skips every game id that the guest side remembered in `characters/worlds.json` (written when a
+guest plays in a host's world, `MistriMultiCharPicker.gml`); a player whose folder has only friends' worlds goes straight to the New world
+questions. A guest's entry is unchanged (it takes the world just downloaded). Not covered: a world that was downloaded but never played in
+(no `characters/worlds.json` entry) still counts as the newest; Load Game > Multiplayer > Host still lists every world in the folder.
+Test: `tests/test_menu.py::test_continue_world_is_never_a_friends_world`.
+
 ## Which world does a guest get? (finding 2 of the 0.4.5 real-game test)
 
 The host started a NEW world (New Game > Multiplayer > Host a game > Start a new world) without saving. The guest joined and downloaded the host's
