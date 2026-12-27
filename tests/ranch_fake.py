@@ -259,6 +259,7 @@ class Fake:
             protos[O_CHEST].update(interaction_chest=G(inventory_size=4))
             protos[O_FIXED].update(destructable=False)
             protos[O_PHOTO].update(is_date_photo=True)
+            protos[O_SITE_BOX].update(interaction_chest=G(inventory_size=10), destructable=False)    # furniture.toml [turn_in_box]
             self._node_protos = protos
         return self._node_protos
 
@@ -483,19 +484,27 @@ class Fake:
         cells = [(x + dx, y + dy) for dx in range(4) for dy in range(4)]
         if not self.free(grid, cells):
             return False
+        # The site's turn-in box holds the materials handed in for the building (a chest: interaction_chest, in STORAGE_NODES).
         box = G(object_id=O_SITE_BOX, top_left_x=x, top_left_y=y, parent_grid=grid, blueprint_id=bp,
-                blueprint_top_left_x=x, blueprint_top_left_y=y, blueprint_spawner=item)
+                blueprint_top_left_x=x, blueprint_top_left_y=y, blueprint_spawner=item, prototype=self.node_protos()[O_SITE_BOX],
+                child_grid=None)
+        box.contents = {}
+        box.inventory = G(total_items=lambda: sum(box.contents.values()), size=lambda: 1,
+                          slot=lambda i: G(drain=lambda: box.contents.clear()))
         self.occupy(grid, box, cells[:1])
-        filler = G(object_id=FILLER, top_left_x=x + 1, top_left_y=y + 1, parent_grid=grid)
+        filler = G(object_id=FILLER, top_left_x=x + 1, top_left_y=y + 1, parent_grid=grid, prototype=self.node_protos()[FILLER],
+                   child_grid=None)
         self.occupy(grid, filler, cells[1:])
         return True
 
     def remove_blueprint(self, grid, x, y, bp):
+        """Blueprints.gml remove_blueprint_from_location: erase_object_node on every cell of the site, so the turn-in box
+        throws what is still in it on the ground (erase_object_node_data)."""
         for dx in range(4):
             for dy in range(4):
                 i = grid.try_node_index_for_cell(x + dx, y + dy)
-                grid.node_object_id[i] = None
-                grid.node_parent[i] = None
+                if grid.node_object_id[i] is not None:
+                    self.erase(grid, i)
 
     def write_building(self, grid, x, y, o, variant):
         cells = [(x + dx, y + dy) for dx in range(4) for dy in range(4)]
@@ -544,6 +553,8 @@ class Fake:
             "BLUEPRINT_PROTOTYPES": A([G(size=G(x=4, y=4)), G(size=G(x=4, y=4))]), "GRIDS": self.grids, "GRID": G(dyn_index=None),
             "DECOR": self.decor, "ARI": self.ari, "PET": self.pet_state, "PET_ID": -1, "FACTORIES": self.factories,
             "FARM_EXPANDED": False, "CURRENT_LOCATION_ID": FARM, "GAME_STATS": self.stats,
+            # Camera.gml: on the farm the view stops at 1504 px until the farm is expanded (set when the room starts)
+            "CAMERA": G(room_view_bound_width=1504), "room_width": lambda: 2400,
             "ANIMAL_HEART_POINTS": G(base_value=2, feed=A([1, 2, 3, 4])), "ANIMAL_XP": G(feed=5),
             "EXPANSION_COST": G(gold=700, items=make_list([G(item_id=ITEM_HAY, count=3)])),
             "fiddle_get": lambda path: pet_fiddle[path],
@@ -558,7 +569,7 @@ class Fake:
             "location_id_to_string": lambda i: LOCATION_NAMES[int(i)], "is_home_location": lambda i: int(i) == HOME,
             "object_id_to_object_category": lambda o: self.node_protos()[int(o)].category,
             "object_id_to_string": lambda o: str(int(o)), "item_id_to_string": lambda i: "item" + str(int(i)),
-            "try_infusion_to_string": lambda inf: None, "erase_object_node": self.erase,
+            "try_infusion_to_string": lambda inf: None if inf is None else str(inf)[4:] if str(inf).startswith("inf:") else str(inf), "erase_object_node": self.erase,
             "write_blueprint_to_location": self.write_blueprint, "remove_blueprint_from_location": self.remove_blueprint,
             "expand_farm": self.expand_farm, "save_text_file": lambda p, t: self.files.__setitem__(p, t),
             "file_exists": lambda p: p in self.files,

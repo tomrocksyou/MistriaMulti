@@ -619,6 +619,83 @@ def test_blueprint_and_building():
     print("PASS: blueprints and buildings: placed through the host, paid once, finished buildings appear and hold animals")
 
 
+def site_box(fake, x, y):
+    grid = fake.grids[FARM]
+    return grid.node_parent[grid.try_node_index_for_cell(x, y)]
+
+
+def test_site_materials_thrown_out_once():
+    # Interact.gml (StableCraftingTable, "build"): the recipe is drained from the site's turn-in box, then
+    # remove_blueprint_from_location erases every piece of the site, and erasing a storage node throws what is still in it on
+    # the ground (GridUtils.gml erase_object_node_data). A guest's turn-in box is a copy of the host's (the chest sync): what
+    # is in it is the host's, and the host's game throws it out once.
+    world = make_world(9, loss=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    for f in (host, g1, g2):
+        f.cell = G(x=25, y=25)
+    hold(g1, ITEM_BP, 1)
+    use_item(world.games[1].node, ITEM_BP)
+    settle(world, 4000)
+    for f in (g2, host):
+        f.cell = G(x=41, y=21)
+    hold(g2, ITEM_BP, 1)
+    use_item(world.games[2].node, ITEM_BP)
+    settle(world, 4000)
+    for f in (host, g1, g2):
+        for x, y in ((24, 24), (40, 20)):
+            assert site_box(f, x, y).get("blueprint_id") == 0, (x, y)
+            site_box(f, x, y).contents[ITEM_HAY] = 5       # more than the recipe took (the host's box, and each copy of it)
+    # The host finishes the first building: what is left in its box lands on its farm, once.
+    host.remove_blueprint(host.grids[FARM], 24, 24, 0)
+    node = host.grids[FARM].write_node(24, 24, O_BARN, 0)
+    node.name = "Big Barn"
+    settle(world, 5000)
+    assert host.spilled == {ITEM_HAY: 5}, host.spilled
+    for f in (g1, g2):
+        assert object_at(f, 25, 25) == O_BARN
+        assert f.spilled == {}, f"a guest's copy of the turn-in box was thrown out again: {f.spilled}"
+    # The host takes the second site away again ("remove building"): the same.
+    host.remove_blueprint(host.grids[FARM], 40, 20, 0)
+    settle(world, 5000)
+    assert host.spilled == {ITEM_HAY: 10}, host.spilled
+    for f in (g1, g2):
+        assert object_at(f, 41, 21) is None, "the site the host took away still stands on a guest"
+        assert f.spilled == {}, f"a guest's copy of the turn-in box was thrown out again: {f.spilled}"
+    assert_clean(world)
+    print("PASS: a finished or removed building site throws its turn-in box out once, in the host's game")
+
+
+def test_site_from_the_save_removed_by_the_host():
+    # Interact.gml (StableCraftingTable): the site's crafting table offers "remove building" (remove_blueprint_from_location,
+    # and the blueprint item drops for that player). A site placed on an earlier day is in every game's copy of the save and
+    # in no placement ledger of this session.
+    world = make_world(10, loss=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    for f in (host, g1, g2):
+        f.write_blueprint(f.grids[FARM], 40, 20, 0, "item7")
+    world.net.partition(0, 2)
+    settle(world, 3000)
+    table = G(object_id=O_TABLE, top_left_x=42, top_left_y=22, parent_grid=host.grids[FARM], blueprint_id=0,
+              blueprint_top_left_x=40, blueprint_top_left_y=20)
+    assert world.games[0].node.hook("mistrimulti_ranch_object_interact", table) is None, "the host's own menu must open"
+    settle(world, 4000)                          # the host reads its choices
+    host.remove_blueprint(host.grids[FARM], 40, 20, 0)
+    settle(world, 5000)
+    assert object_at(host, 41, 21) is None
+    assert object_at(g1, 41, 21) is None, "the site the host removed still stands on a guest"
+    # A game that joins later starts from the save, which still has the site.
+    world.net.partition(0, 2, False)
+    world.start(2)
+    world.games[2].feature = Driver(world.games[2])
+    late = world.games[2].node.fake
+    late.write_blueprint(late.grids[FARM], 40, 20, 0, "item7")
+    settle(world, 10000)
+    assert object_at(late, 41, 21) is None, "the site the host removed still stands on a game that joined later"
+    assert_clean(world)
+    print("PASS: a building site from the save that the host removes goes from every game, also one that joins later")
+
+
 def test_building_removed_and_name_plate():
     world = make_world(9, loss=0.1, jitter=40)
     host, g1, g2 = fakes(world)
@@ -684,6 +761,37 @@ def test_decor():
     for seed in range(60, 64):
         _decor(seed)
     print("PASS: decor: floors and wallpapers are applied by the host, paid once, the replaced floor comes back")
+
+
+def test_decor_keeps_its_infusion():
+    # AriFsm.gml: a floor or wallpaper goes up with the item's infusion (DECOR.apply_flooring(name, true, live_item.infusion)),
+    # and the one it replaces comes back with its own (Decor.gml apply_flooring / apply_wallpaper: li.infusion = the stored
+    # infusion). Quality (infusions.toml, tag furniture) adds 10% to the sale price.
+    world = make_world(66, loss=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    go(world, HOME)
+    hold(g1, ITEM_FLOOR_A, 1)
+    quality = G(item_id=ITEM_FLOOR_A, prototype=g1.protos[ITEM_FLOOR_A], infusion="inf:quality")
+    assert world.games[1].node.hook("mistrimulti_ranch_use_guard", quality) is False
+    settle(world, 4000)
+    assert host.decor.floorings["home"].flooring == "oak" and g1.items[ITEM_FLOOR_A] == 0
+    assert host.decor.floorings["home"].infusion == "inf:quality", "the floor a guest laid lost its infusion in the host's house"
+    hold(g2, ITEM_FLOOR_B, 1)
+    use_item(world.games[2].node, ITEM_FLOOR_B)
+    settle(world, 4000)
+    assert host.decor.floorings["home"].flooring == "slate" and g2.items[ITEM_FLOOR_A] == 1
+    assert (ITEM_FLOOR_A, "inf:quality") in g2.given, f"the floor taken up came back without its infusion: {g2.given}"
+    # The host's own Quality wallpaper, replaced by a guest: the same.
+    host.decor.apply_wallpaper("stripe", "mold_a", True, "inf:quality")
+    settle(world, 3000)
+    hold(g1, ITEM_WALL_B, 1)
+    use_item(world.games[1].node, ITEM_WALL_B)
+    settle(world, 4000)
+    assert host.decor.wallpapers["home"].wallpaper == "dots"
+    assert (ITEM_WALL_A, "inf:quality") in g1.given, f"the wallpaper taken down came back without its infusion: {g1.given}"
+    assert_clean(world)
+    print("PASS: floors and wallpapers keep their infusion when a guest puts them up or takes them down")
 
 
 def _machine(seed):
@@ -808,6 +916,71 @@ def test_expansion_and_house():
     assert refunds == [0, 1200], refunds
     assert_clean(world)
     print("PASS: farm expansion and house upgrades: host-arbitrated, deferred while in the room, refunded once on a race")
+
+
+def place_one(world, slot, location):
+    game = world.games[slot]
+    game.node.interp.builtins["CURRENT_LOCATION_ID"] = location
+    game.node.fake.location = location
+
+
+def test_house_upgrade_bought_while_the_host_is_inside():
+    # The game rebuilds the house (layers, doorways) only when the room starts (Decor.gml setup_room, on_room_start) and only
+    # upgrades it from Ryis's shop (obj_ryis_store.gml), never with the player inside; the debug command leaves the grid alone
+    # at home (BuggerInitialize.gml "upgrade"). Rebuilding the grid's walls under the host's feet leaves it walking through the
+    # walls it sees and into walls it does not.
+    world = make_world(21, plan=dict(PLAN, gold=5000), loss=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    go(world, TOWN_LOCATION)
+    place_one(world, 0, HOME)
+    settle(world, 4000)
+    calls = []
+    real = host.decor.apply_house_upgrade
+    host.decor.apply_house_upgrade = lambda grid, size: (calls.append((host.location, size)), real(grid, size))[1]
+    # Both guests buy the first upgrade at once (the carpenter charges at once and upgrades the buyer's own house).
+    before = (g1.gold, g2.gold)
+    for g in (g1, g2):
+        g.gold -= 500
+        g.decor.apply_house_upgrade(None, 1)
+    settle(world, 5000)
+    assert not any(where == HOME for where, _ in calls), f"the host's house was rebuilt with the host inside: {calls}"
+    refunds = sorted([g1.gold - (before[0] - 500), g2.gold - (before[1] - 500)])
+    assert refunds == [0, 500], f"one upgrade, paid once: {refunds}"
+    place_one(world, 0, TOWN_LOCATION)
+    settle(world, 3000)
+    assert host.decor.size_upgrade == 1 and calls == [(TOWN_LOCATION, 1)], calls
+    assert g1.decor.size_upgrade == 1 and g2.decor.size_upgrade == 1
+    # Before the host's save the house is upgraded wherever the host stands: the save must hold what was paid for.
+    g1.gold -= 800
+    g1.decor.apply_house_upgrade(None, 2)
+    place_one(world, 0, HOME)
+    settle(world, 4000)
+    world.games[0].node.hook("mistrimulti_ranch_save_guard", G())
+    assert host.decor.size_upgrade == 2
+    assert_clean(world)
+    print("PASS: a house upgrade a guest buys while the host is inside is made when the host leaves (or saves); guests see it at once")
+
+
+def test_expansion_bought_while_the_host_is_on_the_farm():
+    # Camera.gml sets the farm's view bound when the room starts: 1504 px wide until the farm is expanded. The game's own
+    # "farm expand" command widens it when it expands the farm with the player standing on it (BuggerInitialize.gml);
+    # otherwise the host walks into the new land off the edge of its screen.
+    world = make_world(22, loss=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    go(world, TOWN_LOCATION)
+    place_one(world, 0, FARM)
+    settle(world, 4000)
+    camera = world.games[0].node.interp.builtins["CAMERA"]
+    g1.items[ITEM_HAY] = 3
+    g1.gold -= 700
+    g1.items[ITEM_HAY] -= 3
+    g1.expand_farm()
+    settle(world, 5000)
+    assert host.expanded and g2.expanded
+    assert camera.room_view_bound_width == 2400, "the host's view still stops at the old edge of the farm"
+    assert world.games[1].node.interp.builtins["CAMERA"].room_view_bound_width == 1504, "a guest in town keeps its camera"
+    assert_clean(world)
+    print("PASS: a farm expansion a guest buys while the host is on the farm widens the host's view")
 
 
 def test_house_variant_bought_while_the_host_publishes():
