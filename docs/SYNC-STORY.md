@@ -41,6 +41,7 @@ equal. The tables name the game's scripts that were read.
 | The quest a festival starts and ends by itself (`FESTIVALS[i].prototype.associated_quest`) | every game, not mirrored | `Festival.new_day` starts it and `Festival.end_day` finishes it in every game on the same date; mirroring it would only fight that. Found at run time from the festival data, not by name. |
 | Crown, Tali, Stillwell, Heart, Fetch quests, `manual_quest_unlocks`, the board's read marks | personal | `docs/SYNC-PROGRESS.md` |
 | `request_board` | world object | one board owned by the host ([SYNC-REQUESTS.md](SYNC-REQUESTS.md)) |
+| Letters that start or advance a story quest (`letters.toml`) | every player gets a copy; the first reading acts, the others' copies are marked read ([Letters](#letters-that-start-or-advance-a-story-quest)) |
 | Quest rewards and renown | every player, once | the player who hands in is paid by the game; every other game pays the stages it skipped from the mirror ([Rewards](#rewards-of-a-shared-step-for-the-players-who-did-not-do-it)) |
 
 ### Cutscenes (`Mist.gml`, `MistRuntime.gml`, `Std.gml`)
@@ -259,6 +260,36 @@ histories. Heart events and romance scenes are never world scenes (see the class
 The only gap is a crash between a reward being given and the record (the ledger is in the same record as the quest section, but the
 **inventory is in the core record**, a separate upload every five seconds): a guest that dies in those seconds can lose or, rarely,
 repeat one reward. The ledger moves before the reward is given, so the usual outcome is the loss.
+
+## Letters that start or advance a story quest
+
+**The finding.** Much of the main story starts with a letter (`letters.toml`: `repair_the_bridge`, `replenishing_mistrias_food_reserves_1`,
+`repair_the_mill`, `unlocking_the_mines_pt_1/2`, `repair_the_summit_stairs`, ... 24 story quests in all), and one letter advances a story
+quest (`procuring_the_sealing_scroll`, `quest_to_progress`: its first task waits for that manual step). The requirements of these letters
+are the world's (a date, a finished story quest, the town rank), so every game's `Inbox.on_new_day` delivers its own copy. The game acts
+on a letter only the first time it is read (`InboxMenu`: `if !content.read`): a quest to start is started with `QUEST_LOG.start` when the
+mailbox closes, without asking whether it is active or finished; a quest to progress gets `ActiveQuest.progress()` at whatever stage it
+is. So the player who read their copy *after* another player had:
+
+* a finished story quest back in the journal (active *and* completed; the mirror saw "done" and changed nothing), with its turn-in
+  box, its task rewards, its gold into the shared pool and its renown to be had a second time; a running one restarted at its first
+  task (the mirror put the stage back);
+* or advanced the world's `procuring_the_sealing_scroll` a second time, past the task that waits for the scene in Balor's room, with the
+  task's rewards again.
+
+**What the mod does** (`__mistrimulti_story_letters`, at the end of every pass, host and guest): an unread letter whose quest to start is
+a world story quest that this game's quest log or the mirror already has, or whose quest to progress is already past its first task that
+waits for a manual step (`QuestQueryType.Manual`), is **marked read**. The player can still open it; it no longer starts or advances
+anything, and the quest comes from the mirror as for any other step. Letters of heart quests and other personal quests, and letters that
+start nothing, are never touched. Nothing is sent: each game decides from the mirror it already has.
+
+| Situation | Result |
+| --- | --- |
+| Both players get the letter; nobody has read it | both copies stay new; whoever reads first starts (or advances) the quest for the world |
+| One player read theirs | within a second of the quest reaching the others' games their copies are marked read |
+| A player who was away, or a new character, gets the letter after the quest started or finished | marked read in the first pass |
+| Both read at the same moment, before the mirror carried the step | as before: both start the quest at its first task (or advance it from the same stage); the claims are absolute, so the world has it once |
+| `procuring_the_sealing_scroll` read by one player | the quest moves to the Balor scene task once; the others' copies are marked read |
 
 ## Starter kit of a new character
 
@@ -637,7 +668,8 @@ duplication, jitter), with a stand-in game (`tests/story_fake.py`: quests with t
 six villagers with schedules, rooms and activities, a hundred chapter quests, task and quest rewards with gold, items, renown and quests
 to start, scenes with items and baths, a roommate model that fails for a villager who is neither a spouse nor a pet, as the
 game's `roommate_to_sleep` does, and the game's scene eligibility and `clean_up_scene` (repeat switch, history, `give_items_once`,
-baths, a second removal that erases another object, `quest_to_start` for a quest that is not active, the blackboard flag). 52 scenarios:
+baths, a second removal that erases another object, `quest_to_start` for a quest that is not active, the blackboard flag, and the
+mailbox: `Inbox.on_new_day`, the first reading that starts or progresses a quest). 54 scenarios:
 
 | Scenario | What it shows |
 | --- | --- |
@@ -670,6 +702,7 @@ baths, a second removal that erases another object, `quest_to_start` for a quest
 | held scene: gates, quest tasks, quests it starts, night | the gate opens everywhere at once; a quest task that waits for the scene stays there; a quest the scene starts is neither started nor finished early; the night scene |
 | held scene: safe fall-backs | hand-made trigger, unknown quest step, `or` over a stage, a fact that must be false, a scene that must be unseen, repeatable, plaza, story mode off, player already ahead, more than eight scenes, seven days without watching: applied silently, reason logged |
 | held scene: in the scene when the news comes, record replaced, leaving the world | no double effect, nothing paid for a scene that is not in the history, nothing left switched on |
+| letters | a story letter read after another player started or finished its quest starts nothing (no second start, no active copy of a finished quest, gold once); a letter that advances a story quest advances it once; heart letters and plain letters stay new |
 
 `python3 tests/test_progress.py` adds: the section `story_rewards` (round trip including the waiting scenes, 21 malformed variants, new character's empty ledger,
 the host's ledger replaced by the player's) and the spouse registry (only marriages, one per player, several players per
@@ -774,6 +807,13 @@ game was not run.
 28. The player's progress record is restored before the first story pass of the session (the held list is read once at that pass).
 29. `T2R.write("mm_view", <text>)` stores text in the world facts like the status facts, and `json_stringify` / `json_parse` round-trip a
     struct of numbers.
+
+*Letters:*
+
+30. `ARI.inbox.contents` is a `List` of `{ name, items_taken, read }` (`Inbox.push_mail`), `LETTERS.get(name)` has `quest_to_start` and
+    `quest_to_progress` (a quest name or undefined), and `InboxMenu` acts on a letter only when its `read` is false at the tap (the
+    content struct is the one in the inbox, also while the mailbox is open). `quest.tasks.get(t).query_targets` holds a target of type
+    `QuestQueryType.Manual` for the task a `quest_to_progress` letter moves on (`procuring_the_sealing_scroll`, task 0).
 
 *Spouses:*
 
@@ -910,6 +950,15 @@ applied silently, with the reason) and `stats.shown / viewed / silent`):
     "before" look; after the host's own event, the "after" look.
 44. Restart the host after saving: the unlocks are still there with no guest connected.
 
+*Letters* (story letters reach every player):
+
+45. On spring 3 both players get the `repair_the_bridge` letter. The host reads it: the quest starts for both; the guest's copy shows as
+    read within a second or two (it was not opened). The guest opens it anyway: no "quest started" popup, the journal shows the quest once.
+46. The guest finishes a story quest that a letter started before the host opened its copy (or the host was away that morning): the
+    host's copy is read, opening it does not put the quest back in the journal.
+47. `procuring_the_sealing_scroll`: one player reads it; the quest waits for the scene in Balor's room in both games; the second
+    player's copy is read and opening it does not move the quest on.
+
 ## Known limitations
 
 * **The starter kit is data-driven but its scene list is a guess from the game's own story test.** Which scene gives the first
@@ -949,6 +998,8 @@ applied silently, with the reason) and `stats.shown / viewed / silent`):
 * **After a host crash and an older autosave**, connected guests re-assert the story they made after it. If that is not wanted (a
   deliberate rollback) the guests have to rejoin so that they load the host's world again.
 * **No notification** tells a player that the story moved because of somebody else.
+* **A story letter another player acted on first shows as read** in this player's mailbox although they never opened it (it can still be
+  opened). Two players reading the same story letter within the same second both start its quest locally; the world has it once.
 * **Heart-gated world content shows on the next room entry** for the pot, the tree and world mods (the armor stand at once), and only
   for the readers listed in [Heart-gated world content](#heart-gated-world-content); heart quests and their letters stay personal.
 * **A held scene is only offered by the triggers the mod can read** (an area, a quest task, the night). A scene that a dialogue or an
