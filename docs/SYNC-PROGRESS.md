@@ -58,7 +58,7 @@ carried yet is, for the guest, a copy of the host's value** (see [Known gaps](#k
 | renown_reward_inventory | personal | progress `misc.renown_rewards` | every player gets the reward of each rank level from their own game, into their own renown chest |
 | pending_renown_entries | personal queue | progress `misc.renown` | this player's own queued gains, drained into the shared total at the day rollover; the "carrier" entries that bring a game up to the total are derived and never stored (`docs/SYNC-RENOWN.md`) |
 | quest_artifacts, crown_cooldown | personal | progress `misc` | per-player quest scores |
-| date_history, date_unlocks, festival_date_partner | personal | progress `romance` | |
+| date_history, date_unlocks, festival_date_partner | personal | progress `romance` | the festival partner (with `festival_day`) only on that festival's day: `Festival.end_day` clears it that night, and while it is set the game offers no other invitation and the shooting-star festival plays the date with that villager. A guest who quit or dropped before that night used to keep it for ever (`test_festival_date_partner_is_for_its_day`) |
 | wedding_date, proposal_date, disable_break_ups(_letters), pending_child, children | personal | progress `romance` | see [Relationships](#relationships-and-romance) |
 | mount | personal | progress `misc.mount` | |
 | has_seen_treasure/ritual/arena_level_today, has_gossiped_today, used_object_today, has_left_house_today | personal, daily | progress `daily` | restored only for the day they were saved on |
@@ -232,7 +232,7 @@ A progress file is `{ "v": 1, "revision": n, "data": { "v": 1, "uid", "world", "
 | `almanac` | `acquired` (item names), `sold` and `killed` (name → count), `legendary` (seasons), `bans` (item names) |
 | `seen` | `tutorials` (names), `scenes` (cutscene names, romance scenes included) |
 | `cosmetics` | `outfits`, `seen`, `animal_variants`, `animal_cosmetics` (kind → names), `pet_sets`, `pet_skins`, `songs`, `song_overrides`, `dyn_song_overrides`, `bell_sound` |
-| `romance` | `dates`, `history`, `wedding_date`, `proposal_date`, `no_break_ups`, `no_break_up_letters`, `festival_partner`, `pending_child`, `children`, `met`, `ex` |
+| `romance` | `dates`, `history`, `wedding_date`, `proposal_date`, `no_break_ups`, `no_break_up_letters`, `festival_partner`, `festival_day`, `pending_child`, `children`, `met`, `ex` |
 | `inbox` | `letters`: `{ path, read, items_taken }` |
 | `quests` | `active` (`name`, `task`, `board`), `done`, `times`, `manual`, `board_read` (non-story quests only) |
 | `counters` | `stats` (name → number), `spoken` (villager → number) |
