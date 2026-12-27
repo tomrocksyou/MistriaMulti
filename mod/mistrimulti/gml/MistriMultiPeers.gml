@@ -16,6 +16,7 @@ global.__mistrimulti_peer_object = object_create("obj_mistrimulti_peer", undefin
         self.applied_look = create_default_player_animation_assets().serialize();
         self.remote_modifier = -1;
         self.remote_swing = 0;
+        self.remote_frozen = false;
     },
     step: function() {
         try {
@@ -27,7 +28,8 @@ global.__mistrimulti_peer_object = object_create("obj_mistrimulti_peer", undefin
             self.y = lerp(self.y, self.target_y, 0.35);
         }
         self.depth = get_instance_depth(self.y);
-        self.par.animate();
+        // Its game stopped the animation (a menu, a window without focus, a tool charge): one frame, not a walk on the spot.
+        if (self.remote_frozen) self.par.animate(0); else self.par.animate();
         self.shadow.x = self.x;
         self.shadow.y = self.y;
         self.shadow.depth = self.depth + 1;
@@ -104,6 +106,7 @@ function mistrimulti_update_peer(id) {
         ghost.remote_modifier = modifier;
     }
     ghost.remote_swing = swing;
+    ghost.remote_frozen = p[$ "fz"] == 1;
     var attachment = p[$ "att"];
     if (mistrimulti_attachment_known(attachment)) {
         ghost.par.set_attachment(attachment);
