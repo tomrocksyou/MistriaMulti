@@ -711,7 +711,10 @@ def test_validation():
                     dict(sections["romance"], children=[{}] * 5), dict(sections["romance"], no_break_ups=1),
                     dict(sections["romance"], history=[{"date": "park"}]),
                     dict(sections["romance"], pending_child={"utero": "spouse"}),
-                    dict(sections["romance"], children=[dict(sections["romance"]["children"][0], name="n" * 65)])],
+                    dict(sections["romance"], children=[dict(sections["romance"]["children"][0], name="n" * 65)]),
+                    dict(sections["romance"], facts=[]), dict(sections["romance"], facts={"": 5}),
+                    dict(sections["romance"], facts={"wedding_cake_flavor": "x" * 97}),
+                    dict(sections["romance"], facts={"post_10h_progression": {"a": 1}})],
         "inbox": [{"letters": [{"path": "x", "read": 1, "items_taken": False}]}, {"letters": [{"read": True, "items_taken": False}]},
                   {"letters": [{"path": "x", "read": True, "items_taken": False}] * 1025}],
         "quests": [dict(sections["quests"], active=[{"name": "q", "task": -1, "board": {}}]),
@@ -988,6 +991,58 @@ def test_gift_facts_are_the_players():
     finally:
         Engine.host_progress = original
     print("PASS: gift facts (good gifts, hated gift, good birthday gifts) are carried in the player's record; an older record still loads")
+
+
+ROMANCE_FACTS_HOST = {"wedding_flower_color": "red", "wedding_cake_flavor": "lemon", "wedding_dinner_dish": "vegetable_soup",
+                      "post_10h_progression": 3}
+
+
+def test_wedding_and_family_plans_are_the_players():
+    """t2 wedding_planning.c.toml: once engaged, three talks with the fiance a day apart (post_10h_progression 0 -> 3; the first
+    needs 0) write the flowers, cake and dinner the wedding scene shows (setup_room.gml reads wedding_flower_color,
+    wedding_cake_flavor, wedding_dinner_dish). family_planning.c.toml writes pending_stork_visit; that talk takes the Mystical
+    Feather (par_NPC.gml) and the stork dream great_bird_1, which starts the child, plays at a night only while the fact is true.
+    These are world facts: a guest's world copy holds the host's. A new character must not start with the host's plans (the
+    talks would never come and the wedding would show the host's choices); a returning guest gets its own back (the wedding is 5
+    to 14 days after the proposal, and a guest who left before the night of the family planning talk lost the feather for nothing)."""
+    original = Engine.host_progress
+
+    def with_romance_facts(self):
+        original(self)
+        self.facts.update(ROMANCE_FACTS_HOST)
+    Engine.host_progress = with_romance_facts
+    names = list(ROMANCE_FACTS_HOST) + ["pending_stork_visit"]
+    try:
+        world = make_world(32, guests=1)
+        host, alice = nodes(world)
+        world.run(4000)
+        assert wait_ready(world, alice) is True
+        f = alice.engine.facts
+        got = {k: f.get(k) for k in names}
+        assert got == dict.fromkeys(names), "a new character has the host's wedding plans: " + str(got)
+        f.update({"wedding_flower_color": "pink", "wedding_cake_flavor": "chocolate", "post_10h_progression": 2,
+                  "pending_stork_visit": True})
+        alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])
+        world.run(12000)
+        alice2, creating = rejoin(world, 1)
+        assert creating is False
+        f2 = alice2.engine.facts
+        got = {k: f2.get(k) for k in names}
+        assert got == {"wedding_flower_color": "pink", "wedding_cake_flavor": "chocolate", "wedding_dinner_dish": None,
+                       "post_10h_progression": 2, "pending_stork_visit": True}, "the guest has the host's plans: " + str(got)
+        # A record written before these facts were carried still loads (no plans).
+        path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json"
+        old = json.loads(host.fs.files[path])
+        old["data"]["sections"]["romance"].pop("facts", None)
+        host.fs.files[path] = json.dumps(old)
+        alice3, creating = rejoin(world, 1)
+        assert creating is False and alice3.state["almanac"]["sold"] == {"bread": 1}
+        assert {k: alice3.engine.facts.get(k) for k in names} == dict.fromkeys(names)
+        no_errors(world)
+    finally:
+        Engine.host_progress = original
+    print("PASS: wedding plans (flowers, cake, dinner, the planning talks) and an asked stork visit are carried in the player's "
+          "record, a new character has none of the host's; an older record still loads")
 
 
 def test_migration_from_core_only_record():
@@ -1547,6 +1602,7 @@ def main():
     test_new_guest_and_deltas()
     test_returning_guest_identities_and_slots()
     test_gift_facts_are_the_players()
+    test_wedding_and_family_plans_are_the_players()
     test_migration_from_core_only_record()
     test_crash_between_checkpoints()
     test_progress_answers_survive_a_drop()
