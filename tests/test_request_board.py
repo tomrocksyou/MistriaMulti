@@ -32,6 +32,9 @@ STORY_Q = "story_board"
 # request_board.toml: tall_dark_and_mysterious (balor 2 hearts), becoming_junipers_guinea_pig (juniper 2), the_annual_check_up
 # (valen 2) are entries of heart_quests.toml (QuestCategory.Heart), each the start of that villager's two-heart story.
 HEARTS = {"tall_dark_and_mysterious": "balor", "becoming_junipers_guinea_pig": "juniper", "the_annual_check_up": "valen"}
+# request_board.toml: random requests that need another request done first (request_for_uncommon_bait needs
+# request_for_common_bait, request_for_rare_bait the uncommon one, request_for_golden_duck_mayonnaise request_for_duck_mayonnaise).
+FOLLOW_UPS = {"fetch_next": "fetch_a"}
 PER_DAY = 8                     # fiddle misc/fetch_quests_per_day: the game stops when the whole board has this many
 QUESTLOG_MENU = 11
 
@@ -78,6 +81,8 @@ class RbNode(FeatureNode):
         self.hearts = set()             # villagers this player has two hearts with
         self.menu_open = False
         self.menu_items = []            # what an open board menu shows (the list as it was when it opened)
+        self.hooks = {}                 # MMAPI hook -> the mod's handlers (mmapi_on, mmapi_filter)
+        self.pool_front = []            # requests the day's shuffle puts first (a test that needs one picked)
         ari = gml.GStruct(name="test", crown_cooldown=0)
         ari["ready_for_crown_quest"] = lambda: ari["crown_cooldown"] is not None and ari["crown_cooldown"] <= 0
         self.ari_struct = ari
@@ -86,7 +91,7 @@ class RbNode(FeatureNode):
                              get=lambda k: gml.GStruct(current_stage=node.active[k]) if k in node.active else None,
                              remove=lambda k: node.active.pop(k, None), insert=lambda k, v: node.active.__setitem__(k, 0))
         completed = gml.GStruct(contains=lambda k: k in node.completed, keys=lambda: gml.GArray(sorted(node.completed)),
-                                insert=lambda k: node.completed.add(k))
+                                insert=lambda k: node.completed.add(k), remove=lambda k: node.completed.discard(k))
         t2r = gml.GStruct(read=lambda k: node.facts.get(k), write=lambda k, v: node.facts.__setitem__(k, v))
 
         def read(path):
@@ -104,7 +109,7 @@ class RbNode(FeatureNode):
             "ARI": ari, "QUEST_LOG": gml.GStruct(active=active, completed=completed), "T2R": t2r,
             "REQUEST_BOARD": make_list(), "ListFromArray": lambda a: make_list(a),
             "QUESTS": gml.GStruct(get=lambda n: gml.GStruct(category=category(n)) if isinstance(n, str) and (
-                n in RANDOM or n in ALWAYS or n in CROWNS or n == STORY_Q or n in HEARTS) else None),
+                n in RANDOM or n in ALWAYS or n in CROWNS or n == STORY_Q or n in HEARTS or n in FOLLOW_UPS) else None),
             "QuestCategory": gml.GStruct(Story=STORY, Crown=CROWN_CAT, Fetch=FETCH, Heart=HEART),
             "CROWN_QUESTS": gml.GArray(gml.GStruct(quest=q, requirements=None) for q in CROWNS),
             "REQUEST_BOARD_ENTRIES": node.entries_map(),
@@ -117,6 +122,8 @@ class RbNode(FeatureNode):
             "string": lambda v: str(v) if isinstance(v, (int, str)) else gml.gml_string(v),
             "mistrimulti_player_path": lambda uid: "/w/players/" + uid + ".json",
             "is_nullish": lambda v: v is None,
+            "mmapi_on": lambda hook, fn: node.hooks.setdefault(hook, []).append(fn),
+            "mmapi_filter": lambda hook, fn: node.hooks.setdefault(hook, []).append(fn),
         })
         return out
 
@@ -126,13 +133,18 @@ class RbNode(FeatureNode):
         entries.update({q: gml.GStruct(randomly_selected=True, requirements=gml.GStruct()) for q in RANDOM})
         entries.update({q: gml.GStruct(randomly_selected=False, requirements=gml.GStruct(reached_heart_level=npc))
                         for q, npc in HEARTS.items()})
+        entries.update({q: gml.GStruct(randomly_selected=True, requirements=gml.GStruct(completed_quest=first))
+                        for q, first in FOLLOW_UPS.items()})
+        self.entries = entries
         return gml.GStruct(keys=lambda: gml.GArray(entries), get=lambda k: entries.get(k),
                            contains_key=lambda k: k in entries)
 
     def requirements_pass(self, req):
-        """The game's requirements_pass: reached_heart_level reads THIS player's hearts."""
+        """The game's requirements_pass: reached_heart_level reads THIS player's hearts, completed_quest THIS game's quest log
+        (Requirements.gml, QUEST_LOG.completed)."""
         npc = req.get("reached_heart_level") if isinstance(req, dict) else None
-        return npc is None or npc in self.hearts
+        first = req.get("completed_quest") if isinstance(req, dict) else None
+        return (npc is None or npc in self.hearts) and (first is None or first in self.completed)
 
     def setup(self):
         super().setup()
@@ -166,6 +178,8 @@ class RbNode(FeatureNode):
         if day >= 1:
             pool = list(RANDOM)
             random.Random(seed + day).shuffle(pool)
+            pool += list(FOLLOW_UPS)
+            pool = self.pool_front + [q for q in pool if q not in self.pool_front]
             ctx = gml.GStruct(random_pool=make_list(pool), random_slots=PER_DAY)
             got = self.interp.call("mistrimulti_requests_fetch_pool", ctx, None)
             if got is not None:
@@ -173,11 +187,13 @@ class RbNode(FeatureNode):
             keys = ctx["random_pool"]
             for i in range(keys["count"]()):
                 k = keys["get"](i)
-                if not self.held(k):
+                if not self.held(k) and self.requirements_pass(self.entries[k]["requirements"]):
                     requests.append(k)
                     if len(requests) >= ctx["random_slots"]:
                         break
         requests = [q for q in requests if not self.held(q)]
+        for fn in self.hooks.get("request_board.fetch_pool_ready", []):     # emitted by create_request_board before it returns
+            self.interp.invoke(fn, [gml.GStruct(final_pool=make_list(requests))])
         self.interp.builtins["REQUEST_BOARD"] = make_list(requests)
 
     def start(self, q):
@@ -243,6 +259,7 @@ class Driver:
     def __init__(self, game, every=1000):
         self.game, self.node = game, game.node
         self.node.interp.call("mistrimulti_requests_register_events")
+        self.node.interp.call("mistrimulti_requests_register_hooks")
         self.every, self.last, self.checkpoints = every, 0, True
 
     def frame(self):
@@ -520,16 +537,18 @@ def test_guest_drops_with_a_request():
     world.games[1].feature.checkpoints = False             # it crashes before its next checkpoint
     q = takeable(world)[0]
     g1.accept(q)
+    fixed = next(x for x in ALWAYS if x != q)              # a fixed request: the host's game builds it again every day
+    g1.accept(fixed)
     settle(world, 2000)
-    assert q not in host_board(world)
+    assert q not in host_board(world) and fixed not in host_board(world)
     world.net.helpers[1].alive = False
     del world.games[1]
     settle(world, 12000)                                    # dropped
     new_day(world, 2)
-    assert q not in host_board(world), "a request a dropped player took stays theirs"
+    assert q not in host_board(world) and fixed not in host_board(world), "a request a dropped player took stays theirs"
     g1 = rejoin_guest(world, 1).node
     settle(world, 5000)
-    assert q in g1.active, "the host wrote the taken request into the player's record"
+    assert q in g1.active and fixed in g1.active, "the host wrote the taken request into the player's record"
     assert g1.notes == []
     check(world, "rejoin")
     assert g1.complete(q)
@@ -732,11 +751,64 @@ def test_heart_requests_are_personal():
     print("PASS: heart requests are personal: each player sees those of their own hearts, and one player taking one takes it from nobody")
 
 
+def test_follow_up_request_after_another_players_request():
+    """request_board.toml: request_for_uncommon_bait needs request_for_common_bait done (completed_quest), the rare bait the
+    uncommon one, the uncommon and rare pheromones and the golden duck mayonnaise likewise, beet soup Tali's beet soup challenge.
+    The game checks that against the local quest log only. When a guest did the first request, its follow-up must still reach
+    the world's board (nobody can do the first one again: it is held), and the host's own quest log stays the host's."""
+    world = start_world(19, jitter=20)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    host.pool_front = list(FOLLOW_UPS)                    # the day's shuffle puts the follow-up first
+    new_day(world, 2)
+    assert "fetch_next" not in host_board(world), host_board(world)     # nobody did fetch_a yet
+    g1.start("fetch_a")                                   # g1 did the first request (its record says so)
+    g1.complete("fetch_a")
+    checkpoint(world, world.games[1])
+    settle(world)
+    new_day(world, 3)
+    board = host_board(world)
+    assert "fetch_next" in board and "fetch_a" not in board, board
+    assert "fetch_a" not in host.completed and "fetch_a" not in host.active, "the host never did fetch_a"
+    assert "fetch_next" in g1.board_names() and "fetch_next" in g2.board_names(), (g1.board_names(), g2.board_names())
+    check(world, "follow-up shown")
+    g2.accept("fetch_next")
+    settle(world)
+    assert owners(world, "fetch_next") == [2] and "fetch_next" not in host_board(world), owners(world, "fetch_next")
+    assert g2.complete("fetch_next") and g2.paid.count("fetch_next") == 1 and host.paid == [] and g1.paid.count("fetch_next") == 0
+    checkpoint(world, world.games[2])
+    new_day(world, 4)
+    assert "fetch_next" not in host_board(world) and "fetch_a" not in host.completed and "fetch_next" not in host.completed
+    check(world, "follow-up done")
+    host.create_request_board(4)                          # the pick alone, before any tick: its own end gives the quests back
+    assert "fetch_a" not in host.completed and "fetch_next" not in host.completed, host.completed
+    settle(world)
+    check(world, "follow-up rebuilt")
+    clean(world, "follow-up")
+    print("PASS: a request that needs another one done appears for the world when any player did that one")
+
+
+def test_solo_game_is_left_alone():
+    """Solo play (the mod loaded, no multiplayer session yet: no event stream): the day's pick is the game's own and the
+    request board hooks neither change it nor log anything."""
+    world = make_world(20, guests=0)
+    world.run(2000)
+    host = world.games[0].node
+    host.rt.update(enabled=False, ev=None)
+    host.completed.add("fetch_a")
+    host.pool_front = list(FOLLOW_UPS)
+    host.create_request_board(2)
+    assert host.board_names()[:4] == ["crown_1", "always_1", "always_2", STORY_Q] and "fetch_next" in host.board_names(), host.board_names()
+    assert host.completed == {"fetch_a"}
+    assert world.games[0].warnings == [], world.games[0].warnings[:3]
+    print("PASS: solo play: the day's pick is the game's own and the board hooks log nothing")
+
+
 TESTS = [test_one_board_for_everyone, test_accept_takes_it_off_every_board_and_pays_once, test_two_accept_at_once,
          test_random_play_under_faults, test_guest_away_and_back, test_guest_drops_with_a_request, test_host_restart,
          test_stale_menu_never_breaks_the_list, test_crown_chain_for_the_world, test_story_quest_on_the_board, test_hostile_claims,
          test_claim_needs_the_bound_install,
-         test_alone, test_heart_requests_are_personal]
+         test_alone, test_heart_requests_are_personal, test_follow_up_request_after_another_players_request,
+         test_solo_game_is_left_alone]
 
 
 def main():

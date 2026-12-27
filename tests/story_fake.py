@@ -52,7 +52,7 @@ R_QSTAGE, R_QACTIVE, R_QDONE = 12, 13, 14
 # The game's romance kinds (Requirements.gml), at the indices tests/test_heart_unlocks.py gives them.
 R_PARTNER, R_BESTF, R_DATING, R_DATING_SOMEONE, R_SPOUSE, R_HAS_SPOUSE, R_HAS_FIANCE, R_HAS_BF = range(16, 24)
 R_LEN = 24
-QT_CUTSCENE = 1
+QT_CUTSCENE, QT_MANUAL = 1, 2
 CHEST = 0
 FARM, HOME, TOWN, BEACH = 0, 1, 2, 3
 NPC_COUNT = 6
@@ -77,7 +77,7 @@ ENUMS = {
                      QuestIsAtStage=R_QSTAGE, QuestIsActive=R_QACTIVE, CompletedQuest=R_QDONE,
                      IsPartner=R_PARTNER, IsBestFriend=R_BESTF, IsDating=R_DATING, IsDatingSomeone=R_DATING_SOMEONE,
                      IsSpouse=R_SPOUSE, HasSpouse=R_HAS_SPOUSE, HasFiance=R_HAS_FIANCE, HasBestFriend=R_HAS_BF),
-    "QuestQueryType": G(Cutscene=QT_CUTSCENE, Other=0),
+    "QuestQueryType": G(Cutscene=QT_CUTSCENE, Manual=QT_MANUAL, Other=0),
     "SupplyType": G(Chest=CHEST, Seal=1),
     "ObjectId": G(TurnInBox=TURN_IN_BOX),
     "LocationId": G(Farm=FARM, PlayerHome=HOME, Town=TOWN, Beach=BEACH),
@@ -104,6 +104,9 @@ QUEST_DEFS = {
     "bridge": dict(cat=STORY, tasks=2, box_task=0),
     "dragon": dict(cat=STORY, tasks=2),
     "visions": dict(cat=STORY, tasks=3, cutscenes={1: "bridge_vision"}),
+    # Like procuring_the_sealing_scroll (story_quests.toml): its first task waits for a manual step, which is the letter
+    # `scroll_letter` (letters.toml: quest_to_progress) being read.
+    "scroll": dict(cat=STORY, tasks=3, manual={0}),
     "spring_quest": dict(cat=STORY, tasks=1),
     # The end of the dragon story (quests/story_quests.toml): the tablet's last task is read at the tablet itself.
     "the_dragonsworn_tablet": dict(cat=STORY, tasks=3),
@@ -116,6 +119,16 @@ for _i in range(100):                      # a long story: chapters of one task 
 FESTIVAL_QUESTS = ["spring_quest", None]
 # festivals.toml npc_date (the shooting star): the cutscene each villager's first festival date plays; the spring one has none.
 FESTIVAL_DATES = {1: G(participants=G(juniper=G(cutscene="festival_date"), hayden=G(cutscene="festival_date_hayden")))}
+
+# letters.toml: a letter whose reading starts a quest (repair_the_bridge, repair_the_mill, unlocking_the_mines_pt_1, ... are story
+# quests started this way) or advances one (procuring_the_sealing_scroll). Every game's Inbox.on_new_day delivers it when its
+# requirements pass, and they are the world's (a date, a finished story quest), so every player gets their own copy.
+LETTER_DEFS = {
+    "bridge_letter": dict(quest_to_start="bridge"),
+    "scroll_letter": dict(quest_to_progress="scroll"),
+    "juniper_letter": dict(quest_to_start="juniper_heart"),       # a heart quest's letter: the player's own
+    "plain_letter": dict(),
+}
 
 SCENES = {
     "fire_seal": dict(target=T_MAIN, removals=1, quest_to_progress="dragon", spell=7, mana=40, items=[("sword", 1)], baths=2),
@@ -273,6 +286,8 @@ class Fake:
         self.plaza = 0
         self.boxes = set()
         self.active = {}
+        self.inbox = []                 # ARI.inbox.contents: { name, items_taken, read } (Inbox.push_mail)
+        self.mail_quests = []           # InboxMenu.quests_to_start, started when the mailbox closes
         self.save = save
         for name, stage in list(save["quests"].items()) + list(save["personal"].items()):
             self.active[name] = self.make_active(name, stage)
@@ -307,7 +322,8 @@ class Fake:
                      recipe_unlocks=self.recipe_unlocks, unlock_recipe=self.unlock_recipe,
                      set_mana=lambda v: None, free_baths=save.get("baths", 0),
                      pending_renown_entries=G(push=lambda e: self.renown.append(e)),
-                     spouse=lambda: next((i for i in range(NPC_COUNT) if self.npcs[i]["is_spouse"]()), None))
+                     spouse=lambda: next((i for i in range(NPC_COUNT) if self.npcs[i]["is_spouse"]()), None),
+                     inbox=G(contents=G(count=lambda: len(self.inbox), get=lambda i: self.inbox[int(i)])))
 
     # -- quests --------------------------------------------------------------------------------------------------
     def quest_struct(self, name):
@@ -319,6 +335,8 @@ class Fake:
                 req[R_SUPPLY] = A([G(type=CHEST, point="box")])
             scene = d.get("cutscenes", {}).get(t)
             targets = [G(type=QT_CUTSCENE, cutscene=scene)] if scene else []
+            if t in d.get("manual", ()):
+                targets.append(G(type=QT_MANUAL))
             tasks.append(G(requirements=req, reward_list=self.reward_list(name, t),
                            query_targets=G(count=lambda targets=targets: len(targets), get=lambda i, targets=targets: targets[int(i)])))
         return G(category=d["cat"], name=name, tasks=G(count=lambda: len(tasks), get=lambda i: tasks[int(i)]),
@@ -409,6 +427,45 @@ class Fake:
     def story_levels(self):
         return {n: self.level(n) for n in QUEST_DEFS if QUEST_DEFS[n]["cat"] == STORY and n != "spring_quest"
                 and self.level(n) is not None}
+
+    # -- mail (Inbox.gml, InboxMenu.gml) ---------------------------------------------------------------------------
+    def letter_struct(self, name):
+        """LETTERS.get(name), as load_letters builds it."""
+        d = LETTER_DEFS[name]
+        return G(name=name, quest_to_start=d.get("quest_to_start"), quest_to_progress=d.get("quest_to_progress"),
+                 can_repeat=False, items=RewardList())
+
+    def deliver(self, name):
+        """Inbox.on_new_day: the letter's requirements pass and it is not in the mailbox yet."""
+        if not any(m["name"] == name for m in self.inbox):
+            self.inbox.append(G(name=name, items_taken=False, read=False))
+
+    def read_letter(self, name):
+        """InboxMenu: tapping a letter. Only the first reading acts: a quest to start is started when the mailbox closes, a quest
+        to progress is progressed at once with ActiveQuest.progress() (its task's rewards; no completion, no check of the stage)."""
+        mail = next(m for m in self.inbox if m["name"] == name)
+        if mail["read"]:
+            return
+        mail["read"] = True
+        d = LETTER_DEFS[name]
+        if d.get("quest_to_start"):
+            self.mail_quests.append(d["quest_to_start"])
+        q = d.get("quest_to_progress")
+        if q:
+            if q in self.active:
+                a = self.active[q]
+                self.grant(self.reward_list(q, a["current_stage"]))
+                a["current_stage"] += 1
+            else:
+                self.notes.append("Skipping progression on %s because it is not active!" % q)
+
+    def close_inbox(self):
+        """InboxMenu.on_close: QUEST_LOG.start(quest) for every letter read now, whether the quest is active or finished or not."""
+        while self.mail_quests:
+            self.quest_start(self.mail_quests.pop())
+
+    def unread(self, name):
+        return any(m["name"] == name and not m["read"] for m in self.inbox)
 
     # -- cutscenes -----------------------------------------------------------------------------------------------
     def scene_struct(self, name):
@@ -713,4 +770,6 @@ class Fake:
             "grant_quest_rewards": f.grant, "List": lambda: RewardList(), "RenownEntry": G(Quest=lambda n: n),
             "create_notification": lambda text: f.notes.append(text), "ANCHOR": G(wrap_for_local=lambda t: t),
             "ACTIVITIES": G(get=lambda i: G(id=int(i)) if 0 <= int(i) < ACT_LEN else None),
+            "LETTERS": G(get=lambda n: f.letter_struct(n) if n in LETTER_DEFS else None, contains_key=lambda n: n in LETTER_DEFS,
+                         keys=lambda: A(list(LETTER_DEFS))),
         }

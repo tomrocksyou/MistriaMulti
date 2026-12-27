@@ -1737,6 +1737,77 @@ def test_dragonsworn_tablet_recipes_for_everybody():
     print("PASS: the Dragon Forge recipes of the Dragonsworn Tablet reach every player once, not only its reader")
 
 
+# ---- letters that start or advance a story quest -----------------------------------------------------------------------
+
+def test_story_letter_read_late_does_not_start_the_quest_again():
+    # letters.toml: repair_the_bridge, repair_the_mill, unlocking_the_mines_pt_1 and other story quests are started by a letter that
+    # every player gets (its requirements are a date or a finished story quest). InboxMenu.on_close starts the quest with
+    # QUEST_LOG.start, which does not ask whether the quest is active or finished: a player who reads their copy after another
+    # player started (or finished) the quest would have it over again in the journal, turn-in box and rewards included.
+    world = make_world(140, loss=0.05, dup=0.05, jitter=30)
+    wait_ready(world)
+    host, g1, g2 = nodes(world)
+    for n in (host, g1, g2):
+        n.fake.deliver("bridge_letter")
+        n.fake.deliver("plain_letter")
+    g1.fake.deliver("juniper_letter")
+    settle(world, 3000)
+    assert all(n.fake.unread("bridge_letter") for n in (host, g1, g2)), "nobody read it yet: every copy is still new"
+    host.fake.read_letter("bridge_letter")
+    host.fake.close_inbox()
+    host.fake.quest_start("juniper_heart")                  # the host's own heart quest says nothing about g1's heart letter
+    settle(world, 5000)
+    assert stage_of(g1, "bridge") == 0 and stage_of(g2, "bridge") == 0
+    assert g1.fake.unread("juniper_letter") and stage_of(g1, "juniper_heart") is None
+    g1.fake.read_letter("juniper_letter")
+    g1.fake.close_inbox()
+    settle(world, 3000)
+    assert stage_of(g1, "juniper_heart") == 0 and stage_of(g2, "juniper_heart") is None, "a heart quest's letter stays the player's"
+    g2.fake.read_letter("bridge_letter")                    # while the quest runs
+    g2.fake.close_inbox()
+    host.fake.hand_in("bridge")
+    host.fake.hand_in("bridge")
+    settle(world, 6000)
+    g1.fake.read_letter("bridge_letter")                    # after the quest is done
+    g1.fake.close_inbox()
+    settle(world, 4000)
+    for n in (host, g1, g2):
+        assert stage_of(n, "bridge") == "done" and "bridge" not in n.fake.active, (n.slot, stage_of(n, "bridge"), sorted(n.fake.active))
+        assert [s for s in n.fake.starts if s[0] == "bridge"] == [("bridge", 0)], (n.slot, n.fake.starts)
+        assert n.fake.unread("plain_letter"), "a letter that starts nothing is left alone"
+    assert host.fake.gold == 120, "the two steps' gold entered the pool once"
+    assert_clean(world)
+    print("PASS: letters: a story letter read after another player started or finished its quest does not start it again")
+
+
+def test_story_letter_advances_the_quest_once():
+    # letters.toml procuring_the_sealing_scroll: reading it advances the story quest of that name (quest_to_progress), whose first
+    # task waits for that manual step (story_quests.toml). InboxMenu calls ActiveQuest.progress() on the quest at whatever stage it
+    # is: a second player reading their copy after the first would advance the world's quest again, past the task that waits for
+    # the scene in Balor's room, and the task's rewards would be given again.
+    world = make_world(141, loss=0.05, dup=0.05, jitter=30)
+    wait_ready(world)
+    host, g1, g2 = nodes(world)
+    host.fake.quest_start("scroll")
+    settle(world, 4000)
+    for n in (host, g1, g2):
+        n.fake.deliver("scroll_letter")
+    settle(world, 3000)
+    assert all(n.fake.unread("scroll_letter") for n in (host, g1, g2)), "nobody read it yet: every copy is still new"
+    gold = host.fake.gold
+    g1.fake.read_letter("scroll_letter")
+    settle(world, 5000)
+    assert [stage_of(n, "scroll") for n in (host, g1, g2)] == [1, 1, 1]
+    host.fake.read_letter("scroll_letter")
+    g2.fake.read_letter("scroll_letter")
+    settle(world, 5000)
+    assert [stage_of(n, "scroll") for n in (host, g1, g2)] == [1, 1, 1], [stage_of(n, "scroll") for n in (host, g1, g2)]
+    assert host.fake.gold == gold + 10, "the task's gold entered the pool once"
+    assert all(n.fake.rewards.get("scroll") == 1 for n in (host, g1, g2)), [n.fake.rewards for n in (host, g1, g2)]
+    assert_clean(world)
+    print("PASS: letters: a letter that advances a story quest advances it once for the world")
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     only = sys.argv[1:]

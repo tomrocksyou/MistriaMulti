@@ -14,7 +14,8 @@ RB = ROOT / "mod/mistrimulti/gml/MistriMultiRequests.gml"
 
 MUTATIONS = [
     ("the rebuild keeps requests players hold", "        if (held[$ q] == true || __mistrimulti_rb_index(out, q) >= 0",
-     "        if (__mistrimulti_rb_index(out, q) >= 0", ["test_one_board_for_everyone", "test_accept_takes_it_off_every_board_and_pays_once"]),
+     "        if (__mistrimulti_rb_index(out, q) >= 0", ["test_one_board_for_everyone", "test_accept_takes_it_off_every_board_and_pays_once",
+                                                       "test_guest_drops_with_a_request"]),
     ("stored records are not read for the held set", "        if (members[m] == r.uid) continue;", "        continue;",
      ["test_one_board_for_everyone", "test_guest_drops_with_a_request"]),
     ("the ledger is not written", "    ledger[$ q] = uid;\n    T2R.write", "    T2R.write", ["test_accept_takes_it_off_every_board_and_pays_once", "test_host_restart"]),
@@ -67,6 +68,12 @@ MUTATIONS = [
      "        for (var i = 0; i < array_length(names); i++) array_push(kept, names[i]);", ["test_random_play_under_faults", "test_one_board_for_everyone"]),
     ("a request taken in another player's name", "        if (bound != undefined && mistrimulti_valid_uid(uid) && !bound(from, uid)) return out;", "",
      ["test_claim_needs_the_bound_install"]),
+    ("the day's pick reads the host's quest log only", "        __mistrimulti_rb_lend(b, done);\n        return value;", "        return value;",
+     ["test_follow_up_request_after_another_players_request"]),
+    ("the other players' done requests stay in the host's quest log after the pick",
+     "    try { __mistrimulti_rb_unlend(b); }", "    try { }", ["test_follow_up_request_after_another_players_request"]),
+    ("the pick hook acts in solo play", "    if (!is_struct(b) || !is_array(b[$ \"lent\"]) || array_length(b.lent) == 0) return;\n",
+     "    b = __mistrimulti_rb();\n", ["test_solo_game_is_left_alone"]),
 ]
 
 original = RB.read_text(encoding="utf-8")

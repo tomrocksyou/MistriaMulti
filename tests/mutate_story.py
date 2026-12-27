@@ -130,6 +130,14 @@ MUTATIONS = [
     ("Fridays use the ordinary roommate schedule",
      [("    if (CALENDAR.day_type() == Day.Friday) return \"Schedules/roommate_schedule_friday\";\n", "")],
      ["test_move_in_waits_while_the_player_looks"]),
+    ("a story letter starts its quest again once the world has it",
+     [("            mail.read = true;\n            continue;", "            continue;")],
+     ["test_story_letter_read_late_does_not_start_the_quest_again"]),
+    ("a guest's story letters are not looked at",
+     [("    __mistrimulti_story_rewards(st);\n    __mistrimulti_story_letters(st);\n}", "    __mistrimulti_story_rewards(st);\n}")],
+     ["test_story_letter_read_late_does_not_start_the_quest_again"]),
+    ("a letter that advances a story quest advances it again",
+     [("        if (level > waits) mail.read = true;", "")], ["test_story_letter_advances_the_quest_once"]),
 ]
 
 PROGRESS = ROOT / "mod/mistrimulti/gml/MistriMultiProgress.gml"
