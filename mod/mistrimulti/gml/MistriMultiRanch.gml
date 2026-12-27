@@ -3011,6 +3011,9 @@ function __mistrimulti_ranch_do_world(rc, d) {
     if (w == "fx") {
         if (FARM_EXPANDED == true) return __mistrimulti_ranch_no("already");
         expand_farm();
+        // The farm's view bound is set when the room starts (Camera.gml); the game's own "farm expand" command widens it
+        // when the player stands on the farm (BuggerInitialize.gml).
+        if (CURRENT_LOCATION_ID == LocationId.Farm) CAMERA.room_view_bound_width = room_width();
     } else if (w == "hu") {
         if (!__mistrimulti_ranch_int(d[$ "v"], 1, HomeUpgrade.LEN - 1) || d.v != __mistrimulti_ranch_house_size(rc) + 1) return __mistrimulti_ranch_no("already");
         rc.hu_due = d.v;
