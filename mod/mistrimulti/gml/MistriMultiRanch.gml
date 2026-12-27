@@ -82,6 +82,10 @@ function __mistrimulti_ranch_carry(rc) {
                 if (__mistrimulti_ranch_ribbon(a) > (k[$ "ft"] ?? 0)) carry[$ "ribbon:" + names[i]] = { d: { a: "ribbon", i: a.idx, t: __mistrimulti_ranch_ribbon(a) }, tries: 0, asked_day: total_days(), asked_world: rc[$ "host_world"] };
             }
         }
+        // The farm pet the same way, from the host's last world record (pet_name: one arrived in this host session).
+        if (is_string(rc[$ "pet_name"]) && rc[$ "pet_known"] == false && PET.unlocked() && PET.has_been_pat == true && !struct_exists(carry, "pet:-1")) {
+            carry[$ "pet:-1"] = { d: { a: "pet", i: PET_ID }, tries: 0, asked_day: total_days(), asked_world: rc[$ "host_world"] };
+        }
         var n = array_length(struct_get_names(carry));
         if (n > 0) mistrimulti_trace("ranch", "new session: " + string(n) + " undecided action(s) of this player kept", 100);
     } catch (e) {
@@ -3069,12 +3073,15 @@ function __mistrimulti_ranch_apply_world(rc, rec) {
             // A name typed here that the host has not seen yet (not reported, or its answer still due) stays, as for the barns.
             var typed = is_string(rc.pet_name) && (PET.name != rc.pet_name || __mistrimulti_ranch_asking(rc, "rename:-1"));
             if (!typed) PET.name = rec.pet.n;
+            // So does a pet made here that the host has not seen (as for the barns, __mistrimulti_ranch_upsert): one the event layer
+            // could not take while the connection was cut, or that the watch has not looked at yet, was wiped on both sides.
+            var own_pet = PET.has_been_pat == true && ((is_string(rc.pet_name) && !rc.pet_known) || __mistrimulti_ranch_asking(rc, "pet:-1"));
             rc.pet_name = rec.pet.n;
             PET.heart_points = rec.pet.h;
             PET.has_eaten = rec.pet.e;
-            PET.has_been_pat = rec.pet.p;
+            PET.has_been_pat = rec.pet.p || own_pet;
         }
-        rc.pet_known = rec.pet[$ "u"] == true && rec.pet.p;
+        rc.pet_known = rec.pet[$ "u"] == true && rec.pet.p;     // the host's state: the watch still reports a pet it has not seen
         // What the host has, not what this game has: a purchase made here since is then still a difference.
         rc.world_known = { fx: rec.fx, hu: rec.hu, uf: rec.uf, hv: own_hv ? rc.world_known.hv : rec.hv };
     } catch (e) {

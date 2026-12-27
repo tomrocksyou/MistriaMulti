@@ -61,6 +61,10 @@ MUTATIONS = [
     ("products beyond the pool lost", '''            for (var k = 0; k < array_length(left); k++) lists[l].push(left[k]);''', "", ["test_products_beyond_the_pool"]),
     ("a host pet record without its flag throws", '''        rc.pet_known = rec.pet[$ "u"] == true && rec.pet.p;''', '''        rc.pet_known = rec.pet.u == true && rec.pet.p;''',
      ["test_hostile_input"]),
+    ("the host's world record wipes the guest's own pet of the farm pet", '''            PET.has_been_pat = rec.pet.p || own_pet;''', '''            PET.has_been_pat = rec.pet.p;''',
+     ["test_farm_pet_petted_during_an_outage"]),
+    ("the farm pet's undecided pet not kept for a new session", '''            carry[$ "pet:-1"] = { d: { a: "pet", i: PET_ID }, tries: 0,''', '''            if (false) carry[$ "pet:-1"] = { d: { a: "pet", i: PET_ID }, tries: 0,''',
+     ["test_farm_pet_petted_during_an_outage"]),
     ("the Animal Festival ribbon is not in the animal record", ''', ft: __mistrimulti_ranch_ribbon(a) };''', ''' };''', ["test_animal_festival_ribbon"]),
     ("a guest's ribbon is not reported", '''            else if (__mistrimulti_ranch_ribbon(a) > (k[$ "ft"] ?? 0)) __mistrimulti_ranch_ask(rc, "ribbon:" + key''', '''            else if (false) __mistrimulti_ranch_ask(rc, "ribbon:" + key''', ["test_animal_festival_ribbon"]),
 ]
