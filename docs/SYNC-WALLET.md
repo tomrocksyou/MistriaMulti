@@ -14,6 +14,7 @@ its day and the proceeds go to the pool. Code: `mod/mistrimulti/gml/MistriMultiW
 | What does a guest show? | `balance + its own deltas the host has not answered yet`, so the HUD moves at once and never double counts. The game's own `set_gold` (absolute, does not re-enter the filter) is used to keep the HUD equal to that value. |
 | Can the pool go negative? | Never. The host validates every spend against the pool. |
 | Two players spend the same gold at the same moment | The first is applied, the second takes the pool to 0 and the rest is a **debt**. Income pays the debt before it adds to the pool. No gold is created from nothing; pool - debt always equals the start plus all changes. |
+| A purchase decided before another player's spend arrived | The same: the game decides a purchase when its menu is built (`StoreMenu.update_prices` unlocks Buy when the basket fits the gold and is not called again when the gold changes; the carpenter's popups and the bathhouse check when they open), then hands over the goods and asks for the whole price. The pool is charged the whole price; what it cannot pay is debt. The game itself shows 0, as its `set_gold` does. |
 | Where is it saved? | With the host's world: the host's own gold in its save is the pool, and `commits/<save>.wallet.json` (two generations, next to the player-record commit) holds pool and debt for that save. |
 | Guests' old personal gold | **Not added to the pool** and discarded (see Migration). |
 | Shipping bins | Host-owned, synced like chests. The **host** sells them once at its end of day; the proceeds go to the pool. The **host's perks** apply (the seller's `bin_value`). |
@@ -42,8 +43,9 @@ its day and the proceeds go to the pool. Code: `mod/mistrimulti/gml/MistriMultiW
 
 Every field is validated (`is_real`, whole, range) on both sides; a refused request returns `{ ok: false }` and the guest's
 expected value falls back to the host's balance. The pool is capped at 999,999,999 (the limit the player records already
-validate). A guest's `d` is what the game really applied: `max(floor(gold + delta), 0) - gold`, i.e. exactly what `set_gold`
-does with it, so a spend can never take a guest below 0 locally or ask the host for more than the guest saw.
+validate). A guest's `d` is the price the game asks for, floored like `set_gold` does: `floor(gold + delta) - gold`. The filter
+returns `max(floor(gold + delta), 0) - gold` to the game, so a spend never takes a guest below 0 locally; a price above what the
+guest's gold shows (a purchase decided before another player's spend arrived) reaches the host in full and the rest becomes debt.
 
 ### Guarantees
 
@@ -149,7 +151,8 @@ runs when gold is corrected, which the game does on every change anyway.
 - **Trust.** A guest's `d` is validated for type and range, not for plausibility: a modified guest can claim income. The host
   cannot verify a sale or reward it did not see (same as the records and chests).
 - **Overdraw becomes a debt**, not a refusal: the guest already got the goods. The debt shows up as the pool staying at 0 until
-  later income covers it (`mistrimulti.wallet` debug function shows `debt`).
+  later income covers it (`mistrimulti.wallet` debug function shows `debt`). This includes a shop basket (or a carpenter or
+  bathhouse popup) that was opened while the pool was higher: the game's Buy button does not re-check the gold.
 - **A request lost with a host restart is dropped**: the guest may have spent or earned once without the pool knowing. The host
   also reloaded an older save at that moment, so the rollback is consistent with the rest of the world.
 - Before the first `wallet_state` arrives (about a second after joining) a guest still shows its old personal gold; a spend in
@@ -168,7 +171,8 @@ runs when gold is corrected, which the game does on every change anyway.
 1. Host and guest: both HUDs show the same gold. A guest that joins with its own saved gold shows the host's gold after a second.
 2. Guest buys from a shop: its HUD drops at once; the host's HUD drops within a second. Host sells something: the guest's HUD rises.
 3. Both players buy at the same moment with just enough for one: the pool ends at 0, not negative, and the next income is
-   partly absorbed (`mistrimulti.wallet`: `debt`).
+   partly absorbed (`mistrimulti.wallet`: `debt`). Also: the guest fills a basket worth most of the pool, the host buys
+   something, then the guest presses Buy: the goods arrive, the pool is 0 and `debt` is the difference.
 4. Quest reward, animal adoption and sale, crafting with a gold ingredient and the bathhouse as a guest: pool changes once.
 5. Throttle the guest's link while it spends: no double charge, no lost charge after the link returns.
 6. Kill the guest's game right after a purchase, rejoin: the pool is the host's, nothing is duplicated.
@@ -185,12 +189,12 @@ runs when gold is corrected, which the game does on every change anyway.
 ## Tests
 
 ```sh
-python3 tests/test_wallet.py          # about 80 s: 19 scenarios, see below
+python3 tests/test_wallet.py          # about 80 s: 20 scenarios, see below
 python3 tests/mutate_wallet.py        # breaks the code on purpose in 17 places; each must be caught
 ```
 
 `test_wallet.py` runs the real GML on the event layer over the lossy network simulation: the mirror and ordering; concurrent
-spending (never negative, debt, repayment); 250 random changes under 12-20% loss and duplication (exactly once); an overdraw fuzz
+spending (never negative, debt, repayment); a purchase decided before another player's spend arrived (guest and host: debt); 250 random changes under 12-20% loss and duplication (exactly once); an overdraw fuzz
 (conservation: pool - debt = start + applied changes); a guest away beyond the expiry; joining and re-entering guests; host
 restart with commit, stale commit and damaged commit; hostile requests; the filter's guards; bins shared; the day end with three
 bins, host first, guest first, under loss and over two days; every player's shipping count after host-first and guest-first days.
