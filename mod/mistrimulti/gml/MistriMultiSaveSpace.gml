@@ -223,6 +223,24 @@ function mistrimulti_savespace_joined_world() {
     return mistrimulti_savespace_newest_world();
 }
 
+// A guest plays the host's world only with the host's game version. The save says which version wrote it (info.version: the
+// host's game when it saved, or when it loaded and patched it). The game refuses a save of a newer version with its "Invalid
+// Save" popup, which names no reason, and patches one of an older version in place and plays it, after which the two games
+// differ (items, villagers, what each side accepts in a record). So the guest is told in plain words and the join ends.
+function mistrimulti_savespace_version_ok(info) {
+    var v = is_struct(info) ? info[$ "version"] : undefined;
+    var mine = mistrimulti_game_version_text();
+    if (!is_struct(v) || mine == "") return true;
+    var pre = v[$ "pre"];
+    var theirs = string(v[$ "major"]) + "." + string(v[$ "minor"]) + "." + string(v[$ "patch"]) + ((is_real(pre) || is_int64(pre)) ? "-pre" + string(pre) : "");
+    if (theirs == mine) return true;
+    mmapi_log_info("mistrimulti", "The host's world was saved by game version " + theirs + " and this game is " + mine + ": not entered.");
+    mistrimulti_menu_leave_multiplayer();
+    mistrimulti_savespace_popup("mistrimulti/version_title", mistrimulti_menu_t("The host's world was saved by Fields of Mistria " + theirs
+        + " and this game is " + mine + ". Both players need the same game version: update the older one (Steam), then join again."));
+    return false;
+}
+
 // New Game -> Multiplayer. A guest enters the host's world (downloaded by the manager or at game start).
 // A host with an earlier multiplayer world chooses between continuing it and starting a new one.
 function mistrimulti_savespace_enter_multiplayer(new_state) {
@@ -236,6 +254,7 @@ function mistrimulti_savespace_enter_multiplayer(new_state) {
             mistrimulti_savespace_popup("mistrimulti/no_world_title", "mistrimulti/no_world_body");
             return;
         }
+        if (!mistrimulti_savespace_version_ok(world[$ "info"])) { mistrimulti_savespace_try_set(false); return; }
         s.orig_enter_game(LoadState.Load(world));
         return;
     }
@@ -396,6 +415,9 @@ function mistrimulti_title_enter_game(load_state) {
             return;
         }
         if (load_state.type == LoadStateId.New) { mistrimulti_savespace_choose("new", load_state); return; }
+        // Load Game > Multiplayer as a guest: the version check of New Game's join (the Load menu stays, so the space does too).
+        if (load_state.type == LoadStateId.Load && s.active && mistrimulti_savespace_mode() == "join"
+            && !mistrimulti_savespace_version_ok(load_state.loader.load_file("info"))) return;
     } catch (e) { mmapi_log_error("mistrimulti", "enter_game wrapper failed: " + string(e)); }
     s.orig_enter_game(load_state);
 }
@@ -461,6 +483,7 @@ function mistrimulti_local_missing(value, ctx) {
         case "mistrimulti/opt_build_all": return "Everyone";
         case "mistrimulti/opt_build_host": return "Host only";
         case "mistrimulti/no_world_title": return "No world to join yet";
+        case "mistrimulti/version_title": return "Different game versions";
         case "mistrimulti/no_world_body": return "The host's world was not found on this computer. Choose Multiplayer and Join a game again.";
         case "mistrimulti/offline_title": return "Multiplayer is offline";
         case "mistrimulti/offline_version_body": return "The game was updated and MistriaMulti has not been updated for it yet.";
