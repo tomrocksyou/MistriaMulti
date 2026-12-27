@@ -14,7 +14,7 @@ museum), each named by its building's place on the farm instead of by `dyn_index
 
 | Object (category) | Host's own play | A guest's action |
 | --- | --- | --- |
-| Crops and forageables (`Crop`) | Seen by the scanner and published | **Harvest**: asked of the host, then the engine's own harvest runs for the guest. **Planting**: predicted, reported, validated. **Removal** (shovel): reported |
+| Crops and forageables (`Crop`) | Seen by the scanner and published | **Harvest**: asked of the host, then the engine's own harvest runs for the guest. **Planting**: predicted, reported, validated. **Removal** (shovel): reported. **Growth spell**: predicted, reported, validated |
 | Fruit trees and bushes (`Tree`, `Bush`) | Same | **Shake / pick**: like a harvest |
 | Trees, stumps (`Tree`, `Stump`) | Same | **Chop**: asked of the host, then the engine's chop runs for the guest. **Sapling**: predicted, reported |
 | Rocks and ore (`Rock`) | Same | **Pick**: like a chop |
@@ -78,8 +78,8 @@ farm takes about a second. No node gets an added field: the game serialises ever
     `prototype.count`, or a fruit tree's fruit, which the answer carries) with `ARI.give_item`; a swing is lost.
 * **A guest's action with no yield** (planting, cutting grass, placing or removing a fence, charging a sprinkler) is
   predicted: it happens locally, the guest's scanner notices it, and it is reported to the host as an `edit` request (up
-  to 16 entries): `["a", record]` add, `["c", x, y]` cut, `["r", x, y]` remove, `["s", x, y, supply]` charge. The scanner
-  reports only these transitions and only outside a silent pass. Everything else it sees in a guest's own grid (growth,
+  to 16 entries): `["a", record]` add, `["c", x, y]` cut, `["r", x, y]` remove, `["s", x, y, supply]` charge, `["w", record]`
+  grown (below). The scanner reports only these transitions and only outside a silent pass. Everything else it sees in a guest's own grid (growth,
   spawns, a rock a bomb broke) is the host's to say; see the digests.
   The host validates every entry: the record, the reach, a free tile, soil for crops, grass for grass, `Placeable` tiles for
   saplings, a charge that only goes up, and removes only plain crops and removable fences and sprinklers. The answer lists
@@ -89,6 +89,13 @@ farm takes about a second. No node gets an added field: the game serialises ever
   `Interact.gml`: `essence_supply <= 0`; the stone's `essence_charge` becomes the supply). If the host's sprinkler is already
   charged (another player or the host was first), the charge is refused and the stone with that `essence_charge` comes back
   in `rf`, so two players charging at once spend one stone, as one player in the game would.
+  A crop, tree, bush or weed that changes in place mid-day on a guest has been grown by that player's **growth spell**
+  (`Spells.gml`, `Spell.Growth`: `level_up_crop` one stage per ding until ripe, `level_up_tree`, `level_up_bush`, `level_up_grass`);
+  nothing else grows a guest's own node outside its day pass. It is sent as `["w", record]`, and the host takes it only as
+  growth of the node it has there: a crop with the same flags and regrow cycle, its stage and day further on, at most its last
+  stage (`sprites`), or its managed regrow timer cleared; a tree a stage on with that stage's `max_hitpoints`, or a grown tree's
+  fruit; a bush whose `day_count` becomes `regrow_days`; a weed the next size with the same look. Anything else is put back.
+  Without this the spell's growth stayed on the caster's screen until the next digest took it back (its mana spent for nothing).
 
 ### Host validation
 
@@ -243,6 +250,7 @@ the grid, nodes, tools, inventory and the rules of the game's scripts):
 | guest harvest | Two guests race for one crop (one yield, in the right inventory, with 10% loss and 20% duplication), regrowing crop, bush, fruit tree, out of reach |
 | guest tools | Axe, pickaxe and shovel are decided by the host; the swinger gets the yield; wrong tool, reach and unreleased charge ask for nothing |
 | guest edits | Planting, weeds, fences, sprinkler charge; racing, unsound and sapling plantings undone and refunded |
+| guest growth spell | A guest's spell on a crop, a sapling, a bush and a weed reaches the host and everyone and survives the digests; forged growth (younger, other flags, past the last stage, wrong hitpoints) is refused |
 | conflicts | Stale tile, leaving the room before the answer, a second location, repair of a disagreeing guest, a lost reply |
 | rejoin and gap | A guest that re-enters its world, or was cut off beyond the 10 s expiry, is brought up to date |
 | hostile input | Forged and malformed requests, results, deltas, digests, chunks and wants; no errors, nothing changes |
@@ -266,7 +274,8 @@ Two game instances (host and guest), the same save, both on the farm unless stat
 5. Guest: dig an archaeology spot with the shovel and with the pickaxe. The artifact is the guest's.
 6. Both press harvest on the same crop within a second: only one gets the yield, the other's game stays quiet.
 7. Guest: plant a seed and a sapling (host sees them), cut weeds with a sword sweep, place and pick up a fence, charge a
-   sprinkler with an essence stone. Plant on a tile the host has changed in the meantime: the plant disappears and the seed returns.
+   sprinkler with an essence stone. Cast the growth spell over young crops, a sapling and weeds: they grow on the host too, and are
+   still grown a minute later. Plant on a tile the host has changed in the meantime: the plant disappears and the seed returns.
 8. Stand at the far edge of the farm and harvest something near the host: refused, nothing changes.
 9. Sleep (host, or both). Next morning: both farms show the same growth, new weeds, forageables and dig sites; nothing the guest
    grew locally survives. Watch the F8 status and `mistrimulti.events` (backlog returns to 0). With the debug agent,
