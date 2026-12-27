@@ -275,6 +275,29 @@ def test_hand_feed_beads():
     print("PASS: hand feeding: the guest who fed receives the beads the game drops (the pet always, a farm animal with the perk)")
 
 
+def test_dish_fed_with_currency_of_care_three():
+    # With Currency of Care III the game lets a player hand-feed cooked dishes (obj_player_animal.gml, "misc_local/feed": a recipe
+    # that is not animal feed is refused only `if !ARI.perk_active(Perk.CurrencyOfCareThree)`). The perk is the feeding guest's own.
+    world = make_world(45, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    g1.perks.update({PERK_CURRENCY_OF_CARE, PERK_CURRENCY_OF_CARE_THREE})
+    settle(world, 4000)
+    hold(g1, ITEM_DISH, 1)
+    assert feed_press(world.games[1].node, 1001) is False
+    settle(world, 4000)
+    assert host.find_animal(1001).has_eaten is True and host.find_animal(1001).heart_points == 6, host.find_animal(1001).heart_points
+    assert g1.items[ITEM_DISH] == 0 and g1.items.get(ITEM_BEAD, 0) == 2, (g1.items.get(ITEM_DISH), g1.items.get(ITEM_BEAD))
+    assert not any("accept" in n for n in g1.notes), g1.notes
+    # Without the perk the game offers no feed; a press that reaches the host anyway is refused and costs nothing.
+    hold(g2, ITEM_DISH, 1)
+    feed_press(world.games[2].node, 1002)
+    settle(world, 4000)
+    assert host.find_animal(1002).has_eaten is False and g2.items[ITEM_DISH] == 1
+    assert_same_animals(world, "dish")
+    assert_clean(world)
+    print("PASS: a guest with Currency of Care III hand-feeds a cooked dish; without it the dish is refused for free")
+
+
 def test_pet_renamed_by_a_guest():
     # The journal renames the pet in the game itself (AnimalMenu.gml: the name field's popup sets selected_animal.name, PET.name for
     # the pet). The pet is shared, so its new name must reach the host and the others, and a host world record sent before the
