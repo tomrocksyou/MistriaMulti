@@ -1194,7 +1194,12 @@ function __mistrimulti_ranch_reply_effects(rc, p, result) {
         }
     }
     var back = result[$ "ret"];
-    if (__mistrimulti_ranch_int(back, 0, ItemId.LEN - 1)) ARI.give_item(back, 1);
+    if (__mistrimulti_ranch_int(back, 0, ItemId.LEN - 1)) {
+        var item = mistrimulti_ranch_make_item(back);
+        var ri = result[$ "ri"];
+        if (__mistrimulti_ranch_text(ri, 48) && ri != "") item.infusion = try_string_to_infusion(ri);
+        ARI.give_item(item, 1);
+    }
 }
 
 // on_result: runs on every guest, including the requester. Placements arrive this way.
@@ -1487,7 +1492,8 @@ function __mistrimulti_ranch_use_remote(rc, item, use) {
         data = { a: "place", t: "b", l: CURRENT_LOCATION_ID, x: (cell.x div 2) * 2, y: (cell.y div 2) * 2,
             bp: item.prototype.blueprint.blueprint, it: item.item_id };
     } else if (is_home_location(CURRENT_LOCATION_ID)) {
-        data = { a: "place", t: use == ItemUse.Flooring ? "fl" : "wp", l: CURRENT_LOCATION_ID, it: item.item_id };
+        data = { a: "place", t: use == ItemUse.Flooring ? "fl" : "wp", l: CURRENT_LOCATION_ID, it: item.item_id,
+            inf: try_infusion_to_string(item.infusion) ?? "" };
     } else {
         return undefined;
     }
@@ -2765,38 +2771,45 @@ function __mistrimulti_ranch_item_with(field, name) {
     return undefined;
 }
 
-// Sets a floor or wallpaper by name. The game edits the tilemaps of the room it is in, so any other room
-// only gets its data changed (the room applies it when it is entered).
-function __mistrimulti_ranch_set_decor(loc, floor_not_wall, name) {
+// Sets a floor or wallpaper by name (with the infusion of the item it came from, as the game keeps it: the host's). The game
+// edits the tilemaps of the room it is in, so any other room only gets its data changed (the room applies it when it is entered).
+function __mistrimulti_ranch_set_decor(loc, floor_not_wall, name, infusion = undefined) {
     var key = location_id_to_string(loc);
     if (!is_home_location(loc) || !__mistrimulti_ranch_text(name, 48)) return;
     if (floor_not_wall) {
         if (DECOR.floorings[$ key].flooring == name) return;
-        if (loc == CURRENT_LOCATION_ID) DECOR.apply_flooring(name, false, undefined);
-        else DECOR.floorings[$ key] = { flooring: name, infusion: undefined };
+        if (loc == CURRENT_LOCATION_ID) DECOR.apply_flooring(name, false, infusion);
+        else DECOR.floorings[$ key] = { flooring: name, infusion: infusion };
     } else {
         if (DECOR.wallpapers[$ key].wallpaper == name) return;
         var item = __mistrimulti_ranch_item_with("wallpaper", name);
         var mold = item == undefined ? DECOR.wallpapers[$ key].door_mold_sprite : item.door_mold;
-        if (loc == CURRENT_LOCATION_ID) DECOR.apply_wallpaper(name, mold, false, undefined);
-        else DECOR.wallpapers[$ key] = { infusion: undefined, wallpaper: name, door_mold_sprite: mold };
+        if (loc == CURRENT_LOCATION_ID) DECOR.apply_wallpaper(name, mold, false, infusion);
+        else DECOR.wallpapers[$ key] = { infusion: infusion, wallpaper: name, door_mold_sprite: mold };
     }
 }
 
 function __mistrimulti_ranch_do_decor(rc, d, t, proto) {
     var floor_not_wall = t == "fl";
     var name = floor_not_wall ? proto.flooring : proto.wallpaper;
+    var inf = d[$ "inf"] ?? "";
+    if (!__mistrimulti_ranch_text(inf, 48)) return __mistrimulti_ranch_no("bad_request");
     if (name == undefined || !is_home_location(d.l)) return __mistrimulti_ranch_no("refused");
     var key = location_id_to_string(d.l);
-    var old = floor_not_wall ? DECOR.floorings[$ key].flooring : DECOR.wallpapers[$ key].wallpaper;
+    var was = floor_not_wall ? DECOR.floorings[$ key] : DECOR.wallpapers[$ key];
+    var old = floor_not_wall ? was.flooring : was.wallpaper;
     if (old == name) return __mistrimulti_ranch_no("already");
+    var old_inf = try_infusion_to_string(was.infusion) ?? "";
     rc.applying++;
-    __mistrimulti_ranch_set_decor(d.l, floor_not_wall, name);
+    __mistrimulti_ranch_set_decor(d.l, floor_not_wall, name, inf == "" ? undefined : try_string_to_infusion(inf));
     rc.applying--;
     var res = { ok: true, rec: { k: t, l: d.l, nm: name }, pay: __mistrimulti_ranch_pay_item(d.it) };
-    // The covering that was there comes back to the player, like the game does.
+    // The covering that was there comes back to the player with its infusion, like the game does (Decor.gml).
     var back = __mistrimulti_ranch_item_with(floor_not_wall ? "flooring" : "wallpaper", old);
-    if (back != undefined) res.ret = back.item_id;
+    if (back != undefined) {
+        res.ret = back.item_id;
+        res.ri = old_inf;
+    }
     rc.wsent = "";
     return res;
 }
