@@ -42,9 +42,9 @@ MUTATIONS = [
      ["test_mirror_and_basic", "test_late_joiner_snapshot"]),
     (WALLET, "a lost request stays pending forever", "        if (struct_exists(w.pending, ctx.id)) struct_remove(w.pending, ctx.id);\n        if (!is_struct(result))",
      "        if (!is_struct(result))", ["test_host_restart"]),
-    (CONTAINERS, "a guest's emptied bin is not shown again", "if (c.bin) emptied = true;", "", ["test_day_end_guest_first"]),
+    (CONTAINERS, "a guest's emptied bin is not shown again", "if (c.eod) emptied = true;", "", ["test_day_end_guest_first"]),
     (CONTAINERS, "a bin emptied by the day end counts as a player's removal",
-     "var ref = c.bin && __mistrimulti_ct_sleeping() ? __mistrimulti_ct_state(c.node.inventory.slot(s.i)) : c.base[s.i];",
+     "var ref = c.eod && __mistrimulti_ct_sleeping() ? __mistrimulti_ct_state(c.node.inventory.slot(s.i)) : c.base[s.i];",
      "var ref = c.base[s.i];", ["test_day_end_faults_and_next_day"]),
 ]
 
