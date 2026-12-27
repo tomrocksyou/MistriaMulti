@@ -15,7 +15,8 @@ from event_sim import GmlNode, World
 import gml_subset as gml
 from ranch_fake import (A, G, Fake, FARM, HOME, BARN, LOCATION_NAMES, CHICKEN, COW, SMALL, LARGE, ITEM_HAY, ITEM_TREAT, ITEM_APPLE, ITEM_CHAIR,
                         ITEM_LAMP, ITEM_BP, ITEM_FLOOR_A, ITEM_FLOOR_B, ITEM_WALL_A, ITEM_WALL_B, ITEM_PET_TREAT, ITEM_SWORD,
-                        ITEM_EGG, ITEM_MILK, ITEM_HONEY, O_CHAIR, O_LAMP, O_BARN, O_TABLE, O_APIARY, USE_PLACE)
+                        ITEM_EGG, ITEM_MILK, ITEM_HONEY, O_CHAIR, O_LAMP, O_BARN, O_TABLE, O_APIARY, USE_PLACE, ITEM_BEAD, ITEM_DISH,
+                        PERK_CURRENCY_OF_CARE, PERK_CURRENCY_OF_CARE_THREE, PERK_WELCOME_HOME, PERK_WELCOME_HOME_TWO)
 
 PLAN = {
     "buildings": [(72, 52, 11, LARGE, 4), (100, 52, 12, SMALL, 4)],
@@ -246,6 +247,32 @@ def test_feed_lost_with_host_restart():
     settle(world, 4000)
     assert g1.items[ITEM_APPLE] == 0 and world.games[0].node.fake.find_animal(1001).has_eaten is True
     print("PASS: a host restart loses an unanswered feed: nothing charged, state resynchronised, the next feed works")
+
+
+def test_hand_feed_beads():
+    # In the game hand feeding drops animal beads (ItemId.AnimalCurrency) for the player who fed: the pet always, its treat's tier + 1
+    # (obj_pet.gml, "misc_local/feed": create_animal_currency_dance(pet_treat.tier + 1)), a farm animal item_prototype_to_beads(item)
+    # when the feeder has Currency of Care (obj_player_animal.gml, create_animal_currency_dance). A guest's feed is done by the host.
+    world = make_world(41, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    hold(g1, ITEM_PET_TREAT, 1)
+    assert press(world.games[1].node, "misc_local/feed", G(me=g1.pet_state)) is False
+    settle(world, 4000)
+    assert g1.items[ITEM_PET_TREAT] == 0 and host.pet_state.has_eaten is True
+    assert g1.items.get(ITEM_BEAD, 0) == 2, ("feeding the pet a tier 1 treat drops 2 beads", g1.items.get(ITEM_BEAD, 0))
+    # A farm animal: beads only for a feeder with the perk (hay is tier 0: one bead).
+    g1.perks.add(PERK_CURRENCY_OF_CARE)
+    hold(g1, ITEM_HAY, 1)
+    hold(g2, ITEM_HAY, 1)
+    assert feed_press(world.games[1].node, 1001) is False and feed_press(world.games[2].node, 1002) is False
+    settle(world, 5000)
+    assert host.find_animal(1001).has_eaten is True and host.find_animal(1002).has_eaten is True
+    assert g1.items[ITEM_HAY] == 0 and g2.items[ITEM_HAY] == 0
+    assert g1.items.get(ITEM_BEAD, 0) == 3, g1.items.get(ITEM_BEAD, 0)
+    assert g2.items.get(ITEM_BEAD, 0) == 0 and host.items.get(ITEM_BEAD, 0) == 0
+    assert_clean(world)
+    print("PASS: hand feeding: the guest who fed receives the beads the game drops (the pet always, a farm animal with the perk)")
 
 
 def test_treat_and_manger():
