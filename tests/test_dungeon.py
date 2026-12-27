@@ -538,28 +538,41 @@ class DungeonNode(GmlNode):
 
 
 class Driver:
-    """What MistriMultiBoot.gml does for this feature each bridge tick, and the peer fields the host validates."""
+    """What MistriMultiBoot.gml does for this feature each bridge tick, and the peer fields the host validates.
 
-    def __init__(self, game):
+    With `settle`, also Boot's room settling: after the room key or the engine room changed, the game is not `active` for 60
+    ticks; meanwhile its frame says so (requests queued by hooks during the change travel in such frames), carries no `dm`,
+    and Boot does not call the mines tick."""
+
+    def __init__(self, game, settle=False):
         self.game, self.node = game, game.node
+        self.settle = settle
+        self.room_seen, self.room_seen_at, self.active = None, 0, True
         self.node.interp.call("mistrimulti_dungeon_register_events")
 
     def frame(self):
-        frame = self.node.data({"room": self.node.mine.room_key(), "x": 40, "y": 40})
-        self.node.call("mistrimulti_dungeon_frame", frame)       # what Boot adds to the peer frame
+        frame = self.node.data({"room": self.node.mine.room_key(), "x": 40, "y": 40, "active": self.active})
+        if self.active:
+            self.node.call("mistrimulti_dungeon_frame", frame)       # what Boot adds to the peer frame
         return dict(frame)
 
     def tick(self, now):
-        self.node.call("mistrimulti_dungeon_tick")
+        mine, ticks = self.node.mine, self.node.rt["ticks"]
+        room_now = mine.room_key() + "@" + mine.room_name
+        if room_now != self.room_seen:
+            self.room_seen, self.room_seen_at = room_now, ticks
+        self.active = not self.settle or ticks - self.room_seen_at >= 60
+        if self.active:
+            self.node.call("mistrimulti_dungeon_tick")
         self.node.mine.frame()
         self.node.mine.move_shots()
         self.node.call("mistrimulti_dungeon_step")          # Boot calls it every game frame
 
 
-def make_world(seed, guests=2, perks=(), **faults):
+def make_world(seed, guests=2, perks=(), settle=False, **faults):
     world = World(seed, {i: DungeonNode for i in range(guests + 1)}, **faults)
     for slot, game in world.games.items():
-        game.feature = Driver(game)
+        game.feature = Driver(game, settle)
         game.node.mine.perk = slot in perks
     world.run(4500)
     return world
@@ -1672,6 +1685,116 @@ def test_special_room_after_host_restart():
     print("PASS: a guest in a special room re-announces itself to a restarted host, which adopts its run")
 
 
+def test_new_day_keeps_the_run_of_a_guest_inside():
+    """Every game runs its own new_day() when its player leaves the end-of-day screens (docs/SYNC-CLOCK.md: a guest that wakes
+    before the host waits at 6 am), so a guest can be in the mines before the host's game.new_day. The host's new day must not
+    start another run under it: the guest's floor would stop being shared and the host would walk into other floors."""
+    world = make_world(50, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    go(world, 1, 3, ms=300)
+    wait_live(world, (1,))
+    run = dg(g1)["my_run"]
+    host.call("mistrimulti_dg_new_day", S())
+    world.run(2000)
+    k = key_of(pick_monsters(g1.mine)[0])
+    g1.mine.strike(copy_of(world.games[1], k), 1)
+    world.run(2000)
+    assert dg(g1)["st"] == "live" and dg(g1)["my_run"] == run, (dg(g1)["st"], dg(g1)["my_run"], run)
+    assert dg(host)["run"] == run, "the run a guest is inside goes on"
+    go(world, 0, 3, ms=300)
+    wait_live(world, (0, 1))
+    assert dg(host)["my_run"] == run and host.mine.room_key() == g1.mine.room_key()
+    synced(world, (0, 1), "the host joins the guest after its new day")
+    # Once everybody has left the run ends as usual; a new day with nobody inside starts a new run at once.
+    for slot in (0, 1):
+        world.games[slot].node.mine.leave_mines()
+    world.run(8000)
+    assert dg(host)["run"] != run
+    quiet = dg(host)["run"]
+    host.call("mistrimulti_dg_new_day", S())
+    assert dg(host)["run"] != quiet
+    clean(world, "new day with a guest inside")
+    print("PASS: the host's new day keeps the run a guest is already inside; an empty mine gets a new run")
+
+
+def test_presence_during_room_changes():
+    """In the game a guest's frames say active: false for a second after every room change (Boot's room settling), and the
+    host refuses requests from frames like that. The mines' announcements made by the room-build hook travel in exactly
+    those frames: leaving a floor for a side room, and arriving in a seal room."""
+    # A guest takes the elevator straight into a seal room while the host mines on; the host leaves: the run lives on for
+    # the guest, who later goes down and shares the next floor with the host.
+    world = make_world(51, guests=1, jitter=20, settle=True)
+    host, g1 = nodes(world)
+    far(world)
+    go(world, 0, 2, ms=300)
+    wait_live(world, (0,))
+    run = dg(host)["run"]
+    g1.mine.enter_mines()
+    special_floor(world, 1, 4)
+    world.run(3000)
+    host.mine.leave_mines()
+    world.run(12000)
+    assert dg(host)["at"][1] is not None and dg(host)["at"][1]["sp"] is True, dg(host)["at"][1]
+    assert dg(host)["run"] == run, "the run must not end under a guest inside a seal room"
+    g1.mine.enter_floor(5)
+    go(world, 0, 5, ms=300)
+    wait_live(world, (0, 1), ms=8000)
+    assert dg(g1)["my_run"] == run == dg(host)["my_run"]
+    synced(world, (0, 1), "after the seal room")
+    # Both go on to a side room of their own, stay there longer than an empty mine lives, and come back to the next floor.
+    for slot in (0, 1):
+        world.games[slot].node.mine.enter_floor(6, side=True)
+    world.run(12000)
+    assert dg(host)["run"] == run, "the run must not end under players in their side rooms"
+    for slot in (0, 1):
+        world.games[slot].node.mine.enter_floor(7)
+    wait_live(world, (0, 1), ms=8000)
+    synced(world, (0, 1), "after the side rooms")
+    # The guest walks into a side room and leaves the mines from there; the host leaves too: the empty mine ends the run.
+    g1.mine.enter_floor(8, side=True)
+    world.run(3000)
+    g1.mine.leave_mines()
+    host.mine.leave_mines()
+    world.run(4000)
+    assert dg(host)["at"][1] is None, ("the host still thinks the guest is inside", dg(host)["at"][1])
+    world.run(6000)
+    assert dg(host)["run"] != run, "an empty mine ends the run"
+    clean(world, "presence during room changes")
+    print("PASS: a guest's presence in a seal room or a side room reaches the host during the room change, and so does its leaving")
+
+
+def test_host_mines_switched_off():
+    """After too many errors the mines code switches itself off (MISTRIMULTI_DG_ERRORS) so that the mines play as in the game.
+    A guest whose host's mines are off must fall back to its own rules too, not wait for ever for a record (meanwhile its
+    shared chests are refused) or keep monsters that only the host can let die."""
+    world = make_world(52, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    go(world, 0, 3, ms=300)
+    go(world, 1, 3, ms=300)
+    wait_live(world, (0, 1))
+    dg(host)["errors"] = 40
+    # A guest already live on the floor: its next hit finds out, and its monsters die by themselves again.
+    k = key_of(pick_monsters(g1.mine)[0])
+    g1.mine.strike(copy_of(world.games[1], k), 1)
+    world.run(2000)
+    assert dg(g1)["st"] == "off" and dg(g1)["f"] == -1, (dg(g1)["st"], dg(g1)["f"])
+    mon = copy_of(world.games[1], k)
+    g1.mine.strike(mon, 99)
+    world.run(500)
+    assert not mon.alive and g1.mine.kills == 1, "the guest's own copy dies as in the game"
+    # A guest arriving on a floor: it stops asking, and the chest it presses opens for it.
+    g1.mine.enter_floor(4)
+    world.run(3000)
+    assert dg(g1)["st"] == "off" and dg(g1)["f"] == -1, (dg(g1)["st"], dg(g1)["f"])
+    chests = g1.mine.named("chest")
+    assert chests, "the stub floor needs a chest"
+    press(world.games[1], chests[0])
+    world.run(1000)
+    assert g1.mine.items.get("loot", 0) == 1, g1.mine.items
+    assert dg(g1)["errors"] == 0
+    print("PASS: a host whose mines switched themselves off leaves every guest's floor to the game's own rules")
+
+
 # ---- monster projectiles and monsters born on the floor ---------------------------------------------------------------------------
 
 def ghosts_of(game, sprite=None):
@@ -1920,6 +2043,7 @@ TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_tw
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,
          test_stream_budget_and_rotation, test_silent_authority_and_hostile_streams, test_kills_while_following,
          test_arena_floor_is_shared, test_special_rooms_keep_the_run, test_special_room_after_host_restart,
+         test_new_day_keeps_the_run_of_a_guest_inside, test_presence_during_room_changes, test_host_mines_switched_off,
          test_projectiles_are_seen_by_everybody, test_hostile_projectile_streams, test_projectile_failures_stay_contained,
          test_monsters_born_on_the_floor_are_shared,
          test_children_survive_a_host_restart]
