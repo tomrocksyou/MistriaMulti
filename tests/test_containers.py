@@ -1190,6 +1190,12 @@ def test_crafting_takes_from_a_chest_elsewhere():
     host, g1, g2 = (world.games[i].node for i in range(3))
     settle(world, 4000)
     world.games[1].feature.room = "town:undefined"          # at the blacksmith's anvil in town
+    # Without the crafting menu, a take from a chest in another place is refused (no menu can reach it).
+    ui_take(world.games[1], A, 0, 2)
+    settle(world, 5000)
+    assert host.inv(A).contents() == {0: ("apple", None, 10)} and g1.player.total("apple") == 0
+    converged(world, "take from afar")
+    clean(world, "take from afar")
     craft(world.games[1], [(A, 0, 4)], ("bread", 1))
     settle(world, 5000)
     assert g1.player.total("bread") == 1
@@ -1197,13 +1203,6 @@ def test_crafting_takes_from_a_chest_elsewhere():
     converged(world, "crafting from afar")
     conserved(world, "apple", 6, "crafting from afar")
     clean(world, "crafting from afar")
-    # Away from the crafting menu, a take from a chest in another place is still refused (no menu can reach it).
-    g1.menus.clear()
-    ui_take(world.games[1], A, 0, 2)
-    settle(world, 5000)
-    assert host.inv(A).contents() == {0: ("apple", None, 6)} and g1.player.total("apple") == 0
-    converged(world, "take from afar")
-    clean(world, "take from afar")
     print("PASS: crafting on a guest takes its ingredients from a chest in another place once; a menu take from afar is refused")
 
 
