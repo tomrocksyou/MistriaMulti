@@ -981,6 +981,35 @@ def test_guest_drop_while_host_paused():
     print("PASS: clock: a guest that drops while the host is paused keeps the world time it had; the host catches up")
 
 
+def test_guest_wakes_with_the_host():
+    # The host goes to bed last and reads its end-of-day summary (EodMenu: the receipt waits for a tap, then the calendar
+    # plays; new_day only comes with end_sequence after that). A guest already asleep must not wake into the next morning
+    # meanwhile: the host's world is still on the old day, so the guest's watering and harvests would go into that day and
+    # the host's new day (and its farm snapshot) would undo them.
+    world = clock_world(46, guests=2, loss=0.03, dup=0.03, jitter=30)
+    host, guest, other = nodes(world)
+    attach_warnings(world)
+    for node in nodes(world):
+        node.configure(time=20 * HOUR)
+    host.next_day_delay = 8000
+    world.run(3000)
+    guest.go_to_bed()
+    other.go_to_bed()
+    world.run(1500)
+    host.go_to_bed()
+    end = world.clock.ms + 20000
+    while host.new_days != [2]:
+        assert world.clock.ms < end, "the host never started its new day"
+        for node in (guest, other):
+            assert node.new_days == [], f"guest {node.slot} woke into day 2 while the host's world was still on day 1"
+        world.run(100)
+    run_until(world, lambda: all(n.new_days == [2] and n.eod is None for n in nodes(world)), 10000, "all awake")
+    world.run(2000)
+    assert spread(world) < 150, [n.clock["time"] for n in nodes(world)]
+    check_days(world, [2], "host reads its summary")
+    print("PASS: sleep vote: the guests wake into the new day only once the host's world has started it")
+
+
 def test_clock_untrusted_input():
     world = clock_world(35)
     host, guest, _other = nodes(world)
@@ -1154,6 +1183,7 @@ if __name__ == "__main__":
     test_clock_stall_scenarios()
     test_host_frame_drops()
     test_guest_drop_while_host_paused()
+    test_guest_wakes_with_the_host()
     test_clock_untrusted_input()
     test_shared_hearts()
     test_shared_hearts_like_the_game()
