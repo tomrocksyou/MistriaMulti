@@ -1236,6 +1236,32 @@ def test_machine_contents_are_shared():
     print("PASS: a machine's contents are the host's: a guest's bees reach the host's apiary, every player sees them")
 
 
+def test_machine_forgets_its_request_when_not_full():
+    # A full machine asks for an item at the start of a day (NewDay.gml: production_request and production_tier, from a FULL
+    # inventory); handing that item over gives the reward of that tier. When the player who took a bee or bug out closes the
+    # menu with the machine no longer full, the game drops the request (Factories.gml, on_close -> factory_node_set_full). A
+    # guest's menu closes in the guest's game, so the host's machine must drop the request itself: otherwise the host and the
+    # other players can still hand the item over and get the full tier from three bees.
+    world = make_world(142, loss=0.05, jitter=30)
+    for game in world.games.values():
+        game.node.add_machine(M, {0: "bee", 1: "bee", 2: "bee", 3: "bee"})
+        game.node.chests[M]["production_request"] = 7
+        game.node.chests[M]["production_tier"] = 1
+    host = world.games[0].node
+    settle(world, 4000)
+    assert host.chests[M]["production_request"] == 7, "test bug: the request is gone before anybody touched the machine"
+    ui_take(world.games[1], M, 3, 1)
+    settle(world, 5000)
+    assert host.inv(M).total("bee") == 3, f"the guest's take never reached the host: {host.inv(M).contents()}"
+    node = host.chests[M]
+    assert node["production_request"] is None and node["production_tier"] is None, \
+        f"the host's machine still asks for an item with 3 bees in it: {node['production_request']}, tier {node['production_tier']}"
+    converged(world, "machine request")
+    conserved(world, "bee", 4, "machine request")
+    clean(world, "machine request")
+    print("PASS: a machine a guest leaves not full forgets what it asked for on the host, as the game does when its menu closes")
+
+
 def test_loot_seed():
     world = make_world(120, jitter=20)
     settle(world, 4000)
@@ -1310,6 +1336,7 @@ def main():
     test_gift()
     test_shipping_bins_are_shared()
     test_machine_contents_are_shared()
+    test_machine_forgets_its_request_when_not_full()
     test_crafting_takes_from_a_chest_elsewhere()
     test_loot_seed()
     test_loot_seed_names_the_floor()
