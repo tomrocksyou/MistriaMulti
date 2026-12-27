@@ -112,11 +112,61 @@ function mistrimulti_apply_terrain(tile, ref = undefined) {
     return true;
 }
 
-// Event kinds: "terrain" (guest request, host result), "terrain_commit" (host change), "terrain_snapshot".
+// Event kinds: "terrain" (guest request, host result), "terrain_commit" (host change), "terrain_snapshot",
+// "terrain_rain" and "terrain_hello" (guest requests, answered with snapshots).
 function mistrimulti_terrain_register_events() {
     mistrimulti_event_register("terrain", { on_request: mistrimulti_terrain_request, on_result: mistrimulti_terrain_event });
     mistrimulti_event_register("terrain_commit", { on_event: mistrimulti_terrain_event, on_peer: mistrimulti_terrain_peer });
     mistrimulti_event_register("terrain_snapshot", { on_event: mistrimulti_terrain_event });
+    mistrimulti_event_register("terrain_rain", { on_request: mistrimulti_terrain_rain });
+    mistrimulti_event_register("terrain_hello", { on_request: mistrimulti_terrain_hello });
+}
+
+// The game also waters by itself, in one game only. The rain spell (Spells.gml, Spell.SummonRain) sets WEATHER.under_spell and
+// waters GRID with water_all (Weather.gml set_weather): the host sends that soil to everyone, a guest asks the host to rain on
+// the same grid. A new day (Grid.gml new_day) dries the soil and waters some again from this game's own perk, chance and
+// forecast: a guest whose new day has just run asks for the host's soil. Boot calls this every tick.
+function mistrimulti_terrain_resync() {
+    var r = __mistrimulti_runtime();
+    var spell = WEATHER != undefined && WEATHER.under_spell == true;
+    if (spell && r[$ "terrain_spell"] != true) {
+        var here = mistrimulti_terrain_here();
+        if (here != undefined) {
+            var ref = is_string(here.ref) ? here.ref : undefined;
+            if (r.mode == "host") mistrimulti_terrain_job(r, ref, -1);
+            else if (mistrimulti_event_request("terrain_rain", ref == undefined ? {} : { l: ref }) == undefined) spell = false;   // again next tick
+        }
+    }
+    r.terrain_spell = spell;
+    var day = total_days();
+    if (r.mode == "join" && r[$ "terrain_day"] != undefined && r.terrain_day != day
+        && mistrimulti_event_request("terrain_hello", {}) == undefined) return;   // again next tick
+    r.terrain_day = day;
+}
+
+// Host only: a guest's rain spell, where the guest is. Watered like the game does it, then sent to everyone.
+function mistrimulti_terrain_rain(player, data, ctx) {
+    var r = __mistrimulti_runtime();
+    var peer = r.peers[player];
+    if (player == r.id || !is_struct(peer) || peer[$ "active"] != true || !is_struct(data) || GRIDS == undefined) return {};
+    var ref = data[$ "l"];
+    if (ref != undefined && !is_string(ref)) return {};
+    var grid = mistrimulti_terrain_grid(ref);
+    if (grid == undefined || peer.room != mistrimulti_room_of_grid(grid)) return {};
+    water_all(grid);
+    mistrimulti_terrain_job(r, ref, -1);
+    return {};
+}
+
+// Host only: a guest's own new day has run; it is sent the soil and water of the farm and the greenhouses.
+function mistrimulti_terrain_hello(player, data, ctx) {
+    var r = __mistrimulti_runtime();
+    var peer = r.peers[player];
+    if (player == r.id || !is_struct(peer) || peer[$ "active"] != true) return {};
+    mistrimulti_terrain_job(r, undefined, player);
+    var houses = mistrimulti_terrain_greenhouses();
+    for (var h = 0; h < array_length(houses); h++) mistrimulti_terrain_job(r, mistrimulti_building_ref(houses[h]), player);
+    return {};
 }
 
 // Host only, once per request id. The result (the tile as the host now has it) goes to every guest.

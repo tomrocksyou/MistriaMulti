@@ -173,14 +173,17 @@ function mistrimulti_farm_proto_syncable(id) {
             return true;
         case ObjectCategory.Furniture:
             return proto.fence == true || proto.sprinkler != undefined;
+        case ObjectCategory.Breakable:
+            // The farm's weeds (grow_back_new_day), leaf piles and wilted plants (wilt_crops). Never a chest (the mines').
+            return proto[$ "chest"] == undefined;
     }
     return false;
 }
 
-// Crops, trees, stumps, rocks and dig sites are written on even cells; the others anywhere.
+// Crops, trees, stumps, rocks, breakables and dig sites are written on even cells; the others anywhere.
 function mistrimulti_farm_even(cat) {
     return cat == ObjectCategory.Crop || cat == ObjectCategory.Tree || cat == ObjectCategory.Stump
-        || cat == ObjectCategory.Rock || cat == ObjectCategory.DigSite;
+        || cat == ObjectCategory.Rock || cat == ObjectCategory.DigSite || cat == ObjectCategory.Breakable;
 }
 
 // Number of state values in a record, and how many of the leading ones are part of the signature (the daily
@@ -192,6 +195,7 @@ function mistrimulti_farm_value_count(cat) {
         case ObjectCategory.Grass: return 5;
         case ObjectCategory.Stump:
         case ObjectCategory.Rock:
+        case ObjectCategory.Breakable:
         case ObjectCategory.Furniture:
             return 2;
     }
@@ -223,6 +227,7 @@ function mistrimulti_farm_values(cat, node) {
                 node[$ "has_fruit"] == true ? 1 : 0, mistrimulti_farm_num((node[$ "variant_idx"] ?? 0) * 100)];
         case ObjectCategory.Stump:
         case ObjectCategory.Rock:
+        case ObjectCategory.Breakable:
             return [mistrimulti_farm_num(node[$ "hitpoints"]), mistrimulti_farm_num((node[$ "variant_idx"] ?? 0) * 100)];
         case ObjectCategory.Grass:
             return [mistrimulti_farm_num((node[$ "variant_idx"] ?? 0) * 100), mistrimulti_farm_num(node[$ "offset_x"]),
@@ -258,6 +263,7 @@ function mistrimulti_farm_set_values(grid, node, cat, v) {
             break;
         case ObjectCategory.Stump:
         case ObjectCategory.Rock:
+        case ObjectCategory.Breakable:
             node.hitpoints = v[0];
             node.variant_idx = v[1] / 100;
             break;
@@ -806,7 +812,8 @@ function mistrimulti_farm_chunk_event(player, data, ctx) {
 // ---- guest: noticing its own hand-made changes ------------------------------------------------------------------------
 
 // The cell now holds node (undefined: nothing) and held a node of category was - 1 (0: nothing) with signature old. Only
-// plantings, fences and removals with no yield are reported; growth and anything else is the host's to say.
+// plantings, fences and removals with no yield, a sprinkler's charge and a growth spell's growth are reported; the day's
+// growth and anything else is the host's to say.
 function mistrimulti_farm_guest_change(ls, ni, was, node, old) {
     var x = ni mod ls.w;
     var y = ni div ls.w;
@@ -818,7 +825,7 @@ function mistrimulti_farm_guest_change(ls, ni, was, node, old) {
         if (planted) entry = ["a", mistrimulti_farm_record(node)];
     } else if (node == undefined && was != 0) {
         var gone = was - 1;
-        if (gone == ObjectCategory.Grass) entry = ["c", x, y];
+        if (gone == ObjectCategory.Grass || gone == ObjectCategory.Breakable) entry = ["c", x, y];
         else if (gone == ObjectCategory.Crop || gone == ObjectCategory.Furniture) entry = ["r", x, y];
     } else if (node != undefined && was == ObjectCategory.Furniture + 1 && object_id_to_object_category(node.object_id) == ObjectCategory.Furniture) {
         // A furniture piece changed in place: a charged sprinkler. The fifth value says whether it was empty before (the
@@ -830,6 +837,10 @@ function mistrimulti_farm_guest_change(ls, ni, was, node, old) {
             node.essence_supply = supply;
             entry = ["s", x, y, mistrimulti_farm_num(supply), empty == old ? 1 : 0];
         }
+    } else if (node != undefined && was == object_id_to_object_category(node.object_id) + 1 && mistrimulti_farm_growable(was - 1)) {
+        // A crop, tree, bush or weed grew where it stands, mid-day: this player's growth spell (Spells.gml, Spell.Growth:
+        // level_up_crop, level_up_tree, level_up_bush, level_up_grass). The host takes it as growth only.
+        entry = ["w", mistrimulti_farm_record(node)];
     }
     if (entry != undefined && array_length(ls.edits) < 256) array_push(ls.edits, entry);
 }
@@ -844,6 +855,7 @@ function mistrimulti_farm_send_edits(r, f, ls) {
 }
 
 function mistrimulti_farm_guest_tick(r, f) {
+    mistrimulti_farm_season_end(r, f);
     if ((r.mask & 1) == 0) return; // no host: nothing can be asked
     var ids = mistrimulti_farm_refs(f);
     mistrimulti_farm_scan_all(r, f);
@@ -867,6 +879,25 @@ function mistrimulti_farm_guest_tick(r, f) {
     }
     if (f.hello && mistrimulti_event_emit("farm_hello", {}, 0)) f.hello = false;
     if (f.tick mod 600 == 0) mistrimulti_farm_expire(r, f);
+}
+
+// The last night of a season. new_day() wilts the farm's crops that do not grow in the next season and drops the harvest of the
+// ripe ones (NewSeason.gml, Grid.gml wilt_crops), in every game that runs it: the host's drop is the farm's. While a guest sleeps
+// (ARI.end_of_day_sequence, EodMenu.gml) those crops are made unpickable (CropFlag.NO_HARVEST) in its game, so they wilt there
+// without a second harvest. Marked again every tick (a chunk from the host may bring a crop back meanwhile) and taken as seen,
+// so it is not reported; the host's state replaces them after the day.
+function mistrimulti_farm_season_end(r, f) {
+    if (ARI == undefined || ARI[$ "end_of_day_sequence"] != true || get_days(CALENDAR.time + days(1)) != 0) return;
+    var ls = mistrimulti_farm_loc(real(LocationId.Farm));
+    if (ls == undefined) return;
+    var next = (CALENDAR.season() + 1) mod Season.LEN;
+    for (var ni = 0; ni < ls.w * ls.h; ni++) {
+        if (ls.kind[ni] != ObjectCategory.Crop + 1) continue;
+        var node = mistrimulti_farm_node_at(ls.grid, ni);
+        if (node == undefined || node.prototype.seasons[next] || !can_interact(node)) continue;
+        node.ctx = node.ctx | CropFlag.NO_HARVEST;
+        mistrimulti_farm_refresh(ls, ni);
+    }
 }
 
 // A guest that walks into the inside of a building, or gets a new building, asks for the host's digests at once (the
@@ -1273,11 +1304,15 @@ function mistrimulti_farm_op_edit(f, ls, peer, data, res) {
             mistrimulti_farm_edit_add(f, ls, peer, e[1], res);
             continue;
         }
+        if (e[0] == "w") {
+            mistrimulti_farm_edit_grow(f, ls, peer, e[1], res);
+            continue;
+        }
         var ni = array_length(e) >= 3 ? mistrimulti_farm_cell(ls, e[1], e[2]) : undefined;
         if (ni == undefined || !mistrimulti_farm_reach(peer, ls, e[1], e[2])) continue;
         var node = mistrimulti_farm_node_at(ls.grid, ni);
         var cat = node == undefined ? -1 : object_id_to_object_category(node.object_id);
-        if (e[0] == "c" && cat == ObjectCategory.Grass) mistrimulti_farm_erase(ls, ni);
+        if (e[0] == "c" && (cat == ObjectCategory.Grass || cat == ObjectCategory.Breakable)) mistrimulti_farm_erase(ls, ni);
         else if (e[0] == "r" && cat == ObjectCategory.Crop && node.ctx == 0) mistrimulti_farm_erase(ls, ni);
         else if (e[0] == "r" && cat == ObjectCategory.Furniture && node.prototype.destructable != false) mistrimulti_farm_erase(ls, ni);
         else if (e[0] == "s" && cat == ObjectCategory.Furniture && node.prototype.sprinkler != undefined && array_length(e) >= 4
@@ -1313,6 +1348,54 @@ function mistrimulti_farm_edit_add(f, ls, peer, rec, res) {
         if (item != undefined) array_push(res.rf, [item_id_to_string(item), 1]);
     }
     mistrimulti_farm_touch(f, ls, res, ni);
+}
+
+function mistrimulti_farm_growable(cat) {
+    return cat == ObjectCategory.Crop || cat == ObjectCategory.Tree || cat == ObjectCategory.Bush || cat == ObjectCategory.Grass;
+}
+
+// A growth spell's growth (Spells.gml, Spell.Growth): the node the host has at that place, further on. Nothing else is taken.
+function mistrimulti_farm_edit_grow(f, ls, peer, rec, res) {
+    var id = mistrimulti_farm_check(ls, rec);
+    if (id == undefined) return;
+    var ni = mistrimulti_farm_slot(ls, id, rec[1], rec[2]);
+    var node = mistrimulti_farm_find(ls, rec[1], rec[2]);
+    if (node != undefined && mistrimulti_farm_reach(peer, ls, rec[1], rec[2]) && mistrimulti_farm_grows(node, id, rec)) {
+        mistrimulti_farm_apply(ls, rec, false);
+    }
+    mistrimulti_farm_touch(f, ls, res, ni);
+}
+
+// Whether rec is what the spell makes of node, by the scripts: level_up_crop (the stage and its day on, at most the last stage,
+// the managed regrow timer cleared; flags and regrow cycle kept), level_up_tree (a stage on with that stage's hitpoints, or
+// the fruit of a grown tree), level_up_bush (ready to pick), level_up_grass (the next size, the same look).
+function mistrimulti_farm_grows(node, id, rec) {
+    var cat = object_id_to_object_category(id);
+    if (object_id_to_object_category(node.object_id) != cat || !mistrimulti_farm_growable(cat)) return false;
+    var had = mistrimulti_farm_values(cat, node);
+    var v = [];
+    for (var i = 3; i < array_length(rec); i++) array_push(v, rec[i]);
+    var proto = node.prototype;
+    if (cat == ObjectCategory.Grass) {
+        return mistrimulti_farm_grass_size(id) > mistrimulti_farm_grass_size(node.object_id)
+            && v[0] == had[0] && v[1] == had[1] && v[2] == had[2] && v[3] == had[3];
+    }
+    if (id != node.object_id) return false;
+    if (cat == ObjectCategory.Bush) return had[0] < proto.regrow_days && v[0] == proto.regrow_days;
+    if (cat == ObjectCategory.Crop) {
+        if (v[0] != had[0] || v[3] != had[3] || v[1] < had[1] || v[2] < had[2] || v[1] > array_length(proto.sprites) - 1) return false;
+        return v[1] > had[1] || (v[4] < 0 && had[4] >= 0);
+    }
+    if (v[5] != had[5] || v[0] < had[0] || v[1] < had[1] || v[0] >= proto.max_hitpoints.count()) return false;
+    if (v[0] > had[0]) return v[2] == proto.max_hitpoints.get(v[0]);
+    return v[2] == had[2] && v[4] == 1 && had[4] == 0;
+}
+
+function mistrimulti_farm_grass_size(id) {
+    if (id == ObjectId.GrassSmall) return 1;
+    if (id == ObjectId.GrassMedium) return 2;
+    if (id == ObjectId.GrassLarge) return 3;
+    return 0;
 }
 
 // The essence stone of a refused charge (items/other/materials.toml: every stone has its own essence_charge).

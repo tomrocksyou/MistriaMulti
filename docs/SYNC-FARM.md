@@ -1,4 +1,4 @@
-# Farm world sync: crops, trees, rocks, forageables, weeds, fences and sprinklers
+# Farm world sync: crops, trees, rocks, forageables, weeds, grass, fences and sprinklers
 
 `mod/mistrimulti/gml/MistriMultiFarm.gml`, on the event layer (`docs/EVENT-LAYER.md`). Soil and watering stay in
 `MistriMultiTerrain.gml` and are not duplicated here. Nothing in this document has run in the real game yet; the
@@ -14,12 +14,13 @@ museum), each named by its building's place on the farm instead of by `dyn_index
 
 | Object (category) | Host's own play | A guest's action |
 | --- | --- | --- |
-| Crops and forageables (`Crop`) | Seen by the scanner and published | **Harvest**: asked of the host, then the engine's own harvest runs for the guest. **Planting**: predicted, reported, validated. **Removal** (shovel): reported |
+| Crops and forageables (`Crop`) | Seen by the scanner and published | **Harvest**: asked of the host, then the engine's own harvest runs for the guest. **Planting**: predicted, reported, validated. **Removal** (shovel): reported. **Growth spell**: predicted, reported, validated |
 | Fruit trees and bushes (`Tree`, `Bush`) | Same | **Shake / pick**: like a harvest |
 | Trees, stumps (`Tree`, `Stump`) | Same | **Chop**: asked of the host, then the engine's chop runs for the guest. **Sapling**: predicted, reported |
 | Rocks and ore (`Rock`) | Same | **Pick**: like a chop |
 | Dig sites (`DigSite`) | Same | **Shovel or pickaxe**: like a chop |
-| Weeds and grass (`Grass`) | Same | **Cut** (sword, scythe): predicted, reported. **Planting grass**: reported |
+| Grass (`Grass`) | Same | **Cut** (sword, scythe): predicted, reported. **Planting grass**: reported |
+| Weeds, leaf piles, wilted plants (`Breakable` without a chest) | Same | **Cut** (a slash that breaks it): predicted, reported |
 | Fences, sprinklers (`Furniture` with `fence` or `sprinkler`) | Same | **Place / remove / charge**: predicted, reported |
 | Everything else (buildings, chests, decor, machines, rugs, terrain) | Not touched by this feature | Not touched |
 
@@ -39,7 +40,7 @@ multiplied by 100). The state per category:
 | --- | --- |
 | Crop | `ctx` (the crop flags), `stage`, `day_count`, `regrow_cycle`, `managed_timer` |
 | Tree | `stage`, `day_count`, `hitpoints`, `fruiting_days`, `has_fruit`, `variant_idx` |
-| Stump, Rock | `hitpoints`, `variant_idx` |
+| Stump, Rock, Breakable | `hitpoints`, `variant_idx` |
 | Grass | `variant_idx`, `offset_x`, `offset_y`, `stunt_growth`, `day_count` (not part of the signature) |
 | Bush | `day_count` |
 | DigSite | `day_count` (not part of the signature) |
@@ -78,8 +79,8 @@ farm takes about a second. No node gets an added field: the game serialises ever
     `prototype.count`, or a fruit tree's fruit, which the answer carries) with `ARI.give_item`; a swing is lost.
 * **A guest's action with no yield** (planting, cutting grass, placing or removing a fence, charging a sprinkler) is
   predicted: it happens locally, the guest's scanner notices it, and it is reported to the host as an `edit` request (up
-  to 16 entries): `["a", record]` add, `["c", x, y]` cut, `["r", x, y]` remove, `["s", x, y, supply]` charge. The scanner
-  reports only these transitions and only outside a silent pass. Everything else it sees in a guest's own grid (growth,
+  to 16 entries): `["a", record]` add, `["c", x, y]` cut, `["r", x, y]` remove, `["s", x, y, supply]` charge, `["w", record]`
+  grown (below). The scanner reports only these transitions and only outside a silent pass. Everything else it sees in a guest's own grid (growth,
   spawns, a rock a bomb broke) is the host's to say; see the digests.
   The host validates every entry: the record, the reach, a free tile, soil for crops, grass for grass, `Placeable` tiles for
   saplings, a charge that only goes up, and removes only plain crops and removable fences and sprinklers. The answer lists
@@ -89,6 +90,13 @@ farm takes about a second. No node gets an added field: the game serialises ever
   `Interact.gml`: `essence_supply <= 0`; the stone's `essence_charge` becomes the supply). If the host's sprinkler is already
   charged (another player or the host was first), the charge is refused and the stone with that `essence_charge` comes back
   in `rf`, so two players charging at once spend one stone, as one player in the game would.
+  A crop, tree, bush or weed that changes in place mid-day on a guest has been grown by that player's **growth spell**
+  (`Spells.gml`, `Spell.Growth`: `level_up_crop` one stage per ding until ripe, `level_up_tree`, `level_up_bush`, `level_up_grass`);
+  nothing else grows a guest's own node outside its day pass. It is sent as `["w", record]`, and the host takes it only as
+  growth of the node it has there: a crop with the same flags and regrow cycle, its stage and day further on, at most its last
+  stage (`sprites`), or its managed regrow timer cleared; a tree a stage on with that stage's `max_hitpoints`, or a grown tree's
+  fruit; a bush whose `day_count` becomes `regrow_days`; a weed the next size with the same look. Anything else is put back.
+  Without this the spell's growth stayed on the caster's screen until the next digest took it back (its mana spent for nothing).
 
 ### Host validation
 
@@ -127,6 +135,15 @@ re-reads its grid silently (so its own growth and random spawns are never report
 whatever differs from the host's world is replaced by the host's chunks. Guests therefore never contribute growth or
 spawns: the host's randomness and perks decide them. A guest that never ran the day simply receives the deltas.
 The host does not scan while nobody is connected; when somebody arrives it reads its grids silently and then sends digests.
+
+**Season change.** On the last night of a season `new_day()` runs `new_season()`, whose `GRIDS[Farm].wilt_crops` replaces every
+farm crop that does not grow in the next season by a wilted plant (a `Breakable`) and first drops the harvest of the ripe ones
+(as the farm's lost items while the player sleeps, moved to the player's own Lost and Found on a Monday, and every season starts
+on one). Every game runs it, so each guest would drop the same harvest again. While a guest sleeps that night
+(`ARI.end_of_day_sequence`, set by the end-of-day menu), its farm's ripe crops that will wilt are marked `CropFlag.NO_HARVEST`
+every tick and taken as seen (not reported); `can_interact` is then false and its `wilt_crops` drops nothing. The harvest is the
+host's drop, once. A chunk that puts a crop back meanwhile is marked again on the next tick; after the day the host's state
+(the wilted plants) replaces the guest's.
 
 ### Conflicts
 
@@ -208,6 +225,9 @@ hook pages. None of it ran. In order of risk:
     node it passes; the farm has about 27 000 cells. Measure the frame time.
 14. A guest that runs `new_day()` itself calls `game.new_day` once per day in the same way as the host.
 15. JSON numbers survive `json_stringify` / `json_parse` as whole numbers.
+16. `ARI.end_of_day_sequence` is true from the end-of-day menu's fade-out until after `new_day()` (EodMenu.gml), `CALENDAR.time` is
+    the date, `get_days(CALENDAR.time + days(1)) == 0` on a season's last day, and a crop prototype's `seasons` is indexed by
+    `Season`; `wilt_crops` reads `can_interact`, which is false for a `NO_HARVEST` crop.
 
 ## Known limitations
 
@@ -222,6 +242,10 @@ hook pages. None of it ran. In order of risk:
   digest, but the items such an action dropped stay in that player's world (the same for the player's own predictions that
   the host refused: only the placed objects come back as items).
 * Two players cutting the same weed or removing the same fence at once each receive the item (no yield is gated for these).
+  The farm's weeds (`breakable.toml` `weed`, respawned by `grow_back_new_day`), leaf piles and the wilted plants of a season
+  change are `Breakable`, not `Grass`; they used to be left out of the sync, so each player cut every weed for its
+  fiber and the host refused plantings where its own copy still stood. A slash that only damages a breakable of more than
+  one hit is not reported (the digest puts the hitpoints back); the farm's breakables take one hit.
 * Tool, seed and fence ownership is not verified by the host.
 * Shoveling grass or dirt (terrain) is not synchronised, here or in `MistriMultiTerrain.gml`; a shovel on a crop is a removal.
 * Other furniture (decor, chests, machines, rugs, house stairs) is not synchronised here; a sprinkler's essence stone is
@@ -243,6 +267,9 @@ the grid, nodes, tools, inventory and the rules of the game's scripts):
 | guest harvest | Two guests race for one crop (one yield, in the right inventory, with 10% loss and 20% duplication), regrowing crop, bush, fruit tree, out of reach |
 | guest tools | Axe, pickaxe and shovel are decided by the host; the swinger gets the yield; wrong tool, reach and unreleased charge ask for nothing |
 | guest edits | Planting, weeds, fences, sprinkler charge; racing, unsound and sapling plantings undone and refunded |
+| season end yield once | A ripe crop that wilts at a season change drops its harvest in the host's game only, also when the host's digests repair the sleeping guests' farms |
+| breakables shared | Weeds cut by a guest or the host are gone for everyone, the ground is replanted, the host's new weeds and wilted plants reach the guests |
+| guest growth spell | A guest's spell on a crop, a sapling, a bush and a weed reaches the host and everyone and survives the digests; forged growth (younger, other flags, past the last stage, wrong hitpoints) is refused |
 | conflicts | Stale tile, leaving the room before the answer, a second location, repair of a disagreeing guest, a lost reply |
 | rejoin and gap | A guest that re-enters its world, or was cut off beyond the 10 s expiry, is brought up to date |
 | hostile input | Forged and malformed requests, results, deltas, digests, chunks and wants; no errors, nothing changes |
@@ -258,7 +285,8 @@ Two game instances (host and guest), the same save, both on the farm unless stat
 1. Join: the guest's farm matches the host's (trees, rocks, crops, weeds, fences). Join again after the host has felled a tree
    or cut weeds in between: the guest ends up identical within seconds.
 2. Host: till and plant a seed, water; the guest sees the seed. Harvest a ripe crop: it disappears on the guest. Chop a tree
-   down: trunk, then stump on the guest. Break a rock; cut weeds with the sword.
+   down: trunk, then stump on the guest. Break a rock; cut weeds (the small leafy debris) and tall grass with the sword: both
+   disappear on the guest.
 3. Guest: harvest a ripe crop. Nothing happens for a moment, then the harvest plays and the item arrives in the guest's own
    inventory, not the host's. The crop is gone or regrowing on the host. Repeat with a regrowing crop, a bush, a fruit tree.
 4. Guest: chop a tree with a basic axe (several hits), then a charged swing over several cells. Wood arrives for the guest only.
@@ -266,10 +294,12 @@ Two game instances (host and guest), the same save, both on the farm unless stat
 5. Guest: dig an archaeology spot with the shovel and with the pickaxe. The artifact is the guest's.
 6. Both press harvest on the same crop within a second: only one gets the yield, the other's game stays quiet.
 7. Guest: plant a seed and a sapling (host sees them), cut weeds with a sword sweep, place and pick up a fence, charge a
-   sprinkler with an essence stone. Plant on a tile the host has changed in the meantime: the plant disappears and the seed returns.
+   sprinkler with an essence stone. Cast the growth spell over young crops, a sapling and weeds: they grow on the host too, and are
+   still grown a minute later. Plant on a tile the host has changed in the meantime: the plant disappears and the seed returns.
 8. Stand at the far edge of the farm and harvest something near the host: refused, nothing changes.
 9. Sleep (host, or both). Next morning: both farms show the same growth, new weeds, forageables and dig sites; nothing the guest
-   grew locally survives. Watch the F8 status and `mistrimulti.events` (backlog returns to 0). With the debug agent,
+   grew locally survives. On the last day of a season leave a ripe crop that does not grow in the next season: the next morning
+   its harvest is in the host's Lost and Found (or on the host's farm) and in no guest's. Watch the F8 status and `mistrimulti.events` (backlog returns to 0). With the debug agent,
    `mistrimulti.farm` shows `errors`, queued work and a `digest` per location: the digests of host and guest are equal when the worlds agree.
 10. Guest leaves to the town and harvests a forageable there; the host sees it gone.
 11. Third player joining mid-day: gets the farm in seconds without freezing the others.

@@ -84,6 +84,16 @@ building has `player_building_kind == Greenhouse`); when a guest's room key chan
 greenhouse to that guest alone. That repairs water that a night, a sprinkler or a missed commit changed. A greenhouse asked for
 again while the same send is still going out (another join, walking in again) starts over from its first tile.
 
+The game also waters on its own, in one game only (`mistrimulti_terrain_resync`, every Boot tick):
+
+* **Rain spell.** `Spell.SummonRain` sets `WEATHER.under_spell` and waters `GRID` with `water_all` (`Weather.gml` `set_weather`).
+  When the flag rises where soil is shared (the farm, a greenhouse), the host streams that grid to everyone; a guest sends a
+  `terrain_rain` request (`l` for an interior), and the host checks the guest is in that room, runs `water_all` on its own grid
+  and streams it to everyone. A spell cast anywhere else (town, mines) waters only that room, as in the game.
+* **A guest's own new day.** `new_day()` dries the soil and waters some of it again from that game's own `Perk.WellWatered`
+  chance and forecast. A guest whose `total_days()` changes sends `terrain_hello`; the host streams the farm and every greenhouse
+  to that guest alone, so a guest that leaves the end-of-day menu after the host's snapshot does not keep its own morning soil.
+
 ### Furniture and machines
 
 `ranch_act` with `a: "place"` and `ranch_struct` records carry `l` as above. A guest's furniture placement inside a barn or
@@ -133,6 +143,10 @@ guest 1:
 | guest tools inside | A pickaxe swing is taken out of the swing, decided by the host, and the yield is the swinger's |
 | entering, unknown building | Walking in repairs a drifted greenhouse at once; a building one game lacks is ignored, then converges when it appears |
 | terrain | Host commit, host and guest watering, room check, forged places (wrong types, the barn's name, numbers), snapshot on entering and on (re)joining |
+
+`tests/test_terrain.py` (the farm grid of `test_event_features.py`, the game's watering stubbed): `test_rain_spell` (a guest's
+and the host's rain spell water every farm, one cast in town does not, forged rain requests are refused) and
+`test_guest_morning_soil` (guests whose new day runs after the host's snapshot end with the host's soil).
 | hostile input | Forged and malformed names and contents in every event kind: no errors, nothing changes |
 
 `tests/test_ranch.py` gained `test_furniture_inside_buildings` (veto, host decision, payment once, a race, host placements,

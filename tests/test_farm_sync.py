@@ -39,7 +39,7 @@ def vec(x, y):
 
 # name, category, prototype fields
 OBJECTS = [
-    ("turnip", "Crop", dict(size=2, harvest="turnip", count=1, max_stage=4, regrow=False)),
+    ("turnip", "Crop", dict(size=2, harvest="turnip", count=1, max_stage=4, regrow=False, seasons=[True, False, False, False])),
     ("strawberry", "Crop", dict(size=2, harvest="strawberry", count=2, max_stage=4, regrow=True)),
     ("mushroom", "Crop", dict(size=2, harvest="mushroom", count=1, max_stage=1, regrow=False)),
     ("oak", "Tree", dict(minimum_quality=0, stump_id="oak_stump", hp=[2, 3, 4, 6, 8])),
@@ -55,6 +55,9 @@ OBJECTS = [
     ("sprinkler", "Furniture", dict(size=1, fence=False, sprinkler=1)),
     ("chest", "Furniture", dict(size=1, fence=False, sprinkler=None)),
     ("house", "Building", dict(size=4)),
+    # breakable.toml: the farm's weeds (respawned by grow_back_new_day) and the wilted plant a season change leaves; one slash each
+    ("weed", "Breakable", dict(size=2, hp=1)),
+    ("wilted_plant", "Breakable", dict(size=2, hp=1)),
 ]
 OBJ_ID = {name: i for i, (name, _c, _f) in enumerate(OBJECTS)}
 ITEMS = ["axe", "axe_gold", "pickaxe", "pickaxe_gold", "shovel", "turnip", "strawberry", "mushroom", "berry", "wood",
@@ -72,13 +75,17 @@ def make_prototypes():
         if "size" in f:
             p["size"] = vec(f["size"], f["size"])
         if cat == "Crop":
+            # Crops.gml: one sprite per stage (the last stage is the last of day_to_stage); `seasons` is one flag per season.
             p.update(harvest=ITEM_ID[f["harvest"]], count=f["count"], max_stage=f["max_stage"], managed_regrow_days=2,
-                     post_harvest_day_to_stage=S(get=lambda i, m=f["max_stage"]: m - 1) if f["regrow"] else None)
+                     post_harvest_day_to_stage=S(get=lambda i, m=f["max_stage"]: m - 1) if f["regrow"] else None,
+                     sprites=gml.GArray([0] * (f["max_stage"] + 1)), seasons=gml.GArray(f.get("seasons", [True] * 4)))
         elif cat == "Tree":
-            p.update(minimum_quality=f["minimum_quality"], stump_id=OBJ_ID[f["stump_id"]], hp=f["hp"])
+            # Trees.gml: tree_node_new_day sets hitpoints to max_hitpoints.get(stage).
+            p.update(minimum_quality=f["minimum_quality"], stump_id=OBJ_ID[f["stump_id"]], hp=f["hp"],
+                     max_hitpoints=S(get=lambda i, hp=f["hp"]: hp[int(i)], count=lambda hp=f["hp"]: len(hp)))
             p.update(fruit_data=S(harvest=ITEM_ID["fruit"], positions=gml.GArray([0, 1])))     # two of them
-        elif cat in ("Stump", "Rock"):
-            p.update(minimum_quality=f["minimum_quality"], hp=f["hp"])
+        elif cat in ("Stump", "Rock", "Breakable"):
+            p.update(minimum_quality=f.get("minimum_quality", 0), hp=f["hp"])
         elif cat == "Bush":
             p.update(harvest=ITEM_ID[f["harvest"]], count=f["count"], regrow_days=f["regrow_days"])
         elif cat == "Furniture":
@@ -117,7 +124,7 @@ class Grid:
             dims=vec(size, size), location_id=loc, dyn_index=None, is_setup=False,
             node_object_id=gml.GArray([None] * n), node_parent=gml.GArray([None] * n),
             node_terrain_kind=gml.GArray([1] * n), node_terrain_ground_kind=gml.GArray([GROUND["Grass"]] * n),
-            node_flags=gml.GArray([1] * n),
+            node_flags=gml.GArray([1] * n), lost_items=gml.GArray(),
             try_node_index_for_cell=self.index, write_node_without_initializing=self.write_raw, write_node=self.write,
             initialize_node_renderer=self.draw)
 
@@ -151,7 +158,7 @@ class Grid:
         elif cat == CAT["Tree"]:
             node.update(stage=0, day_count=0, hitpoints=proto.hp[0], fruiting_days=0, has_fruit=False,
                         variant_idx=rng.randint(0, 99) / 100.0)
-        elif cat in (CAT["Stump"], CAT["Rock"]):
+        elif cat in (CAT["Stump"], CAT["Rock"], CAT["Breakable"]):
             node.update(hitpoints=proto.hp, variant_idx=rng.randint(0, 99) / 100.0)
         elif cat == CAT["Grass"]:
             node.update(variant_idx=rng.randint(0, 99) / 100.0, offset_x=rng.randint(-1, 1), offset_y=rng.randint(-1, 1),
@@ -377,7 +384,8 @@ class Engine:
             "LOCATIONS": gml.GArray([S(forageables=0, dig_sites=0, serializable=True), S(forageables=3, dig_sites=1, serializable=True),
                                   S(forageables=2, dig_sites=0, serializable=True)]),
             "location_id_to_string": lambda i: ["farm", "town"][i],
-            "ObjectCategory": S(CAT), "ObjectId": S(DigSite=OBJ_ID["dig_site"], DigSiteDestroyed=OBJ_ID["dig_site_destroyed"]),
+            "ObjectCategory": S(CAT), "ObjectId": S(DigSite=OBJ_ID["dig_site"], DigSiteDestroyed=OBJ_ID["dig_site_destroyed"],
+                                                    GrassSmall=OBJ_ID["grass_small"], GrassMedium=OBJ_ID["grass_medium"], GrassLarge=-7),
             "NODE_PROTOTYPES": PROTOS, "ITEM_PROTOTYPES": ITEM_PROTOS, "ToolType": S(TOOL), "QualityId": S(LEN=6),
             "TerrainKind": S(Ground=1), "GroundKind": S(GROUND), "TileFlag": S(Placeable=1),
             "CropFlag": S(CROP), "ItemId": S(LEN=len(ITEMS)), "ItemUse": S(PlantSeed=1, PlantSapling=2),
@@ -415,6 +423,21 @@ class Engine:
 
     def doppel(self):
         return S(resolve=lambda: self.calls.append("resolve"))
+
+    def wilt_crops(self, season):
+        """Grid.gml wilt_crops (new_season, inside new_day): a farm crop that does not grow in the new season wilts; a ripe one
+        (can_interact) first drops its harvest, kept as the farm's lost items when the player is elsewhere (asleep at home)."""
+        g = self.grids[0]
+        for node in g.nodes():
+            proto = node["prototype"]
+            if proto.category_id != CAT["Crop"] or proto.seasons[season]:
+                continue
+            x, y, stage = node["top_left_x"], node["top_left_y"], node["stage"]
+            if self.can_interact(node):
+                g.struct["lost_items"].append(S(x=x * 8 + 4, y=y * 8 + 4, items=gml.GArray([proto.harvest] * proto.count)))
+            g.erase(node)
+            if stage != 0:
+                g.write(x, y, OBJ_ID["wilted_plant"])
 
     # -- the game's daily growth, run by whichever game executes it --
     def new_day(self):
@@ -1200,6 +1223,150 @@ def test_no_local_yield_while_the_host_is_lost():
     print("PASS: while the host is lost a guest's harvest and swings at synchronised nodes give no local yield")
 
 
+def test_guest_growth_spell():
+    """Spells.gml, Spell.Growth: a guest's spell grows what is around the player where it stands: level_up_crop moves a crop one
+    stage per ding until it is ripe, level_up_tree a sapling one stage (tree_node_new_day gives it that stage's hitpoints),
+    level_up_bush makes a bush ready to pick, level_up_grass makes a weed the next size with the same look. The guest spent its
+    mana on the shared farm: the growth must reach the host and the other guests, and the digests must not take it back."""
+    world = setup_world(46, loss=0.05, dup=0.03, jitter=40)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    for game in world.games.values():
+        game.node.engine.at(0, 12, 0)["day_count"] = 1          # the bush was picked yesterday
+    world.run(5000)
+    assert_same(world, "initial")
+    place(world.games[1], 8, 10)
+    e = g1.engine
+    turnip = e.at(0, 4, 6)
+    assert turnip["stage"] == 2
+    for stage in (3, 4):                                         # one ding per stage, 27 frames apart
+        turnip.update(stage=stage, day_count=stage)
+        world.run(450)
+    e.at(0, 12, 14).update(stage=1, day_count=2, hitpoints=PROTOS[OBJ_ID["oak"]].hp[1])
+    e.at(0, 12, 0)["day_count"] = 3
+    weed = next(n for n in e.grids[0].nodes() if n["object_id"] == OBJ_ID["grass_small"] and 3 <= n["top_left_y"] <= 5
+                and abs(n["top_left_x"] - 8) <= 6)
+    wx, wy = weed["top_left_x"], weed["top_left_y"]
+    look = {k: weed[k] for k in ("variant_idx", "offset_x", "offset_y", "stunt_growth")}
+    e.grids[0].erase(weed)
+    e.grids[0].write(wx, wy, OBJ_ID["grass_medium"]).update(look)
+    world.run(5000)
+    for i in (1, 2):                                             # the minute's digests (asking at once stands in for the timer)
+        world.games[i].node.rt["farm"]["hello"] = True
+    world.run(6000)
+    for who, g in (("host", host), ("guest 1", g1), ("guest 2", g2)):
+        ge = g.engine
+        assert ge.at(0, 4, 6)["stage"] == 4, (who, "the spell's crop", ge.at(0, 4, 6)["stage"])
+        assert ge.at(0, 12, 14)["stage"] == 1 and ge.at(0, 12, 14)["hitpoints"] == 3, (who, "the spell's sapling")
+        assert ge.at(0, 12, 0)["day_count"] == 3, (who, "the spell's bush")
+        assert ge.at(0, wx, wy)["object_id"] == OBJ_ID["grass_medium"], (who, "the spell's weed")
+    assert_same(world, "growth spell")
+    # Only growth is taken: a crop made younger or given other flags, a stage past the last, a bush past its regrow days,
+    # a sapling with the hitpoints of another stage and anything out of reach are refused and put back.
+    before = view(world.games[0])
+    g1.call("mistrimulti_event_request", "farm_act", {"a": "edit", "l": 0, "e": [
+        ["w", ["turnip", 2, 6, 0, 1, 1, 0, -1]], ["w", ["turnip", 4, 6, CROP["NO_HARVEST"], 4, 4, 0, -1]],
+        ["w", ["strawberry", 6, 6, 0, 9, 9, 0, -1]], ["w", ["berry_bush", 12, 0, 40]],
+        ["w", ["oak", 12, 14, 2, 4, 1, 0, 0, round(host.engine.at(0, 12, 14)["variant_idx"] * 100)]],
+        ["w", ["turnip", 8, 8, 0, 4, 4, 0, -1]], ["w", ["stone", 16, 2, 1, 0]]]})
+    world.run(4000)
+    assert view(world.games[0]) == before, "a forged growth changed the host's farm"
+    assert_same(world, "forged growth")
+    assert_clean(world)
+    print("PASS: a guest's growth spell (crops, sapling, bush, weed) reaches the host and everyone and stays; "
+          "anything but growth is refused")
+
+
+def slash(game, x, y, loc=0):
+    """Slash.gml on a breakable: hitpoints - 1; at 0 its drops fall and erase_object_node removes it."""
+    e = game.node.engine
+    node = e.at(loc, x, y)
+    node["hitpoints"] -= 1
+    if node["hitpoints"] <= 0:
+        e.give(ITEM_ID["wood"])               # stands in for the weed's fiber
+        e.grids[loc].erase(node)
+
+
+def test_breakables_shared():
+    """The farm's weeds (breakable.toml `weed`, respawned on the farm by grow_back_new_day), its autumn leaf piles and the wilted
+    plants a season change leaves (Grid.gml wilt_crops writes ObjectId.WiltedPlant) are Breakables, not Grass. They stand on
+    the shared farm: a weed somebody cut is gone for everyone (nobody cuts it again for its fiber), the ground under it can be
+    planted by anyone, and the host's new weeds and wilted plants are everybody's."""
+    world = setup_world(47, loss=0.05, dup=0.03, jitter=40)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    for game in world.games.values():
+        for x, y in ((8, 10), (10, 10), (12, 12)):
+            game.node.engine.put(0, "weed", x, y)
+    world.run(5000)
+    assert_same(world, "initial")
+    place(world.games[1], 9, 11)
+    slash(world.games[1], 8, 10)
+    slash(world.games[0], 10, 10)
+    world.run(5000)
+    for who, g in (("host", host), ("guest 1", g1), ("guest 2", g2)):
+        assert g.engine.at(0, 8, 10) is None, (who, "the weed guest 1 cut is still there")
+        assert g.engine.at(0, 10, 10) is None, (who, "the weed the host cut is still there")
+        assert g.engine.at(0, 12, 12) is not None, (who, "a weed nobody cut is gone")
+    g1.engine.put(0, "turnip", 8, 10, stage=0)
+    world.run(5000)
+    assert host.engine.at(0, 8, 10) is not None and host.engine.at(0, 8, 10)["object_id"] == OBJ_ID["turnip"], \
+        "a planting where a cut weed stood was refused"
+    assert g1.engine.inventory.get("seed_turnip", 0) == 0
+    host.engine.put(0, "wilted_plant", 10, 12)
+    host.engine.put(0, "weed", 18, 12)
+    world.run(5000)
+    for who, g in (("guest 1", g1), ("guest 2", g2)):
+        assert g.engine.at(0, 10, 12) is not None and g.engine.at(0, 10, 12)["object_id"] == OBJ_ID["wilted_plant"], who
+        assert g.engine.at(0, 18, 12) is not None and g.engine.at(0, 18, 12)["object_id"] == OBJ_ID["weed"], who
+    assert_same(world, "breakables")
+    assert_clean(world)
+    print("PASS: farm weeds and wilted plants (breakables) are shared: a cut is a cut for everyone, the ground can be replanted, "
+          "the host's new ones reach every guest")
+
+
+def calendar(node, day):
+    """Calendar.gml / Time.gml with one unit per day: 28 days a season, get_days is the day of the season."""
+    b = node.interp.builtins
+    b["CALENDAR"] = S(time=day, season=lambda: (b["CALENDAR"]["time"] // 28) % 4)
+    b["days"] = lambda n: n
+    b["get_days"] = lambda t: t % 28
+    b["Season"] = S(Spring=0, Summer=1, Fall=2, Winter=3, LEN=4)
+    b["ARI"]["end_of_day_sequence"] = False
+
+
+def test_season_end_yield_once():
+    """At a season change Grid.gml wilt_crops (new_season, inside new_day()) wilts the farm's crops that do not grow in the new
+    season, and a ripe one drops its harvest first: as the farm's lost items, found by whoever next enters the farm (and on a
+    Monday, which every season's first day is, moved into the player's own Lost and Found). Every game runs its own new_day(),
+    so every game dropped the harvest of the same crops: one ripe turnip left at the end of spring gave one turnip per player."""
+    world = setup_world(48, loss=0.03, jitter=30)
+    games = [world.games[i].node for i in range(3)]
+    for g in games:
+        calendar(g, 27)                                          # the last day of spring
+    world.run(5000)
+    assert_same(world, "initial")
+    for g in games:                                              # everybody goes to bed: the end-of-day sequence (EodMenu.gml)
+        g.interp.builtins["ARI"]["end_of_day_sequence"] = True
+    world.run(3000)
+    for g in games[1:]:                                          # the host's digests come round while the guests sleep
+        g.rt["farm"]["hello"] = True
+    world.run(3000)
+    for g in games:                                              # each game's own new_day(): summer
+        g.interp.builtins["CALENDAR"]["time"] = 28
+        g.engine.wilt_crops(1)
+        g.engine.new_day()
+        g.call("mistrimulti_farm_new_day", S(total_days=29))
+        g.interp.builtins["ARI"]["end_of_day_sequence"] = False
+    world.run(10000)
+    drops = [sum(len(e["items"]) for e in g.engine.grids[0].struct["lost_items"]) for g in games]
+    assert sum(drops) == 1 and drops[0] == 1, f"the ripe turnip's harvest per game (host, guests): {drops}"
+    for g in games:
+        assert g.engine.at(0, 2, 6)["object_id"] == OBJ_ID["wilted_plant"] and g.engine.at(0, 4, 6)["object_id"] == OBJ_ID["wilted_plant"]
+        assert g.engine.at(0, 6, 6)["object_id"] == OBJ_ID["strawberry"], "a crop of every season wilted"
+    assert_same(world, "after the season change")
+    assert_clean(world)
+    print("PASS: a ripe crop that wilts at a season change gives its harvest once (the host's), not once per player")
+
+
 if __name__ == "__main__":
     import sys as _sys
     if len(_sys.argv) > 1:
@@ -1223,3 +1390,6 @@ if __name__ == "__main__":
     test_bulk()
     test_sprinkler_charged_twice()
     test_no_local_yield_while_the_host_is_lost()
+    test_guest_growth_spell()
+    test_breakables_shared()
+    test_season_end_yield_once()

@@ -232,6 +232,7 @@ function mistrimulti_tick() {
     var active = mistrimulti_local_active();
     if (active) {
         mistrimulti_watch_changes();
+        mistrimulti_terrain_resync();
         if (r.ticks mod 60 == 0 || r.mask != r.last_mask) mistrimulti_update_look();
         if (r.mode == "host" && (r.mask & ~r.last_mask) != 0) r.snapshot_pending = true;
         r.last_mask = r.mask;
