@@ -203,6 +203,23 @@ Feather that starts a child) play once (`cutscenes.toml`), so a new character wh
 ring to propose, nor have a child. The host's first-time **festival dates** (the `cutscene` of every `npc_date.participants` entry in `festivals.toml`, e.g. `shooting_star_reina`) are left out too: `Festival.room_start` plays that scene only while it is not in the player's history, so a newcomer who invites the same villager would otherwise get the plain date and never its own first one (`test_new_character_without_the_hosts_festival_dates`). The story sync owns the classification and lends it to the progress
 records (`story_new_character_scenes` in the runtime); without it (or if it fails) the whole history is kept as before.
 
+**Existing guests who inherited the romance steps.** The filter acts only when a character is made, and a guest's `seen` record
+replaces the game's history on every rejoin. A guest made before the filter knew the three romance steps (up to f8d3a28) kept the
+host's viewing of `engagement_tutorial`, `elsie_dating_tutorial` and `great_bird_0` for good. So the host checks a guest's stored
+record once, when the guest asks for it (`mistrimulti_progress_repair_steps`, before the record is sent), and takes a step out of
+`seen.scenes` only when the record shows nothing that step gives: none of its items ever acquired (`almanac.acquired`) or carried
+(core inventory and armor: the scroll, the ring, the Inn Menu, the Picnic Set, the feather), not the recipe it unlocks
+(`engagement_ring` in `recipes`), not the dates (`inn_meal`, `deep_woods_picnic` in `romance.dates`), and for the engagement
+tutorial no engagement or marriage (a `fiance` or `spouse` status, a proposal or wedding date), for the dream no child, pending
+child or stork visit asked for. Anything at all keeps the scene. Before the record is changed, it is added to
+`players/<id>.progress.json.steps` (`{ v: 1, copies: [{ dropped, record }] }`, up to 8 copies, the first one always kept), and the record
+is then marked `seen.steps_checked: 1` (also when nothing was taken out), so the check never runs on it again; a new character's
+`seen` is born with the mark. The guest keeps the mark in its runtime and sends it with every later `seen`, so an upload does not
+drop it. A record restored from an older save's commit has no mark and is checked again. Never the host's own character (its
+history is its save; a record under the host's identity is skipped), and a record without the evidence (no core record, a missing
+section) is left as it is and checked the next time. Known limit: a guest who watched a step while its pockets were full, and never
+picked the item up from the ground or the lost and found, gets the scene once more.
+
 ### Registry
 
 The host keeps, derived from the records (the host's own relationships and every stored core record), two maps:
@@ -241,7 +258,7 @@ A progress file is `{ "v": 1, "revision": n, "data": { "v": 1, "uid", "world", "
 | --- | --- |
 | `recipes` | `unlocks`, `created`: item names |
 | `almanac` | `acquired` (item names), `sold` and `killed` (name → count), `legendary` (seasons), `bans` (item names) |
-| `seen` | `tutorials` (names), `scenes` (cutscene names, romance scenes included) |
+| `seen` | `tutorials` (names), `scenes` (cutscene names, romance scenes included), optionally `steps_checked` (1: the record went through the check of the inherited romance steps above) |
 | `cosmetics` | `outfits`, `seen`, `animal_variants`, `animal_cosmetics` (kind → names), `pet_sets`, `pet_skins`, `songs`, `song_overrides`, `dyn_song_overrides`, `bell_sound` |
 | `romance` | `dates`, `history`, `wedding_date`, `proposal_date`, `no_break_ups`, `no_break_up_letters`, `festival_partner`, `festival_day`, `pending_child`, `children`, `met`, `ex`, optionally `facts` (the wedding and family world facts above, name -> value as the game wrote it, a new game's value left out; a fact the record lacks is restored with a new game's value) |
 | `inbox` | `letters`: `{ path, read, items_taken }` |
@@ -364,8 +381,9 @@ Result: reloading a host save, from the same slot or after a crash, brings the w
 These are personal in nature and still **copied from the host's save** into a new guest's game (not carried):
 
 - Villager dialogue counters and date counters that data files write as world facts (`da_<npc>_<date>`, ...).
-- A guest whose character was made before per-player romance keeps the host's romance scenes that were copied into it then (they cannot be
-  told apart from scenes the guest watched); 'New character' gives a clean history.
+- A guest whose character was made before per-player romance keeps the host's heart events and romantic choices that were copied into
+  it then (they cannot be told apart from scenes the guest watched); 'New character' gives a clean history. The three romance steps
+  (engagement tutorial, dating tutorial, family planning dream) are given back once (above).
 - Other saved appearance presets, `last_bed_used`, `save_position`, `active_mist_sight`, transient buffs and `status_effects`.
 - The statistics logs (cooked, caught, harvests, purchases, ...), so log-based achievements start from the host's totals.
 - Date photos.
@@ -423,7 +441,9 @@ record in multi-chunk blobs, and a section that fails to restore. It also needs 
 `python3 tests/test_event_layer.py` to keep passing. `python3 tests/test_romance.py` covers the same villager: two players date and
 marry them (lossy network), a guest marrying the host's spouse changes no host data and no other record, an old `romance_revoke`
 is ignored, rejoin and host restarts (records in any order), a first spouse leaving while the second is away, a new character
-without the host's romance scenes (heart events, and the engagement tutorial, dating tutorial and family planning dream), and the farm
+without the host's romance scenes (heart events, and the engagement tutorial, dating tutorial and family planning dream), an existing
+guest who inherited those three getting them back once with a copy of its record kept, while a guest who watched them (each kind of
+evidence) and the host's own character stay untouched (`test_existing_guest_gets_back_the_romance_steps_it_inherited`), and the farm
 house in `MistriMultiStory.gml`; `python3 tests/mutate_romance.py` breaks those
 rules one at a time. None of this runs the real game.
 
@@ -453,7 +473,11 @@ Use two game installs (or one plus the `tests/test_live_game.py` peer), a host w
    `mistrimulti.progress` on the host lists both under `spouses`. A divorces: the villager stays at the farm (B's spouse). A guest
    marries the host's spouse: the host's game still treats them as its spouse. A new guest of a host who has seen a villager's
    heart events gets those heart events; of a host who is married, gets Elsie's dating tutorial (Inn Menu) once dating, the
-   engagement tutorial (ring recipe) at 10 hearts and the great bird dream (Mystical Feather) once married. The full farm check is
+   engagement tutorial (ring recipe) at 10 hearts and the great bird dream (Mystical Feather) once married. A guest made
+   before the filter knew those three (up to f8d3a28), while the host had seen them: on its first rejoin the host log says
+   "Romance steps inherited from the host taken out of ..." and `players/<id>.progress.json.steps` appears; the guest then gets
+   each step it never had (and keeps any it had: an Inn Menu used, the ring recipe, an engagement); a second rejoin changes
+   nothing. The full farm check is
    in `docs/SYNC-STORY.md`, checklist 23 to 30. Dating or engaged is
    not a spouse (`spouses` stays empty).
 9. **Children / pending child** of a guest survive a rejoin; `report_children_facts` shows the right facts. A guest who gave the
