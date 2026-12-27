@@ -1582,6 +1582,34 @@ def test_guest_load_skips_the_hosts_wedding():
     print("PASS: a guest loading the host's wedding-morning save does not play the host's wedding or birth")
 
 
+def test_guest_load_skips_the_hosts_wedding_photo():
+    """Mist.gml: the end of the wedding scene stores ARI.quest_artifacts "wedding_photo_index", and the scene ends the day, so
+    the host's end-of-day autosave (what a guest loads) holds it. The next wake_up_sequence takes it at the end of its chain
+    (AriUtils.gml:181-188: a wedding photo card of the last DATE_PHOTOS entry into the bag, and its picture popup). A guest who
+    joins on the morning after the host's wedding runs that wake-up on the host's player file (LoadGame.gml:249 builds
+    ARI.quest_artifacts from it), a second after the load and before its own record arrives: it would get the host's wedding
+    photo. On a guest the loader's player file comes without that entry (the guest's own comes with its misc section); the
+    host's own load keeps it."""
+    FILESYSTEMS.clear(); ENGINES.clear()
+    for mode, kept in (("join", False), ("host", True)):
+        node = ProgressNode(5, "epoch0005", World(1, {}).clock, lambda *a: None)
+        node.rt["mode"] = mode
+        path = "C:/saves/game-777-autosave.sav"
+        player = {"name": "Host", "quest_artifacts": {"wedding_photo_index": 4, "festival": {"last_tier": 2}}, "gold": 9}
+        loader = GStruct(save_path=path, vault_id=3, cannot_be_ran=False)
+        loader["load_file"] = lambda name: gml.from_json(json.loads(json.dumps(player if name == "player" else {"date": 131})))
+        node.interp.builtins["Game"] = GStruct(unique_identifier=777, load_state=GStruct(loader=loader))
+        node.call("mistrimulti_progress_game_loaded", node.data({"save_path": path}))
+        got = loader["load_file"]("player")                    # what load_game then reads (LoadGame.gml: files.player)
+        artifacts = make_map(got["quest_artifacts"])           # ARI.quest_artifacts = MapWrap(files.player.quest_artifacts)
+        photo = artifacts["get"]("wedding_photo_index")        # the wake-up's try_take
+        assert (photo is not None) is kept, (mode, dict(artifacts["inner"]))
+        assert artifacts["get"]("festival") == {"last_tier": 2} and got["name"] == "Host" and got["gold"] == 9, \
+            "nothing else of the save changes"
+        assert node.warnings == [], node.warnings[:3]
+    print("PASS: a guest loading the save of the morning after the host's wedding is not given the host's wedding photo")
+
+
 def restart_keep_engine(world, slot):
     game = world.start(slot)
     game.feature = Driver(game)
@@ -1621,6 +1649,7 @@ def main():
     test_restore_failure_is_contained()
     test_missed_wedding_is_held_the_next_day()
     test_guest_load_skips_the_hosts_wedding()
+    test_guest_load_skips_the_hosts_wedding_photo()
     print("ALL PASS")
 
 
