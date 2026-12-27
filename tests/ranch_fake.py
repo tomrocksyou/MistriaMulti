@@ -329,7 +329,8 @@ class Fake:
     def new_animal(self, idx, kind, variant, sex, name, **fields):
         a = G(idx=idx, kind=kind, variant=variant, sex=sex, name=name, heart_points=0, days_old=10, unhappy_days=0,
               has_eaten=False, has_been_pat=False, has_been_outside=False, production_days=0, ate_breeding_treat=False,
-              breeding_with=None, is_incubating=False, cosmetic=None, birthday=5, stable=None, instance=None, is_pet=False)
+              breeding_with=None, is_incubating=False, cosmetic=None, birthday=5, stable=None, instance=None, is_pet=False,
+              festival_tier=None)
         a.update(fields)
         a.prototype = self.animal_protos[kind]
         a.is_baby = lambda: a.days_old < 3
@@ -420,7 +421,7 @@ class Fake:
         a = G(idx=1000000 + len(self.rolls), kind=kind, variant=variant, sex=sex, name="Anon", heart_points=0, days_old=0,
               unhappy_days=0, has_eaten=False, has_been_pat=False, has_been_outside=False, production_days=0,
               ate_breeding_treat=False, breeding_with=None, is_incubating=False, cosmetic=None, birthday=0, stable=None,
-              instance=None, is_pet=False)
+              instance=None, is_pet=False, festival_tier=None)      # Animal.gml: the best Animal Festival prize, saved
         self.rolls.append(a)
         a.prototype = self.animal_protos[kind]
         a.is_baby = lambda: a.days_old < 3

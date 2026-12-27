@@ -56,6 +56,8 @@ MUTATIONS = [
     ("products beyond the pool lost", '''            for (var k = 0; k < array_length(left); k++) lists[l].push(left[k]);''', "", ["test_products_beyond_the_pool"]),
     ("a host pet record without its flag throws", '''        rc.pet_known = rec.pet[$ "u"] == true && rec.pet.p;''', '''        rc.pet_known = rec.pet.u == true && rec.pet.p;''',
      ["test_hostile_input"]),
+    ("the Animal Festival ribbon is not in the animal record", ''', ft: __mistrimulti_ranch_ribbon(a) };''', ''' };''', ["test_animal_festival_ribbon"]),
+    ("a guest's ribbon is not reported", '''            else if (__mistrimulti_ranch_ribbon(a) > (k[$ "ft"] ?? 0)) __mistrimulti_ranch_ask(rc, "ribbon:" + key''', '''            else if (false) __mistrimulti_ranch_ask(rc, "ribbon:" + key''', ["test_animal_festival_ribbon"]),
 ]
 
 original = GML.read_text()

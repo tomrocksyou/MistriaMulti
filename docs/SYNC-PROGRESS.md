@@ -58,7 +58,7 @@ carried yet is, for the guest, a copy of the host's value** (see [Known gaps](#k
 | renown_reward_inventory | personal | progress `misc.renown_rewards` | every player gets the reward of each rank level from their own game, into their own renown chest |
 | pending_renown_entries | personal queue | progress `misc.renown` | this player's own queued gains, drained into the shared total at the day rollover; the "carrier" entries that bring a game up to the total are derived and never stored (`docs/SYNC-RENOWN.md`) |
 | quest_artifacts, crown_cooldown | personal | progress `misc` | per-player quest scores |
-| date_history, date_unlocks, festival_date_partner | personal | progress `romance` | |
+| date_history, date_unlocks, festival_date_partner | personal | progress `romance` | the festival partner (with `festival_day`) only on that festival's day: `Festival.end_day` clears it that night, and while it is set the game offers no other invitation and the shooting-star festival plays the date with that villager. A guest who quit or dropped before that night used to keep it for ever (`test_festival_date_partner_is_for_its_day`) |
 | wedding_date, proposal_date, disable_break_ups(_letters), pending_child, children | personal | progress `romance` | see [Relationships](#relationships-and-romance) |
 | mount | personal | progress `misc.mount` | |
 | has_seen_treasure/ritual/arena_level_today, has_gossiped_today, used_object_today, has_left_house_today | personal, daily | progress `daily` | restored only for the day they were saved on |
@@ -200,7 +200,7 @@ friend (`is_dating`, `is_dating_someone`, `is_partner`, `is_spouse`, `is_best_fr
 also inside "or" groups) is one of them too: `engagement_tutorial` (the only source of the engagement ring recipe scroll),
 `elsie_dating_tutorial` (the Inn Menu and Picnic Set that unlock the first dates) and `great_bird_0` (the only source of the Mystical
 Feather that starts a child) play once (`cutscenes.toml`), so a new character who inherited the host's viewing could never craft a
-ring to propose, nor have a child. The story sync owns the classification and lends it to the progress
+ring to propose, nor have a child. The host's first-time **festival dates** (the `cutscene` of every `npc_date.participants` entry in `festivals.toml`, e.g. `shooting_star_reina`) are left out too: `Festival.room_start` plays that scene only while it is not in the player's history, so a newcomer who invites the same villager would otherwise get the plain date and never its own first one (`test_new_character_without_the_hosts_festival_dates`). The story sync owns the classification and lends it to the progress
 records (`story_new_character_scenes` in the runtime); without it (or if it fails) the whole history is kept as before.
 
 ### Registry
@@ -243,7 +243,7 @@ A progress file is `{ "v": 1, "revision": n, "data": { "v": 1, "uid", "world", "
 | `almanac` | `acquired` (item names), `sold` and `killed` (name → count), `legendary` (seasons), `bans` (item names) |
 | `seen` | `tutorials` (names), `scenes` (cutscene names, romance scenes included) |
 | `cosmetics` | `outfits`, `seen`, `animal_variants`, `animal_cosmetics` (kind → names), `pet_sets`, `pet_skins`, `songs`, `song_overrides`, `dyn_song_overrides`, `bell_sound` |
-| `romance` | `dates`, `history`, `wedding_date`, `proposal_date`, `no_break_ups`, `no_break_up_letters`, `festival_partner`, `pending_child`, `children`, `met`, `ex`, optionally `facts` (the wedding and family world facts above, name -> value as the game wrote it, a new game's value left out; a fact the record lacks is restored with a new game's value) |
+| `romance` | `dates`, `history`, `wedding_date`, `proposal_date`, `no_break_ups`, `no_break_up_letters`, `festival_partner`, `festival_day`, `pending_child`, `children`, `met`, `ex`, optionally `facts` (the wedding and family world facts above, name -> value as the game wrote it, a new game's value left out; a fact the record lacks is restored with a new game's value) |
 | `inbox` | `letters`: `{ path, read, items_taken }` |
 | `quests` | `active` (`name`, `task`, `board`), `done`, `times`, `manual`, `board_read` (non-story quests only) |
 | `counters` | `stats` (name → number), `spoken` (villager → number) |

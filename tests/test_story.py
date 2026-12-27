@@ -793,6 +793,45 @@ def test_npc_in_sight_is_left_alone():
     print("PASS: a villager the player can see is never corrected; it is, once the player looks away")
 
 
+def test_festival_scenes_are_the_players_own():
+    # The festival's own quest (FESTIVALS[i].prototype.associated_quest) is filed under "story" in the game's data, but every game
+    # runs it itself. Its scenes are the viewer's: one player's morning scene must not hand everybody a star brooch, and one
+    # player's shooting-star date (shooting_star_reina gives a cookie) must not pay the others nor mark that date seen for them
+    # (Festival.room_start plays the first-time date only while it is not in the player's history).
+    world = make_world(96, loss=0.05, jitter=30)
+    wait_ready(world)
+    settle(world, 3000)
+    host, g1, g2 = nodes(world)
+    play(world, 1, "festival_morning", 1)          # the guest is out on the farm first
+    play(world, 1, "festival_date", 2)             # and at the summit with its date
+    settle(world, 6000)
+    assert g1.fake.items == {"star_brooch": 1, "star_cookie": 1}, g1.fake.items
+    for n in (host, g2):
+        f = n.fake
+        assert not {"festival_morning", "festival_date"} & set(f.history), (n.slot, f.history)
+        assert f.items == {}, (n.slot, f.items)
+    play(world, 0, "festival_morning", 1)          # the host comes out of the house later: its own brooch, one
+    settle(world, 4000)
+    assert host.fake.items == {"star_brooch": 1}, host.fake.items
+    assert g2.fake.items == {}, g2.fake.items
+    assert_clean(world)
+    print("PASS: a festival's scenes stay with the player who watched them (no brooch or date gift for the others)")
+
+
+def test_new_character_without_the_hosts_festival_dates():
+    # Festival.room_start (shooting star): the first-time date with a villager (the participant's cutscene in festivals.toml,
+    # shooting_star_<npc>) plays only while it is not in the player's history (`scene_seen`); afterwards the plain date. A new
+    # character starts with the host's history: the host's festival dates must not be in it, or the newcomer who invites the same
+    # villager never gets its own first one (several players may romance one villager).
+    world = make_world(97, guests=1, loss=0.0)
+    wait_ready(world)
+    host = nodes(world)[0]
+    names = ["festival_date", "festival_date_hayden", "festival_morning", "fire_seal", "date_beach", "tutorial_intro"]
+    kept = list(host.call("mistrimulti_story_new_character_scenes", A(names)))
+    assert kept == ["festival_morning", "fire_seal", "date_beach", "tutorial_intro"], kept
+    assert_clean(world)
+    print("PASS: a new character does not start with the host's festival dates; the rest of the host's history stays")
+
 def test_festival_flag():
     world = make_world(15, loss=0.05, jitter=30)
     wait_ready(world)

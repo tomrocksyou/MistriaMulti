@@ -1686,6 +1686,33 @@ def test_guest_load_skips_the_hosts_wedding_photo_at_the_next_wake_up():
     print("PASS: a guest loading the host's wedding-night save is not handed the host's wedding photo")
 
 
+def test_festival_date_partner_is_for_its_day():
+    """par_NPC.gml: inviting a villager to a festival sets ARI.festival_date_partner, and Festival.end_day clears it that night.
+    While it is set the game offers no other invitation (`if ARI.festival_date_partner != undefined return false`), and the
+    shooting-star festival plays the date with that villager (Festival.room_start). A guest who leaves before that night has it
+    in its record: back on a later day it could never invite anybody again and would be taken on a date it never asked for."""
+    FILESYSTEMS.clear(); ENGINES.clear()
+    world = make_world(1, guests=1)
+    node = world.games[1].node
+    node.engine.play()                                     # invited bob (festival_date_partner = 1) today
+    node.rt["uid"], node.rt["world_key"] = ALICE, WORLD
+    today = node.engine.calendar["time"]
+    record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
+
+    def restore(day):
+        ENGINES.pop(5, None)
+        other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)      # the guest's game on the host's world copy
+        other.rt["uid"], other.rt["world_key"] = ALICE, WORLD
+        other.engine.calendar["time"] = day
+        other.interp.call("mistrimulti_progress_restore", other.data(record))
+        assert other.warnings == [], other.warnings[:3]
+        return other.engine
+
+    assert restore(today).ari["festival_date_partner"] == 1, "back on the festival day itself: still the player's date"
+    assert restore(today + 1).ari["festival_date_partner"] is None, "a later day: that festival and its date are over"
+    assert restore(today + 112).ari["festival_date_partner"] is None
+    print("PASS: a festival date partner comes back with the record on that festival's day only")
+
 def restart_keep_engine(world, slot):
     game = world.start(slot)
     game.feature = Driver(game)
@@ -1728,6 +1755,7 @@ def main():
     test_guest_load_skips_the_hosts_wedding()
     test_guest_load_skips_the_hosts_wedding_photo()
     test_guest_load_skips_the_hosts_wedding_photo_at_the_next_wake_up()
+    test_festival_date_partner_is_for_its_day()
     print("ALL PASS")
 
 

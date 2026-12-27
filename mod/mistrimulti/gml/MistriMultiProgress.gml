@@ -480,6 +480,7 @@ function mistrimulti_progress_capture_romance() {
         wedding_date: ARI.wedding_date, proposal_date: ARI.proposal_date,
         no_break_ups: ARI.disable_break_ups == true, no_break_up_letters: ARI.disable_break_up_letters == true,
         festival_partner: opt_and_then(ARI.festival_date_partner, npc_id_to_string),
+        festival_day: ARI.festival_date_partner == undefined ? undefined : CALENDAR.time,
         pending_child: pending, children: children, met: met, ex: ex, facts: facts };
 }
 
@@ -488,7 +489,7 @@ function mistrimulti_progress_valid_romance(v) {
         || !mistrimulti_progress_names_valid(v[$ "ex"], 256)) return false;
     if (!mistrimulti_progress_bool_valid(v[$ "no_break_ups"]) || !mistrimulti_progress_bool_valid(v[$ "no_break_up_letters"])) return false;
     // Optional fields may be null or absent.
-    var optional = ["wedding_date", "proposal_date"];
+    var optional = ["wedding_date", "proposal_date", "festival_day"];
     for (var i = 0; i < array_length(optional); i++) {
         if (!is_nullish(v[$ optional[i]]) && !mistrimulti_progress_real_valid(v[$ optional[i]])) return false;
     }
@@ -542,7 +543,11 @@ function mistrimulti_progress_restore_romance(v) {
     mistrimulti_progress_missed_wedding();
     ARI.disable_break_ups = v.no_break_ups;
     ARI.disable_break_up_letters = v.no_break_up_letters;
-    ARI.festival_date_partner = is_nullish(v[$ "festival_partner"]) ? undefined : npcs[$ v.festival_partner];
+    // The festival date is for that festival's day: Festival.end_day clears it that night, and while it is set the game offers no
+    // other invitation and the shooting-star festival plays the date with that villager. A record left before that night (the
+    // player quit or dropped) must not bring it back on a later day.
+    var partner_today = !is_nullish(v[$ "festival_day"]) && v.festival_day == CALENDAR.time;
+    ARI.festival_date_partner = is_nullish(v[$ "festival_partner"]) || !partner_today ? undefined : npcs[$ v.festival_partner];
     var pending = v[$ "pending_child"];
     var utero = undefined;
     if (!is_nullish(pending)) utero = mistrimulti_progress_index_map(Utero.LEN, utero_to_string)[$ pending.utero];

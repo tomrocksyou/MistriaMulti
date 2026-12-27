@@ -114,6 +114,8 @@ QUEST_DEFS = {
 for _i in range(100):                      # a long story: chapters of one task each
     QUEST_DEFS["chapter_%03d" % _i] = dict(cat=STORY, tasks=1)
 FESTIVAL_QUESTS = ["spring_quest", None]
+# festivals.toml npc_date (the shooting star): the cutscene each villager's first festival date plays; the spring one has none.
+FESTIVAL_DATES = {1: G(participants=G(juniper=G(cutscene="festival_date"), hayden=G(cutscene="festival_date_hayden")))}
 
 SCENES = {
     "fire_seal": dict(target=T_MAIN, removals=1, quest_to_progress="dragon", spell=7, mana=40, items=[("sword", 1)], baths=2),
@@ -146,6 +148,12 @@ SCENES.update({
     "fact_true_scene": dict(target=T_MAIN, trigger=True, facts=[("bridge_fixed", True)]),
     # Not a world scene by itself, but a world gate reads it; it also has a trigger.
     "gate_trigger": dict(target=T_GENERAL, trigger=True, items=[("gate_gift", 1)]),
+    # A festival's scenes (cutscenes.toml): they start or advance the festival's own quest, which the game files under "story".
+    # shooting_star_morning: on the farm, repeatable, starts the quest and hands out the star brooch; shooting_star_reina: the
+    # date at the summit, started by Festival.room_start (hand-made trigger), advances the quest and gives a cookie.
+    "festival_morning": dict(target=T_GENERAL, trigger=True, repeat=True, quest_to_start=["spring_quest"], items=[("star_brooch", 1)]),
+    "festival_date": dict(target=T_GENERAL, trigger="manual", quest_to_progress="spring_quest", items=[("star_cookie", 1)]),
+    "festival_date_hayden": dict(target=T_GENERAL, trigger="manual", quest_to_progress="spring_quest"),
 })
 WORLD_SCENES = {"fire_seal", "upgrade_the_saturday_market_plaza", "narrows_secret", "alt_scene", "quest_gate", "dragon_day2",
                 "bridge_vision", "chapter_intro", "night_scene", "manual_scene", "or_scene", "unknown_stage_scene", "repeat_scene",
@@ -686,7 +694,7 @@ class Fake:
             "ARI": f.ari, "MIST": mist, "QUEST_LOG": quest_log, "CUTSCENES": G(contains_key=lambda n: n in SCENES, get=f.scene_struct),
             "QUESTS": G(get=lambda n: f.quest_struct(n) if n in QUEST_DEFS and n not in f.hidden else None,
                         keys=lambda: A([n for n in QUEST_DEFS if n not in f.hidden])), "T2R": t2r,
-            "FESTIVALS": A([G(prototype=G(associated_quest=q)) for q in FESTIVAL_QUESTS]),
+            "FESTIVALS": A([G(prototype=G(associated_quest=q, npc_date=FESTIVAL_DATES.get(i))) for i, q in enumerate(FESTIVAL_QUESTS)]),
             "WORLD_MODS": mods, "REQUIREMENT_ALIASES": aliases, "requirement_is_alias": lambda i: aliases[int(i)] is not None,
             "GRIDS": grids, "trellis_point_location_position": lambda point: G(location_id=TOWN, pos=G(x=40, y=40)),
             "erase_object_node": erase, "trigger_scene_object_removals": f.trigger_removals,

@@ -87,6 +87,7 @@ function __mistrimulti_story_reset(st) {
     st.festq = {};            // quests the calendar runs in every game
     st.gate_scenes = {};      // cutscenes that a world gate reads
     st.gate_facts = {};       // world facts that a world gate reads
+    st.festival_dates = {};   // the first-time festival date cutscenes (festivals.toml npc_date participants)
     st.qmemo = {};
     st.smemo = {};
     st.view = {};             // world scenes applied here but not yet watched here: name -> game day (the fact "mm_view")
@@ -233,7 +234,22 @@ function __mistrimulti_story_data(st) {
         // Heart-gated world content (MistriMultiHeartUnlocks.gml): the facts saying "a player saw that heart event / has those
         // hearts" are world facts. Guarded like the line above: without that file nothing changes.
         try { var hu = mistrimulti_heart_unlocks_prepare(); for (var i = 0; i < array_length(hu); i++) facts[$ hu[i]] = true; } catch (e) {}
+        // The first-time date of a festival (the shooting star's shooting_star_<npc>): Festival.room_start plays it only while it is
+        // not in the player's history. Guarded: without it nothing else changes.
+        var dates = {};
+        try {
+            for (var i = 0; i < FestivalId.LEN; i++) {
+                var npc_date = FESTIVALS[i].prototype[$ "npc_date"];
+                if (!is_struct(npc_date) || !is_struct(npc_date[$ "participants"])) continue;
+                var who = struct_get_names(npc_date.participants);
+                for (var j = 0; j < array_length(who); j++) {
+                    var scene = npc_date.participants[$ who[j]][$ "cutscene"];
+                    if (is_string(scene)) dates[$ scene] = true;
+                }
+            }
+        } catch (e) {}
         st.festq = festq;
+        st.festival_dates = dates;
         st.gate_scenes = scenes;
         st.gate_facts = facts;
         st.data_ok = true;
@@ -269,12 +285,11 @@ function __mistrimulti_story_quest_level_ok(name, level) {
     return quest != undefined && level < quest.tasks.count();
 }
 
-function __mistrimulti_story_quests_in(list) {
+// Does a scene start or advance a story quest of the world? A festival's own quest is filed under "story" by the game but is run by
+// every game itself, so the scenes around it (the morning scene, the placements, the shooting-star dates) are the viewer's.
+function __mistrimulti_story_quests_in(st, list) {
     if (!is_array(list)) return false;
-    for (var i = 0; i < array_length(list); i++) {
-        var quest = QUESTS.get(list[i]);
-        if (quest != undefined && quest.category == QuestCategory.Story) return true;
-    }
+    for (var i = 0; i < array_length(list); i++) if (__mistrimulti_story_quest_world(st, list[i])) return true;
     return false;
 }
 
@@ -301,8 +316,8 @@ function __mistrimulti_story_scene_world(st, name) {
         if (!personal) {
             ok = st.gate_scenes[$ name] == true || c.test_target == SceneTestTarget.MainStory || c.test_target == SceneTestTarget.DragonStory
                 || array_length(c.object_removals) > 0 || c.nuke != undefined
-                || __mistrimulti_story_quests_in(c.quest_to_start)
-                || (is_string(c.quest_to_progress) && __mistrimulti_story_quests_in([c.quest_to_progress]));
+                || __mistrimulti_story_quests_in(st, c.quest_to_start)
+                || (is_string(c.quest_to_progress) && __mistrimulti_story_quests_in(st, [c.quest_to_progress]));
         }
     }
     st.smemo[$ name] = ok;
@@ -1572,12 +1587,14 @@ function __mistrimulti_story_scene_romance(st, name) {
     // unlocks is shared as a fact (MistriMultiHeartUnlocks.gml), as the world classifier above decides.
     if (mistrimulti_story_heart_scene(name)) return true;
     if (st.gate_scenes[$ name] == true) return false;
+    // The host's first date with a villager at a festival: the newcomer who invites the same villager gets their own first one.
+    if (st.festival_dates[$ name] == true) return true;
     var c = CUTSCENES.get(name);
     if (c.romantic_choice_warning == undefined && array_length(c.heart_level_changes) == 0
         && c.test_target != SceneTestTarget.MarriageAndChildren && !__mistrimulti_story_asks_romance(c.requirements, 0)) return false;
     return c.test_target != SceneTestTarget.MainStory && c.test_target != SceneTestTarget.DragonStory
-        && array_length(c.object_removals) == 0 && c.nuke == undefined && !__mistrimulti_story_quests_in(c.quest_to_start)
-        && !(is_string(c.quest_to_progress) && __mistrimulti_story_quests_in([c.quest_to_progress]));
+        && array_length(c.object_removals) == 0 && c.nuke == undefined && !__mistrimulti_story_quests_in(st, c.quest_to_start)
+        && !(is_string(c.quest_to_progress) && __mistrimulti_story_quests_in(st, [c.quest_to_progress]));
 }
 
 // Does a parsed requirement (an array indexed by Requirement) ask about the player's own romance or best friend, itself or in one
