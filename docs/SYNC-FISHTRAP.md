@@ -35,7 +35,7 @@ their trap looks and offers exactly what the host's does. Before the host's stat
 | --- | --- | --- |
 | `{ a: "bait", it }` | `it` must be one of the three baits; the trap must be empty. Sets the globals (time = the host's clock), takes one bait out of the guest's stored record | on `ok`: one bait leaves the inventory **now** (never before) |
 | `{ a: "open", t }` | the trap must hold the bait baited at `t` and be a day old. Rolls the yield once with the host's RNG (`__mistrimulti_ft_roll`, the game's rules), empties the trap, adds the yield to the guest's stored record, keeps it as a parcel for that player | on `ok`: the yield goes into the inventory (`ARI.give_item`, overflow drops at the feet as the game does) |
-| `{ a: "claim", w }` | hands over the parcel of open `w` of this player once | the yield, as above |
+| `{ a: "claim", w }` | hands over the parcel of open `w` of this player once (the player is the identity bound to the slot's verified install, not just the uid its frame names: docs/SECURITY.md) | the yield, as above |
 
 Every result carries the trap's new state (`s`), which every guest applies. One request is in flight per guest (`busy`; after 10 s
 without an answer a new press is allowed, and a late answer is still honoured).

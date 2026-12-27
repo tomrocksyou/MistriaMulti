@@ -247,7 +247,8 @@ function mistrimulti_fishtrap_request(from, data, ctx) {
     if (ARI == undefined) return false; // the host's world is not loaded yet: retried later
     var ft = __mistrimulti_ft();
     var peer = r.peers[from];
-    if (from == r.id || !is_struct(peer) || peer[$ "active"] != true || !is_string(peer[$ "uid"])) {
+    var uid = mistrimulti_peer_uid(from);       // the identity bound to this install, not just the one its frame names
+    if (from == r.id || !is_struct(peer) || peer[$ "active"] != true || !is_string(uid)) {
         return { ok: false, why: "away", s: __mistrimulti_ft_state() };
     }
     var a = data.a;
@@ -273,14 +274,14 @@ function mistrimulti_fishtrap_request(from, data, ctx) {
         FISH_TRAP_TIMESTAMP = undefined;
         FISH_TRAP_RARITY = undefined;
         __mistrimulti_ft_record(from, y, 1);
-        ft.parcels[$ peer.uid] = { w: ctx.id, y: y };
+        ft.parcels[$ uid] = { w: ctx.id, y: y };
         ft.opened++;
         return { ok: true, a: a, y: y, s: __mistrimulti_ft_state() };
     }
     if (a == "claim") {
-        var parcel = ft.parcels[$ peer.uid];
+        var parcel = ft.parcels[$ uid];
         if (!is_struct(parcel) || !is_string(data[$ "w"]) || parcel.w != data.w) return { ok: false, why: "gone", a: a };
-        struct_remove(ft.parcels, peer.uid);
+        struct_remove(ft.parcels, uid);
         return { ok: true, a: a, y: parcel.y };
     }
     return { ok: false, why: "bad" };
