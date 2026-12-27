@@ -132,7 +132,10 @@ slot. When a guest sends `profile_request` with a uid, `MistriMultiTrust.gml` de
 
 The host presses **F7** to approve the oldest open request (the binding moves to the new fingerprint and the guest
 receives its record at once) or **Shift+F7** to refuse and ban that install. Uploads of a record are stored only while the
-slot still reports the fingerprint the uid is bound to. Bindings live in `mod_data/mistrimulti/trust.json`
+slot still reports the fingerprint the uid is bound to. The same holds for what is kept per identity outside the records:
+taking a request from the town board (the ledger and the taker's stored quest log) and claiming a gift meant for one player use
+the uid a guest's frame names only while it is bound to that slot's verified install (`mistrimulti_peer_uid`); otherwise the
+claim is refused. Bindings live in `mod_data/mistrimulti/trust.json`
 (`{"v":1,"bound":{uid:{fp,name}},"denied":[...]}`). Limits: 4 identities per install, 256 bindings, 8 open approvals.
 
 A guest also remembers the host's fingerprint per hosted world (`known_hosts.json`). If a different host answers for the
@@ -191,6 +194,7 @@ in user space can.
 | The TCP world server and the discovery responder read fixed-size requests only | `linux/launcher.asm`, `launcher/launcher.asm` | Existing tests (`fuzz`, `world server`, `discovery`) cover malformed requests. **Not changed:** the world server serves one connection at a time, so a client that connects and stalls can delay discovery and downloads (never game traffic) for the read timeout (3 s per read) | existing launcher tests |
 | **The world download (TCP 7775) sent the saved world to anyone who connected**, whatever the room password | `world_serve` in both launchers | The server runs a challenge and response first and sends nothing, not even "no world yet", to a client that cannot prove a join session's key (below). Old unauthenticated requests are refused at once | `tests/worldserver_cases.py` via `test_world_server` (both launchers), `test_world` / `test_world_linux` (both clients), `test_trust` `test_world_key*` (helpers), `test_menu` (end to end) |
 | **A guest's frame could name the instance shown for it.** The game keeps its own fields (`ghost`, the character instance it made; `look`, from validated "look" events) in the struct read from `rx_<slot>.json`, and on a player's first frame or a new epoch the frame's own `ghost` and `look` were kept. A number as `ghost` was destroyed by `mistrimulti_hide_peer` (an instance id, or an object index: every instance of that object, the host's own player included); a malformed `look` made the game's `player_animation_assets_deserialize` throw inside the bridge tick, which then skipped every later player, the event layer, every feature and the frame (every tick, with a new epoch in each frame). Every game reads every guest's frame, so one guest did it to everybody | `mistrimulti_read_peers` | Both fields come only from this game's previous record of that player, never from the frame | `test_peer_ghost.py` `test_a_frame_never_names_the_character_instance_or_its_look` |
+| **A guest could act under another player's identity outside the records.** The record handshake checks the binding, but the request board and gifts used the uid the guest's frame names: naming another player's uid took a board request into that player's stored quest log and the world's ledger (they found a request they never accepted when they next loaded), and picked up a gift meant for that player | `mistrimulti_requests_take_request`, `mistrimulti_drops_claim_request` | `mistrimulti_peer_uid` (MistriMultiIdentity.gml): the frame's uid counts only while it is bound to the slot's verified install | `test_request_board.py` `test_claim_in_another_players_name`, `test_containers.py` `test_gift_is_not_claimed_under_another_identity` |
 
 ## Setting the password
 

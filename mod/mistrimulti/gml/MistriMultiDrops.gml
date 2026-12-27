@@ -401,7 +401,7 @@ function mistrimulti_drops_claim_request(player, data, ctx) {
             || !is_real(peer[$ "x"]) || !is_real(peer[$ "y"]) || point_distance(peer.x, peer.y, e.x, e.y) > MISTRIMULTI_DR_REACH) {
             return { ok: false, id: data.id, why: "away" };
         }
-        uid = peer[$ "uid"];
+        uid = mistrimulti_peer_uid(player);     // the identity bound to this install, not just the one its frame names
     }
     if (e.f != "" && e.f != uid) return { ok: false, id: data.id, why: "locked" };
     __mistrimulti_dr_remove(dr, data.id);
