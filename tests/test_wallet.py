@@ -100,7 +100,7 @@ class WalletNode(ContainerNode):
             "string": lambda v: str(v) if isinstance(v, (int, str)) else gml.gml_string(v),
             "ANCHOR": gml.GStruct(get_menu=lambda kind: gml.GStruct(kind=kind) if kind == MENU_EOD and self.eod_open else None,
                                   wrap_for_local=lambda s: s),
-            "Menu": gml.GStruct(Storage=1, Eod=MENU_EOD), "item_id_to_string": lambda i: NAMES[int(i)],
+            "Menu": gml.GStruct(Storage=1, Crafting=2, Eod=MENU_EOD), "item_id_to_string": lambda i: NAMES[int(i)],
         })
         return out
 
