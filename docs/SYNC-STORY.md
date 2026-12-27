@@ -239,6 +239,16 @@ letter with a purse; the host's copy pays it, a guest's copy holds a purse of 0 
 and a second start would restart it) and the player has it neither active nor finished, so a step that opens a personal errand
 opens it for everybody once. A message ("Story reward: ...") is shown once per pass in which something was paid.
 
+**The Dragonsworn Tablet's recipes.** Its last step is not handed in to a villager: the player reads the tablet
+(`obj_seal_tablet.gml`, `Seal.Final`), which progresses and completes `the_dragonsworn_tablet`, starts `breaking_the_final_seal` and,
+in the conversation's callback, unlocks the four Dragon Forge recipes (`DragonForgedFang`, `Horn`, `Core`, `Powder`) that the next
+step needs ("Craft the necessary items at the Dragon Forge and offer them", `quests/story_quests.toml`). These are not quest rewards,
+and the tablet can only be read while the quest is at stage 0 or 2, so a player brought up to the finished quest could never learn
+them: only the reader could finish the story. Paying "done" of `the_dragonsworn_tablet` therefore also unlocks those recipes
+(`ARI.unlock_recipe`, with the game's "new recipe" popup) for every recipe the player does not know yet. The reader's own game pays
+nothing (its own step), so nobody sees a popup twice. A new character who joins after the step is not owed it, like any other step
+(`test_story.py`, `test_dragonsworn_tablet_recipes_for_everybody`).
+
 **World scenes** need no ledger: the scene history *is* one (it is saved in the progress record, `seen.scenes`). When a world scene
 reaches a game that did not play it, `mistrimulti_story_apply_scene` adds it to the history and, in the same call, gives its
 `given_items` (through the game's `mist_give_items_after_scene`, to the bed if the pockets are full) and its `baths`. A scene watched
