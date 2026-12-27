@@ -100,6 +100,10 @@ def test_rain_spell():
     g2.weather["under_spell"] = True                           # cast in the town: it rains there, the farm is not watered
     world.run(6000)
     assert not any(wet(host)) and not any(wet(g1)), "a rain spell in the town watered the farm"
+    g2.call("mistrimulti_event_request", "terrain_rain", {})    # a forged one: guest 2 is not on the farm
+    g2.call("mistrimulti_event_request", "terrain_rain", {"l": 7})
+    world.run(6000)
+    assert not any(wet(host)) and not any(wet(g1)), "the host rained on the farm for a guest who is not there"
     check_clean(world)
     print("PASS: a rain spell on the farm, by a guest or the host, waters every player's farm; one cast elsewhere does not")
 
