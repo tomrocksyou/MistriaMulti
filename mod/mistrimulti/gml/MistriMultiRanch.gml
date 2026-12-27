@@ -852,10 +852,11 @@ function __mistrimulti_ranch_do_pet(rc, d) {
     return { ok: true };
 }
 
-// The same test the game's interaction uses (animal_feed of the right size, or anything edible).
-function __mistrimulti_ranch_can_eat(a, proto) {
+// The same test the game's interaction uses (animal_feed of the right size, or anything edible). dishes: the feeder has Currency of
+// Care III, which lets cooked dishes be fed.
+function __mistrimulti_ranch_can_eat(a, proto, dishes) {
     if (proto.soulbind != undefined) return false;
-    if (proto.recipe != undefined && !proto.tags.contains("animal_feed")) return false;
+    if (!dishes && proto.recipe != undefined && !proto.tags.contains("animal_feed")) return false;
     if (proto.edible || proto.tags.contains("animals_can_eat")) return true;
     return proto.animal_feed != undefined && proto.animal_feed.animal_size == a.prototype.core.size;
 }
@@ -871,7 +872,7 @@ function __mistrimulti_ranch_do_feed(rc, d) {
         if (proto.pet_treat == undefined || !proto.pet_treat.pet_kinds[a.pet_kind()]) return __mistrimulti_ranch_no("refused");
         __mistrimulti_ranch_hearts(a, ANIMAL_HEART_POINTS.base_value + ANIMAL_HEART_POINTS.feed[proto.pet_treat.tier]);
     } else {
-        if (d.it == a.prototype.breeding.treat || !__mistrimulti_ranch_can_eat(a, proto)) return __mistrimulti_ranch_no("refused");
+        if (d.it == a.prototype.breeding.treat || !__mistrimulti_ranch_can_eat(a, proto, d[$ "c3"] == true)) return __mistrimulti_ranch_no("refused");
         __mistrimulti_ranch_hearts(a, item_heart_value_for_animal(proto));
         res.xp = true;
     }
@@ -1383,7 +1384,9 @@ function __mistrimulti_ranch_press_feed(rc, subject) {
     var item = ARI.held_item();
     if (!is_struct(me) || item == undefined) return undefined;
     var treat = !__mistrimulti_ranch_is_pet(me) && item.item_id == me.prototype.breeding.treat;
-    __mistrimulti_ranch_ask_paid(rc, { a: treat ? "treat" : "feed", i: me.idx, it: item.item_id }, {});
+    var data = { a: treat ? "treat" : "feed", i: me.idx, it: item.item_id };
+    if (ARI.perk_active(Perk.CurrencyOfCareThree)) data.c3 = true;      // this player may feed cooked dishes
+    __mistrimulti_ranch_ask_paid(rc, data, {});
     return false;
 }
 
