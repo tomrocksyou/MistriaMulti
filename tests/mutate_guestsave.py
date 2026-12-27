@@ -74,6 +74,13 @@ MUTATIONS = [
     ("no overnight mana point", D, '''        ARI.mana_current = int64(min(ARI.mana_current + 1, ARI.mana_max));''', '''''', ["test_player_record.py"]),
     ("the overnight mana point passes the maximum", D, '''int64(min(ARI.mana_current + 1, ARI.mana_max))''', '''int64(ARI.mana_current + 1)''',
      ["test_player_record.py"]),
+    ("the 1.0.9 tallies keep the host's essence and kills", P, '''    if (is_struct(tallies)) {
+        tallies.gross_essence''', '''    if (false) {
+        tallies.gross_essence''', ["test_progress.py", "test_counters_are_the_achievement_tallies"]),
+    ("the 1.0.9 tallies keep the host's kills", P, '''        tallies.enemies_killed = GAME_STATS.enemies_killed;
+''', '''''', ["test_progress.py", "test_counters_are_the_achievement_tallies"]),
+    ("a game without tallies (1.0.8) cannot restore the counters", P, '''var tallies = global[$ "__tallies"];''',
+     '''var tallies = global.__tallies;''', ["test_progress.py", "test_counters_are_the_achievement_tallies"]),
     ("the progress record ignores the menus", P, '''    if (mistrimulti_player_items_unsettled()) return false;''', '''''', ["test_player_record.py"]),
     ("any menu flushes", G, ''' || ctx[$ "kind"] != Menu.Settings) return;''', ''') return;''', ["test_final_flush_on_quit_and_return"]),
     ("settings menu does not flush", G, '''        __mistrimulti_guestsave().export_now = true;

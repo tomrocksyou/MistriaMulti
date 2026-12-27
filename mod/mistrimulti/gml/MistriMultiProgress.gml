@@ -817,6 +817,13 @@ function mistrimulti_progress_restore_counters(v) {
     for (var i = 0; i < array_length(names); i++) GAME_STATS[$ names[i]] = v.stats[$ names[i]] ?? 0;
     GAME_STATS.npcs_spoken_to = {};
     for (var i = 0; i < NpcId.LEN; i++) GAME_STATS.npcs_spoken_to[$ npc_id_to_string(i)] = v.spoken[$ npc_id_to_string(i)] ?? 0;
+    // Since 1.0.9 the achievement and quest checks read these two from TALLIES (`#macro TALLIES global.__tallies`, saved apart
+    // and loaded with the world, so a guest's game has the host's), which the game counts along with GAME_STATS. 1.0.8 has none.
+    var tallies = global[$ "__tallies"];
+    if (is_struct(tallies)) {
+        tallies.gross_essence = GAME_STATS.gross_essence;
+        tallies.enemies_killed = GAME_STATS.enemies_killed;
+    }
 }
 
 // ---- everything else that is personal -----------------------------------------------------------------------------------------
