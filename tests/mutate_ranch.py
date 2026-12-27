@@ -21,9 +21,18 @@ MUTATIONS = [
         else if''', '''        if (p.a == "sell") ARI.modify_gold(0);
         else if''', ["test_adopt_and_sell"]),
     ("no refund of a purchase", '''        else if (is_struct(p[$ "give"])) __mistrimulti_ranch_give(p.give);''', '''        else if (false) __mistrimulti_ranch_give(p.give);''', ["test_expansion_race"]),
-    ("feed not vetoed", '''    __mistrimulti_ranch_ask_paid(rc, { a: treat ? "treat" : "feed", i: me.idx, it: item.item_id }, {});
-    return false;''', '''    __mistrimulti_ranch_ask_paid(rc, { a: treat ? "treat" : "feed", i: me.idx, it: item.item_id }, {});
+    ("feed not vetoed", '''    __mistrimulti_ranch_ask_paid(rc, data, {});
+    return false;''', '''    __mistrimulti_ranch_ask_paid(rc, data, {});
     return undefined;''', ["test_feed_pays_once"]),
+    ("no beads for a guest's hand feed", '''    if (p.a == "feed") __mistrimulti_ranch_feed_beads(p.d);''', "", ["test_hand_feed_beads"]),
+    ("dishes refused whatever the perk", '''    if (!dishes && proto.recipe != undefined''', '''    if (proto.recipe != undefined''', ["test_dish_fed_with_currency_of_care_three"]),
+    ("buyer's Welcome Home not sent", '''    var wh = ARI.perk_active(Perk.WelcomeHomeTwo) ? 2 : (ARI.perk_active(Perk.WelcomeHome) ? 1 : 0);''', '''    var wh = 0;''',
+     ["test_adopted_with_welcome_home"]),
+    ("pet rename not reported", '''        __mistrimulti_ranch_ask(rc, "rename:-1", { a: "rename", i: PET_ID, n: PET.name }, {});''', "", ["test_pet_renamed_by_a_guest"]),
+    ("cosmetic not reported", '''            else if ((a.cosmetic ?? "") != k.c) __mistrimulti_ranch_ask(rc, "look:" + key, { a: "look", i: a.idx, c: a.cosmetic ?? "" }, {});''', "",
+     ["test_cosmetic_set_by_a_guest"]),
+    ("refused cosmetic kept", '''        else if (p.a == "look" && result[$ "why"] != "not_in_world") __mistrimulti_ranch_look_back(rc, p.d.i);''',
+     '''        else if (false) __mistrimulti_ranch_look_back(rc, p.d.i);''', ["test_cosmetic_set_by_a_guest"]),
     ("unresolved sale ignored", '''        if (struct_exists(rc.known, string(u.i))) {
             ARI.modify_gold(-u.g);''', '''        if (false) {
             ARI.modify_gold(-u.g);''', ["test_sale_with_lost_answer"]),

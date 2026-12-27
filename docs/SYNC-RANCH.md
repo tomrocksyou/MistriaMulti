@@ -186,6 +186,8 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
 * Finishing a building is the host's job (a guest is told to ask); its materials sit in a turn-in box that is a container.
   A finished building's interior (greenhouse crops and water, furniture, chests) is shared by the features in
   `docs/SYNC-BUILDINGS.md`.
+* The pet's look (variant, cosmetic) and its job are not in the world record: each game keeps its own, and a job's finds are
+  made by every game's own pet (each player gets them). A cosmetic changed on an animal in the daycare is not reported.
 * Babies are named in the popup of whoever sleeps; the host's name wins. Animals standing outside at night are judged by the
   host's copy.
 * A treat-fed animal a guest puts in the daycare drops its treat in that guest's own game (the game's menu does it, as for a
@@ -235,8 +237,10 @@ network (5 to 20 % loss, duplicates, jitter) with one host and two guests. The t
 rejoin, a guest away for 14 s, host restart (an unanswered feed, an unanswered sale, placements of the lost session),
 payment exactly once under loss and duplication and under races (feed, adoption, sale, expansion, house upgrade,
 placement on one tile, a machine), refusals that cost nothing, products pooled/collected once/kept across a save, pet, treat
-and pairing, manger arrays edited in place, floors and wallpapers with the old covering returned, blueprint to building,
+and pairing, the beads of a hand feed and the guest's own perks (Currency of Care III dishes, Welcome Home), the pet renamed
+and an animal dressed by a guest, manger arrays edited in place, floors and wallpapers with the old covering returned, blueprint to building,
 room rules, the single-player no-op, and hostile requests and records (about forty malformed requests, bad and forged
-state: no change and no exception). `python3 tests/mutate_ranch.py` breaks twelve rules of the GML in turn (charge twice,
-no refund, no veto, no price check, no room check, ...) and requires the tests to notice each one.
+state: no change and no exception). `python3 tests/mutate_ranch.py` breaks twenty rules of the GML in turn (charge twice,
+no refund, no veto, no price check, no room check, no beads, the guest's perks ignored, a rename or a cosmetic not reported, ...)
+and requires the tests to notice each one.
 What the tests cannot show is the real game: everything they run against is the faked part.
