@@ -336,14 +336,8 @@ function mistrimulti_seals_request(from, data, ctx) {
         sl.stats.rejected++;
         return { ok: false, why: "bad", st: __mistrimulti_seals_publish_state(sl) };
     }
-    var peer = r.peers[from];
-    var uid = is_struct(peer) ? peer[$ "uid"] : undefined;
-    // The uid in a snapshot is only a claim: offers are remembered per player, so not in the name of a player the slot's
-    // verified install is not bound to (MistriMultiTrust.gml).
-    var bound = r[$ "trust_bound"];
-    if (!is_string(uid) || uid == "" || (bound != undefined && !bound(from, uid))) {
-        return { ok: false, why: "bad", st: __mistrimulti_seals_publish_state(sl) };
-    }
+    var uid = mistrimulti_peer_uid(from);       // the identity bound to this install, not just the one its frame names
+    if (!is_string(uid) || uid == "") return { ok: false, why: "bad", st: __mistrimulti_seals_publish_state(sl) };
     var s = data.s;
     var info = __mistrimulti_seals_info(sl, s);
     var recipe = __mistrimulti_seals_recipe(info);

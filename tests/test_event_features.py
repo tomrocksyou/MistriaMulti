@@ -104,7 +104,9 @@ class FeatureNode(GmlNode):
 
     def make_npc(self, i):
         npc = gml.GStruct(id=i, heart_points=0)
-        npc["heart_level"] = lambda: min(int(npc["heart_points"] // 100), 10)
+        # Npc.heart_level: the level of the points (NaN points give a NaN level, as in GameMaker).
+        npc["heart_level"] = lambda: npc["heart_points"] if npc["heart_points"] != npc["heart_points"] \
+            else min(int(npc["heart_points"] // 100), 10)
         npc["report_hearts"] = lambda: self.reports.append(i)
         return npc
 
@@ -1224,6 +1226,28 @@ def test_shared_hearts_set_directly():
     print("PASS: shared hearts: a value a guest's game sets directly reaches everyone")
 
 
+def test_shared_hearts_refuse_nan():
+    """A hostile guest's heart_add naming NaN (a JSON reader takes it as a number, is_real says yes, and with IEEE rules it is
+    never below nor above a range). Found by reading mistrimulti_hearts_request: `s <= 0 || s > 100000000` and
+    `a <= 0 || a > MISTRIMULTI_HEARTS_MAX_ADD` let it through: the host's villager got NaN heart points, which the host's save
+    keeps and every later "hearts" event carries to the guests (whose check is written the same way)."""
+    world = World(34, {i: FeatureNode for i in range(2)}, loss=0.0, jitter=10)
+    for game in world.games.values():
+        game.feature = HeartsDriver(game, {"v": 1, "hearts": "shared"})
+    host, guest = (world.games[i].node for i in range(2))
+    world.run(3000)
+    gain(host, 1, 100)
+    world.run(2000)
+    before = hearts(host)
+    assert hearts(guest) == before, (hearts(guest), before)
+    # The frame a modified client sends is any JSON text: the host's json_parse turns NaN into a number.
+    for bad in ('{"n": 1, "s": NaN}', '{"n": 1, "a": NaN}', '{"n": NaN, "a": 5}'):
+        host.call("mistrimulti_hearts_request", 1, gml.from_json(json.loads(bad)), gml.GStruct(kind="heart_add", id="x", from_=1))
+    world.run(2000)
+    assert hearts(host) == before and hearts(guest) == before, (hearts(host), hearts(guest), before)
+    print("PASS: shared hearts: a heart request naming NaN changes nobody's hearts")
+
+
 def test_own_hearts():
     world = World(32, {i: FeatureNode for i in range(2)}, loss=0.05, jitter=40)
     for game in world.games.values():
@@ -1258,4 +1282,5 @@ if __name__ == "__main__":
     test_shared_hearts()
     test_shared_hearts_like_the_game()
     test_shared_hearts_set_directly()
+    test_shared_hearts_refuse_nan()
     test_own_hearts()

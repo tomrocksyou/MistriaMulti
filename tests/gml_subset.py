@@ -573,6 +573,8 @@ def number(value, what):
 
 def to_int(value, what):
     v = number(value, what)
+    if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+        raise GmlError(f"{what}: {gml_string(v)} is not a whole number (an index or count out of range in GameMaker)")
     return int(round(v)) if isinstance(v, float) else v
 
 
@@ -1126,7 +1128,7 @@ class Interpreter:
             "is_int64": lambda v: isinstance(v, Int64), "int64": lambda v: Int64(math.floor(number(v, "int64"))),
             "real": lambda v: int(v) if isinstance(v, Int64) else number(v, "real"),
             "struct_exists": struct_exists, "struct_remove": struct_remove, "struct_get_names": struct_get_names,
-            "floor": lambda v: math.floor(number(v, "floor")), "min": lambda *v: min(number(x, "min") for x in v),
+            "floor": lambda v: (lambda x: x if isinstance(x, float) and not math.isfinite(x) else math.floor(x))(number(v, "floor")), "min": lambda *v: min(number(x, "min") for x in v),
             "max": lambda *v: max(number(x, "max") for x in v),
             "buffer_create": buffer_create, "buffer_write": buffer_write, "buffer_seek": buffer_seek,
             "buffer_read": buffer_read, "buffer_delete": no_op,

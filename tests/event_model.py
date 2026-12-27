@@ -441,8 +441,14 @@ class EventLayer:
             ev.req_order.remove(stream)
         ev.req_order.append(stream)
         if len(ev.req_order) > REQ_STREAMS:
-            del ev.req[ev.req_order[0]]
-            del ev.req_order[0]
+            # The least recently active stream that is nobody's current one goes: a guest announcing stream after stream must
+            # not push out the record of a player who is away and will re-send what was already applied.
+            drop = 0
+            while drop < len(ev.req_order) - 1 and (ev.req_order[drop] == ev.stream
+                                                    or any(rx.s == ev.req_order[drop] for rx in ev.rx)):
+                drop += 1
+            del ev.req[ev.req_order[drop]]
+            del ev.req_order[drop]
         size = byte_length(stringify(result))
         rec.high = n
         rec.results[rid] = result
@@ -616,16 +622,18 @@ class EventLayer:
                     ev.ack_at[p] = r.ticks
                     ev.ack_seen[p] = ack
                 continue
-            # The count runs only while this peer is the one holding the queue back: nobody this game waits for is
-            # further behind, and on a guest the host (never set aside) is ahead of it. Waiting behind a slower peer,
-            # or seeing every ACK stand still because this game's own link is bad, is not hanging.
+            # Progress is having caught up with everything queued at the last progress: an ACK that only moves (back and
+            # forth, or one event at a time) would hold every event, and the whole queue, for good. The count runs only while
+            # this peer is the one holding the queue back: nobody this game waits for is further behind, and on a guest the
+            # host (never set aside) is ahead of it. Waiting behind a slower peer, or seeing every ACK stand still because this
+            # game's own link is bad, is not hanging.
             low = ev.next - 1
             for k in range(MAX_PLAYERS):
                 if k != p and self._ev_live(k):
                     low = min(low, self._ev_ack_of(k))
             holding = ack <= low and (r.id == 0 or ack < self._ev_ack_of(0))
-            if ack != ev.ack_seen[p] or ack >= ev.next - 1 or not holding:
-                ev.ack_seen[p] = ack
+            if ack >= ev.ack_seen[p] or not holding:
+                ev.ack_seen[p] = ev.next - 1
                 ev.ack_at[p] = r.ticks
                 continue
             if r.ticks - ev.ack_at[p] < STALL_TICKS:

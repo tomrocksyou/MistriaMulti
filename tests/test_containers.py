@@ -291,6 +291,21 @@ class ContainerNode(FeatureNode):
         self.ari_struct["held_item_index"] = index
 
 
+class TrustedContainerNode(ContainerNode):
+    """ContainerNode with the host's identity binding (MistriMultiTrust.gml): bridge/auth_<slot>.json names the install the
+    helper verified for each slot, and trust.json binds each identity to one install."""
+    extra_files = ContainerNode.extra_files + ("MistriMultiTrust.gml",)
+
+    def builtins(self):
+        out = super().builtins()
+        self.files = {}
+        out.update({"file_exists": lambda p: p in self.files,
+                    "try_read_json_file": lambda p: gml.from_json(json.loads(self.files[p])) if p in self.files else None,
+                    "mistrimulti_data_dir": lambda: "mod", "save_text_file": lambda p, t: self.files.__setitem__(p, t),
+                    "file_rename": lambda a, b: self.files.__setitem__(b, self.files.pop(a)), "mmapi_log_info": lambda *a: None})
+        return out
+
+
 class Driver:
     """What MistriMultiBoot.gml's tick does for these features, plus the peer fields the host validates."""
 
@@ -313,9 +328,9 @@ class Driver:
         node.game_step()
 
 
-def make_world(seed, guests=2, chests=None, inside=None, **faults):
+def make_world(seed, guests=2, chests=None, inside=None, node=ContainerNode, **faults):
     """chests: {(x, y): {slot: (name, count)}}, the same on every game; inside: the same for chests in a barn. Returns the world."""
-    world = World(seed, {i: ContainerNode for i in range(guests + 1)}, **faults)
+    world = World(seed, {i: node for i in range(guests + 1)}, **faults)
     for game in world.games.values():
         game.feature = Driver(game)
         for xy, contents in (chests or {}).items():
@@ -1330,6 +1345,39 @@ def test_record_edits_need_the_bound_install():
     print("PASS: a slot whose install is not bound to the player its snapshot names does not edit that player's stored record")
 
 
+def test_gift_is_not_claimed_under_another_identity():
+    """A gift waits as an item only its recipient may claim, and the recipient is named by identity (uid). A guest's frame names
+    its identity, but that is only a claim: the host binds each identity to the install the helper verified (docs/SECURITY.md,
+    "Identity binding"). A third player whose frames named the recipient's identity picked the gift up."""
+    world = make_world(111, guests=3, node=TrustedContainerNode, jitter=20, loss=0.05)
+    host, g1, g2, g3 = (world.games[i].node for i in range(4))
+    host.rt["bridge"] = "bridge"
+    host.interp.call("mistrimulti_trust_initialize")
+    for slot in (1, 2, 3):                                  # each identity is bound to its own verified install
+        fp = "abc"[slot - 1] * 32
+        host.files["bridge/auth_%d.json" % slot] = json.dumps({"fp": fp, "gen": 1, "state": 1, "reject": 0})
+        host.rt["trust"]["bound"]["uid-%d" % slot] = gml.GStruct(fp=fp, name="")
+    g3.rt["uid"] = g2.rt["uid"]                             # g3's frames name g2's identity
+    settle(world, 4000)
+    g1.player.slots[0]["add"](make_item("potion"), 4)
+    store_record(world, 1, {"potion": 4})
+    world.games[2].feature.x, world.games[2].feature.y = 100, 80
+    world.run(1500)
+    assert g1.interp.call("mistrimulti_drops_give", 2) is True
+    settle(world, 4000)
+    assert table_units(world, "potion") == 4
+    g3.chase(next(iter(g3.instances.values())))
+    settle(world, 4000)
+    assert g3.player.total("potion") == 0 and table_units(world, "potion") == 4, (
+        "a gift was claimed under another player's identity", g3.player.total("potion"), table_units(world, "potion"))
+    g2.chase(next(iter(g2.instances.values())))
+    settle(world, 4000)
+    assert g2.player.total("potion") == 4 and table_units(world, "potion") == 0
+    conserved(world, "potion", 4, "gift identity")
+    clean(world, "gift identity")
+    print("PASS: a gift is claimed only by its recipient's verified install, not by a guest naming the recipient's identity")
+
+
 def test_shipping_bins_are_shared():
     # Bins are host-owned like chests: any player puts items in or takes them back. At the end of the day the HOST sells
     # them once (the proceeds go to the shared wallet, tests/test_wallet.py); a guest's own sale of its copy pays nothing.
@@ -1554,6 +1602,7 @@ def main():
     test_gift()
     test_gift_needs_the_bound_install()
     test_record_edits_need_the_bound_install()
+    test_gift_is_not_claimed_under_another_identity()
     test_shipping_bins_are_shared()
     test_machine_contents_are_shared()
     test_terrarium_contents_are_shared()

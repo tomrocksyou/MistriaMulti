@@ -410,8 +410,16 @@ function __mistrimulti_ev_remember(stream, n, rid, result) {
     }
     array_push(ev.req_order, stream);
     if (array_length(ev.req_order) > MISTRIMULTI_EV_REQ_STREAMS) {
-        struct_remove(ev.req, ev.req_order[0]);
-        array_delete(ev.req_order, 0, 1);
+        // The least recently active stream that is nobody's current one goes: a guest announcing stream after stream must not
+        // push out the record of a player who is away and will re-send what was already applied.
+        var drop = 0;
+        for (; drop < array_length(ev.req_order) - 1; drop++) {
+            var current = ev.req_order[drop] == ev.stream;
+            for (var p = 0; p < 8 && !current; p++) current = ev.rx[p].s == ev.req_order[drop];
+            if (!current) break;
+        }
+        struct_remove(ev.req, ev.req_order[drop]);
+        array_delete(ev.req_order, drop, 1);
     }
     var size = string_byte_length(json_stringify(result));
     rec.high = n;
@@ -599,16 +607,18 @@ function __mistrimulti_ev_lag() {
             }
             continue;
         }
-        // The count runs only while this peer is the one holding the queue back: nobody this game waits for is
-        // further behind, and on a guest the host (never set aside) is ahead of it. Waiting behind a slower peer,
-        // or seeing every ACK stand still because this game's own link is bad, is not hanging.
+        // Progress is having caught up with everything queued at the last progress: an ACK that only moves (back and forth, or
+        // one event at a time) would hold every event, and the whole queue, for good. The count runs only while this peer is the
+        // one holding the queue back: nobody this game waits for is further behind, and on a guest the host (never set aside) is
+        // ahead of it. Waiting behind a slower peer, or seeing every ACK stand still because this game's own link is bad, is not
+        // hanging.
         var low = ev.next - 1;
         for (var k = 0; k < 8; k++) {
             if (k != p && __mistrimulti_ev_live(k)) low = min(low, __mistrimulti_ev_ack_of(k));
         }
         var holding = ack <= low && (r.id == 0 || ack < __mistrimulti_ev_ack_of(0));
-        if (ack != ev.ack_seen[p] || ack >= ev.next - 1 || !holding) {
-            ev.ack_seen[p] = ack;
+        if (ack >= ev.ack_seen[p] || !holding) {
+            ev.ack_seen[p] = ev.next - 1;
             ev.ack_at[p] = r.ticks;
             continue;
         }

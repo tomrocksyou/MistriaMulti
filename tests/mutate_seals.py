@@ -42,8 +42,9 @@ MUTATIONS = [
      ["test_guest_held_until_synced"]),
     ("guests never mirror the host", "    if (sl.known == \"\") return;\n    var want", "    return;\n    var want",
      ["test_guest_offer_applied_once"]),
-    ("an offer in another player's name", "    if (!is_string(uid) || uid == \"\" || (bound != undefined && !bound(from, uid))) {",
-     "    if (!is_string(uid) || uid == \"\") {", ["test_offer_needs_the_bound_install"]),
+    ("an offer in another player's name", "    var uid = mistrimulti_peer_uid(from);",
+     "    var uid = is_struct(r.peers[from]) ? r.peers[from][$ \"uid\"] : undefined;",
+     ["test_offer_needs_the_bound_install", "test_offer_key_is_not_taken_under_another_identity"]),
     ("offer asked while a record is on its way", "    if (r[$ \"player_revision\"] != r[$ \"player_saved_revision\"]) return false;\n", "",
      ["test_offer_waits_for_the_last_record"]),
 ]

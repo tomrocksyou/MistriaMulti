@@ -84,12 +84,14 @@ event but still acknowledges it, so cumulative ACKs never stall. Three kinds are
   acknowledged `s` for this stream. On a guest, **the host is always required**, even while it is unreachable, so a
   guest never discards a request because the host was briefly away.
 - **Hung peers.** A participant that has been the one holding this stream's queue back for 15 s (`STALL_TICKS`) without
-  its ACK moving is set aside if it is in the way: the queue is three quarters full, or it holds back more than one
+  catching up is set aside if it is in the way: the queue is three quarters full, or it holds back more than one
   frame's window while another participant has acknowledged further (every frame carries the queue from its oldest
-  event, so nothing newer would reach anyone). "Holding back" means no other participant is further behind and, on a
-  guest, the host has acknowledged more: a guest waiting behind a slower one, or every ACK standing still because this
-  game's own link delivers almost nothing, is not hung, and the 15 s count only starts once that changes. A set-aside
-  peer counts as left (`on_peer(slot, false, ...)`); once it has caught up it gets `on_gap` and is a participant again
+  event, so nothing newer would reach anyone). Catching up means acknowledging everything that was queued when it last
+  caught up; an ACK that only moves (back and forth, or one event at a time) is no progress, or a guest sending such ACKs
+  would hold every event for good. "Holding back" means no other participant is further behind and, on a guest, the host
+  has acknowledged more: a guest waiting behind a slower one, or every ACK standing still because this game's own link
+  delivers almost nothing, is not hung, and the 15 s count only starts once that changes. A set-aside peer counts as
+  left (`on_peer(slot, false, ...)`); once it has caught up it gets `on_gap` and is a participant again
   (`on_peer(slot, true, ...)`). A guest never sets the host aside.
 - **Late joiners.** A game that sees a stream for the first time starts at that stream's base. Events retired before it
   became a participant are not delivered to it. Features that need the current state must send it from `on_peer` (see
@@ -143,9 +145,11 @@ through the same code path locally. The host:
 Every guest calls `on_result(0, result, ctx)` when the result arrives; the requester then also calls
 `on_reply(0, result, ctx)` and forgets the request. Requests from one stream are applied in order. The host keeps, per
 requester stream, the watermark plus that stream's newest 64 results (up to 64 KB), for the 16 most recently active
-streams. Since a guest can have at most 64 outstanding requests and refuses new ones while a resend is waiting, a resend
-after a reconnect always finds its result unless the results were very large. Other players' traffic cannot evict
-anyone's results.
+streams. When a 17th stream comes, the least recently active stream that is no player's current stream (the host's own
+or one a player's frames announce) is forgotten. Since a guest can have at most 64 outstanding requests and refuses new ones
+while a resend is waiting, a resend after a reconnect always finds its result unless the results were very large. Other
+players' traffic cannot evict anyone's results, and a guest announcing stream after stream cannot push out the record of a
+player who is away (that player's re-sent request would be applied again).
 
 | Situation | What happens |
 | --- | --- |

@@ -34,8 +34,10 @@ what the host's tablet still needs. Inspecting a tablet is never touched.
 **Host, per request** (once per request id, from the event layer):
 
 1. Validate every field (seal in range, item known through `__mistrimulti_ct_clean`, counts, key length).
-2. Key = requester's `uid | k`. If the key is in the **ledger**, the offer was taken before. Answer what was taken then and take
-   nothing new.
+2. Key = requester's `uid | k`, the uid being the one bound to the slot's verified install (`mistrimulti_peer_uid`; a frame naming
+   another player's uid is refused: the keys are a counter every guest reads in the host's results, so it could take that player's
+   next key and make the player pay for the forger's offer). If the key is in the **ledger**, the offer was taken before. Answer
+   what was taken then and take nothing new.
 3. Refuse the ruins tablet (its offering interaction is off in the game) and any tablet whose quest is not at its donation stage
    in the host's quest log (`stage`).
 4. For each item, take `min(n, recipe - already in the tablet)`, capped by what `Inventory.add` really fit. The recipe is read the

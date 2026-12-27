@@ -39,7 +39,7 @@ MUTATIONS = [
     ("yield given twice", '''    for (var i = 0; i < array_length(y); i++) ARI.give_item(y[i][0], y[i][1]);''',
      '''    for (var i = 0; i < array_length(y); i++) ARI.give_item(y[i][0], y[i][1] * 2);''', ["test_open_by_guest_and_by_host"]),
     ("record not edited", '''        mistrimulti_ct_record_apply(player, flows);''', '''        flows = [];''', ["test_guest_baits_host_applies_once"]),
-    ("parcel claimable twice", '''        struct_remove(ft.parcels, peer.uid);
+    ("parcel claimable twice", '''        struct_remove(ft.parcels, uid);
         return { ok: true, a: a, y: parcel.y };''', '''        return { ok: true, a: a, y: parcel.y };''', ["test_expired_answer_is_claimed"]),
     ("expired open not claimed", '''                var cid = mistrimulti_event_request("fishtrap_act", { a: "claim", w: ctx.id });''',
      '''                var cid = undefined;''', ["test_expired_answer_is_claimed"]),
@@ -59,8 +59,8 @@ MUTATIONS = [
      '''    if (!__mistrimulti_ft_on("join") && !__mistrimulti_ft_on("host")) return undefined;''', ["test_host_and_single_player_untouched"]),
     ("wrong rarity rolled", '''        if (data[$ "water_type"] != "ocean" || FISH[i].rarity != rarity) continue;''',
      '''        if (data[$ "water_type"] != "ocean") continue;''', ["test_open_by_guest_and_by_host", "test_lossy_rounds"]),
-    ("a parcel for whoever claims the uid", '''        || (bound != undefined && !bound(from, peer.uid))) {''', '''        ) {''',
-     ["test_parcel_needs_the_bound_install"]),
+    ("a parcel for whoever claims the uid", '''    var uid = mistrimulti_peer_uid(from);''', '''    var uid = is_struct(peer) ? peer[$ "uid"] : undefined;''',
+     ["test_parcel_needs_the_bound_install", "test_parcel_is_not_claimed_under_another_identity"]),
 ]
 
 original = GML.read_bytes()

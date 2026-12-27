@@ -232,6 +232,17 @@ class RbNode(FeatureNode):
                 "done": sorted(self.completed), "times": {q: 1 for q in sorted(self.completed)}, "manual": [], "board_read": []}
 
 
+class TrustedRbNode(RbNode):
+    """RbNode with the host's identity binding (MistriMultiTrust.gml): the helper's verified install of each slot is
+    bridge/auth_<slot>.json, and trust.json binds each identity to one install (made when the player's record is handed out)."""
+    extra_files = RbNode.extra_files + ("MistriMultiTrust.gml",)
+
+    def builtins(self):
+        out = super().builtins()
+        out.update({"mistrimulti_data_dir": lambda: "/mod", "read_text_file": lambda p: DISK[p], "mmapi_log_info": lambda *a: None})
+        return out
+
+
 def record_path(host, uid):
     return host.interp.call("mistrimulti_progress_path", uid)
 
@@ -273,9 +284,9 @@ class Driver:
             checkpoint(self.game.world, self.game)
 
 
-def make_world(seed, guests=2, **faults):
+def make_world(seed, guests=2, node=RbNode, **faults):
     DISK.clear()
-    world = World(seed, {i: RbNode for i in range(guests + 1)}, **faults)
+    world = World(seed, {i: node for i in range(guests + 1)}, **faults)
     for game in world.games.values():
         game.feature = Driver(game)
     host = world.games[0].node
@@ -695,6 +706,42 @@ def test_claim_needs_the_bound_install():
     print("PASS: a guest that claims another player's uid cannot take a request in that player's name")
 
 
+def test_claim_in_another_players_name():
+    """A guest's frame names its identity (uid), but that is only a claim: the host binds each identity to the install the
+    helper verified (docs/SECURITY.md, "Identity binding"). A guest that names another player's identity in its frames and
+    takes a request must not take it in that player's name: the host wrote the request into the other player's stored quest
+    log (they find a request they never accepted when they next load) and gave it to them in the world's ledger."""
+    world = make_world(19, node=TrustedRbNode, jitter=20)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    host.rt["bridge"] = "/bridge"
+    host.interp.call("mistrimulti_trust_initialize")
+    for slot, fp in ((1, "a" * 32), (2, "b" * 32)):        # each guest's identity is bound to its own verified install
+        DISK["/bridge/auth_%d.json" % slot] = json.dumps({"fp": fp, "gen": 1, "state": 1, "reject": 0})
+        host.rt["trust"]["bound"][f"local:{slot:032x}"] = gml.GStruct(fp=fp, name="")
+    world.run(4000)
+    checkpoint(world, world.games[1])
+    before = stored(world, 1)
+    victim = g1.rt["uid"]
+    world.games[1].feature.checkpoints = False             # g1 is away: its stored record is what it comes back to
+    world.games[2].feature.checkpoints = False             # the host stores no records for a claimed identity
+    g2.rt["uid"] = victim                                  # g2's frames now name g1's identity
+    world.run(1500)
+    q = takeable(world)[0]
+    g2.accept(q)
+    settle(world, 4000)
+    assert stored(world, 1) == before, ("the request went into another player's record", stored(world, 1))
+    ledger = json.loads(host.facts.get("mm_board_taken", "{}"))
+    assert ledger.get(q) != victim, ("the ledger gives the request to a player who never took it", ledger)
+    assert q in host_board(world) and q not in g2.active, (host_board(world), g2.active)
+    # The same guest under its own identity takes it as usual.
+    g2.rt["uid"] = f"local:{2:032x}"
+    world.run(1500)
+    g2.accept(q)
+    settle(world, 4000)
+    assert owners(world, q) == [2] and q not in host_board(world), (owners(world, q), host_board(world))
+    print("PASS: a guest naming another player's identity takes nothing in that player's name; under its own it takes requests")
+
+
 def test_alone():
     world = make_world(17, guests=0)
     world.run(2000)
@@ -806,7 +853,7 @@ def test_solo_game_is_left_alone():
 TESTS = [test_one_board_for_everyone, test_accept_takes_it_off_every_board_and_pays_once, test_two_accept_at_once,
          test_random_play_under_faults, test_guest_away_and_back, test_guest_drops_with_a_request, test_host_restart,
          test_stale_menu_never_breaks_the_list, test_crown_chain_for_the_world, test_story_quest_on_the_board, test_hostile_claims,
-         test_claim_needs_the_bound_install,
+         test_claim_needs_the_bound_install, test_claim_in_another_players_name,
          test_alone, test_heart_requests_are_personal, test_follow_up_request_after_another_players_request,
          test_solo_game_is_left_alone]
 

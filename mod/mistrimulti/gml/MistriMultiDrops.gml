@@ -401,11 +401,7 @@ function mistrimulti_drops_claim_request(player, data, ctx) {
             || !is_real(peer[$ "x"]) || !is_real(peer[$ "y"]) || point_distance(peer.x, peer.y, e.x, e.y) > MISTRIMULTI_DR_REACH) {
             return { ok: false, id: data.id, why: "away" };
         }
-        uid = peer[$ "uid"];
-        // The uid in a snapshot is only a claim: an item meant for one player is not given to a slot whose verified install
-        // that uid is not bound to (MistriMultiTrust.gml).
-        var bound = r[$ "trust_bound"];
-        if (bound != undefined && is_string(uid) && !bound(player, uid)) uid = undefined;
+        uid = mistrimulti_peer_uid(player);     // the identity bound to this install, not just the one its frame names
     }
     if (e.f != "" && e.f != uid) return { ok: false, id: data.id, why: "locked" };
     __mistrimulti_dr_remove(dr, data.id);

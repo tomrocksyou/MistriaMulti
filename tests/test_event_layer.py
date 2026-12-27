@@ -795,6 +795,33 @@ def test_requests_exactly_once(impl):
     print(f"PASS: [{impl.kind}] host applies each request id once: resend, forged id, others' traffic, own eviction -> expired")
 
 
+def test_request_records_survive_stream_churn(impl):
+    """The host remembers, per requester stream, which requests it applied (the watermark) for the 16 most recently active
+    streams. Each new stream a guest announces is a new record, so a guest announcing many (the host's limit lets one guest open
+    six at once and one more every ten seconds, several guests more) pushed out the record of another player who is away: that
+    player's re-sent request, already applied, was applied again (a chest take or a sale twice). The current stream of every
+    player stays remembered; only streams nobody uses any more are forgotten."""
+    bench = Bench(impl, 0)
+    applied = []
+    bench.register("count", on_request=lambda s, d, c: applied.append(c["id"]) or {"ok": True})
+    victim = "1-guest000-5"
+
+    def request(stream, seq, n):
+        return {"s": seq, "k": "~q", "d": {"k": "count", "n": n, "i": f"{stream}:{n}", "d": {}}, "t": 0}
+
+    bench.feed(1, bench.frame(1, victim, 1, [request(victim, 1, 1)]))
+    assert applied == [f"{victim}:1"]
+    for k in range(model.REQ_STREAMS):                   # another guest announces stream after stream, one request each
+        churn = f"2-churn{k:03d}-{k}"
+        bench.feed(2, bench.frame(2, churn, 1, [request(churn, 1, 1)]))
+    assert len(applied) == 1 + model.REQ_STREAMS
+    bench.feed(1, bench.frame(1, victim, 1, [request(victim, 1, 1), request(victim, 2, 1)]))   # its re-send after a gap
+    assert applied.count(f"{victim}:1") == 1, f"a re-sent request was applied {applied.count(victim + ':1')} times"
+    resent = [e for e in bench.queued() if e["k"] == "~r" and e.get("t") == 1]
+    assert resent and resent[-1]["d"]["i"] == f"{victim}:1" and resent[-1]["d"]["d"] == {"ok": True}, resent[-1:]
+    print(f"PASS: [{impl.kind}] another guest's new streams never push out a player's record: its re-sent request is answered, not applied again")
+
+
 def test_blob_integrity(impl):
     bench = Bench(impl, 1)
     got = []
@@ -837,6 +864,29 @@ def test_ack_streams(impl):
     print(f"PASS: [{impl.kind}] cumulative ACKs retire only what every live peer acknowledged for this stream")
 
 
+def test_ack_that_moves_without_catching_up(impl):
+    """A participant that acknowledges nothing for 15 s is set aside once it is in the way (docs/EVENT-LAYER.md, "Hung
+    peers"). Any change of its ACK counted as progress, so a guest whose ACK went back and forth (0, 1, 0, ...) or crept up by
+    one event every ten seconds was never set aside: every queued event waited for it, the host's queue filled and nothing
+    the host sent reached anyone (chests, items, the clock, every feature). Progress now means having caught up with what
+    was queued when it last made progress."""
+    for name, ack_of in (("back and forth", lambda n: n % 2), ("creeping", lambda n: n // 100)):
+        bench = Bench(impl, 0)
+        mine = bench.node.call("mistrimulti_events_debug")["stream"]
+        refused = 0
+        for n in range(500):                                 # 3000 frames: 50 s
+            for _ in range(2):
+                refused += not bench.node.call("mistrimulti_event_emit", "ping", {"pad": "x" * 200, "i": n}, -1)
+            honest = bench.node.ev.next - 1
+            bench.feed(1, bench.frame(1, "1-guest-1", 1, [], acks=[honest] + [0] * 7, streams=[mine] + [""] * 7))
+            bench.feed(2, bench.frame(2, "2-guest-1", 1, [], acks=[ack_of(n)] + [0] * 7, streams=[mine] + [""] * 7))
+        backlog = bench.node.call("mistrimulti_event_backlog")
+        assert refused == 0 and backlog < model.QUEUE_EVENTS // 2, (
+            f"{name}: a guest whose ACK moves without catching up holds the host's queue: {refused} events refused, "
+            f"{backlog} queued")
+    print(f"PASS: [{impl.kind}] a guest whose ACK goes back and forth or creeps up is set aside like a hung one")
+
+
 def test_frames(impl):
     bench = Bench(impl, 1)
     for i in range(300):
@@ -869,8 +919,10 @@ def main():
         if kind != "mixed":
             impl = ModelNode if kind == "model" else GmlNode
             test_requests_exactly_once(impl)
+            test_request_records_survive_stream_churn(impl)
             test_blob_integrity(impl)
             test_ack_streams(impl)
+            test_ack_that_moves_without_catching_up(impl)
             test_frames(impl)
             test_resend_cursor(impl)
             test_set_aside_own_uplink(impl)

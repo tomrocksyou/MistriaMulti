@@ -109,11 +109,12 @@ function mistrimulti_hearts_request(player, data, ctx) {
     var npc = NPCS[n];
     var old = npc.heart_level();
     if (s != undefined) {
-        if (!is_real(s) || s <= 0 || s > 100000000) return { ok: false };
+        // s != s: NaN, which every range check written as "below or above" lets through (mistrimulti_nan, MistriMultiBoot.gml).
+        if (!is_real(s) || s != s || s <= 0 || s > 100000000) return { ok: false };
         if (s <= npc.heart_points) return { ok: true };
         npc.heart_points = s;
     } else {
-        if (!is_real(a) || a <= 0 || a > MISTRIMULTI_HEARTS_MAX_ADD) return { ok: false };
+        if (!is_real(a) || a != a || a <= 0 || a > MISTRIMULTI_HEARTS_MAX_ADD) return { ok: false };
         // As Npc.add_heart_points: the filter runs before the game's own "already at the last level" check, so the guest asks anyway.
         if (old >= 10) return { ok: true };
         npc.heart_points += a;

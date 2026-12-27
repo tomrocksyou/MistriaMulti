@@ -117,7 +117,7 @@ class Inv:
 
 
 class SealNode(GmlNode):
-    extra_files = ("MistriMultiContainers.gml", "MistriMultiSeals.gml")
+    extra_files = ("MistriMultiIdentity.gml", "MistriMultiContainers.gml", "MistriMultiSeals.gml")
 
     def builtins(self):
         self.player = Inv(12)
@@ -691,11 +691,42 @@ def test_offer_waits_for_the_last_record():
     print("PASS: a guest's offer waits until its last record is stored, so the host's edit of the record is not undone")
 
 
+def test_offer_key_is_not_taken_under_another_identity():
+    """The host remembers each offer by the offerer's identity and the guest's key (uid|k), and answers a key it has seen with the
+    answer it gave, so a guest's re-sent offer is never taken twice. A guest's frame only claims its uid: on the host it counts
+    while bound to the install the helper verified for that slot (docs/SECURITY.md, "Identity binding"). The keys are a counter
+    every guest can read in the host's results. Found by reading mistrimulti_seals_request: a guest naming another player's uid
+    sent that player's next key first; when the player then offered, the host answered with the forger's take, the player paid
+    an item the tablet never received and lost it."""
+    world = start(15)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    host.rt["trust_bound"] = lambda slot, uid: uid == "uid-%d" % slot      # each slot's own identity is bound to it
+    g1 = world.games[1]
+    assert offer(g1, WATER, {CORAL: 1})
+    run_until(world, lambda: settled(world) and host_seal(world, WATER) == {CORAL: 1}, 5000, "first offer applied")
+    sl = g1.node.rt["seals"]
+    nxt = sl["nonce"] + "-" + str(sl["next"])                             # the key g1's next offer will use
+    g2.rt["uid"] = g1.node.rt["uid"]                                      # g2's frames name g1's identity
+    world.run(1000)
+    g2.call("mistrimulti_event_request", "seal_offer", {"k": nxt, "s": WATER, "it": [{"it": item_json(CORAL), "n": 1}]})
+    world.run(1500)
+    g2.rt["uid"] = "uid-2"
+    world.run(1000)
+    assert offer(g1, WATER, {PEARL: 1})
+    run_until(world, lambda: settled(world), 8000, "second offer settled")
+    world.run(1000)
+    assert g1.node.player.quantity(PEARL) + host_seal(world, WATER).get(PEARL, 0) == 3, \
+        ("the player paid an item the tablet never received", g1.node.player.counts(), host_seal(world, WATER))
+    assert host_seal(world, WATER).get(PEARL, 0) == 1, ("the player's own offer was not taken", host_seal(world, WATER))
+    check_mirrors(world)
+    print("PASS: an offer key is taken only for its offerer's verified install, not for a guest naming another player's identity")
+
+
 TESTS = [test_offer_needs_the_bound_install, test_guest_offer_applied_once, test_more_than_needed_and_refusals, test_lossy_network, test_race_for_the_last_slot,
          test_completion_once_and_handover, test_guest_away_mid_request, test_guest_game_dies_mid_request,
          test_host_restart_lost_request, test_host_restart_rolls_back, test_host_restart_from_saved_ledger,
          test_join_sees_host_tablets_and_host_vanilla, test_single_player_untouched, test_guest_held_until_synced,
-         test_hostile_requests, test_offer_waits_for_the_last_record]
+         test_hostile_requests, test_offer_waits_for_the_last_record, test_offer_key_is_not_taken_under_another_identity]
 
 if __name__ == "__main__":
     names = sys.argv[1:]

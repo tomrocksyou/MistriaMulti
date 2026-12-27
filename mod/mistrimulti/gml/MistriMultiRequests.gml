@@ -373,15 +373,7 @@ function mistrimulti_requests_take_request(from, data, ctx) {
     if (is_string(q) && q == "") { out.ok = true; return out; }
     if (!__mistrimulti_rb_takeable(q)) return out;
     out.q = q;
-    var uid = r.uid;
-    if (from != 0) {
-        var peer = r.peers[from];
-        uid = is_struct(peer) ? peer[$ "uid"] : undefined;
-        // The uid in a snapshot is only a claim: not in the name of a player the slot's verified install is not bound to
-        // (MistriMultiTrust.gml), whose stored record would get the quest.
-        var bound = r[$ "trust_bound"];
-        if (bound != undefined && mistrimulti_valid_uid(uid) && !bound(from, uid)) return out;
-    }
+    var uid = mistrimulti_peer_uid(from);       // a guest naming another player's identity takes nothing in that name
     if (!mistrimulti_valid_uid(uid)) return out;
     var ledger = __mistrimulti_rb_ledger(b);
     var at = __mistrimulti_rb_index(b.board, q);
