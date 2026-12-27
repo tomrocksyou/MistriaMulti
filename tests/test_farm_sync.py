@@ -1347,6 +1347,9 @@ def test_season_end_yield_once():
     for g in games:                                              # everybody goes to bed: the end-of-day sequence (EodMenu.gml)
         g.interp.builtins["ARI"]["end_of_day_sequence"] = True
     world.run(3000)
+    for g in games[1:]:                                          # the host's digests come round while the guests sleep
+        g.rt["farm"]["hello"] = True
+    world.run(3000)
     for g in games:                                              # each game's own new_day(): summer
         g.interp.builtins["CALENDAR"]["time"] = 28
         g.engine.wilt_crops(1)

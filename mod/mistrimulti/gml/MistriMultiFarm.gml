@@ -855,6 +855,7 @@ function mistrimulti_farm_send_edits(r, f, ls) {
 }
 
 function mistrimulti_farm_guest_tick(r, f) {
+    mistrimulti_farm_season_end(r, f);
     if ((r.mask & 1) == 0) return; // no host: nothing can be asked
     var ids = mistrimulti_farm_refs(f);
     mistrimulti_farm_scan_all(r, f);
@@ -878,6 +879,25 @@ function mistrimulti_farm_guest_tick(r, f) {
     }
     if (f.hello && mistrimulti_event_emit("farm_hello", {}, 0)) f.hello = false;
     if (f.tick mod 600 == 0) mistrimulti_farm_expire(r, f);
+}
+
+// The last night of a season. new_day() wilts the farm's crops that do not grow in the next season and drops the harvest of the
+// ripe ones (NewSeason.gml, Grid.gml wilt_crops), in every game that runs it: the host's drop is the farm's. While a guest sleeps
+// (ARI.end_of_day_sequence, EodMenu.gml) those crops are made unpickable (CropFlag.NO_HARVEST) in its game, so they wilt there
+// without a second harvest. Marked again every tick (a chunk from the host may bring a crop back meanwhile) and taken as seen,
+// so it is not reported; the host's state replaces them after the day.
+function mistrimulti_farm_season_end(r, f) {
+    if (ARI == undefined || ARI[$ "end_of_day_sequence"] != true || get_days(CALENDAR.time + days(1)) != 0) return;
+    var ls = mistrimulti_farm_loc(real(LocationId.Farm));
+    if (ls == undefined) return;
+    var next = (CALENDAR.season() + 1) mod Season.LEN;
+    for (var ni = 0; ni < ls.w * ls.h; ni++) {
+        if (ls.kind[ni] != ObjectCategory.Crop + 1) continue;
+        var node = mistrimulti_farm_node_at(ls.grid, ni);
+        if (node == undefined || node.prototype.seasons[next] || !can_interact(node)) continue;
+        node.ctx = node.ctx | CropFlag.NO_HARVEST;
+        mistrimulti_farm_refresh(ls, ni);
+    }
 }
 
 // A guest that walks into the inside of a building, or gets a new building, asks for the host's digests at once (the
