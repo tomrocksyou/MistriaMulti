@@ -74,7 +74,7 @@ function __mistrimulti_ct_locate(node) {
 
 function __mistrimulti_ct_chest(key, loc, node, size, host) {
     var c = { k: key, loc: loc, node: node, size: size, rev: host ? 0 : -1, synced: host, hot: 0, open_at: -100000,
-        bin: node.prototype.interaction_chest[$ "shipping_bin"] == true,
+        bin: node.prototype[$ "interaction_chest"] != undefined && node.prototype.interaction_chest[$ "shipping_bin"] == true,
         base: array_create(size, undefined), seen: array_create(size, 0), hold: array_create(size, false), wait: array_create(size, false) };
     for (var i = 0; i < size; i++) {
         var slot = node.inventory.slot(i);
@@ -94,7 +94,8 @@ function __mistrimulti_ct_index(ct) {
     var keys = [];
     for (var i = 0; i < nodes.count() && array_length(keys) < MISTRIMULTI_CT_CHESTS; i++) {
         var node = nodes.get(i);
-        if (node[$ "inventory"] == undefined || node.prototype[$ "interaction_chest"] == undefined) continue;
+        // Chests, and the machines (apiary, terrarium) whose bees and bugs the host's copy produces from and saves.
+        if (node[$ "inventory"] == undefined || (node.prototype[$ "interaction_chest"] == undefined && node.prototype[$ "factory"] == undefined)) continue;
         var where = __mistrimulti_ct_locate(node);
         var size = node.inventory.size();
         if (where == undefined || struct_exists(chests, where.key) || size < 1 || size > MISTRIMULTI_CT_SLOTS) continue;
