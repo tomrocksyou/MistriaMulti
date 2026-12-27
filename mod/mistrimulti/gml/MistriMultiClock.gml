@@ -375,7 +375,10 @@ function mistrimulti_clock_host_tick(day) {
     if (c.day != day) mistrimulti_clock_host_day();
     var awake = mistrimulti_clock_state() == "awake";
     if (c.others == 0) {
-        if (awake) c.w = CLOCK.time;
+        // Alone: W follows the host's clock, but never back. A host that was paused while the others played (a menu, its
+        // window out of focus) and is left alone by a drop jumps to W when free, as with company; a guest back from the drop
+        // would otherwise find its clock standing still until W caught up.
+        if (awake) c.w = max(c.w, CLOCK.time);
         c.run = false;
     } else {
         // W runs while anyone's own clock runs. It follows a forward jump (a cutscene everyone saw)
