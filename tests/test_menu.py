@@ -1950,6 +1950,72 @@ def test_the_downloaded_world_is_the_one_loaded():
     print("PASS: menu: a guest with several hosts' worlds enters the one that was just downloaded")
 
 
+def test_switching_role_without_the_title_screen():
+    # Start playing, then back out (Escape on Continue world / New world, or out of the Load menu): the multiplayer save space stays on
+    # and no title screen comes in between. The player now chooses Multiplayer again and takes the OTHER role. The session's role is
+    # the one the launcher just wrote in control.json, not the one remembered from the session that was left.
+    for kind in ("new", "load"):
+        # host first, then join: the guest must enter the world it downloaded, never be asked Continue world / New world
+        env = make()
+        env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+        real_space(env, [111, 222])
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+        env.launcher.script["host"] = [("hosting", 0, "host")]
+        env.begin(kind, "STATE")
+        env.tap("Host a game")
+        env.frames(20)
+        env.tap("Start hosting")
+        env.until(lambda: env.screen_text()[0] == "You are hosting")
+        env.tap("Start playing")
+        env.frames(5)
+        if kind == "new":
+            assert env.screen_text()[0] == "Multiplayer world", env.screen_text()
+            env.top().close()                                         # Escape
+        env.title_calls.clear()
+        env.launcher.hosts = hosts(("100.64.0.9", "FRIEND", 0))
+        env.launcher.script["join"] = [("joining", 0, "join"), ("ready", 0, "join")]
+        env.launcher.hw = env.launcher.dw = 222
+        sp_mp_question(env)
+        env.tap("Multiplayer")
+        env.tap("Join a game")
+        env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "join"})    # the launcher's join writes it
+        env.tap("FRIEND")
+        env.until(lambda: env.title_calls or (env.open_screens() and env.screen_text()[0] == "Multiplayer world"))
+        assert env.title_calls == [("enter_game", ("load", 222))], (kind, "a guest was treated as the host", env.title_calls,
+                                                                     env.screen_text() if env.open_screens() else None)
+        # join first, then host: the host is asked Continue world / New world and continues its own world, not the downloaded one
+        env = make()
+        env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+        real_space(env, [222, 111])
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "join"})
+        env.files[f"{MOD}/characters/worlds.json"] = json.dumps({"v": 1, "worlds": {"222": "steam_76561198000000002_222"}})
+        env.launcher.hosts = hosts(("100.64.0.9", "FRIEND", 0))
+        env.launcher.script["join"] = [("joining", 0, "join"), ("ready", 0, "join")]
+        env.launcher.hw = env.launcher.dw = 222
+        env.begin("load", None)
+        env.tap("Join a game")
+        env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+        env.tap("FRIEND")
+        env.until(lambda: env.title_calls)
+        assert env.title_calls == [("transition_to", 3)], env.title_calls       # the Load menu; the player backs out of it
+        env.title_calls.clear()
+        env.launcher.script["host"] = [("hosting", 0, "host")]
+        sp_mp_question(env)
+        env.tap("Multiplayer")
+        env.tap("Host a game")
+        env.frames(20)
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})    # the launcher's host writes it
+        env.tap("Start hosting")
+        env.until(lambda: env.screen_text()[0] == "You are hosting")
+        env.tap("Start playing")
+        env.frames(5)
+        assert env.title_calls == [] and env.screen_text()[0] == "Multiplayer world", (kind, "a host was treated as a guest", env.title_calls)
+        env.tap("Continue world")
+        assert env.title_calls == [("enter_game", ("load", 111))], env.title_calls
+    print("PASS: menu: after backing out without the title screen, the role taken next is the launcher's new one (guest enters, host chooses)")
+
+
 def test_continue_world_is_never_a_friends_world():
     # This computer hosts world 111 and has joined a friend's world 222. Both saves sit in multiplayer/saves (the launcher downloads
     # a host's world there, under the host's own file name) and the game lists saves by info.last_played, newest first
@@ -2030,7 +2096,8 @@ ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel,
        test_mutation_probe_cancel, test_world_check_before_entering, test_host_publishes_its_world, test_guest_notices_another_world,
        test_new_world_is_saved_early, test_only_a_new_world_is_marked, test_title_entered_forgets_the_world_state,
        test_host_silent_launcher_is_not_blamed_on_a_host, test_guest_silent_launcher_is_not_blamed_on_the_host, test_singleplayer_ends_the_session,
-       test_the_downloaded_world_is_the_one_loaded, test_continue_world_is_never_a_friends_world, test_abandoned_new_world_options]
+       test_the_downloaded_world_is_the_one_loaded, test_switching_role_without_the_title_screen, test_continue_world_is_never_a_friends_world,
+       test_abandoned_new_world_options]
 
 if __name__ == "__main__":
     only = [n for n in os.environ.get("ONLY", "").split(",") if n]
