@@ -275,6 +275,23 @@ def test_hand_feed_beads():
     print("PASS: hand feeding: the guest who fed receives the beads the game drops (the pet always, a farm animal with the perk)")
 
 
+def test_pet_renamed_by_a_guest():
+    # The journal renames the pet in the game itself (AnimalMenu.gml: the name field's popup sets selected_animal.name, PET.name for
+    # the pet). The pet is shared, so its new name must reach the host and the others, and a host world record sent before the
+    # host heard of it must not put the old name back.
+    world = make_world(42, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    g1.pet_state.name = "Biscuit"
+    host.pet_state.heart_points = 30          # a change of the host's own: a world record is on its way meanwhile
+    settle(world, 6000)
+    names = (host.pet_state.name, g1.pet_state.name, g2.pet_state.name)
+    assert names == ("Biscuit",) * 3, names
+    assert g1.pet_state.heart_points == 30 and g2.pet_state.heart_points == 30
+    assert_clean(world)
+    print("PASS: the pet renamed by a guest keeps its new name, for everyone")
+
+
 def test_treat_and_manger():
     world = make_world(4, loss=0.05, jitter=30)
     host, g1, g2 = fakes(world)
