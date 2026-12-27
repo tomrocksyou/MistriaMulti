@@ -51,6 +51,20 @@ function mistrimulti_menu_valid_ip(text) {
     return parts == 4 && digits > 0;
 }
 
+// A valid address in plain decimal: "192.168.001.020" -> "192.168.1.20". The helper reads every part as a decimal number, but the
+// Windows launcher's world download (inet_addr) reads a part with a leading zero as octal ("020" is 16): a zero-padded address would
+// join one computer and download the world from another.
+function mistrimulti_menu_plain_ip(text) {
+    var out = "";
+    var value = 0;
+    for (var i = 1; i <= string_length(text); i++) {
+        var c = ord(string_char_at(text, i));
+        if (c == 46) { out += string(value) + "."; value = 0; }
+        else value = value * 10 + (c - 48);
+    }
+    return out + string(value);
+}
+
 function mistrimulti_menu_valid_room(text) {
     if (!is_string(text) || string_length(text) != 8) return false;
     for (var i = 1; i <= 8; i++) {
@@ -556,6 +570,7 @@ function mistrimulti_menu_input_done(text, kind) {
         if (kind == "ip" || kind == "room") text = string_replace_all(text, " ", "");     // a password is taken exactly as typed
         if (kind == "ip") {
             if (!mistrimulti_menu_valid_ip(text)) { f.err = 3; mistrimulti_menu_show_later("error", false); return; }
+            text = mistrimulti_menu_plain_ip(text);
             f.ip = text;
             f.port = 7777;
             f.pass = "";
