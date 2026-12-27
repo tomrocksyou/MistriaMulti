@@ -1544,6 +1544,18 @@ function __mistrimulti_ranch_find_new(rc, grid, w) {
     return undefined;
 }
 
+// A guest's building site: its turn-in box is a copy of the host's, and taking the site away (remove_blueprint_from_location
+// erases every piece) would throw the copy's contents on this game's ground. Emptied first: the host's game throws its own out once.
+function __mistrimulti_ranch_empty_site(grid, x, y, bp) {
+    var size = BLUEPRINT_PROTOTYPES[bp].size;
+    for (var dx = 0; dx < size.x; dx++) {
+        for (var dy = 0; dy < size.y; dy++) {
+            var ni = grid.try_node_index_for_cell(x + dx, y + dy);
+            if (ni != undefined && grid.node_object_id[ni] != undefined) __mistrimulti_furn_empty_chests(grid.node_parent[ni]);
+        }
+    }
+}
+
 // The first node of a blueprint site at x,y (the pieces carry the blueprint's id and corner).
 function __mistrimulti_ranch_find_site(grid, x, y, bp) {
     var size = BLUEPRINT_PROTOTYPES[bp].size;
@@ -1793,7 +1805,10 @@ function __mistrimulti_ranch_revert_applied(rc) {
             else if (e.rec.k == "f") {
                 __mistrimulti_furn_empty_chests(e.node);       // a copy of the host's chest: what was in it is not this game's
                 erase_object_node(e.grid, e.grid.try_node_index_for_cell(e.node.top_left_x, e.node.top_left_y));
-            } else remove_blueprint_from_location(e.grid, e.rec.x, e.rec.y, e.rec.bp);
+            } else {
+                __mistrimulti_ranch_empty_site(e.grid, e.rec.x, e.rec.y, e.rec.bp);
+                remove_blueprint_from_location(e.grid, e.rec.x, e.rec.y, e.rec.bp);
+            }
         }
     } catch (err) {
         __mistrimulti_ranch_warn("Shared placements could not be taken back: " + string(err));
@@ -1821,7 +1836,10 @@ function __mistrimulti_ranch_remove_local(rec) {
             }
         } else if (rec.k == "b" && __mistrimulti_ranch_int(rec[$ "bp"], 0, Blueprint.LEN - 1)) {
             // Only while the site is still a site: a finished building stands on the same cells.
-            if (__mistrimulti_ranch_find_site(grid, rec.x, rec.y, rec.bp) != undefined) remove_blueprint_from_location(grid, rec.x, rec.y, rec.bp);
+            if (__mistrimulti_ranch_find_site(grid, rec.x, rec.y, rec.bp) != undefined) {
+                __mistrimulti_ranch_empty_site(grid, rec.x, rec.y, rec.bp);
+                remove_blueprint_from_location(grid, rec.x, rec.y, rec.bp);
+            }
         }
     } catch (e) {
         __mistrimulti_ranch_warn("A shared removal failed: " + string(e));
@@ -1856,6 +1874,7 @@ function __mistrimulti_ranch_build_local(rec) {
                 if (ni == undefined || farm.node_object_id[ni] == undefined) continue;
                 var piece = farm.node_parent[ni];
                 if (is_real(piece[$ "blueprint_id"])) {
+                    __mistrimulti_ranch_empty_site(farm, piece.blueprint_top_left_x, piece.blueprint_top_left_y, piece.blueprint_id);
                     remove_blueprint_from_location(farm, piece.blueprint_top_left_x, piece.blueprint_top_left_y, piece.blueprint_id);
                     dx = size.x;
                     break;
