@@ -1002,6 +1002,33 @@ def test_monsters_and_rocks_before_the_floor_is_live():
     print("PASS: monsters and rocks taken before the floor is live do not pay a second time")
 
 
+def test_a_frozen_host_releases_the_hold():
+    """The hold before live is bounded: a host that does not answer (its game hangs while its helper keeps it connected, or it
+    is paused) must not leave a guest with monsters that cannot die and chests that do not open."""
+    world = make_world(15, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    world.games[0].frozen = True
+    go(world, 1, 3, ms=0)
+    world.run(2000)
+    assert dg(g1)["f"] == 3 and dg(g1)["st"] != "live"
+    k = key_of(pick_monsters(g1.mine)[0])
+    mon = copy_of(world.games[1], k)
+    g1.mine.strike(mon, 99)
+    world.run(200)
+    assert mon.alive and mon.hit_points == 1, "held: the copy cannot die yet"
+    world.run(4000)
+    assert dg(g1)["st"] != "live"
+    g1.mine.strike(mon, 99)
+    world.run(200)
+    assert not mon.alive and g1.mine.kills == 1, "after the hold the game's rules apply"
+    chest = g1.mine.named("chest")[0]
+    press(world.games[1], chest)
+    world.run(3000)
+    assert g1.mine.items.get("loot", 0) == 1, g1.mine.items
+    assert dg(g1)["errors"] == 0
+    print("PASS: a host that does not answer releases the hold before live after a few seconds")
+
+
 def test_arena_reward_chest_is_left_alone():
     """DungeonRunner.on_room_start writes the arena's chest with choose(gold, silver) after the generator's seed is
     given back, and keeps it as the trapdoor's linked_chest: the record must never erase or replace it."""
@@ -1192,6 +1219,28 @@ def test_host_restart():
     assert new_host.mine.layout() == g1.mine.layout() == g2.mine.layout()
     clean(world, "host restart")
     print("PASS: host restart: guests inside the mines re-found their floor on the new host; kills still resolve once")
+
+
+def test_an_upload_the_host_forgot_starts_over():
+    """A founder whose host forgot where it is while its upload is on the way (the host's slot record cleared: an expiry, a
+    hung game set aside) gets every slice refused as gone. It must found the floor again instead of waiting for ever."""
+    world = make_world(30, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    g1.mine.enter_mines()
+    g1.mine.enter_floor(3)
+    for _ in range(600):
+        world.run(10)
+        if dg(g1)["st"] == "found":
+            break
+    assert dg(g1)["st"] == "found", dg(g1)["st"]
+    dg(host)["at"][1] = None
+    wait_live(world, (1,), ms=8000)
+    assert dg(host)["floors"][dg(g1)["key"]]["st"] == "ready"
+    go(world, 0, 3, ms=300)
+    wait_live(world, (0, 1))
+    synced(world, (0, 1), "after the forgotten upload")
+    clean(world, "forgotten upload")
+    print("PASS: a founder whose upload the host forgot founds the floor again")
 
 
 def test_different_rooms_are_not_shared():
@@ -2087,9 +2136,9 @@ def test_children_survive_a_host_restart():
     print("PASS: children are re-founded as children by a restarted host's floor and still die once with no ladder score")
 
 
-TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_monsters_and_rocks_before_the_floor_is_live, test_arena_reward_chest_is_left_alone, test_ladder,
+TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_monsters_and_rocks_before_the_floor_is_live, test_a_frozen_host_releases_the_hold, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
-         test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_different_rooms_are_not_shared, test_hostile_input,
+         test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_an_upload_the_host_forgot_starts_over, test_different_rooms_are_not_shared, test_hostile_input,
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,
          test_stream_budget_and_rotation, test_silent_authority_and_hostile_streams, test_kills_while_following,
          test_arena_floor_is_shared, test_special_rooms_keep_the_run, test_special_room_after_host_restart,

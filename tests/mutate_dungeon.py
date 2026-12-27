@@ -108,7 +108,30 @@ function mistrimulti_dg_shot_fault''', ["test_projectile_failures_stay_contained
     ("a child may take a living monster's place", '''    if (struct_exists(fl.mons, key) || struct_exists(fl.gone, key)''', '''    if (struct_exists(fl.gone, key)''', ["test_monsters_born_on_the_floor_are_shared"]),
     ("a child may take a dead monster's place", ''' || struct_exists(fl.gone, key) || array_length''', ''' || array_length''', ["test_monsters_born_on_the_floor_are_shared"]),
     ("any species can be born", ''' || !struct_exists(mistrimulti_dg_monster_names(d), data.n)) return res;''', ''') return res;''', ["test_monsters_born_on_the_floor_are_shared"]),
-    ("an upload the host forgot waits for ever", '''(d.st == "live" || d.st == "found")''', '''d.st == "live"''', ["test_children_survive_a_host_restart"]),
+    ("an upload the host forgot waits for ever", '''(d.st == "live" || d.st == "found")''', '''d.st == "live"''', ["test_an_upload_the_host_forgot_starts_over"]),
+    # presence, the host's new day, a host whose mines are off, the hold before live
+    ("the host's new day starts a run under a guest inside", '''    for (var i = 1; i < 8; i++) if (d.at[i] != undefined) return;
+    mistrimulti_dg_new_run(d);''', '''    mistrimulti_dg_new_run(d);''', ["test_new_day_keeps_the_run_of_a_guest_inside"]),
+    ("presence sent during a room change is refused", ''' || data.o == "here"''', '''''', ["test_presence_during_room_changes"]),
+    ("side rooms do not keep the run", '''            mistrimulti_dg_special_enter(d, flr);
+            return;
+        }
+        d.f = flr;''', '''            return;
+        }
+        d.f = flr;''', ["test_presence_during_room_changes"]),
+    ("a join wipes the joiner's presence", '''        } else if (slot > 0 && slot < 8) {
+''', '''        } else if (slot > 0 && slot < 8) {
+            d.at[slot] = undefined;
+''', ["test_special_room_after_host_restart"]),
+    ("a host whose mines are off refuses without saying so", '''    if (!mistrimulti_dg_ok(d)) return { ok: false, o: data.o, off: true };''',
+     '''    if (!mistrimulti_dg_ok(d)) return refuse;''', ["test_host_mines_switched_off"]),
+    ("a guest keeps its floor when the host's mines are off", '''            if (d.f >= 0) mistrimulti_dg_unsync(d);
+            return;''', '''            return;''', ["test_host_mines_switched_off"]),
+    ("monsters can die before the record arrives", '''tarball.damage = max(0, min(tarball.damage, held.hit_points - 1));''',
+     '''tarball.damage = tarball.damage;''', ["test_monsters_and_rocks_before_the_floor_is_live", "test_a_frozen_host_releases_the_hold"]),
+    ("rocks are mined before the record arrives", '''                if (mistrimulti_dg_held_cell(htool, hcell.x, hcell.y)) held = true;''',
+     '''                if (false) held = true;''', ["test_monsters_and_rocks_before_the_floor_is_live"]),
+    ("the hold never ends", '''        && r.ticks - d.held_at < MISTRIMULTI_DG_HOLD;''', ''';''', ["test_a_frozen_host_releases_the_hold"]),
     ("a restarted host is not told about special rooms", '''        mistrimulti_dg_special_send(d, true);''', '''        d.errors = d.errors;''', ["test_special_room_after_host_restart"]),
 ]
 
