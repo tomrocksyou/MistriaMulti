@@ -887,6 +887,49 @@ def test_expansion_and_house():
     print("PASS: farm expansion and house upgrades: host-arbitrated, deferred while in the room, refunded once on a race")
 
 
+def place_one(world, slot, location):
+    game = world.games[slot]
+    game.node.interp.builtins["CURRENT_LOCATION_ID"] = location
+    game.node.fake.location = location
+
+
+def test_house_upgrade_bought_while_the_host_is_inside():
+    # The game rebuilds the house (layers, doorways) only when the room starts (Decor.gml setup_room, on_room_start) and only
+    # upgrades it from Ryis's shop (obj_ryis_store.gml), never with the player inside; the debug command leaves the grid alone
+    # at home (BuggerInitialize.gml "upgrade"). Rebuilding the grid's walls under the host's feet leaves it walking through the
+    # walls it sees and into walls it does not.
+    world = make_world(21, plan=dict(PLAN, gold=5000), loss=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    go(world, TOWN_LOCATION)
+    place_one(world, 0, HOME)
+    settle(world, 4000)
+    calls = []
+    real = host.decor.apply_house_upgrade
+    host.decor.apply_house_upgrade = lambda grid, size: (calls.append((host.location, size)), real(grid, size))[1]
+    # Both guests buy the first upgrade at once (the carpenter charges at once and upgrades the buyer's own house).
+    before = (g1.gold, g2.gold)
+    for g in (g1, g2):
+        g.gold -= 500
+        g.decor.apply_house_upgrade(None, 1)
+    settle(world, 5000)
+    assert not any(where == HOME for where, _ in calls), f"the host's house was rebuilt with the host inside: {calls}"
+    refunds = sorted([g1.gold - (before[0] - 500), g2.gold - (before[1] - 500)])
+    assert refunds == [0, 500], f"one upgrade, paid once: {refunds}"
+    place_one(world, 0, TOWN_LOCATION)
+    settle(world, 3000)
+    assert host.decor.size_upgrade == 1 and calls == [(TOWN_LOCATION, 1)], calls
+    assert g1.decor.size_upgrade == 1 and g2.decor.size_upgrade == 1
+    # Before the host's save the house is upgraded wherever the host stands: the save must hold what was paid for.
+    g1.gold -= 800
+    g1.decor.apply_house_upgrade(None, 2)
+    place_one(world, 0, HOME)
+    settle(world, 4000)
+    world.games[0].node.hook("mistrimulti_ranch_save_guard", G())
+    assert host.decor.size_upgrade == 2
+    assert_clean(world)
+    print("PASS: a house upgrade a guest buys while the host is inside is made when the host leaves (or saves); guests see it at once")
+
+
 def test_house_variant_bought_while_the_host_publishes():
     world = make_world(20, plan=dict(PLAN, gold=5000), latency=250)
     host, g1, g2 = fakes(world)
