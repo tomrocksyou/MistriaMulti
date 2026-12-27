@@ -1048,6 +1048,39 @@ def test_item_gone_before_the_placement_answer():
     print("PASS: an item that left the bag before the host's yes is taken out of the world again, nothing given for it")
 
 
+def test_item_gone_before_a_placement_on_a_table_or_rug():
+    # The same for a vase put on a table (the host's write_node puts it in the table's child grid) and for a rug laid under a chair
+    # that covers its corner. The take-back named the placement cell, which a swing would aim at the table, or at the chair on
+    # the rug's corner (pick_node: an object before a rug): the host answered "gone" (not shown for a take-back) and the piece
+    # stayed for everyone, unpaid.
+    world = make_world(208)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    for f in (host, g1, g2):                                  # the morning's save: a table, and a chair
+        f.grids[HOME].write_node(12, 12, O_DESK, 0)
+        f.grids[HOME].write_node(3, 3, O_CHAIR, 0)
+    settle(world, 3000)
+    hold(g1, ITEM_VASE, 1)
+    assert use_item(n1, ITEM_VASE, 13, 12, location=HOME) is False
+    g1.items[ITEM_VASE] = 0                                   # put in a chest while the request is on its way
+    settle(world, 8000)
+    vases = [on_table(f, 12, 12, 1, 0) for f in (host, g1, g2)]
+    assert vases == [None] * 3, "a vase that left the bag before the answer stayed on the table: " + str(vases)
+    assert [obj(f, 12, 12) for f in (host, g1, g2)] == [O_DESK] * 3, "the table stays"
+    assert g1.items.get(ITEM_VASE, 0) == 0 and g1.items.get(ITEM_DESK, 0) == 0
+    hold(g1, ITEM_RUG, 1)
+    assert use_item(n1, ITEM_RUG, 4, 4, location=HOME) is False
+    g1.items[ITEM_RUG] = 0                                    # sold while the request is on its way
+    settle(world, 8000)
+    rugs = [rug(f, 4, 4) for f in (host, g1, g2)]
+    assert rugs == [None] * 3, "a rug that left the bag before the answer stayed in the world: " + str(rugs)
+    assert [obj(f, 4, 4) for f in (host, g1, g2)] == [O_CHAIR] * 3, "the chair on its corner stays"
+    assert g1.items.get(ITEM_RUG, 0) == 0 and g1.items.get(ITEM_CHAIR, 0) == 0
+    assert_clean(world)
+    print("PASS: a vase put on a table, or a rug under a chair, whose item left the bag before the host's yes is taken back")
+
+
 def test_expired_placement_answer_still_charges():
     # The host places the chair, but its answer expires from the host's cache before the guest hears it (the event layer:
     # "it was applied, the details are gone"). The chair stands everywhere; the guest must still pay for it.
