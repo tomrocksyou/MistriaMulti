@@ -410,8 +410,16 @@ function __mistrimulti_ev_remember(stream, n, rid, result) {
     }
     array_push(ev.req_order, stream);
     if (array_length(ev.req_order) > MISTRIMULTI_EV_REQ_STREAMS) {
-        struct_remove(ev.req, ev.req_order[0]);
-        array_delete(ev.req_order, 0, 1);
+        // The least recently active stream that is nobody's current one goes: a guest announcing stream after stream must not
+        // push out the record of a player who is away and will re-send what was already applied.
+        var drop = 0;
+        for (; drop < array_length(ev.req_order) - 1; drop++) {
+            var current = ev.req_order[drop] == ev.stream;
+            for (var p = 0; p < 8 && !current; p++) current = ev.rx[p].s == ev.req_order[drop];
+            if (!current) break;
+        }
+        struct_remove(ev.req, ev.req_order[drop]);
+        array_delete(ev.req_order, drop, 1);
     }
     var size = string_byte_length(json_stringify(result));
     rec.high = n;

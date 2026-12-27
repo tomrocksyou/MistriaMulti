@@ -140,9 +140,11 @@ through the same code path locally. The host:
 Every guest calls `on_result(0, result, ctx)` when the result arrives; the requester then also calls
 `on_reply(0, result, ctx)` and forgets the request. Requests from one stream are applied in order. The host keeps, per
 requester stream, the watermark plus that stream's newest 64 results (up to 64 KB), for the 16 most recently active
-streams. Since a guest can have at most 64 outstanding requests and refuses new ones while a resend is waiting, a resend
-after a reconnect always finds its result unless the results were very large. Other players' traffic cannot evict
-anyone's results.
+streams. When a 17th stream comes, the least recently active stream that is no player's current stream (the host's own
+or one a player's frames announce) is forgotten. Since a guest can have at most 64 outstanding requests and refuses new ones
+while a resend is waiting, a resend after a reconnect always finds its result unless the results were very large. Other
+players' traffic cannot evict anyone's results, and a guest announcing stream after stream cannot push out the record of a
+player who is away (that player's re-sent request would be applied again).
 
 | Situation | What happens |
 | --- | --- |

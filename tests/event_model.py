@@ -441,8 +441,14 @@ class EventLayer:
             ev.req_order.remove(stream)
         ev.req_order.append(stream)
         if len(ev.req_order) > REQ_STREAMS:
-            del ev.req[ev.req_order[0]]
-            del ev.req_order[0]
+            # The least recently active stream that is nobody's current one goes: a guest announcing stream after stream must
+            # not push out the record of a player who is away and will re-send what was already applied.
+            drop = 0
+            while drop < len(ev.req_order) - 1 and (ev.req_order[drop] == ev.stream
+                                                    or any(rx.s == ev.req_order[drop] for rx in ev.rx)):
+                drop += 1
+            del ev.req[ev.req_order[drop]]
+            del ev.req_order[drop]
         size = byte_length(stringify(result))
         rec.high = n
         rec.results[rid] = result
