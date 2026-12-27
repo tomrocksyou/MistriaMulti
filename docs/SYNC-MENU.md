@@ -136,6 +136,8 @@ Rewritten after every change and at least once a second:
 | 5 | the password cannot be written to the helper's configuration |
 | 6 | `control.json` could not be written |
 | 7 | (Windows) scanning is not available: `MistriMulti.exe` is not next to the launcher |
+| 8 | (mod only) the host's own launcher did not answer Start hosting (no heartbeat for 4 s, or the command not taken within 8 s) |
+| 9 | (mod only) the same for a guest: its own launcher did not answer the search or the join, or stopped beating while it waited. It used to read as 4, "The host did not answer ... On the host, Windows Firewall ...", which sent the player to check the host when the fix is to restart the game (`tests/test_menu.py::test_guest_silent_launcher_is_not_blamed_on_the_host`) |
 | 21 | wrong password |
 | 22 | the host blocked this computer |
 | 23 | the player number is already used on the host: another guest has it, or this install's last session still holds another one (`.busy` in `helper/include/auth.inc`). The launcher picks another one on each try, so the mod tries again by itself (up to 6 times, "Connecting..." stays on screen) before it shows the words; **Try again** then joins the same host with the same password, without a new search (`tests/test_menu.py::test_slot_in_use_is_retried_without_starting_over`) |
@@ -145,7 +147,7 @@ Rewritten after every change and at least once a second:
 | 48 | world download: the host plays a world it has not saved yet (nothing downloadable is that world) |
 | 49 | (mod only) the world that arrived is not the world the host plays now (`hw != dw`) |
 
-(21..26 are `20 +` the helper's reject reason in its `status.json`; 40.. are `40 +` the `world_fetch` result; 49 is made by the mod.)
+(21..26 are `20 +` the helper's reject reason in its `status.json`; 40.. are `40 +` the `world_fetch` result; 8, 9 and 49 are made by the mod.)
 
 ## What a command does
 
