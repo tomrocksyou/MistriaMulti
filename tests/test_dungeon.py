@@ -307,15 +307,16 @@ class Mine:
         return "dungeon:undefined" + self.node.call("mistrimulti_dg_room_suffix")
 
     # -- monsters (par_monster.gml and the species' step_end) -------------------------------------------------------
-    def strike(self, mon, damage, absorbed=False):
+    def strike(self, mon, damage, absorbed=False, take=None):
         """A tarball resolves against the monster's receiver: the combat.damage filter, then the species takes the damage
-        (unless it ignores the hit: a shell, a phase in which it cannot be hurt)."""
+        (unless it ignores the hit: a shell, a phase in which it cannot be hurt). `take` is a species' own rule for what a
+        tarball costs it (the rock clod's 1 a blow, a petrified cat's double)."""
         if not mon.alive:
             return
         tarball = S(damage=damage, alive=True)
         self.node.call("mistrimulti_dg_damage", tarball, S(parent_id=mon))
         if not absorbed:
-            mon["hit_points"] -= tarball["damage"]
+            mon["hit_points"] -= tarball["damage"] if take is None else take(tarball["damage"])
 
     def poison(self, mon, amount):
         mon["hit_points"] -= amount
@@ -821,6 +822,37 @@ def test_last_health_point():
     assert total(world, "drops") - drops == 2 and host.mine.kills == 1
     clean(world, "last health point")
     print("PASS: a monster worn down to 1 health dies to the next hit it takes, once; a hit it ignores still costs nothing")
+
+
+def test_species_own_damage():
+    """Some species decide what a hit costs them: a rock clod loses 1 to a sword (obj_monster_clod.gml step_end: dmg =
+    from_projectile ? tarball.damage : 1), a sap with hyper armor 1 (obj_monster_sap.gml), a petrified cat twice the hit
+    (obj_monster_cat.gml). The host must count what the species took: it counted the sword's full damage, so a 16 hp clod
+    died to two copper-sword blows instead of sixteen."""
+    world = make_world(13, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    for slot in (0, 1):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1))
+    mons = sorted(pick_monsters(host.mine, 2), key=lambda m: -m.hit_points)
+    k, k2 = key_of(mons[0]), key_of(mons[1])
+    hp = copy_of(world.games[0], k).hit_points
+    assert hp >= 4, "the stub floor needs a monster that outlives three blows of 1"
+    for n, game in enumerate((world.games[1], world.games[0], world.games[1]), 1):     # sword blows on a clod
+        game.node.mine.strike(copy_of(game, k), 8, take=lambda dmg: 1)
+        world.run(2500)
+        assert [copy_of(world.games[s], k).hit_points for s in (0, 1)] == [hp - n] * 2, (n, hp, [copy_of(world.games[s], k).hit_points for s in (0, 1)])
+    hp2 = copy_of(world.games[0], k2).hit_points
+    g1.mine.strike(copy_of(world.games[1], k2), 1, take=lambda dmg: 2 * dmg)                # a petrified cat
+    world.run(2500)
+    assert [copy_of(world.games[s], k2).hit_points for s in (0, 1)] == [hp2 - 2] * 2
+    # A blow worth the rest of a monster's health under the species' own rule still kills it once.
+    drops = total(world, "drops")
+    host.mine.strike(copy_of(world.games[0], k2), 99)
+    world.run(2500)
+    assert copy_of(world.games[0], k2) is None and copy_of(world.games[1], k2) is None and total(world, "drops") - drops == 1
+    clean(world, "species' own damage")
+    print("PASS: the host counts what a species takes from a hit (a clod's 1 a blow, a petrified cat's double), not the hit's size")
 
 
 def test_nodes():
@@ -1983,7 +2015,7 @@ def test_lost_host_unshares_the_floor_in_the_real_tick():
 
 
 TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit,
-         test_last_health_point, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_arena_reward_chest_is_left_alone, test_ladder,
+         test_last_health_point, test_species_own_damage, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
          test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_different_rooms_are_not_shared, test_hostile_input,
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,
