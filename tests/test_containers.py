@@ -122,6 +122,7 @@ class ContainerNode(FeatureNode):
         self.chests = {}                  # key -> node struct
         self.chest_list = []
         self.player = Inv(8)
+        self.lf = Inv(SIZE)               # LOST_AND_FOUND: the town's Lost and Found box (not a furniture node)
         self.instances = {}               # uid -> Inst (obj_item)
         self.next_uid = 1
         self.notes = []
@@ -179,6 +180,7 @@ class ContainerNode(FeatureNode):
             "irandom_range": lambda a, b: self.rng.randint(int(a), int(b)),
             "random_set_seed": lambda s: self.seeds.append(("seed", s)), "randomize": lambda: self.seeds.append(("random",)),
             "create_notification": lambda text: self.notes.append(text), "mistrimulti_room_key": lambda: ROOM,
+            "LOST_AND_FOUND": self.lf.struct, "LocationId": gml.GStruct(Farm=0, Town=1, Dungeon=2, LEN=3),
         })
         return out
 
@@ -772,6 +774,35 @@ def test_a_record_the_host_edited_after_a_checkpoint_is_sent_again():
     print("PASS: a record the host edited after the guest's checkpoint already had the change is sent again: no loss, no double")
 
 
+def test_the_lost_and_found_is_one_box():
+    """The Lost and Found in town (obj_lost_and_found.gml: a storage menu on LOST_AND_FOUND, which the game fills on Mondays with
+    the items left on the ground, NewDay.gml) is one box for the town, like a chest. It is not a furniture node, so it was not
+    synced: a guest's box was its copy of the host's save, and the host's items in it could be taken once more."""
+    world = make_world(66, jitter=20)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    for node in (host, g1, g2):                     # the host's box, also in each guest's downloaded copy of the save
+        node.lf.slots[0]["add"](make_item("potion"), 3)
+        node.lf.slots[1]["add"](make_item("bread"), 2)
+        for s in node.lf.slots:
+            s["updates"] = 0
+    settle(world, 4000)
+    host.lf.slots[0]["remove"](3)                   # the host takes its potions out
+    host.player.add(make_item("potion"), 3)
+    settle(world, 3000)
+    for node in (g1, g2):
+        assert node.lf.contents() == host.lf.contents(), (node.lf.contents(), host.lf.contents())
+    # A guest takes the bread: it leaves the box for everybody.
+    chest = g1.lf.slots[1]
+    chest["remove"](2)
+    g1.player.add(make_item("bread"), 2)
+    settle(world, 3000)
+    assert host.lf.contents() == {} and g2.lf.contents() == {}, (host.lf.contents(), g2.lf.contents())
+    assert player_total(world, "potion") + host.lf.total("potion") == 3, "potions taken twice"
+    assert player_total(world, "bread") + host.lf.total("bread") == 2, "bread taken twice"
+    clean(world, "lost and found")
+    print("PASS: the Lost and Found is one box: a guest sees the host's contents and a take leaves it for everybody")
+
+
 def test_host_restart():
     world = make_world(70, chests={A: {0: ("apple", 10)}}, jitter=20)
     settle(world, 4000)
@@ -1270,6 +1301,7 @@ def main():
     test_guest_disappears_mid_transaction()
     test_guest_crash_mid_transaction_records()
     test_a_record_the_host_edited_after_a_checkpoint_is_sent_again()
+    test_the_lost_and_found_is_one_box()
     test_host_restart()
     test_snapshot_on_join_and_open()
     test_item_drop_and_claim()
