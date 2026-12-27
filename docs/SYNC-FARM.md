@@ -89,6 +89,22 @@ farm takes about a second. No node gets an added field: the game serialises ever
   `Interact.gml`: `essence_supply <= 0`; the stone's `essence_charge` becomes the supply). If the host's sprinkler is already
   charged (another player or the host was first), the charge is refused and the stone with that `essence_charge` comes back
   in `rf`, so two players charging at once spend one stone, as one player in the game would.
+* **A guest's Growth spell** (`spells.cast_done`, an MMAPI event). `cast_spell` (`Spells.gml`) levels up the crops, weeds,
+  bushes and the tree whose cell three right of and below its top-left corner is in the 6x6 cells around the caster, in the
+  caster's game only. A guest sends the request `grow` with the centre cell, computed as the game does
+  (`((obj_ari.x div 16) * 16) div 8`). The host checks the peer, room and reach as for a harvest, then replays the loop on the
+  state only. Each node is left as `level_up_crop`, `level_up_grass`, `level_up_tree` and `level_up_bush` leave it once their
+  chained stages are done:
+  * crops at their last stage, and a managed crop's timer cleared;
+  * every weed large, with the same look;
+  * bushes ripe;
+  * a tree one stage up (then `tree_node_new_day` on that location's grid), or fruiting if it is grown;
+  * crops and bushes out of season are skipped, except in a greenhouse;
+  * the loop stops at the first cell off the grid, as the game's does.
+
+  Each changed node is published to all as a `farm_delta`. The mana is the caster's own, spent in its own game. The host's
+  own spell is found by its scanner. Before this, the host refused the harvest of a crop that looked ripe to the guest, and
+  the digests took the guest's growth back.
 
 ### Host validation
 
@@ -157,6 +173,7 @@ to a million, array lengths, known object names, even cells for the objects the 
 | `tool.targets` (filter) | Guest only. Takes tool cells that hit a synchronised yield node out of the swing and asks the host. |
 | `object.interact` (override) | Guest only. Claims harvests of crops, bushes and trees and asks the host. Added to `requires_hooks`. |
 | `game.new_day` (event) | Starts the day pass on the host; resets the scanner on a guest. |
+| `spells.cast_done` (event) | Guest only. A Growth spell in a synchronised location becomes the request `grow`. Added to `requires_hooks`. |
 
 Considered and not used: `resource.node_chopped` and `resource.node_picked` (they fire after the local effects, drops
 included, so they cannot gate; the scanner already finds the host's own results), `resource.node_modifier` (it can
@@ -208,6 +225,11 @@ hook pages. None of it ran. In order of risk:
     node it passes; the farm has about 27 000 cells. Measure the frame time.
 14. A guest that runs `new_day()` itself calls `game.new_day` once per day in the same way as the host.
 15. JSON numbers survive `json_stringify` / `json_parse` as whole numbers.
+16. The Growth spell (`Spells.gml`, `Crops.gml`, `Grass.gml`, `Trees.gml`, `Bushes.gml`): the MMAPI's `spells.cast_done` event
+    fires with the spell after `cast_spell` and `obj_ari` is still where it was cast; `prototype.day_to_stage` and
+    `post_harvest_day_to_stage` are Lists with `last()` and `find_lazy(stage)`, `prototype.seasons[CALENDAR.season()]` is
+    `false` out of season, `fruit_data.seasons.contains(season)`, and `tree_node_new_day(grid, node)` is safe on a grid the host
+    is not in. The chained stages of the caster's own game end where the host's replay ends.
 
 ## Known limitations
 
@@ -229,6 +251,9 @@ hook pages. None of it ran. In order of risk:
 * The tree shake's bug and shake-item rolls (`renderer.has_bug`, `has_shake_item`) are per game.
 * The host's perks decide crop and tree growth for everyone (the growth code reads `ARI.perk_*` where it runs).
 * The scanner reports at most 256 pending edits per location; further ones are left to the digests.
+* A Growth spell cast so close to the edge of a map that the game stops partway is not sent: `cast_spell` returns before the
+  `spells.cast_done` event. The digests take that guest's partial growth back. The host does not know a guest's spells or
+  mana: a `grow` request is trusted, as a tool's ownership is.
 
 ## Tests
 
@@ -247,6 +272,7 @@ the grid, nodes, tools, inventory and the rules of the game's scripts):
 | rejoin and gap | A guest that re-enters its world, or was cut off beyond the 10 s expiry, is brought up to date |
 | hostile input | Forged and malformed requests, results, deltas, digests, chunks and wants; no errors, nothing changes |
 | bulk | Hundreds of changes at once stay within the event budgets and the 16 KB frame |
+| growth spell | A guest's Growth spell grows the crops, weeds, bush and tree around it in every game, and the grown crop can be harvested; a request from far away is refused; the host's own spell reaches the guests |
 
 It cannot show that GameMaker runs the GML like the interpreter (array copy-on-write, `json_parse` number types), that the hooks
 behave as assumed above, or the frame time.
@@ -272,6 +298,8 @@ Two game instances (host and guest), the same save, both on the farm unless stat
    grew locally survives. Watch the F8 status and `mistrimulti.events` (backlog returns to 0). With the debug agent,
    `mistrimulti.farm` shows `errors`, queued work and a `digest` per location: the digests of host and guest are equal when the worlds agree.
 10. Guest leaves to the town and harvests a forageable there; the host sees it gone.
+    Guest: cast Growth on young crops, weeds and a sapling. The host sees them grown within a second, and the guest can
+    harvest the ripened crop. They are still grown a minute later.
 11. Third player joining mid-day: gets the farm in seconds without freezing the others.
 12. Kill the guest's network for 15 s, change things on the host, restore: the guest catches up.
 13. Frame time: with a full farm of weeds, the game stays smooth during the first pass and during a day change.
