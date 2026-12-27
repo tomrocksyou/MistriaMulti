@@ -35,6 +35,17 @@ MUTATIONS = [
         f.known = names;
         f.hello = true;
     }''', '''    f.known = names;''', "test_buildings.py", ["test_enter_and_unknown_building"]),
+    ("guest fence: the host's cells unchecked", "MistriMultiFarm.gml",
+     '''                if (fi == undefined || grid.node_object_id[fi] != undefined) return false;''',
+     '''                if (fi == undefined) return false;''', "test_farm_sync.py", ["test_fence_on_a_taken_tile"]),
+    ("late pick-up: only where the guest stands now", "MistriMultiFarm.gml",
+     '''        if (ni == undefined || !mistrimulti_farm_reached(f, player, peer, ls, e[1], e[2])) continue;''',
+     '''        if (ni == undefined || !mistrimulti_farm_reach(peer, ls, e[1], e[2])) continue;''', "test_farm_sync.py", ["test_pick_up_and_leave"]),
+    ("late pick-up: the guest's trail never ages", "MistriMultiFarm.gml",
+     '''#macro MISTRIMULTI_FARM_TRAIL 600''', '''#macro MISTRIMULTI_FARM_TRAIL 1000000''', "test_buildings.py", ["test_guest_actions_inside"]),
+    ("late pick-up: the trail of any room", "MistriMultiFarm.gml",
+     '''        if (f.tick - spot[0] <= MISTRIMULTI_FARM_TRAIL && spot[1] == room''',
+     '''        if (f.tick - spot[0] <= MISTRIMULTI_FARM_TRAIL''', "test_buildings.py", ["test_guest_actions_inside"]),
     ("terrain request: room unchecked", "MistriMultiTerrain.gml",
      '''    var near = peer.room == mistrimulti_room_of_grid(farm) &&''', '''    var near = true &&''', "test_buildings.py", ["test_terrain_inside"]),
     ("terrain of the building applied to the farm", "MistriMultiTerrain.gml",
