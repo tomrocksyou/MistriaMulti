@@ -619,6 +619,53 @@ def test_blueprint_and_building():
     print("PASS: blueprints and buildings: placed through the host, paid once, finished buildings appear and hold animals")
 
 
+def site_box(fake, x, y):
+    grid = fake.grids[FARM]
+    return grid.node_parent[grid.try_node_index_for_cell(x, y)]
+
+
+def test_site_materials_thrown_out_once():
+    # Interact.gml (StableCraftingTable, "build"): the recipe is drained from the site's turn-in box, then
+    # remove_blueprint_from_location erases every piece of the site, and erasing a storage node throws what is still in it on
+    # the ground (GridUtils.gml erase_object_node_data). A guest's turn-in box is a copy of the host's (the chest sync): what
+    # is in it is the host's, and the host's game throws it out once.
+    world = make_world(9, loss=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    for f in (host, g1, g2):
+        f.cell = G(x=25, y=25)
+    hold(g1, ITEM_BP, 1)
+    use_item(world.games[1].node, ITEM_BP)
+    settle(world, 4000)
+    for f in (g2, host):
+        f.cell = G(x=41, y=21)
+    hold(g2, ITEM_BP, 1)
+    use_item(world.games[2].node, ITEM_BP)
+    settle(world, 4000)
+    for f in (host, g1, g2):
+        for x, y in ((24, 24), (40, 20)):
+            assert site_box(f, x, y).get("blueprint_id") == 0, (x, y)
+            site_box(f, x, y).contents[ITEM_HAY] = 5       # more than the recipe took (the host's box, and each copy of it)
+    # The host finishes the first building: what is left in its box lands on its farm, once.
+    host.remove_blueprint(host.grids[FARM], 24, 24, 0)
+    node = host.grids[FARM].write_node(24, 24, O_BARN, 0)
+    node.name = "Big Barn"
+    settle(world, 5000)
+    assert host.spilled == {ITEM_HAY: 5}, host.spilled
+    for f in (g1, g2):
+        assert object_at(f, 25, 25) == O_BARN
+        assert f.spilled == {}, f"a guest's copy of the turn-in box was thrown out again: {f.spilled}"
+    # The host takes the second site away again ("remove building"): the same.
+    host.remove_blueprint(host.grids[FARM], 40, 20, 0)
+    settle(world, 5000)
+    assert host.spilled == {ITEM_HAY: 10}, host.spilled
+    for f in (g1, g2):
+        assert object_at(f, 41, 21) is None, "the site the host took away still stands on a guest"
+        assert f.spilled == {}, f"a guest's copy of the turn-in box was thrown out again: {f.spilled}"
+    assert_clean(world)
+    print("PASS: a finished or removed building site throws its turn-in box out once, in the host's game")
+
+
 def test_building_removed_and_name_plate():
     world = make_world(9, loss=0.1, jitter=40)
     host, g1, g2 = fakes(world)
