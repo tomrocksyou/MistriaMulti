@@ -89,6 +89,8 @@ game's** copy of the world and pays `ARI.modify_gold(total)` (always called, eve
   end-of-day sequence on a guest is the shipping payout, and returns 0. The guest's summary screen may therefore show a number
   that the host did not pay. After its end of day the guest asks the host for each bin again and shows the host's contents.
 - Proceeds are credited once however the days interleave (host first, guest first, packet loss): tested.
+- Items a guest put in (or took out of) a bin while its host was out of reach are kept through that guest's end of day: its
+  sale empties its copy, the containers put the waiting edit back and send it when the host is back (`docs/SYNC-CONTAINERS.md`).
 
 ### What each player has shipped (`ARI.items_sold`)
 
@@ -183,15 +185,17 @@ runs when gold is corrected, which the game does on every change anyway.
 8. Shipping bins: three bins, items put in by the host and the guest; the host sleeps: the whole content sells once, every HUD
    changes by the same amount. The guest sleeps afterwards: no additional gold, no items reappear in the bins. Repeat with the
    guest sleeping first.
-9. Shipping count: a guest takes a crown request "Ship 30 crops" from the board; host and guest put 30 crops in the bins over a
+9. Bin edit during an outage: the guest puts items in a bin, the host's game is paused or its link cut for 15 s, the guest
+   passes out at 2 am meanwhile; when the link is back the items are in the host's bin (or back in the guest's bag).
+10. Shipping count: a guest takes a crown request "Ship 30 crops" from the board; host and guest put 30 crops in the bins over a
    few days (host sleeping first and guest sleeping first): the guest's quest shows the progress and can be handed in. A guest who
    never shipped potatoes gets Nora's baked potato letter the morning after anyone's potatoes sold.
-10. `mistrimulti.wallet` (debug agent): `pool`, `debt`, `known`, `queued`, `pending`, `gold`.
+11. `mistrimulti.wallet` (debug agent): `pool`, `debt`, `known`, `queued`, `pending`, `gold`.
 
 ## Tests
 
 ```sh
-python3 tests/test_wallet.py          # about 80 s: 21 scenarios, see below
+python3 tests/test_wallet.py          # about 90 s: 22 scenarios, see below
 python3 tests/mutate_wallet.py        # breaks the code on purpose in 17 places; each must be caught
 ```
 
@@ -200,4 +204,5 @@ spending (never negative, debt, repayment); a purchase decided before another pl
 guest's income while the pool owes a debt (its HUD stays at the expected balance); 250 random changes under 12-20% loss and duplication (exactly once); an overdraw fuzz
 (conservation: pool - debt = start + applied changes); a guest away beyond the expiry; joining and re-entering guests; host
 restart with commit, stale commit and damaged commit; hostile requests; the filter's guards; bins shared; the day end with three
-bins, host first, guest first, under loss and over two days; every player's shipping count after host-first and guest-first days.
+bins, host first, guest first, under loss and over two days; every player's shipping count after host-first and guest-first days;
+a bin edit made while the host was out of reach, then the guest's end of day.
