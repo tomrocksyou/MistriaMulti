@@ -1340,7 +1340,7 @@ function mistrimulti_farm_edit_add(f, ls, peer, rec, res) {
     var planted = (cat == ObjectCategory.Crop && rec[3] == 0) || (cat == ObjectCategory.Tree && rec[3] == 0)
         || cat == ObjectCategory.Grass || cat == ObjectCategory.Furniture;
     var node = undefined;
-    if (planted && mistrimulti_farm_reach(peer, ls, rec[1], rec[2]) && mistrimulti_farm_can_add(ls, cat, rec[1], rec[2])) {
+    if (planted && mistrimulti_farm_reach(peer, ls, rec[1], rec[2]) && mistrimulti_farm_can_add(ls, id, cat, rec[1], rec[2])) {
         node = mistrimulti_farm_apply(ls, rec, true);
     }
     if (node == undefined && cat != ObjectCategory.Grass && array_length(res.rf) < MISTRIMULTI_FARM_EDITS) {
@@ -1409,10 +1409,23 @@ function mistrimulti_farm_refund_stone(res, supply) {
     }
 }
 
-// The same ground rules as can_plant_seed, can_plant_sapling and can_plant_grass, on the host's own grid.
-function mistrimulti_farm_can_add(ls, cat, x, y) {
+// The same ground rules as can_plant_seed, can_plant_sapling and can_plant_grass, on the host's own grid. A fence or sprinkler
+// needs free cells, as furniture_test_flag_mask asks (can_write_object_on_node): otherwise mistrimulti_farm_apply would take the
+// node anchored there for a stale copy and erase it, or keep the same fence and give nothing back. Only the cells it covers in
+// either rotation are looked at here; write_furniture_to_location checks the rest of the footprint and the terrain.
+function mistrimulti_farm_can_add(ls, id, cat, x, y) {
     var grid = ls.grid;
-    if (cat == ObjectCategory.Furniture) return true; // write_furniture_to_location checks the footprint
+    if (cat == ObjectCategory.Furniture) {
+        var fs = mistrimulti_node_size(id);
+        var side = max(1, min(fs.x, fs.y));
+        for (var fx = 0; fx < side; fx++) {
+            for (var fy = 0; fy < side; fy++) {
+                var fi = mistrimulti_farm_cell(ls, x + fx, y + fy);
+                if (fi == undefined || grid.node_object_id[fi] != undefined) return false;
+            }
+        }
+        return true;
+    }
     var size = cat == ObjectCategory.Tree ? 6 : (cat == ObjectCategory.Grass ? 1 : 2);
     for (var xx = 0; xx < size; xx++) {
         for (var yy = 0; yy < size; yy++) {
