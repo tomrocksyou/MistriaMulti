@@ -237,9 +237,15 @@ there under the host's own file name (`game-<id>-...sav`), and the game lists sa
 than this player last played its own world continued **the friend's world**, as the friend's character, and hosted it to others.
 Now `mistrimulti_savespace_host_world` skips every game id that the guest side remembered in `characters/worlds.json` (written when a
 guest plays in a host's world, `MistriMultiCharPicker.gml`); a player whose folder has only friends' worlds goes straight to the New world
-questions. A guest's entry is unchanged (it takes the world just downloaded). Not covered: a world that was downloaded but never played in
-(no `characters/worlds.json` entry) still counts as the newest; Load Game > Multiplayer > Host still lists every world in the folder.
-Test: `tests/test_menu.py::test_continue_world_is_never_a_friends_world`.
+questions. A world this install hosted itself is never skipped, even if it is in that list: a friend who had downloaded this player's
+world may host it one evening and this player join as a guest, which puts the world in `characters/worlds.json` under the friend's
+identity. The host side writes `worlds/<identity>_<game id>/world.json` each time it hosts a world (`MistriMultiPlayerSync.gml`), and
+the identity is the one the session will use (the launcher's in `control.json`, else the local one in `local_identity.json`; nothing is
+created on the title screen). The same holds for a friend's world that this player once chose to host itself (Load Game > Multiplayer as
+host): it was played as host here, so Continue world may offer it. A guest's entry is unchanged (it takes the world just downloaded).
+Not covered: a world that was downloaded but never played in (no `characters/worlds.json` entry) still counts as the newest; Load Game >
+Multiplayer > Host still lists every world in the folder; a world hosted under another identity (a Steam account no longer in use) is
+skipped. Tests: `tests/test_menu.py::test_continue_world_is_never_a_friends_world`, `test_continue_world_keeps_a_world_this_player_hosted`.
 
 ## Which world does a guest get? (finding 2 of the 0.4.5 real-game test)
 

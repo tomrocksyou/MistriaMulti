@@ -200,7 +200,8 @@ function mistrimulti_savespace_newest_world() {
 // The newest world of this player's own, for Continue world, or undefined. The folder also holds the worlds of friends this player
 // joined (the launcher downloads a host's world there, and the game lists saves by last_played), so the newest save can be a friend's
 // world, whose save holds the friend's character. Those are the game ids the guest side remembered in characters/worlds.json
-// (MistriMultiCharPicker.gml); they are skipped. A damaged list skips nothing (the newest world, as before).
+// (MistriMultiCharPicker.gml); they are skipped, except a world this install hosted itself: its own world, which a friend who had
+// downloaded it once hosted while this player joined as a guest. A damaged list skips nothing (the newest world, as before).
 function mistrimulti_savespace_host_world() {
     var joined = {};
     try {
@@ -208,14 +209,33 @@ function mistrimulti_savespace_host_world() {
         var index = file_exists(path) ? try_read_json_file(path) : undefined;
         if (is_struct(index) && is_struct(index[$ "worlds"])) joined = index.worlds;
     } catch (e) { mmapi_log_error("mistrimulti", "The list of joined worlds cannot be read: " + string(e)); }
+    var hosted = mistrimulti_savespace_hosted_prefix();
     var paths = Setup.save_manager.get_saves_ordered();
     for (var i = 0; i < array_length(paths); i++) {
         var bundle = Setup.save_manager.manifest.get(paths[i]);
-        var key = joined[$ string(bundle[$ "game_ident"])];
-        if (is_string(key) && key != "") continue;
+        var ident = string(bundle[$ "game_ident"]);
+        var key = joined[$ ident];
+        if (is_string(key) && key != "" && (hosted == "" || !file_exists(hosted + ident + "/world.json"))) continue;
         return bundle;
     }
     return undefined;
+}
+
+// The worlds this install hosted have worlds/<its identity>_<game id>/world.json (MistriMultiPlayerSync.gml writes it each time it
+// hosts one). Returns that path up to the game id, or "" when the identity is not known yet. The identity is the one the session
+// will use (MistriMultiIdentity.gml): the launcher's in control.json, else the local one this install kept; nothing is created here.
+function mistrimulti_savespace_hosted_prefix() {
+    try {
+        var dir = mistrimulti_data_dir();
+        var cfg = file_exists(dir + "/control.json") ? try_read_json_file(dir + "/control.json") : undefined;
+        var uid = is_struct(cfg) ? cfg[$ "uid"] : undefined;
+        if (!mistrimulti_valid_uid(uid)) {
+            var saved = file_exists(dir + "/local_identity.json") ? try_read_json_file(dir + "/local_identity.json") : undefined;
+            uid = is_struct(saved) ? saved[$ "uid"] : undefined;
+        }
+        if (mistrimulti_valid_uid(uid)) return dir + "/worlds/" + string_replace_all(uid, ":", "_") + "_";
+    } catch (e) { mmapi_log_error("mistrimulti", "The worlds this player hosted cannot be told apart: " + string(e)); }
+    return "";
 }
 
 // The downloaded world of this join (its game id, told by the launcher), or the newest one when nothing was told. A guest keeps
