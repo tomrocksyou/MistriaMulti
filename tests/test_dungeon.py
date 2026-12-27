@@ -1774,6 +1774,40 @@ def test_special_rooms_keep_the_run():
     print("PASS: players inside a seal, priestess or Seridia room keep the run alive; leaving the mines from there is noticed")
 
 
+def test_side_room_keeps_the_run():
+    """A treasure or ritual side room (DungeonRunner: try_create_side_room, is_side_room; proceed() then goes on to the
+    itinerary's floor) is the player's own, but the player is still inside the run. A player alone in the mines who stayed
+    in one for more than 5 s came out to a floor the host called stale: every floor below was its own, and a player who
+    came down later never met it."""
+    world = make_world(21, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    go(world, 1, 2, ms=300)
+    wait_live(world, (1,))
+    run = dg(g1)["my_run"]
+    g1.mine.enter_floor(3, side=True)                    # the treasure room before floor 3; the host is on the farm
+    world.run(12000)
+    assert dg(g1)["f"] == -1 and ":p1" in g1.mine.room_key(), "the side room is the player's own"
+    assert dg(host)["run"] == run, "the run must not end under a player in a side room"
+    g1.mine.enter_floor(3)
+    wait_live(world, (1,))
+    assert dg(g1)["my_run"] == run
+    go(world, 0, 3, ms=300)                              # the host comes down and meets the guest there
+    wait_live(world, (0, 1))
+    synced(world, (0, 1), "after the side room")
+    assert host.mine.room_key() == g1.mine.room_key()
+    # Leaving the mines from a side room is noticed; with nobody left the run ends as usual.
+    host.mine.leave_mines()
+    g1.mine.enter_floor(4, side=True)
+    world.run(500)
+    g1.mine.leave_mines()
+    world.run(1500)
+    assert dg(host)["at"][1] is None and dg(g1)["sp"] == -1
+    world.run(8000)
+    assert dg(host)["run"] != run, "an empty mine ends the run"
+    clean(world, "side room")
+    print("PASS: a player in a treasure or ritual side room keeps the run alive; the floor after it is shared")
+
+
 def test_special_room_after_host_restart():
     world = make_world(49, guests=1, jitter=20)
     host, g1 = nodes(world)
@@ -2080,7 +2114,8 @@ TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_tw
          test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_different_rooms_are_not_shared, test_hostile_input,
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,
          test_stream_budget_and_rotation, test_silent_authority_and_hostile_streams, test_kills_while_following,
-         test_arena_floor_is_shared, test_arena_reward_once_a_day, test_special_rooms_keep_the_run, test_special_room_after_host_restart,
+         test_arena_floor_is_shared, test_arena_reward_once_a_day, test_special_rooms_keep_the_run, test_side_room_keeps_the_run,
+         test_special_room_after_host_restart,
          test_projectiles_are_seen_by_everybody, test_hostile_projectile_streams, test_projectile_failures_stay_contained,
          test_monsters_born_on_the_floor_are_shared,
          test_children_survive_a_host_restart, test_lost_host_unshares_the_floor_in_the_real_tick]
