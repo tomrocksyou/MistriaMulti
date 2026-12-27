@@ -431,6 +431,38 @@ def test_guest_away_and_back():
     print("PASS: a guest away longer than the expiry: its gains apply once on return and it catches up with the others")
 
 
+def test_guest_gains_while_host_lost():
+    """In the game, MistriMultiPlayerSync.gml pauses the guest's record session (player_ready false) once its helper expired the
+    host; the guest keeps playing until the connection comes back. A quest or a museum donation drained at a rollover in that
+    window is applied in the guest's game at once (the game does it): it must still reach the pool when the same host is back,
+    or the host and the other guests never get it and the guest stays ahead of everyone. Its copy of the shipping sale is
+    still not counted."""
+    world = start_world(32, jitter=20)
+    host, g1, g2 = (world.games[i] for i in range(3))
+    world.net.partition(0, 1)
+    world.run(13000)
+    assert g1.node.rt["mask"] & 1 == 0, "the guest's helper expired the host"
+    g1.node.rt["player_ready"] = False             # what mistrimulti_player_data_tick does while the host is gone
+    donate(g1, 10)                                 # 50 renown of its own
+    quest(g1, "fetch_1")
+    sale(g1, 200)                                  # its copy of the shipping sale: the host's sale counts instead
+    roll(g1)
+    world.run(2000)
+    assert ari(g1)["renown"] == 50 + QUEST_VALUE, ari(g1)["renown"]
+    world.net.partition(0, 1, False)
+    for _ in range(100):
+        world.run(200)
+        if g1.node.rt["mask"] & 1:
+            break
+    g1.node.rt["player_ready"] = True              # the same host session resumed
+    settle(world, 15000)
+    assert pool(world) == 50 + QUEST_VALUE, f"the guest's gain while the host was lost did not reach the pool: {pool(world)}"
+    rollover_everyone(world, ms=4000)
+    check_same(world, 50 + QUEST_VALUE, "gain while host lost")
+    clean(world, "gain while host lost")
+    print("PASS: renown a guest gains while its record session is paused by a lost host reaches the pool on return, once")
+
+
 def test_answer_lost_in_an_outage():
     """The host counts a guest's gain, but the answer is lost with the connection. When the guest is back, the host's total
     already holds the gain, before the repeated answer says so: it must not be paid to the guest a second time."""
@@ -723,8 +755,9 @@ def test_alone():
 
 TESTS = [test_shipping_rank_up_reaches_every_player, test_guest_gain_reaches_host_and_other_guest, test_everyone_gains_at_once,
          test_rank_reached_by_one_player, test_each_kind_is_counted_once, test_exactly_once_under_faults,
-         test_guest_away_and_back, test_answer_lost_in_an_outage, test_joining_and_rejoining, test_host_restart, test_a_lost_request_is_dropped,
-         test_carrier_does_not_wait_for_the_answer, test_hostile_requests_and_state, test_filter_gating, test_carriers_are_derived_state, test_alone]
+         test_guest_away_and_back, test_guest_gains_while_host_lost, test_answer_lost_in_an_outage, test_joining_and_rejoining,
+         test_host_restart, test_a_lost_request_is_dropped, test_carrier_does_not_wait_for_the_answer, test_hostile_requests_and_state,
+         test_filter_gating, test_carriers_are_derived_state, test_alone]
 
 
 def main():
