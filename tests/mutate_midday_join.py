@@ -41,7 +41,7 @@ MUTATIONS = [
      "{ run: d.run, seed: d.seed }, slot)) d.dirty = true;", "{ run: d.run, seed: d.seed }, slot)) d.dirty = false;",
      ["test_mines_run_survives_a_full_queue_at_join"]),
     ("mines: no run for a joiner", "MistriMultiDungeon.gml",
-     "            if (joined && d.run != 0 && !mistrimulti_event_emit(", "            if (false && !mistrimulti_event_emit(",
+     "            if (d.run != 0 && !mistrimulti_event_emit(", "            if (false && !mistrimulti_event_emit(",
      ["test_mines_run_on_join"]),
     ("gold: no snapshot for a joiner, no resync by the guest", "MistriMultiWallet.gml",
      "    if (r.mode == \"host\") w.snaps[slot] = joined && slot != 0;\n    else if (slot == 0 && joined) w.resync = true;",
