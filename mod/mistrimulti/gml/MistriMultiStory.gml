@@ -836,6 +836,28 @@ function __mistrimulti_story_views(st, local) {
     if (changed) __mistrimulti_story_view_save(st);
 }
 
+// ---- letters that start a story quest ------------------------------------------------------------------------------------
+// Much of the main story starts with a letter (letters.toml: repair_the_bridge, repair_the_mill, unlocking_the_mines_pt_1, ...)
+// whose requirements are the world's, so every player gets a copy. The game acts on a letter only the first time it is read
+// (InboxMenu: `if !content.read`), and then starts its quest with QUEST_LOG.start when the mailbox closes, without asking whether
+// the quest is active or finished. Once the world has the quest (another player read their copy first) this game's copy would
+// start it over: a finished story quest back in the journal with its turn-in box, its rewards to be had again. So such a copy
+// is marked read: the player can still open it, it no longer starts anything.
+function __mistrimulti_story_letters(st) {
+    var contents = ARI.inbox.contents;
+    for (var i = 0; i < contents.count(); i++) {
+        var mail = contents.get(i);
+        if (!is_struct(mail) || mail[$ "read"] != false || !__mistrimulti_story_name(mail[$ "name"])) continue;
+        var letter = LETTERS.get(mail.name);
+        if (!is_struct(letter)) continue;
+        var q = letter[$ "quest_to_start"];
+        if (__mistrimulti_story_name(q) && __mistrimulti_story_quest_world(st, q)
+            && (st.q[$ q] != undefined || QUEST_LOG.active.contains_key(q) || QUEST_LOG.completed.contains(q))) {
+            mail.read = true;
+        }
+    }
+}
+
 function __mistrimulti_story_set_counter(key, value) {
     if (key == "n") SECRET_NARROWS = value;
     else if (key == "b") SECRET_BEACH = value;
@@ -1196,6 +1218,7 @@ function __mistrimulti_story_host_pass(st) {
     __mistrimulti_story_down(st, local);
     __mistrimulti_story_rewards(st);
     __mistrimulti_story_ahead_save(st);
+    __mistrimulti_story_letters(st);
 }
 
 // The host's own quest log can be behind the world: a quest held for a scene it has not watched (or a change its game refused).
@@ -1299,6 +1322,7 @@ function __mistrimulti_story_guest_pass(st) {
     }
     __mistrimulti_story_down(st, local);
     __mistrimulti_story_rewards(st);
+    __mistrimulti_story_letters(st);
 }
 
 // ---- rewards of story steps the player did not do ------------------------------------------------------------------------

@@ -1696,6 +1696,11 @@ def test_story_letter_read_late_does_not_start_the_quest_again():
     host.fake.quest_start("juniper_heart")                  # the host's own heart quest says nothing about g1's heart letter
     settle(world, 5000)
     assert stage_of(g1, "bridge") == 0 and stage_of(g2, "bridge") == 0
+    assert g1.fake.unread("juniper_letter") and stage_of(g1, "juniper_heart") is None
+    g1.fake.read_letter("juniper_letter")
+    g1.fake.close_inbox()
+    settle(world, 3000)
+    assert stage_of(g1, "juniper_heart") == 0 and stage_of(g2, "juniper_heart") is None, "a heart quest's letter stays the player's"
     g2.fake.read_letter("bridge_letter")                    # while the quest runs
     g2.fake.close_inbox()
     host.fake.hand_in("bridge")
@@ -1709,11 +1714,6 @@ def test_story_letter_read_late_does_not_start_the_quest_again():
         assert [s for s in n.fake.starts if s[0] == "bridge"] == [("bridge", 0)], (n.slot, n.fake.starts)
         assert n.fake.unread("plain_letter"), "a letter that starts nothing is left alone"
     assert host.fake.gold == 120, "the two steps' gold entered the pool once"
-    assert g1.fake.unread("juniper_letter") and stage_of(g1, "juniper_heart") is None
-    g1.fake.read_letter("juniper_letter")
-    g1.fake.close_inbox()
-    settle(world, 3000)
-    assert stage_of(g1, "juniper_heart") == 0 and stage_of(g2, "juniper_heart") is None, "a heart quest's letter stays the player's"
     assert_clean(world)
     print("PASS: letters: a story letter read after another player started or finished its quest does not start it again")
 
