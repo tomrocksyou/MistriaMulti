@@ -70,7 +70,7 @@ are blocked during multiplayer. The host can save its farm normally. See
 
 ## Windows: setup from a source checkout
 
-1. Install the supported game version (1.0.6 or 1.0.8) and MOMI **0.16.5** or later.
+1. Install a supported game version (1.0.6, 1.0.8 or 1.0.9) and MOMI **0.16.5** or later (game 1.0.9 needs MOMI 0.19 or later).
 2. Keep this project outside the game folder. `Build.bat` builds the ASM helper; a built
    Windows executable is also included under `build/` in the supplied project.
 3. Get the mod into the game's `mods/` folder with the manager (`MistriMulti.exe`: **Check for updates**, then **Update**), or, when
@@ -137,7 +137,7 @@ calls, no C runtime, no Python). Keep them together in one folder, for example `
 | `mistrimulti-manager` | Optional console tools: `host`, `join [IP]`, `scan`, `steam-setup`, `save-solo`. |
 | `mistrimulti-helper-linux` | The network helper (unchanged). The launcher starts it and ties its life to its own. |
 
-1. Install the GML mod through the Linux MOMI build (MOMI **0.16.5** or later, game 1.0.6 or 1.0.8, same as Windows).
+1. Install the GML mod through the Linux MOMI build (MOMI **0.16.5** or later, 0.19 for game 1.0.9; game 1.0.6, 1.0.8 or 1.0.9, same as Windows).
 2. Build with `sh scripts/build-linux.sh` (needs `nasm` and `binutils`; the output is in `build/`), or take the
    `mistrimulti-linux-x64` artifact from CI. `chmod +x` the three programs.
 3. **Once**, in Steam (`./install.sh` does this for you): right-click the game, Properties, Launch Options, and paste the line

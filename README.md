@@ -8,7 +8,7 @@ Made for fun to play with friends, so expect the odd bug.
 gold and town rank, story cutscenes, the mines, characters per world, and leaving and rejoining all worked. Animals and the building
 interiors have not been tried in the real game yet. Bug reports are welcome. Your solo saves are kept separate and backed up before every launch.
 
-Works with Fields of Mistria **1.0.6 and 1.0.8**. Everybody in a game needs the same MistriaMulti version (and the same other mods).
+Works with Fields of Mistria **1.0.6, 1.0.8 and 1.0.9**. Everybody in a game needs the same MistriaMulti version (and the same other mods).
 
 ## Setup
 
