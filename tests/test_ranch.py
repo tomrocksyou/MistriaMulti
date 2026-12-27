@@ -1158,6 +1158,34 @@ def test_pet_during_an_outage():
     print("PASS: a pet made while the connection was cut (or refused while the host counted the guest out) reaches the host")
 
 
+
+def test_animal_festival_ribbon():
+    # QuestLog.gml (submit_animal): judging at the Animal Festival writes the prize onto the animal that was entered,
+    # animal.festival_tier = max(festival_tier ?? 0, tier); Animal.gml saves it and AnimalMenu.gml shows it as a ribbon. The animal
+    # is the farm's: a ribbon a guest's entry won belongs in the host's save and shows in every game; a lower place takes none away.
+    world = make_world(61, loss=0.05, dup=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    g1.find_animal(1001).festival_tier = 3             # the guest's entry, the cow, won first place
+    host.find_animal(2001).festival_tier = 1           # the host's entry, the chicken, third
+    settle(world, 6000)
+    for f in (host, g1, g2):
+        assert f.find_animal(1001).festival_tier == 3 and f.find_animal(2001).festival_tier == 1, (
+            f.find_animal(1001).festival_tier, f.find_animal(2001).festival_tier)
+    g2.find_animal(1001).festival_tier = 3             # next year: entered again by the other guest, second place this time
+    g2.find_animal(2001).festival_tier = 2
+    settle(world, 6000)
+    for f in (host, g1, g2):
+        assert f.find_animal(1001).festival_tier == 3 and f.find_animal(2001).festival_tier == 2, (
+            f.find_animal(1001).festival_tier, f.find_animal(2001).festival_tier)
+    # A guest that comes back gets the ribbons with the rest of the host's state.
+    g1.find_animal(2001).festival_tier = None
+    world.games[1].node.call("mistrimulti_events_reset")
+    settle(world, 6000)
+    assert g1.find_animal(2001).festival_tier == 2, g1.find_animal(2001).festival_tier
+    assert_clean(world)
+    print("PASS: an Animal Festival ribbon won by any player is on the farm's animal in every game and in the host's save")
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     only = sys.argv[1:]
