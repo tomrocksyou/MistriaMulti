@@ -348,6 +348,8 @@ def test_enter_and_unknown_building():
     g2.engine.at(GH, 4, 2)["stage"] = 4
     g2.engine.put(GH, "fence", 6, 11, cardinal_index=0)
     host.engine.at(GH, 2, 2)["stage"] = 3
+    # Drifted like the guest's own new day leaves it: seen silently (a crop that grows mid-day is a growth spell, reported).
+    g2.rt["farm"]["locs"][GH_REF].update(cursor=0, silent=True, seeded=False)
     g2.rt["farm"]["hello"] = False
     world.run(3000)
     g2.engine.enter(GH)
