@@ -119,6 +119,7 @@ function __mistrimulti_ranch_reset(rc) {
     rc.world_known = undefined;
     rc.world_defer = undefined;
     rc.pet_known = false;
+    rc.pet_name = undefined;  // guest: the pet's name as the host last said
     rc.photo_keys = {};       // index in DATE_PHOTOS -> { e, key } (see "date photos")
     rc.photo_out = undefined; // guest: a photo being hung whose picture is still being sent { data, item, until }
     rc.photo_wants = [];      // guest: frames waiting for their picture { key, node, grid }
@@ -608,6 +609,7 @@ function __mistrimulti_ranch_session(rc) {
     rc.deferred = {};
     rc.world_known = undefined;
     rc.world_defer = undefined;
+    rc.pet_name = undefined;
 }
 
 // A game appeared (a new session of a player, or one that came back after 10 seconds): send it everything.
@@ -957,7 +959,7 @@ function __mistrimulti_ranch_do_sell(rc, d) {
 }
 
 function __mistrimulti_ranch_do_rename(rc, d) {
-    if (!__mistrimulti_ranch_int(d[$ "i"], 0, MISTRIMULTI_RANCH_I32) || !is_string(d[$ "n"]) || string_length(d.n) < 1 || string_length(d.n) > MISTRIMULTI_RANCH_NAME_MAX) return __mistrimulti_ranch_no("bad_request");
+    if (!__mistrimulti_ranch_int(d[$ "i"], -1, MISTRIMULTI_RANCH_I32) || !is_string(d[$ "n"]) || string_length(d.n) < 1 || string_length(d.n) > MISTRIMULTI_RANCH_NAME_MAX) return __mistrimulti_ranch_no("bad_request");
     var a = find_animal(d.i, false);
     if (a == undefined) return __mistrimulti_ranch_no("gone");
     a.name = d.n;
@@ -1250,6 +1252,10 @@ function __mistrimulti_ranch_watch_animals(rc) {
         __mistrimulti_ranch_ask(rc, "sell:" + names[m], { a: "sell", i: id }, { i: id, g: was.v });
     }
     if (PET.unlocked() && PET.has_been_pat == true && !rc.pet_known) __mistrimulti_ranch_ask(rc, "pet:-1", { a: "pet", i: PET_ID }, {});
+    // The journal renames the pet too (AnimalMenu: PET.name).
+    if (PET.unlocked() && is_string(rc.pet_name) && PET.name != rc.pet_name && string_length(PET.name) >= 1 && string_length(PET.name) <= MISTRIMULTI_RANCH_NAME_MAX) {
+        __mistrimulti_ranch_ask(rc, "rename:-1", { a: "rename", i: PET_ID, n: PET.name }, {});
+    }
 }
 
 // ---- hooks ---------------------------------------------------------------------------------------------
@@ -2882,7 +2888,10 @@ function __mistrimulti_ranch_apply_world(rc, rec) {
         }
         __mistrimulti_ranch_apply_factories(rec.fa);
         if (rec.pet.u == true && PET.unlocked()) {
-            PET.name = rec.pet.n;
+            // A name typed here that the host has not seen yet (not reported, or its answer still due) stays, as for the barns.
+            var typed = is_string(rc.pet_name) && (PET.name != rc.pet_name || __mistrimulti_ranch_asking(rc, "rename:-1"));
+            if (!typed) PET.name = rec.pet.n;
+            rc.pet_name = rec.pet.n;
             PET.heart_points = rec.pet.h;
             PET.has_eaten = rec.pet.e;
             PET.has_been_pat = rec.pet.p;
