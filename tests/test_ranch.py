@@ -383,6 +383,58 @@ def test_treat_and_manger():
     print("PASS: breeding treat and manger: validated by the host, pairing replicated, arrays edited in place, refusals are free")
 
 
+def answer(world, slot, index):
+    """The player answers the conversation its game shows (ConversationDriver: close_callback(driver, args...); the first answer
+    of a prompt is index 0, a conversation without one leaves it undefined)."""
+    node = world.games[slot].node
+    talk = node.fake.talks[-1]
+    assert not talk.done, "no conversation open"
+    talk.done = True
+    node.interp.call_value(talk.cb, [G(prompt_index_selected=index)] + talk.args, 0)
+    return talk
+
+
+def test_breeding_treat_asks_first():
+    # obj_player_animal "misc_local/feed": a breeding treat opens Caldarus' conversation, and the treat is used only when the player
+    # says yes (`if driver.prompt_index_selected != 0 return`). A guest's press was sent to the host at once: the treat was taken
+    # with no chance to say no, for example from the hotbar while walking through the barn.
+    world = make_world(13, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    host.find_animal(1001).heart_points = 250
+    host.find_animal(1002).heart_points = 250
+    settle(world, 4000)
+    hold(g1, ITEM_TREAT, 2)
+    assert feed_press(world.games[1].node, 1001) is False
+    talk = g1.talks[-1]
+    assert talk.path == "treat_initial" and talk.ctx.animal_name == "Bessie", (talk.path, dict(talk.ctx))
+    settle(world, 3000)
+    assert g1.items[ITEM_TREAT] == 2 and host.find_animal(1001).ate_breeding_treat is False, "asked before the player answered"
+    answer(world, 1, 1)                                   # no
+    settle(world, 3000)
+    assert g1.items[ITEM_TREAT] == 2 and host.find_animal(1001).ate_breeding_treat is False, "the player said no"
+    assert g1.breeding_ctx.animal_name is None, "the conversation's names are cleared, as the game does"
+    feed_press(world.games[1].node, 1001)
+    answer(world, 1, 0)                                   # yes
+    settle(world, 3000)
+    assert g1.items[ITEM_TREAT] == 1 and host.find_animal(1001).ate_breeding_treat is True
+    # The second animal of a pair: the game's "second" lines, with the partner's name; yes pairs them.
+    hold(g2, ITEM_TREAT, 1)
+    feed_press(world.games[2].node, 1002)
+    assert g2.talks[-1].path == "treat_second" and g2.talks[-1].ctx.breeding_partner == "Bessie", dict(g2.talks[-1].ctx)
+    answer(world, 2, 0)
+    settle(world, 3000)
+    assert g2.items[ITEM_TREAT] == 0 and host.find_animal(1001).breeding_with == 1002 and host.find_animal(1002).breeding_with == 1001
+    # What the game only tells (the chicken has too few hearts): its own lines, nothing asked, nothing taken.
+    feed_press(world.games[1].node, 2001)
+    assert g1.talks[-1].path == "treat_hearts", g1.talks[-1].path
+    answer(world, 1, None)
+    settle(world, 3000)
+    assert g1.items[ITEM_TREAT] == 1 and host.find_animal(2001).ate_breeding_treat is False
+    assert_same_animals(world, "treats")
+    assert_clean(world)
+    print("PASS: a guest's breeding treat goes through the game's conversation and is asked of the host only on yes")
+
+
 PAIR_PLAN = dict(PLAN, buildings=PLAN["buildings"] + [(130, 52, 13, LARGE, 4)])
 
 
