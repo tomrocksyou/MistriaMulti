@@ -95,7 +95,7 @@ function mistrimulti_dg_state() {
             // every game: the run this game's runner belongs to and the floor it is on
             my_run: 0, my_seed: 0, f: -1, st: "off", key: "", rid: "", asked: 0, retry: 0, build_at: 0, rejoin: false,
             offline: 0, up: undefined, rx: undefined, pend: [], gq: [], lad: undefined, reconciling: false, spawning: false,
-            mons: {}, ikeys: {}, hp: {}, want: {}, nodes: {}, bypass: 0, swing: {}, swing_at: -100, press: {}, scan_at: 0,
+            mons: {}, ikeys: {}, hp: {}, want: {}, give: {}, nodes: {}, bypass: 0, swing: {}, swing_at: -100, press: {}, scan_at: 0,
             mnames: undefined, hits: 0, lost: 0,
             // special rooms (seal, priestess, Seridia): the floor number this game is in, or -1
             sp: -1,
@@ -447,6 +447,7 @@ function mistrimulti_dg_unsync(d) {
     d.ikeys = {};
     d.hp = {};
     d.want = {};
+    d.give = {};
     d.nodes = {};
     d.swing = {};
     d.rejoin = false;
@@ -1052,6 +1053,7 @@ function mistrimulti_dg_capture(d) {
     d.ikeys = {};
     d.hp = {};
     d.want = {};
+    d.give = {};
     var nodes = mistrimulti_dg_node_list();
     for (var i = 0; i < array_length(nodes); i++) {
         var n = nodes[i];
@@ -1147,6 +1149,7 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
     d.ikeys = {};
     d.hp = {};
     d.want = {};
+    d.give = {};
     var names = mistrimulti_dg_monster_names(d);
     var here = mistrimulti_dg_monster_list();
     for (var a = 0; a < array_length(here); a++) {
@@ -1277,6 +1280,7 @@ function mistrimulti_dg_untrack(d, key) {
     struct_remove(d.mons, key);
     struct_remove(d.hp, key);
     struct_remove(d.want, key);
+    struct_remove(d.give, key);
     if (mon != undefined) struct_remove(d.ikeys, string(mon));
 }
 
@@ -1378,6 +1382,7 @@ function mistrimulti_dg_damage(tarball, receiver) {
         d.want[$ key] = (d.want[$ key] ?? 0) + amount;
         // at 1 health no whole point is left to give: a quarter of one still shows whether the species takes the hit
         tarball.damage = max(0, min(amount, mon.hit_points >= 2 ? mon.hit_points - 1 : mon.hit_points / 4));
+        d.give[$ key] = (d.give[$ key] ?? 0) + tarball.damage;
     } catch (e) {
         mistrimulti_dg_fail(d, e);
     }
@@ -1398,11 +1403,19 @@ function mistrimulti_dg_monster_step(mon) {
         }
         if (d.au >= 0 && d.au != r.id) mistrimulti_dg_follow(r, d, mon, key);
         var wanted = d.want[$ key] ?? 0;
-        if (wanted != 0) d.want[$ key] = 0;
+        var given = d.give[$ key] ?? 0;
+        if (wanted != 0) {
+            d.want[$ key] = 0;
+            d.give[$ key] = 0;
+        }
         var expected = d.hp[$ key];
         var now = mon.hit_points;
         if (now >= expected) return;
-        mistrimulti_dg_report(d, key, max(expected - now, wanted));
+        // A species that took what it was given takes a hit as it comes: the hit's full size counts (the cap kept some back).
+        // One that took something else has its own rule (a rock clod's 1 a blow, a sap's hyper armor, a petrified cat's
+        // double): what it took counts.
+        var took = expected - now;
+        mistrimulti_dg_report(d, key, abs(took - given) < 0.01 ? max(took, wanted) : took);
         if (now < 1) mon.hit_points = 1;
         d.hp[$ key] = mon.hit_points;
     } catch (e) {

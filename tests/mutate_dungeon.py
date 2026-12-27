@@ -18,6 +18,8 @@ MUTATIONS = [
     ("a copy may die by itself", '''        tarball.damage = max(0, min(amount, mon.hit_points >= 2 ? mon.hit_points - 1 : mon.hit_points / 4));''', '''        tarball.damage = tarball.damage;''',
      ["test_two_players_one_enemy", "test_loss_matrix"]),
     ("a hit on the last health point is capped to nothing", '''mon.hit_points - 1 : mon.hit_points / 4));''', '''mon.hit_points - 1 : 0));''', ["test_last_health_point"]),
+    ("a species' own damage rule is overridden by the hit's size", '''abs(took - given) < 0.01 ? max(took, wanted) : took''', '''max(took, wanted)''',
+     ["test_species_own_damage"]),
     ("a remote kill is not silent", '''    mon.skip_destroy_logic = true;
     instance_destroy(mon);''', '''    instance_destroy(mon);''', ["test_two_players_one_enemy"]),
     ("nobody is the killer", '''        res.k = from;''', '''        res.k = -1;''', ["test_two_players_one_enemy", "test_poison_and_late_hit"]),
