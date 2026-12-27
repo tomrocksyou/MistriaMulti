@@ -1596,6 +1596,9 @@ function mistrimulti_progress_game_loaded(ctx) {
 // host's wedding morning that would play the host's wedding in the guest's game (ending the guest's day), on the host's due
 // date a birth. This event comes at the top of load_game, before the files are read, so the loader's player file is given
 // without those two fields; the guest's own values come with its romance record (mistrimulti_progress_restore_romance).
+// The same wake-up hands over a wedding photo the wedding scene noted in ARI.quest_artifacts (wedding_photo_index, taken at
+// the next waking: the host's wedding-night autosave still holds it), so that note is left out too; the guest's own
+// artifacts come with its misc record.
 function mistrimulti_progress_guest_load(ctx) {
     try {
         var loader = Game.load_state.loader;
@@ -1605,6 +1608,7 @@ function mistrimulti_progress_guest_load(ctx) {
             if (name == "player" && is_struct(data)) {
                 data.wedding_date = undefined;
                 data.pending_child = undefined;
+                if (is_struct(data[$ "quest_artifacts"])) struct_remove(data.quest_artifacts, "wedding_photo_index");
             }
             return data;
         });
