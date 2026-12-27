@@ -83,6 +83,16 @@ Snapshots: on a join the host streams the farm as before and then the soil and w
 building has `player_building_kind == Greenhouse`); when a guest's room key changes to a greenhouse the host streams that one
 greenhouse to that guest alone. That repairs water that a night, a sprinkler or a missed commit changed.
 
+Summon Rain (farm or greenhouse, `Weather.gml` `is_rain_spell_target`) waters every dry soil tile of the caster's grid at once
+(`Spells.gml` `cast_spell` sets `WEATHER.under_spell`, then `set_weather` runs `water_all(GRID)`); no tool swing shows it, so
+`mistrimulti_watch_changes` watches the spell flag (it stays on until the room changes or the day ends). Once per cast: the host
+sends that grid's soil and water to everybody (the farm through the join snapshot, a greenhouse through a job for all, restarted
+from the first tile if one is running); a guest sends the request `terrain_rain` (`l` for a greenhouse), asked again every tick
+until it could be sent. The host checks that the guest is active and its room key is that grid's, waters every tile the game's
+`can_water_node` allows (dry soil without a rug) on its own copy, and sends that grid to everybody. Without this a guest's rain
+watered only its own copy: the host's soil, which decides the growth overnight, stayed dry, and the host's rain never showed on
+the guests.
+
 ### Furniture and machines
 
 `ranch_act` with `a: "place"` and `ranch_struct` records carry `l` as above. A guest's furniture placement inside a barn or
@@ -132,6 +142,7 @@ guest 1:
 | guest tools inside | A pickaxe swing is taken out of the swing, decided by the host, and the yield is the swinger's |
 | entering, unknown building | Walking in repairs a drifted greenhouse at once; a building one game lacks is ignored, then converges when it appears |
 | terrain | Host commit, host and guest watering, room check, forged places (wrong types, the barn's name, numbers), snapshot on entering and on (re)joining |
+| rain spell inside | A guest's Summon Rain in the greenhouse waters the host's and the other guest's greenhouse, not the farm; a rain in the town asks for nothing (`test_rain_spell_inside`; the farm's own case, with the host's rain and a rug, is `test_rain_spell_waters_every_copy` in `tests/test_event_features.py`) |
 | hostile input | Forged and malformed names and contents in every event kind: no errors, nothing changes |
 
 `tests/test_ranch.py` gained `test_furniture_inside_buildings` (veto, host decision, payment once, a race, host placements,
