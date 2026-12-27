@@ -953,6 +953,34 @@ def test_host_frame_drops():
     print("PASS: clock: long host frames (room loads) do not put the guests' clocks ahead of the host's")
 
 
+def test_guest_drop_while_host_paused():
+    # The host's game is paused (a menu, or its window lost focus) while the guest plays on: world time runs ahead of the
+    # host's stopped clock. The guest's connection then drops for longer than the helper's 10 s expiry and comes back.
+    # World time must not fall back to the host's stopped clock: the guest's clock would stand still until it caught up.
+    world = clock_world(45, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=10 * HOUR)
+    world.run(3000)
+    host.menu_open = True
+    world.run(20000)
+    assert guest.clock["time"] - host.clock["time"] > 5000, (host.clock["time"], guest.clock["time"])
+    world.net.partition(1, 0)
+    world.run(13000)
+    world.net.partition(1, 0, False)
+    world.run(4000)
+    host.menu_open = False
+    start = guest.clock["time"]
+    world.run(8000)
+    # 8 s at a 5-minute day is 2304 game seconds; the few seconds the guest played alone are waited for, no more.
+    assert guest.clock["time"] - start > 1500, f"the guest's clock stood still ({start} -> {guest.clock['time']}, " \
+        f"host {host.clock['time']})"
+    assert spread(world) < 150, (host.clock["time"], guest.clock["time"])
+    check_days(world, [], "guest drop")
+    print("PASS: clock: a guest that drops while the host is paused keeps the world time it had; the host catches up")
+
+
 def test_clock_untrusted_input():
     world = clock_world(35)
     host, guest, _other = nodes(world)
@@ -1125,6 +1153,7 @@ if __name__ == "__main__":
     test_early_day_end_stays_personal()
     test_clock_stall_scenarios()
     test_host_frame_drops()
+    test_guest_drop_while_host_paused()
     test_clock_untrusted_input()
     test_shared_hearts()
     test_shared_hearts_like_the_game()
