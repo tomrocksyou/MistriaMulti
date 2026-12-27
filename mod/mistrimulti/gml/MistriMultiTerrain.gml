@@ -56,6 +56,7 @@ function mistrimulti_tool_targets(value, ctx) {
 function mistrimulti_watch_changes() {
     var r = __mistrimulti_runtime();
     var here = mistrimulti_terrain_here();
+    mistrimulti_terrain_rain_watch(r, here);
     // A watch belongs to the grid it was made in: leaving the room (or entering another) drops it.
     if (here == undefined || r[$ "watch_grid"] != GRID) { r.watches = []; r.watch_grid = GRID; return; }
     for (var i = array_length(r.watches)-1; i >= 0; i--) {
@@ -112,9 +113,63 @@ function mistrimulti_apply_terrain(tile, ref = undefined) {
     return true;
 }
 
-// Event kinds: "terrain" (guest request, host result), "terrain_commit" (host change), "terrain_snapshot".
+// Summon Rain waters every dry soil tile of the caster's grid at once (Spells.gml cast_spell sets WEATHER.under_spell, then
+// Weather.set_weather runs water_all(GRID)); there is no tool swing to watch. The spell flag stays on until the player leaves
+// the room or the day ends (Weather.on_room_start, on_new_day). Once per cast: the host sends the grid's soil and water to
+// everybody, a guest asks the host to water its copy (the host's soil decides the crops' growth overnight).
+function mistrimulti_terrain_rain_watch(r, here) {
+    var spell = false;
+    try { spell = WEATHER.under_spell == true; } catch (e) {}
+    if (!spell) { r.rain_done = false; return; }
+    if (r[$ "rain_done"] == true || here == undefined) return;
+    if (r.mode == "host") {
+        mistrimulti_terrain_resend(r, here.ref);
+        r.rain_done = true;
+    } else {
+        var data = {};
+        if (is_string(here.ref)) data.l = here.ref;
+        r.rain_done = mistrimulti_event_request("terrain_rain", data) != undefined;   // asked again next tick if it could not be sent
+    }
+}
+
+// Host only, once per request id: a guest's rain waters the host's copy of the grid, as the game's water_all does.
+function mistrimulti_terrain_rain_request(player, data, ctx) {
+    var r = __mistrimulti_runtime();
+    var peer = r.peers[player];
+    if (player == r.id || !is_struct(peer) || peer[$ "active"] != true || !is_struct(data) || GRIDS == undefined) return {};
+    var ref = data[$ "l"];
+    if (ref != undefined && !is_string(ref)) return {};
+    var grid = mistrimulti_terrain_grid(ref);
+    if (grid == undefined || peer.room != mistrimulti_room_of_grid(grid)) return {};
+    var width = grid.dims.x div 2;
+    var count = width * (grid.dims.y div 2);
+    for (var i = 0; i < count; i++) {
+        var x = (i mod width) * 2;
+        var y = (i div width) * 2;
+        var tile = mistrimulti_terrain_tile(grid, x, y);
+        if (tile != undefined && tile.g == GroundKind.Soil && !tile.w && can_water_node(grid, grid.node_index_for_cell(x, y))) {
+            mistrimulti_apply_terrain({ x: x, y: y, g: GroundKind.Soil, w: true }, ref);
+        }
+    }
+    mistrimulti_terrain_resend(r, ref);
+    return {};
+}
+
+// The whole soil and water of one grid, to everybody, from its start.
+function mistrimulti_terrain_resend(r, ref) {
+    if (!is_string(ref)) { r.snapshot_pending = true; return; }
+    var jobs = r[$ "terrain_jobs"];
+    if (is_array(jobs)) {
+        for (var i = 0; i < array_length(jobs); i++) if (jobs[i].ref == ref && jobs[i].slot == -1) { jobs[i].cursor = 0; return; }
+    }
+    mistrimulti_terrain_job(r, ref, -1);
+}
+
+// Event kinds: "terrain" (guest request, host result), "terrain_rain" (guest request), "terrain_commit" (host change),
+// "terrain_snapshot".
 function mistrimulti_terrain_register_events() {
     mistrimulti_event_register("terrain", { on_request: mistrimulti_terrain_request, on_result: mistrimulti_terrain_event });
+    mistrimulti_event_register("terrain_rain", { on_request: mistrimulti_terrain_rain_request });
     mistrimulti_event_register("terrain_commit", { on_event: mistrimulti_terrain_event, on_peer: mistrimulti_terrain_peer });
     mistrimulti_event_register("terrain_snapshot", { on_event: mistrimulti_terrain_event });
 }
