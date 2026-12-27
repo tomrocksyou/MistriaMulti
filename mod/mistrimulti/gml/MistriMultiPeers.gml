@@ -114,10 +114,27 @@ function mistrimulti_update_peer(id) {
         if (hold) ghost.par.set_base_hold_on_last_frame(); else ghost.par.set_base_loop();
         ghost.remote_hold = hold;
     }
+    try { mistrimulti_peer_held(ghost, p[$ "hs"]); }
+    catch (e) { mmapi_warn_rate_limited("mistrimulti_ghost_held", "mistrimulti", "Other player's held item failed: " + string(e)); }
     var attachment = p[$ "att"];
     if (mistrimulti_attachment_known(attachment)) {
         ghost.par.set_attachment(attachment);
     } else { ghost.par.remove_attachment(); }
+}
+
+// What the other player holds in its hands (an item over its head, the seed bag, bait), drawn in the HeldItem slot as its own game
+// does. Only one of the game's sprites ("spr_..."), with numbers a sprite could have.
+function mistrimulti_peer_held(ghost, hs) {
+    var key = is_array(hs) ? json_stringify(hs) : "";
+    if ((ghost[$ "remote_held"] ?? "") == key) return;
+    ghost.remote_held = key;
+    ghost.par.remove_held_sprite();
+    if (!is_array(hs) || array_length(hs) != 6 || !is_string(hs[0]) || string_length(hs[0]) > 64 || string_copy(hs[0], 1, 4) != "spr_") return;
+    for (var i = 1; i < 6; i++) {
+        if (!is_real(hs[i]) || abs(hs[i]) > 1024) return;
+    }
+    var sprite = try_string_to_asset(hs[0]);
+    if (sprite != undefined) ghost.par.set_held_sprite(sprite, hs[1], hs[2], hs[3], hs[4], hs[5] == 1);
 }
 
 // A tool name another player sent. Up to 1.0.8 the game keeps a table of tools (`player_attachments`); 1.0.9 removed it and

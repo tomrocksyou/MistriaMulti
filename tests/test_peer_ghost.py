@@ -132,8 +132,9 @@ def make_ghost(peer):
                 "mmapi_warn_rate_limited": lambda key, mod, text: warnings.append(text), "mistrimulti_trace": lambda *a: None,
                 "PLAYER_ANIMATION_DATABASE": GStruct(modifiers=GArray([None] * 7 + [GStruct()] + [None] * 12)),
                 "__mistrimulti_runtime": lambda: rt, "mistrimulti_room_key": lambda: "farm", "instance_exists": lambda o: True,
-                "try_string_to_asset": lambda name: SPRITES.get(name)}
+                "try_string_to_asset": lambda name: SPRITES.get(name), "abs": abs}
     interp = gml.Interpreter(builtins)
+    interp.warnings = warnings
     for node in interp.load(SRC, "MistriMultiPeers.gml"):
         if node[0] != "function": interp.exec(node, {})
     ghost = GStruct(x=peer["x"], y=peer["y"], depth=0, create_renderable=lambda *a: GStruct(x=0, y=0, depth=0, alpha=1.0))
@@ -175,7 +176,7 @@ def local_pose(state):
                               "ANCHOR": GStruct(get_menu=lambda kind: state["textbox"] if kind == 7 else None),
                               "AnimationSlot": GStruct(BaseArmLeft=1), "PlayerAnimationEndBehavior": GStruct(Normal=0, Loop=1, HoldLastFrame=2)})
     interp.load(body, "MistriMultiBoot.gml")
-    ari = GStruct(par_anim_spd=FRAME, par=GStruct(slots=GArray([None, GStruct(base=GStruct(end_behavior=1)), None])))
+    ari = GStruct(par_anim_spd=FRAME, par=GStruct(slots=GArray([None, GStruct(base=GStruct(end_behavior=1)), None]), held_sprite=None))
     return interp, ari
 
 
@@ -241,7 +242,7 @@ def test_ghost_holds_what_its_player_holds():
                     GArray(["spr_" + "x" * 80, 0, 0, 0, 0, 0])):
         peer["hs"] = hostile
         interp.call("mistrimulti_update_peer", 0)
-        assert par.held is None, (hostile, par.held)
+        assert par.held is None and not interp.warnings, (hostile, par.held, interp.warnings)
     print("PASS: the ghost holds what its player holds (an item over the head, the seed bag, bait); nothing for a hostile frame")
 
 
@@ -254,7 +255,7 @@ def test_local_pose_sends_what_the_player_holds():
     assert "hs" not in frame, frame
     ari["par"]["held_sprite"] = GStruct(sprite_index=101, image_index=0, x_offset=8, flipped_x_offset=8, y_offset=16, flips=False)
     interp.call("mistrimulti_local_pose", ari, frame)
-    assert frame["hs"] == GArray(["spr_ui_item_crop_turnip", 0, 8, 16, 8, 0]), frame
+    assert list(frame["hs"]) == ["spr_ui_item_crop_turnip", 0, 8, 16, 8, 0], frame
     ari["par"]["held_sprite"]["sprite_index"] = 7                  # not one of the game's named sprites: not sent
     frame = GStruct()
     interp.call("mistrimulti_local_pose", ari, frame)

@@ -304,10 +304,17 @@ function mistrimulti_local_modifier(ari) {
 // How the local player's character is played, for the others to play it the same way. fz: 1 while its animation stands still:
 // the game stops it in a pausing menu or a window without focus (obj_ari step_begin, but not in a textbox), and during a tool
 // charge or the fishing windup (par_anim_spd 0). bh: 1 while its base animation stays on its last frame instead of starting over
-// (set_base_hold_on_last_frame: the cast rod while waiting for a bite, fainting, a charged hoe).
+// (set_base_hold_on_last_frame: the cast rod while waiting for a bite, fainting, a charged hoe). hs: what it holds in its hands
+// (par.held_sprite: an item over its head, the seed bag while sowing, bait), by the name of the game's sprite.
 function mistrimulti_local_pose(ari, frame) {
     frame.fz = ari.par_anim_spd == 0 || (non_cutscene_pause() && ANCHOR.get_menu(Menu.Textbox) == undefined) ? 1 : 0;
     frame.bh = ari.par.slots[AnimationSlot.BaseArmLeft].base.end_behavior == PlayerAnimationEndBehavior.HoldLastFrame ? 1 : 0;
+    var held = ari.par[$ "held_sprite"];
+    if (held == undefined) return;
+    var name = asset_to_string(held.sprite_index);
+    if (is_string(name) && string_length(name) <= 64 && string_copy(name, 1, 4) == "spr_") {
+        frame.hs = [name, held.image_index, held.x_offset, held.y_offset, held.flipped_x_offset, held.flips ? 1 : 0];
+    }
 }
 
 // Every frame: counts the local player's swings (a modifier that starts), sent as "mn" so the others replay two identical swings.
