@@ -1499,6 +1499,67 @@ def test_pet_during_an_outage():
     print("PASS: a pet made while the connection was cut (or refused while the host counted the guest out) reaches the host")
 
 
+def test_farm_pet_petted_during_an_outage():
+    # The farm pet has no barn: its "petted" flag travels in the host's world record, which used to overwrite it with no check of
+    # the guest's own pet (the barns have one, test_pet_during_an_outage). A pet the event layer could not take while the
+    # connection was cut was wiped by the host's record after the reconnect, before the watch's next look, on both sides.
+    world = make_world(51, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    gnode = world.games[1].node
+    real_watch = gnode.interp.functions["__mistrimulti_ranch_watch_animals"]
+    real_world = gnode.interp.functions["__mistrimulti_ranch_apply_world"]
+    state = {"blind": True, "healed": False, "records": 0}
+
+    def watch(rc):
+        if not state["blind"]:
+            return real_watch(rc)
+
+    def apply_world(rc, rec):
+        out = real_world(rc, rec)
+        if state["healed"]:
+            state["records"] += 1
+            state["blind"] = False           # the watch looks again only after the host's record was applied
+        return out
+    gnode.interp.functions["__mistrimulti_ranch_watch_animals"] = watch
+    gnode.interp.functions["__mistrimulti_ranch_apply_world"] = apply_world
+    world.net.partition(0, 1)
+    settle(world, 1000)
+    g1.pet_state.has_been_pat = True
+    settle(world, 14000)
+    state["healed"] = True
+    world.net.partition(0, 1, False)
+    world.games[0].node.interp.call("__mistrimulti_ranch_want_snapshot", world.games[0].node.interp.call("__mistrimulti_ranch"), 1)
+    settle(world, 15000)
+    assert state["records"] >= 1, state
+    assert g1.pet_state.has_been_pat is True, "the guest's own pet of the farm pet was wiped by the host's record"
+    assert host.pet_state.has_been_pat is True and host.pet_state.heart_points == 4, (host.pet_state.has_been_pat, host.pet_state.heart_points)
+    assert g2.pet_state.has_been_pat is True and g2.pet_state.heart_points == 4
+    assert_clean(world)
+    # The guest's session starts over (a new event stream) with that pet never asked: it is kept and asked in the new session.
+    world = make_world(52, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    gnode = world.games[1].node
+    real_watch = gnode.interp.functions["__mistrimulti_ranch_watch_animals"]
+    blind = {"on": True}
+    gnode.interp.functions["__mistrimulti_ranch_watch_animals"] = lambda rc: None if blind["on"] else real_watch(rc)
+    world.net.partition(0, 1)
+    settle(world, 1000)
+    g1.pet_state.has_been_pat = True
+    settle(world, 3000)
+    gnode.interp.call("mistrimulti_events_reset")      # the guest's session starts over
+    settle(world, 500)
+    blind["on"] = False
+    settle(world, 10000)
+    world.net.partition(0, 1, False)
+    settle(world, 20000)
+    assert g1.pet_state.has_been_pat is True, "the guest's own pet of the farm pet was wiped"
+    assert host.pet_state.has_been_pat is True and host.pet_state.heart_points == 4, (host.pet_state.has_been_pat, host.pet_state.heart_points)
+    assert_clean(world)
+    print("PASS: the farm pet petted while the connection was cut reaches the host; the host's records do not wipe it")
+
+
 def test_undecided_actions_of_another_day_or_world():
     # A guest's rename the host never decided is kept when its world session starts over (test_pet_during_an_outage), but only
     # for the world and the day it was made in. A guest that left for the title screen and loaded the world again days later,
