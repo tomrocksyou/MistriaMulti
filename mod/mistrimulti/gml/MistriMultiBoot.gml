@@ -316,6 +316,13 @@ function mistrimulti_local_active() {
     return r.room_settled == true && instance_exists(obj_ari) && ARI != undefined && GRID != undefined && r.player_ready && !r.character_pending;
 }
 
+// NaN is a number to a JSON reader and to is_real, and what a comparison makes of it is the runtime's choice (with IEEE rules it
+// is never below nor above a range, so "refuse when below or above" lets it through): a number from another game that is
+// checked against a range is first refused when it is NaN, the one value that is not equal to itself.
+function mistrimulti_nan(v) {
+    return is_real(v) && v != v;
+}
+
 function mistrimulti_read_peers() {
     var r = __mistrimulti_runtime();
     for (var i = 0; i < 8; i++) {
@@ -331,9 +338,9 @@ function mistrimulti_read_peers() {
         if (!is_struct(p)) { mistrimulti_hide_peer(i); continue; }
         if (p[$ "v"] != 2 || p[$ "id"] != i || !is_string(p[$ "epoch"])) continue;
         if (p[$ "active"] == true) {
-            if (!is_string(p[$ "room"]) || !is_real(p[$ "x"]) || !is_real(p[$ "y"])) continue;
-            if (!is_real(p[$ "c"]) || p.c < 0 || p.c >= Cardinal.LEN) continue;
-            if (!is_real(p[$ "ba"]) || p.ba < 0 || p.ba >= AnimationName.LEN) continue;
+            if (!is_string(p[$ "room"]) || !is_real(p[$ "x"]) || !is_real(p[$ "y"]) || !is_real(p[$ "c"]) || !is_real(p[$ "ba"])) continue;
+            if (mistrimulti_nan(p.x) || mistrimulti_nan(p.y) || mistrimulti_nan(p.c) || mistrimulti_nan(p.ba)) continue;
+            if (p.c < 0 || p.c >= Cardinal.LEN || p.ba < 0 || p.ba >= AnimationName.LEN) continue;
             if (abs(p.x) > 100000 || abs(p.y) > 100000) continue;
         }
         var old = r.peers[i];

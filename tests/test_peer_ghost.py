@@ -87,6 +87,13 @@ def test_swing_counter_of_the_local_player():
     print("PASS: the local player's swings are counted at the frame rate")
 
 
+def read_peers_source():
+    """mistrimulti_read_peers and the NaN check before it (MistriMultiBoot.gml)."""
+    src = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="utf-8")
+    start = src.index("function mistrimulti_nan")
+    return src[start:src.index("\n}\n", src.index("function mistrimulti_read_peers")) + 3]
+
+
 def test_a_frame_never_names_the_character_instance_or_its_look():
     """A player's frame is the other game's JSON, read from rx_<slot>.json. The character instance this game made for that player
     (`ghost`) and the look learned from its validated "look" events are this game's own fields of the same struct: a frame that
@@ -95,9 +102,7 @@ def test_a_frame_never_names_the_character_instance_or_its_look():
     instance (an instance id, or an object index: every instance of that object, the host's own player included), and a
     malformed `look` made the game's player_animation_assets_deserialize throw inside the bridge tick, which then skipped
     every later player, the event layer and every feature (each tick, with a new epoch in every frame)."""
-    src = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="utf-8")
-    start = src.index("function mistrimulti_read_peers")
-    body = src[start:src.index("\n}\n", start) + 3]
+    body = read_peers_source()
     alive = {}                       # this game's instances: numbers (ids, object indexes) or the ghosts it made
     destroyed = []
     received = []
@@ -174,9 +179,7 @@ def test_a_frame_with_a_number_that_is_not_a_number_is_ignored():
     which then skipped every later player, the event layer and every feature (each tick, while it stood in this game's room);
     NaN as its position became the position the host checks reach with, and the gift and drop pickup refuses only a player
     "farther than" its reach, which NaN never is (it picked up drops anywhere in the room)."""
-    src = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="utf-8")
-    start = src.index("function mistrimulti_read_peers")
-    body = src[start:src.index("\n}\n", start) + 3]
+    body = read_peers_source()
     received = []
 
     def instance_create_depth(x, y, depth, kind):
