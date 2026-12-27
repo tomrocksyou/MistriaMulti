@@ -23,8 +23,8 @@ from event_sim import GmlNode, World
 import gml_subset as gml
 from test_event_features import FeatureNode
 
-NAMES = ["apple", "bread", "sword", "coin", "potion"]
-CAP = {"apple": 99, "bread": 99, "sword": 1, "coin": 999, "potion": 20}
+NAMES = ["apple", "bread", "sword", "coin", "potion", "bee"]
+CAP = {"apple": 99, "bread": 99, "sword": 1, "coin": 999, "potion": 20, "bee": 99}
 SIZE = 6            # slots per chest
 ROOM = "farm:undefined"
 
@@ -60,9 +60,10 @@ class Inv:
         self.slots = [self.make_slot(i) for i in range(size)]
         self.struct["size"] = lambda: len(self.slots)
         self.struct["slot"] = lambda i: self.slots[int(i)]
+        self.struct["total_items"] = lambda: sum(s["count"] for s in self.slots)
 
     def make_slot(self, index):
-        slot = gml.GStruct(item=None, count=0, updates=0, required_tags=gml.GArray(), index=index)
+        slot = gml.GStruct(item=None, count=0, updates=0, required_tags=gml.GArray(), index=index, one_slot=False)
 
         def add(item, count=1):
             if slot["item"] is None:
@@ -80,6 +81,8 @@ class Inv:
         def room(item):
             if slot["count"] != 0 and not slot["item"]["partial_eq"](item):
                 return 0
+            if slot["one_slot"]:            # a machine's slot holds one item (InventorySlot.room_for_item)
+                return 1 if slot["count"] == 0 else 0
             return max(item["prototype"]["max_stack"] - slot["count"], 0)
 
         slot["add"], slot["remove"], slot["room_for_item"] = add, remove, room
@@ -204,6 +207,25 @@ class ContainerNode(FeatureNode):
             grid = self.dyn_grids[5 if self.slot == 1 else 0] if self.dyn_grids else self.add_building(64, 52, 5 if self.slot == 1 else 0)
         node = gml.GStruct(prototype=gml.GStruct(interaction_chest=gml.GStruct(shipping_bin=bin)), inventory=inv.struct,
                            top_left_x=key_xy[0], top_left_y=key_xy[1], parent_grid=grid)
+        node["inv"] = inv
+        self.chests[key_xy] = node
+        self.chest_list.append(node)
+        return inv
+
+    def add_machine(self, key_xy, contents=None, size=4):
+        """An apiary or terrarium: a furniture node with an inventory and `factory`, but no `interaction_chest`
+        (Furniture.gml: one item per slot, `one_slot`; placeable on the farm only)."""
+        inv = Inv(size)
+        for s in inv.slots:
+            s["one_slot"] = True
+        for i, name in (contents or {}).items():
+            inv.slots[i]["add"](make_item(name), 1)
+        for s in inv.slots:
+            s["updates"] = 0
+        grid = gml.GStruct(location_id=0, dyn_index=None, parent_node=None)
+        node = gml.GStruct(prototype=gml.GStruct(interaction_chest=None, factory=gml.GStruct(inventory_size=size)),
+                           inventory=inv.struct, top_left_x=key_xy[0], top_left_y=key_xy[1], parent_grid=grid,
+                           production_request=None, production_tier=None, day_count=0, renderer=None)
         node["inv"] = inv
         self.chests[key_xy] = node
         self.chest_list.append(node)
@@ -1146,6 +1168,36 @@ def test_shipping_bins_are_shared():
     print("PASS: shipping bins are host-owned and synced like chests: any player puts in and takes back")
 
 
+M = (40, 4)     # an apiary on the farm
+
+
+def test_machine_contents_are_shared():
+    # Apiaries and terrariums keep the bees and bugs a player puts in (Furniture.gml gives the node an inventory of
+    # `factory.inventory_size` one-item slots; NewDay.gml produces only from a FULL machine). The host's machine is the one
+    # that produces and is saved, so what a guest puts in must reach it, and every player must see what is inside.
+    world = make_world(140, loss=0.05, jitter=30)
+    for game in world.games.values():
+        game.node.add_machine(M)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    g1.player.slots[0]["add"](make_item("bee"), 4)
+    settle(world, 4000)
+    for i in range(4):
+        ui_put(world.games[1], M, i, "bee", 1)
+    settle(world, 5000)
+    assert host.inv(M).total("bee") == 4, f"the bees guest 1 put in its apiary never reached the host's: {host.inv(M).contents()}"
+    converged(world, "machine")
+    conserved(world, "bee", 4, "machine")
+    # The host takes one out: every player sees three.
+    host.inv(M).slots[2]["remove"](1)
+    host.player.slots[0]["add"](make_item("bee"), 1)
+    settle(world, 4000)
+    assert g2.inv(M).total("bee") == 3 and g1.inv(M).total("bee") == 3
+    converged(world, "machine, host edit")
+    conserved(world, "bee", 4, "machine, host edit")
+    clean(world, "machine")
+    print("PASS: a machine's contents are the host's: a guest's bees reach the host's apiary, every player sees them")
+
+
 def test_loot_seed():
     world = make_world(120, jitter=20)
     settle(world, 4000)
@@ -1219,6 +1271,7 @@ def main():
     test_the_hosts_lost_items_are_not_made_again_by_a_guest()
     test_gift()
     test_shipping_bins_are_shared()
+    test_machine_contents_are_shared()
     test_loot_seed()
     test_loot_seed_names_the_floor()
     test_exact_conservation_under_faults()
