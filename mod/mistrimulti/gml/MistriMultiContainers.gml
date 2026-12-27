@@ -46,7 +46,7 @@ function __mistrimulti_ct() {
     var ct = r[$ "ct"];
     if (!is_struct(ct) || ct.stream != r.ev.stream) {
         ct = { stream: r.ev.stream, chests: {}, keys: [], count: -1, indexed: -100000, cursor: 0,
-            txs: {}, owed: [], snaps: array_create(8, undefined) };
+            txs: {}, owed: [], snaps: array_create(8, undefined), crafted: false };
         r.ct = ct;
     }
     return ct;
@@ -447,6 +447,11 @@ function __mistrimulti_ct_parse_tx(c, data) {
     return { items: items, ops: ops };
 }
 
+function __mistrimulti_ct_only_takes(tx) {
+    for (var j = 0; j < array_length(tx.ops); j++) if (tx.ops[j].ai >= 0) return false;
+    return true;
+}
+
 // Applies one chest's operations; every touched slot is saved in `saved` first so that the caller can undo everything.
 function __mistrimulti_ct_apply(c, tx, saved) {
     for (var j = 0; j < array_length(tx.ops); j++) {
@@ -487,8 +492,10 @@ function mistrimulti_chest_tx_request(player, data, ctx) {
         named[$ part.k] = true;
         var c = ct.chests[$ part.k];
         if (!is_struct(c)) return { ok: false, why: "unknown" };
-        if (!__mistrimulti_ct_here(peer, c)) return { ok: false, why: "away" };
         var tx = __mistrimulti_ct_parse_tx(c, part);
+        // The game's crafting takes from every chest that allows it, wherever it is (Recipe.gml, pay_component_costs): a guest
+        // that was crafting may take from a chest in another place, never put into one.
+        if (!__mistrimulti_ct_here(peer, c) && !(data[$ "cr"] == true && tx != undefined && __mistrimulti_ct_only_takes(tx))) return { ok: false, why: "away" };
         if (tx == undefined) return { ok: false, why: "bad" };
         array_push(plan, { c: c, tx: tx });
     }
@@ -839,6 +846,8 @@ function __mistrimulti_ct_collect(ct) {
 }
 
 function __mistrimulti_ct_scan_guest(ct) {
+    // The crafting menu is open: what leaves the chests until the next request is the game's crafting (see the host's check).
+    if (ANCHOR.get_menu(Menu.Crafting) != undefined) ct.crafted = true;
     // One request at a time: what the menus do next may depend on how this one ends.
     if (array_length(struct_get_names(ct.txs)) > 0) return;
     var groups = __mistrimulti_ct_collect(ct);
@@ -856,6 +865,7 @@ function __mistrimulti_ct_send(ct, groups) {
         array_push(parts, part);
     }
     var data = { x: parts };
+    if (ct.crafted) data.cr = true;
     if (big || string_byte_length(json_stringify(data)) > MISTRIMULTI_CT_TX_BYTES) {
         __mistrimulti_ct_revert(groups);
         return;
@@ -872,6 +882,7 @@ function __mistrimulti_ct_send(ct, groups) {
         }
         return;
     }
+    ct.crafted = ANCHOR.get_menu(Menu.Crafting) != undefined;
     var rec = { parts: [] };
     for (var b = 0; b < array_length(groups); b++) {
         var c = groups[b].c;
