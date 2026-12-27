@@ -110,12 +110,22 @@ is reported like a move between barns, `{ a: "move", i, b: "dc", f: <where the g
 | Already where asked (a race, a move asked again after a lost answer or a new guest session) | yes, nothing changes |
 | The animal is no longer where the guest saw it (another player moved it first), it is expecting, or the barn is full or the wrong size | refused: the guest's animal goes back where the host has it, a notice says why, and the guest asks for the host's state again |
 | Host restarted, or the answer lost | asked again like every reported move; a new host session forgets it and its records put the animal back where its save has it |
+| The host has its own daycare menu open | refused for that moment ("The host is using the daycare"), and so is a sale: the host's menu would act on a list changed under it |
 
 Guests apply the host's daycare from every world record: animals it lists move into the guest's daycare (the same animal
 object) or are made; animals the guest has there and the host does not go back to the barn the host last named, or away.
 A barn record takes an animal out of the guest's daycare. An animal whose move this player is still waiting on is left where
 the player put it until the host answers. Before the host's first snapshot has arrived the daycare menu is closed on a guest
 ("Waiting for the host").
+
+The game's daycare menu draws its two lists once, and its buttons then move the very animals they were drawn with without
+looking again (`DaycareMenu.gml`; it stays open under its confirmation popup and the barn choice). Take-out does
+`DAYCARE.remove(DAYCARE.find_lazy(animal))`: once that animal has left the list this removes the list's only other animal, or
+stops the game; put-in does `animal.stable.deregister(animal)`, which stops the game once it has left its barn. Without care the
+animal removed by mistake was then reported as sold, and the refusal took its price from the guest's gold. So while a guest has
+the menu open its game holds the host's barn and world records (and the put-back of a refused move) and applies them, in the
+order they came, once the menu has closed; the player's own moves in the menu are reported as usual and decided by the host
+like any other. A menu left open very long (400 held messages) asks for the host's whole state again instead.
 
 ### Products
 
@@ -186,8 +196,8 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
 * Babies are named in the popup of whoever sleeps; the host's name wins. Animals standing outside at night are judged by the
   host's copy.
 * A treat-fed animal a guest puts in the daycare drops its treat in that guest's own game (the game's menu does it, as for a
-  move between barns); the host's copy calls the pairing off without dropping a second one. A daycare menu left open on a
-  guest while the host's records change the list shows the old list until it is opened again.
+  move between barns); the host's copy calls the pairing off without dropping a second one. While a guest has the daycare
+  menu open, the host's barn and world records wait until it is closed (see "The daycare").
 * A guest cannot give a farm expansion's or a house upgrade's follow-up gifts (recipes) to others: those stay personal.
 * An item thrown away while a paid request is in flight (see above), and a farm expansion applied while the host stands on
   the farm, are unhandled corners.
@@ -223,7 +233,7 @@ Two games (host and guest) with a farm that has a coop, a barn, a chicken, a cow
 python3 tests/test_ranch.py            # all, about 30 s
 python3 tests/test_ranch.py test_feed_pays_once test_furniture
 python3 tests/test_daycare.py          # the daycare
-python3 tests/mutate_daycare.py        # fourteen daycare rules broken in turn
+python3 tests/mutate_daycare.py        # seventeen daycare rules broken in turn
 ```
 
 `tests/ranch_fake.py` is the stand-in for the game (animals, barns, a farm grid, house decor, a pet, apiaries, an

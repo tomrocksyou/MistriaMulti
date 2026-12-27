@@ -23,6 +23,7 @@
 #macro MISTRIMULTI_RANCH_I32 2147483647
 #macro MISTRIMULTI_RANCH_DAYCARE "dc"
 #macro MISTRIMULTI_RANCH_GONE_PART 32
+#macro MISTRIMULTI_RANCH_HELD_MAX 400
 #macro MISTRIMULTI_PHOTO_BYTES 200000
 #macro MISTRIMULTI_PHOTO_SESSION_BYTES 16777216
 #macro MISTRIMULTI_PHOTO_WAIT 1200
@@ -118,6 +119,8 @@ function __mistrimulti_ranch_reset(rc) {
     rc.unresolved = [];       // guest: sales whose answer was lost (decided by the next snapshot)
     rc.unsure = [];           // guest: placements whose answer expired (applied, paid when the snapshot shows them) { d, item, until }
     rc.deferred = {};         // guest: building records for buildings that do not exist yet
+    rc.held = [];             // guest: host records and put-backs waiting for the daycare menu to close { k, d, s }
+    rc.releasing = false;
     rc.retry = [];            // guest: structures that could not be placed yet
     rc.applied = [];          // guest: placements applied for the current host session { rec, node, grid }
     rc.use = undefined;       // the item being used this frame
@@ -535,6 +538,7 @@ function __mistrimulti_ranch_apply_stable(rc, rec) {
 function __mistrimulti_ranch_stable_message(rc, rec) {
     if (!__mistrimulti_ranch_on("join")) return;
     __mistrimulti_ranch_session(rc);
+    if (__mistrimulti_ranch_hold(rc, "stable", rec)) return;
     if (is_struct(rec) && is_real(rec[$ "sid"])) {
         var key = string(rec.sid);
         rc.got[$ key] = (rc.got[$ key] ?? 0) + 1;
@@ -967,6 +971,7 @@ function __mistrimulti_ranch_do_sell(rc, d) {
     var a = find_animal(d.i, false);
     if (a == undefined || a.stable == undefined) return __mistrimulti_ranch_no("gone");
     if (a.is_incubating) return __mistrimulti_ranch_no("pregnant");
+    if (__mistrimulti_ranch_dc_menu_open()) return __mistrimulti_ranch_no("busy");      // see __mistrimulti_ranch_dc_menu_open
     var value = a.sell_value();
     var b = a.stable.building;
     rc.applying++;
@@ -1117,6 +1122,7 @@ function __mistrimulti_ranch_why(why) {
     if (why == "host_only") return "In this world only the host may place, move and pick up furniture and buildings.";
     if (why == "not_empty") return "Empty it first.";
     if (why == "photo") return "The host could not take the picture over, so the photo stays with you.";
+    if (why == "busy") return "The host is using the daycare. Try again in a moment.";
     return "The host did not accept that.";
 }
 
@@ -1150,7 +1156,10 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     if (p.a == "world" && is_struct(rc.world_known)) rc.world_known[$ p.w] = p.v;       // answered: not a difference to report again
     if (result[$ "ok"] != true) {
         // Refused: put back what the game already took, or take back what it already gave.
-        if (p.a == "sell") ARI.modify_gold(-p.g);
+        if (p.a == "sell") {
+            ARI.modify_gold(-p.g);
+            mistrimulti_event_emit("ranch_resync", {}, 0);      // the host still has the animal: its record brings it back
+        }
         else if (is_struct(p[$ "give"])) __mistrimulti_ranch_give(p.give);
         var text = __mistrimulti_ranch_why(result[$ "why"]);
         if (text != "" && p.a != "pet" && p.a != "rename" && p.a != "move") __mistrimulti_ranch_say(text);
@@ -1923,6 +1932,7 @@ function __mistrimulti_ranch_raze_local(rec) {
     }
     if (b == undefined) return true;
     if (GRID != undefined && GRID.dyn_index != undefined && GRID.dyn_index == b[$ "dyn_index"]) return false;
+    if (b.stable != undefined && (array_length(rc.held) > 0 || __mistrimulti_ranch_dc_menu_open())) return false;     // its animals: see __mistrimulti_ranch_dc_menu_open
     var bid = __mistrimulti_ranch_bid(b);
     rc.applying++;
     try {
@@ -2923,6 +2933,7 @@ function __mistrimulti_ranch_apply_world(rc, rec) {
 function __mistrimulti_ranch_world_message(rc, rec) {
     if (!__mistrimulti_ranch_on("join")) return;
     __mistrimulti_ranch_session(rc);
+    if (__mistrimulti_ranch_hold(rc, "world", rec)) return;
     if (!__mistrimulti_ranch_world_valid(rec)) {
         __mistrimulti_ranch_warn("A shared farm update was rejected.");
         return;
@@ -3018,6 +3029,55 @@ function __mistrimulti_ranch_dc_has(a) {
     return a != undefined && DAYCARE != undefined && DAYCARE.find_lazy(a) != undefined;
 }
 
+// A daycare menu is open in this game. The game's menu draws its lists once, and its buttons then move the very animals they were
+// drawn with without looking again (DaycareMenu.gml; it stays open under its confirmation popup and the barn choice): take-out
+// does DAYCARE.remove(DAYCARE.find_lazy(animal)), which removes another animal (the list's only one) or stops the game once that
+// animal has left the list, and put-in does animal.stable.deregister(animal), which stops the game once it has left its barn. On a
+// guest the animal removed by mistake was then reported as sold, and the refusal took its price from the player's gold. So while
+// the menu is open nothing here moves an animal: a guest holds the host's records, and the put-back of a refused move, until it is
+// closed (in the order they came); a host refuses daycare moves and sales for that moment ("busy").
+function __mistrimulti_ranch_dc_menu_open() {
+    try {
+        var menus = ANCHOR.open_menus;
+        for (var i = 0; i < menus.count(); i++) if (menus.get(i).type == Menu.Daycare) return true;
+    } catch (e) {}
+    return false;
+}
+
+// Guest: true when this waits for the daycare menu (it is open, or earlier messages wait: they keep their order).
+function __mistrimulti_ranch_hold(rc, kind, data) {
+    if (rc.releasing || (array_length(rc.held) == 0 && !__mistrimulti_ranch_dc_menu_open())) return false;
+    // Open for very long: what waited is dropped and the host's whole state is asked for again once the menu is closed.
+    if (array_length(rc.held) >= MISTRIMULTI_RANCH_HELD_MAX) rc.held = [{ k: "resync", d: undefined, s: rc.host_stream }];
+    array_push(rc.held, { k: kind, d: data, s: rc.host_stream });
+    return true;
+}
+
+// Guest tick: the menu is closed, what waited is applied in the order it came; what came from a host session that has ended is
+// not (the new one sends everything again).
+function __mistrimulti_ranch_release(rc) {
+    if (array_length(rc.held) == 0 || __mistrimulti_ranch_dc_menu_open()) return;
+    var held = rc.held;
+    rc.held = [];
+    rc.releasing = true;
+    for (var i = 0; i < array_length(held); i++) {
+        var h = held[i];
+        if (h.s != rc.host_stream) continue;
+        try {
+            if (h.k == "stable") __mistrimulti_ranch_stable_message(rc, h.d);
+            else if (h.k == "world") __mistrimulti_ranch_world_message(rc, h.d);
+            else if (h.k == "resync") mistrimulti_event_emit("ranch_resync", {}, 0);
+            else {
+                var a = find_animal(h.d, true);
+                if (a != undefined) __mistrimulti_ranch_settle(rc, a);
+            }
+        } catch (e) {
+            __mistrimulti_ranch_warn("A held ranch update failed: " + string(e));
+        }
+    }
+    rc.releasing = false;
+}
+
 function __mistrimulti_ranch_dc_take(a) {
     var i = DAYCARE.find_lazy(a);
     if (i != undefined) DAYCARE.remove(i);
@@ -3079,6 +3139,7 @@ function __mistrimulti_ranch_do_daycare(rc, d) {
     var inside = __mistrimulti_ranch_dc_has(a);
     var here = inside ? MISTRIMULTI_RANCH_DAYCARE : (a.stable != undefined ? __mistrimulti_ranch_bid(a.stable.building) : "");
     if (here == d.b) return { ok: true };
+    if (__mistrimulti_ranch_dc_menu_open()) return __mistrimulti_ranch_no("busy");      // see __mistrimulti_ranch_dc_menu_open
     if (here == "" || (is_string(d[$ "f"]) && d.f != here)) return __mistrimulti_ranch_no("gone");     // someone moved it first
     if (d.b == MISTRIMULTI_RANCH_DAYCARE) {
         if (a.is_incubating) return __mistrimulti_ranch_no("pregnant");
@@ -3198,7 +3259,7 @@ function __mistrimulti_ranch_move_answer(rc, p, result) {
     }
     if (result[$ "why"] == "not_in_world") return true;      // asked again (redo)
     var a = find_animal(p.d.i, true);
-    if (a != undefined) __mistrimulti_ranch_settle(rc, a);
+    if (a != undefined && !__mistrimulti_ranch_hold(rc, "settle", a.idx)) __mistrimulti_ranch_settle(rc, a);
     var text = __mistrimulti_ranch_why(result[$ "why"]);
     if (text != "") __mistrimulti_ranch_say(text);
     mistrimulti_event_emit("ranch_resync", {}, 0);
@@ -3221,13 +3282,14 @@ function mistrimulti_ranch_tick() {
             __mistrimulti_ranch_host_tick(r, rc);
         } else if (r.mode == "join") {
             __mistrimulti_ranch_session(rc);
+            __mistrimulti_ranch_release(rc);
             __mistrimulti_ranch_resolve(rc);
             __mistrimulti_photo_out_tick(rc);
             if (rc.n mod 10 == 4) __mistrimulti_photo_wants_tick(rc);
             if (rc.n mod 10 == 0) __mistrimulti_ranch_watch_animals(rc);
             if (rc.n mod 20 == 3) __mistrimulti_ranch_watch_world(rc);
             if (rc.n mod 20 == 7) __mistrimulti_ranch_retry_tick(rc);
-            if (rc.n mod 20 == 11) __mistrimulti_ranch_deferred_tick(rc);
+            if (rc.n mod 20 == 11 && array_length(rc.held) == 0) __mistrimulti_ranch_deferred_tick(rc);
             if (rc.n mod 20 == 15 && rc.synced) __mistrimulti_ranch_redo_tick(rc);
             if (rc.n mod 20 == 17 && rc.synced) __mistrimulti_ranch_build_watch(rc);
         }

@@ -2,7 +2,8 @@
 
     python3 tests/mutate_daycare.py
 
-Breaks one rule of the daycare sharing at a time (no size check, no undo on a refusal, the undecided move overwritten, ...),
+Breaks one rule of the daycare sharing at a time (no size check, no undo on a refusal, the undecided move overwritten, records
+applied under an open daycare menu, ...),
 runs the tests of tests/test_daycare.py that should notice, and restores the file. Exit status 1 if a mutation goes unnoticed
 or its pattern is missing. Do not run tests at the same time: the GML file is rewritten in place while this runs.
 """
@@ -27,8 +28,18 @@ MUTATIONS = [
     __mistrimulti_ranch_dc_take(a);''', ["test_refusals_leave_the_guest_as_it_was"]),
     ("an expecting animal accepted", '''        if (a.is_incubating) return __mistrimulti_ranch_no("pregnant");
         if (DAYCARE.count()''', '''        if (DAYCARE.count()''', ["test_refusals_leave_the_guest_as_it_was"]),
-    ("no undo on a refusal", '''    if (a != undefined) __mistrimulti_ranch_settle(rc, a);
+    ("no undo on a refusal", '''    if (a != undefined && !__mistrimulti_ranch_hold(rc, "settle", a.idx)) __mistrimulti_ranch_settle(rc, a);
     var text = __mistrimulti_ranch_why''', '''    var text = __mistrimulti_ranch_why''', ["test_refusals_leave_the_guest_as_it_was"]),
+    ("the host's records applied under a guest's open daycare menu",
+     '''    if (rc.releasing || (array_length(rc.held) == 0 && !__mistrimulti_ranch_dc_menu_open())) return false;''',
+     '''    return false;''', ["test_list_changed_under_an_open_menu"]),
+    ("a refused move put back under the open daycare menu",
+     '''    if (a != undefined && !__mistrimulti_ranch_hold(rc, "settle", a.idx)) __mistrimulti_ranch_settle(rc, a);''',
+     '''    if (a != undefined) __mistrimulti_ranch_settle(rc, a);''', ["test_list_changed_under_an_open_menu"]),
+    ("a host with its daycare menu open moves animals for guests",
+     '''    if (here == d.b) return { ok: true };
+    if (__mistrimulti_ranch_dc_menu_open()) return __mistrimulti_ranch_no("busy");''', '''    if (here == d.b) return { ok: true };''',
+     ["test_list_changed_under_an_open_menu"]),
     ("the first asker does not win", '''    if (here == "" || (is_string(d[$ "f"]) && d.f != here)) return''', '''    if (here == "") return''',
      ["test_race_for_one_animal"]),
     ("barn record before the world record on a deposit", '''        __mistrimulti_ranch_publish_world(rc);
