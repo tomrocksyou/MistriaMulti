@@ -666,6 +666,36 @@ def test_site_materials_thrown_out_once():
     print("PASS: a finished or removed building site throws its turn-in box out once, in the host's game")
 
 
+def test_site_from_the_save_removed_by_the_host():
+    # Interact.gml (StableCraftingTable): the site's crafting table offers "remove building" (remove_blueprint_from_location,
+    # and the blueprint item drops for that player). A site placed on an earlier day is in every game's copy of the save and
+    # in no placement ledger of this session.
+    world = make_world(10, loss=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    for f in (host, g1, g2):
+        f.write_blueprint(f.grids[FARM], 40, 20, 0, "item7")
+    world.net.partition(0, 2)
+    settle(world, 3000)
+    table = G(object_id=O_TABLE, top_left_x=42, top_left_y=22, parent_grid=host.grids[FARM], blueprint_id=0,
+              blueprint_top_left_x=40, blueprint_top_left_y=20)
+    assert world.games[0].node.hook("mistrimulti_ranch_object_interact", table) is None, "the host's own menu must open"
+    settle(world, 4000)                          # the host reads its choices
+    host.remove_blueprint(host.grids[FARM], 40, 20, 0)
+    settle(world, 5000)
+    assert object_at(host, 41, 21) is None
+    assert object_at(g1, 41, 21) is None, "the site the host removed still stands on a guest"
+    # A game that joins later starts from the save, which still has the site.
+    world.net.partition(0, 2, False)
+    world.start(2)
+    world.games[2].feature = Driver(world.games[2])
+    late = world.games[2].node.fake
+    late.write_blueprint(late.grids[FARM], 40, 20, 0, "item7")
+    settle(world, 10000)
+    assert object_at(late, 41, 21) is None, "the site the host removed still stands on a game that joined later"
+    assert_clean(world)
+    print("PASS: a building site from the save that the host removes goes from every game, also one that joins later")
+
+
 def test_building_removed_and_name_plate():
     world = make_world(9, loss=0.1, jitter=40)
     host, g1, g2 = fakes(world)
