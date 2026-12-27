@@ -902,6 +902,10 @@ def test_hostile_input():
         guest.hook("mistrimulti_ranch_stable_event", 0, bad, ctx)
         guest.hook("mistrimulti_ranch_world_event", 0, bad, ctx)
         guest.hook("mistrimulti_ranch_struct_event", 0, bad, ctx)
+    world_rec = gml.from_json(json.loads(gml.to_json(guest.interp.call("__mistrimulti_ranch_world_record"))))
+    world_rec["pet"] = G()                                              # a pet record without its "unlocked" flag
+    guest.hook("mistrimulti_ranch_world_event", 0, world_rec, ctx)
+    assert not any("could not" in w for w in world.games[2].warnings), world.games[2].warnings
     forged = gml.from_json(json.loads(gml.to_json(good)))
     forged["an"] = A()
     guest.hook("mistrimulti_ranch_stable_event", 1, forged, ctx)        # from another guest
