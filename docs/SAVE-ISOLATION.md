@@ -60,7 +60,16 @@ often newer (the game orders saves by `info.last_played`, which the other host's
 host's character. A world this player has played as a guest is listed in the character cache (`characters/worlds.json`,
 `docs/PLAYER-DATA.md`) and is skipped; with only such worlds in the folder the host goes straight to the New world questions.
 A downloaded world in which this player never got a character is not in the cache and is not told apart (test:
-`tests/test_menu.py` `test_continue_world_is_the_hosts_own`). Load Game > Multiplayer still lists every world. The world is a copy as of the host's last save, so the
+`tests/test_menu.py` `test_continue_world_is_the_hosts_own`). Load Game > Multiplayer still lists every world.
+
+**Game version.** A guest enters the host's world only when the save was written by the same game version
+(`mistrimulti_savespace_version_ok`, both entries: New Game > Multiplayer > Join and the Load menu). The game itself refuses a
+save of a newer version with "Invalid Save" ("there is an issue with this save", `patch_save` in `Patches.gml`), which tells the
+player nothing, and patches a save of an older version in place and plays it, after which host and guest run different games.
+The guest now reads "The host's world was saved by Fields of Mistria X and this game is Y ...", the join is stopped and (New
+Game) the solo save space is restored. The version is `info.version` of the downloaded save, which the host's game writes when it
+saves and when it loads and patches an older save. A host loading an older save of its own is left to the game, as in solo
+(test: `tests/test_menu.py` `test_guest_with_another_game_version_is_told`). The world is a copy as of the host's last save, so the
 host should save (sleep) before friends join; live state beyond terrain and players is not synchronised yet.
 
 ## Known side effects / still to do
