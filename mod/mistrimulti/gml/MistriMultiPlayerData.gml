@@ -65,7 +65,7 @@ function mistrimulti_player_capture() {
         array_push(relations, { hearts: npc.heart_points,
             status: T2R.read(npc_id_to_string(i) + "_status") ?? "undefined",
             gift: npc.gift_flag, talk: npc.talk_flag, spoken: npc.times_spoken_today,
-            gifts: npc.gifts_given.keys(), preferences: npc.known_gift_preferences.keys() });
+            gifts: mistrimulti_player_item_names(npc.gifts_given), preferences: mistrimulti_player_item_names(npc.known_gift_preferences) });
     }
     return { v: 1, uid: r.uid, world: r.world_key, day: string(CALENDAR.time),
         character: { v: 1, uid: r.uid, name: string(ARI.name), birthday: ARI.birthday,
@@ -135,14 +135,47 @@ function mistrimulti_player_bool_valid(value) {
     return typeof(value) == "bool";
 }
 
+// A villager's gift history (gifts_given, known_gift_preferences: HashSets of ItemIds) is kept by item name, as the game's own
+// save keeps it (Npc.gml serialize), because ItemId numbers move when an update adds items. Records written before hold the
+// numbers themselves (digits, as HashSet.keys() gives them, or numbers); they still load.
+function mistrimulti_player_item_names(set) {
+    var keys = set.keys();
+    var names = [];
+    for (var i = 0; i < array_length(keys); i++) array_push(names, item_id_to_string(real(keys[i])));
+    return names;
+}
+
+function mistrimulti_player_item_key_is_name(value) {
+    return is_string(value) && string_digits(value) != value;
+}
+
 function mistrimulti_player_item_keys_valid(values) {
     if (!is_array(values) || array_length(values) > ItemId.LEN) return false;
     for (var i = 0; i < array_length(values); i++) {
-        if (!is_string(values[i]) && !is_real(values[i])) return false;
-        var number = real(values[i]);
-        if (number < 0 || number >= ItemId.LEN || number != floor(number)) return false;
+        var value = values[i];
+        if (is_string(value)) {
+            if (string_length(value) < 1 || string_length(value) > 96) return false;
+            if (mistrimulti_player_item_key_is_name(value)) continue;
+            value = real(value);
+        }
+        // An older record's number past ItemId.LEN (an update removed items) is left out on restore, not refused.
+        if (!is_real(value) || value < 0 || value != floor(value)) return false;
     }
     return true;
+}
+
+// The HashSet of a validated list: a name this game does not know (an update removed the item) is left out, like an older
+// record's number past the item table; an older record's numbers are kept as they were.
+function mistrimulti_player_item_set(values) {
+    var ids = [];
+    for (var i = 0; i < array_length(values); i++) {
+        var value = values[i];
+        if (mistrimulti_player_item_key_is_name(value)) {
+            var id = try_string_to_item_id(value);
+            if (id != undefined) array_push(ids, id);
+        } else if (real(value) < ItemId.LEN) array_push(ids, value);
+    }
+    return HashSetFromArray(ids);
 }
 
 function mistrimulti_player_restore(data) {
@@ -180,8 +213,8 @@ function mistrimulti_player_restore(data) {
         var p = data.relations[i];
         var npc = NPCS[i];
         if (!mistrimulti_hearts_shared()) npc.heart_points = p.hearts;   // shared hearts: the host's value stays
-        npc.known_gift_preferences = HashSetFromArray(p.preferences);
-        npc.gifts_given = HashSetFromArray(p.gifts);
+        npc.known_gift_preferences = mistrimulti_player_item_set(p.preferences);
+        npc.gifts_given = mistrimulti_player_item_set(p.gifts);
         var same_day = data.day == string(CALENDAR.time);
         npc.gift_flag = same_day ? p.gift : true;
         npc.talk_flag = same_day ? p.talk : true;

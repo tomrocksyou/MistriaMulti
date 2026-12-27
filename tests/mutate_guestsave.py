@@ -49,6 +49,17 @@ MUTATIONS = [
     ("an item this game does not know refuses the record", D, '''try_string_to_item_id(s.item.item_id) ?? ItemId.UnknownItem;
         if (s.count < 1''', '''try_string_to_item_id(s.item.item_id);
         if (id == undefined || s.count < 1''', ["test_player_record.py"]),
+    ("the gift history is saved by number", D, '''gifts: mistrimulti_player_item_names(npc.gifts_given), preferences: mistrimulti_player_item_names(npc.known_gift_preferences) });''',
+     '''gifts: npc.gifts_given.keys(), preferences: npc.known_gift_preferences.keys() });''', ["test_player_record.py"]),
+    ("a saved gift name is restored without looking it up", D, '''            if (id != undefined) array_push(ids, id);''',
+     '''            array_push(ids, value);''', ["test_player_record.py"]),
+    ("a gift name this game does not know is restored", D, '''            if (id != undefined) array_push(ids, id);''',
+     '''            array_push(ids, id);''', ["test_player_record.py"]),
+    ("an older record's gift number past the item table refuses the record", D,
+     '''if (!is_real(value) || value < 0 || value != floor(value)) return false;''',
+     '''if (!is_real(value) || value < 0 || value >= ItemId.LEN || value != floor(value)) return false;''', ["test_player_record.py"]),
+    ("an older record's gift number past the item table is restored", D, '''} else if (real(value) < ItemId.LEN) array_push(ids, value);''',
+     '''} else array_push(ids, value);''', ["test_player_record.py"]),
     ("the progress record ignores the menus", P, '''    if (mistrimulti_player_items_unsettled()) return false;''', '''''', ["test_player_record.py"]),
     ("any menu flushes", G, ''' || ctx[$ "kind"] != Menu.Settings) return;''', ''') return;''', ["test_final_flush_on_quit_and_return"]),
     ("settings menu does not flush", G, '''        __mistrimulti_guestsave().export_now = true;
