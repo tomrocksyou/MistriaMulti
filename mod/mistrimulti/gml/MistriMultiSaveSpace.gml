@@ -175,7 +175,10 @@ function mistrimulti_savespace_enter(kind, arg) {
     var s = __mistrimulti_savespace();
     s.new_world = false;                                   // nothing of a New world that was abandoned carries over
     global.__mistrimulti_new_world_options = undefined;
-    var mode_before = mistrimulti_savespace_mode();   // read before the save folder switch, kept for the session
+    // The role of THIS session, from control.json: a session that was left without the title screen (Escape on Continue world, Back
+    // out of the Load menu) kept the multiplayer space on and its own role, and the player may now have taken the other one.
+    s.mode = "";
+    var mode_before = mistrimulti_savespace_mode();   // kept for the session
     if (!mistrimulti_savespace_try_set(true)) {
         mistrimulti_menu_send("stop", undefined);
         mistrimulti_savespace_popup("mistrimulti/offline_title", "mistrimulti/menu_failed_body");
