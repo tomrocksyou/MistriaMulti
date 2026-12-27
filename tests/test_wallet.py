@@ -287,6 +287,31 @@ def test_purchase_decided_before_the_pool_fell():
     print("PASS: a purchase decided before another player's spend arrived is paid in full: the shortfall is a debt")
 
 
+def test_guest_income_pays_the_debt_first():
+    """While the pool owes a debt, income pays the debt before it adds to the pool (the host's rule). Every guest knows the debt
+    (each host answer and state carries it), so a guest's own income must not show up as gold it does not have: the HUD would
+    rise, then fall back when the host's answer arrives, and in between the guest could spend it (more debt)."""
+    world = start_world(180, jitter=20)
+    host, g1, g2 = (world.games[i] for i in range(3))
+    assert spend(g1, 400) and spend(g2, 400)            # the same 500 spent twice: pool 0, debt 300
+    settle(world, 3000)
+    assert (pool(world), debt(world)) == (0, 300) and golds(world) == [0, 0, 0], (pool(world), debt(world), golds(world))
+    mark = len(g1.node.hud)
+    earn(g1, 100)                                       # sold something: it pays part of the debt
+    assert not spend(g1, 50), "the guest could spend gold that only paid the debt"
+    settle(world, 3000)
+    assert (pool(world), debt(world)) == (0, 200), (pool(world), debt(world))
+    shown = g1.node.hud[mark:]
+    assert max(shown, default=0) == 0, f"the guest's gold showed {shown} while the pool stayed at 0"
+    earn(g1, 250)                                       # pays the rest; 50 is left for the pool
+    assert g1.node.ari_struct["gold"] == 50, g1.node.ari_struct["gold"]
+    settle(world, 3000)
+    assert (pool(world), debt(world)) == (50, 0) and golds(world) == [50, 50, 50], (pool(world), debt(world), golds(world))
+    check_conserved(world, START, "debt paid by a guest")
+    clean(world, "debt paid by a guest")
+    print("PASS: a guest's income pays a known debt first: its gold never shows what the pool does not have")
+
+
 def test_exactly_once_under_faults():
     for seed, faults in ((10, dict(loss=0.12, dup=0.1, jitter=40)), (11, dict(loss=0.2, dup=0.2, jitter=80, latency=30))):
         world = start_world(seed, **faults)
@@ -766,7 +791,7 @@ def test_guest_spends_while_host_lost():
 
 
 TESTS = [test_mirror_and_basic, test_concurrent_spending, test_purchase_decided_before_the_pool_fell,
-         test_exactly_once_under_faults, test_overdraw_fuzz,
+         test_guest_income_pays_the_debt_first, test_exactly_once_under_faults, test_overdraw_fuzz,
          test_guest_away_and_back, test_late_joiner_snapshot, test_host_restart, test_hostile_requests, test_filter_gating,
          test_very_large_amounts, test_alone, test_bins_are_shared, test_day_end_host_first, test_day_end_guest_first,
          test_day_end_faults_and_next_day, test_empty_bins_and_payments_around_the_end_of_day, test_story_letter_purse_paid_once,
