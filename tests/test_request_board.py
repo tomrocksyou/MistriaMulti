@@ -761,10 +761,27 @@ def test_follow_up_request_after_another_players_request():
     print("PASS: a request that needs another one done appears for the world when any player did that one")
 
 
+def test_solo_game_is_left_alone():
+    """Solo play (the mod loaded, no multiplayer session yet: no event stream): the day's pick is the game's own and the
+    request board hooks neither change it nor log anything."""
+    world = make_world(20, guests=0)
+    world.run(2000)
+    host = world.games[0].node
+    host.rt.update(enabled=False, ev=None)
+    host.completed.add("fetch_a")
+    host.pool_front = list(FOLLOW_UPS)
+    host.create_request_board(2)
+    assert host.board_names()[:4] == ["crown_1", "always_1", "always_2", STORY_Q] and "fetch_next" in host.board_names(), host.board_names()
+    assert host.completed == {"fetch_a"}
+    assert world.games[0].warnings == [], world.games[0].warnings[:3]
+    print("PASS: solo play: the day's pick is the game's own and the board hooks log nothing")
+
+
 TESTS = [test_one_board_for_everyone, test_accept_takes_it_off_every_board_and_pays_once, test_two_accept_at_once,
          test_random_play_under_faults, test_guest_away_and_back, test_guest_drops_with_a_request, test_host_restart,
          test_stale_menu_never_breaks_the_list, test_crown_chain_for_the_world, test_story_quest_on_the_board, test_hostile_claims,
-         test_alone, test_heart_requests_are_personal, test_follow_up_request_after_another_players_request]
+         test_alone, test_heart_requests_are_personal, test_follow_up_request_after_another_players_request,
+         test_solo_game_is_left_alone]
 
 
 def main():
