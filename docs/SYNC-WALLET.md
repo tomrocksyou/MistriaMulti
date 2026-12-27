@@ -196,7 +196,7 @@ runs when gold is corrected, which the game does on every change anyway.
 
 ```sh
 python3 tests/test_wallet.py          # about 90 s: 22 scenarios, see below
-python3 tests/mutate_wallet.py        # breaks the code on purpose in 17 places; each must be caught
+python3 tests/mutate_wallet.py        # breaks the code on purpose in 26 places; each must be caught
 ```
 
 `test_wallet.py` runs the real GML on the event layer over the lossy network simulation: the mirror and ordering; concurrent
