@@ -452,6 +452,16 @@ function __mistrimulti_ct_only_takes(tx) {
     return true;
 }
 
+// A machine (apiary, terrarium) asks for an item only while it is full (NewDay.gml); when the menu of the player who emptied it
+// closes, the game drops the request (Factories.gml, factory_node_set_full). A guest's menu closes in the guest's game, so the
+// host's machine drops it when a guest's move leaves it not full.
+function __mistrimulti_ct_machine_settle(node) {
+    var f = node.prototype[$ "factory"];
+    if (f == undefined || node[$ "production_request"] == undefined || node.inventory.total_items() == f.inventory_size) return;
+    node.production_request = undefined;
+    node.production_tier = undefined;
+}
+
 // Applies one chest's operations; every touched slot is saved in `saved` first so that the caller can undo everything.
 function __mistrimulti_ct_apply(c, tx, saved) {
     for (var j = 0; j < array_length(tx.ops); j++) {
@@ -523,6 +533,7 @@ function mistrimulti_chest_tx_request(player, data, ctx) {
         if (good) {
             pc.rev++;
             pc.hot = r.ticks + MISTRIMULTI_CT_HOT_TICKS;
+            __mistrimulti_ct_machine_settle(pc.node);
         }
         for (var m = 0; m < array_length(plan[n].tx.ops) && (good || pack.bytes < budget); m++) {
             var o = plan[n].tx.ops[m];
