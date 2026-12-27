@@ -27,6 +27,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mmauth
+import native_sandbox
 from test_transport import available_port, read_json, wait_until
 
 ON_WINDOWS = os.name == "nt"
@@ -966,7 +967,7 @@ def main():
     parser.add_argument("only", nargs="*")
     args = parser.parse_args()
     isolate()
-    env = Env(args.helper)
+    env = Env(native_sandbox.stage(args.helper)[0])
     failures = 0
     try:
         for test in TESTS:

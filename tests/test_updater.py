@@ -6,7 +6,8 @@ Covers: update check, verified download + install of the mod AND of the tool pro
 manager itself), self-update with the running exe, rollback when a replacement fails, version comparison (a newer
 installed version is not an update), hostile lists and downloads, the production URLs, "Open MOMI", Save Solo.
 Needs wine64 and xvfb-run on Linux. On Windows it runs the exe directly. The exe under test is always run from a COPY
-in a temporary folder, because the manager installs tools next to itself.
+in a temporary folder, because the manager installs tools next to itself; on Windows that folder is always the fixed
+C:\\mmtest\\lchtest\\bin, with the programs binding 127.0.0.1 only (tests/native_sandbox.py).
 """
 import hashlib
 import http.server
@@ -20,6 +21,10 @@ import tempfile
 import threading
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import native_sandbox
+
+native_sandbox.prepare()
 exe = Path(sys.argv[1]).resolve()
 fake = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else exe.parent / "fakegame.exe"
 on_windows = os.name == "nt"
@@ -53,10 +58,10 @@ class Env:
     """One sandbox: a web site, a game folder, a folder holding the manager and the tools."""
 
     def __init__(self, installed="0.1.0"):
-        self.tmp = Path(tempfile.mkdtemp(prefix="updtest-"))
+        self.tmp = native_sandbox.fresh() if on_windows else Path(tempfile.mkdtemp(prefix="updtest-"))
         self.site = self.tmp / "site"
         self.game = self.tmp / "game"
-        self.tools = self.tmp / "tools"
+        self.tools = native_sandbox.BIN if on_windows else self.tmp / "tools"
         self.saves = self.tmp / "saves"
         self.docs = self.tmp / "docs"
         for d in (self.game / "mods" / "mistrimulti", self.tools, self.saves, self.docs, self.site / "p" / "release"):
