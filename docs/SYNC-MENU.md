@@ -78,7 +78,7 @@ Written by the mod as `cmd.tmp`, then renamed. `key=value` lines, LF or CRLF, at
 | --- | --- |
 | `seq` | 1..999999; the launcher applies a command only when `seq` differs from the last one it applied. The mod starts from a clock-based number so a restart of the mod cannot reuse one |
 | `cmd` | `host`, `join`, `scan`, `stop`, and (title screen Update button, `docs/SYNC-UPDATE.md`) `update` and `update_cancel`; anything else only moves `seq` |
-| `host` | join: the host's IPv4 address (`a.b.c.d`) |
+| `host` | join: the host's IPv4 address (`a.b.c.d`), in plain decimal: the mod sends a typed `192.168.001.020` as `192.168.1.20`, because the helper reads each part as decimal but the Windows launcher's world download (`inet_addr`) reads a leading zero as octal (`020` = 16), so a zero-padded address joined one computer and downloaded from another (error 41; `tests/test_menu.py::test_typed_address_with_leading_zeros`) |
 | `port` | optional, 1..65535, default 7777 (the game port of the host: the scan reports it) |
 | `password` | optional, 1..64 printable ASCII characters, no spaces |
 | `room` | optional, 8 hex digits (hosts with a custom room code; default `4d495354`) |
