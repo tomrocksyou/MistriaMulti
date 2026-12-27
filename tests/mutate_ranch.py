@@ -17,9 +17,9 @@ MUTATIONS = [
     ("villager gift held by the ranch sync", '''        if (!is_struct(node)) return undefined;''', "", ["test_villager_gift_while_unsynced"]),
     ("charge twice", '''        if (!__mistrimulti_ranch_charge(result.pay, p[$ "item"])) __mistrimulti_ranch_say("You no longer had everything for that.");''',
      '''        __mistrimulti_ranch_charge(result.pay, p[$ "item"]); __mistrimulti_ranch_charge(result.pay, p[$ "item"]);''', ["test_feed_pays_once"]),
-    ("no sale clawback", '''        if (p.a == "sell") ARI.modify_gold(-p.g);
-        else if''', '''        if (p.a == "sell") ARI.modify_gold(0);
-        else if''', ["test_adopt_and_sell"]),
+    ("no sale clawback", '''        if (p.a == "sell") {
+            ARI.modify_gold(-p.g);''', '''        if (p.a == "sell") {
+            ARI.modify_gold(0);''', ["test_adopt_and_sell"]),
     ("no refund of a purchase", '''        else if (is_struct(p[$ "give"])) __mistrimulti_ranch_give(p.give);''', '''        else if (false) __mistrimulti_ranch_give(p.give);''', ["test_expansion_race"]),
     ("feed not vetoed", '''    __mistrimulti_ranch_ask_paid(rc, data, {});
     return false;''', '''    __mistrimulti_ranch_ask_paid(rc, data, {});
