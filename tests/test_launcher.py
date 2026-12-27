@@ -20,6 +20,10 @@ import worldserver_cases
 
 on_windows = os.name == "nt"
 WINE = "/usr/lib/wine/wine64"
+# Windows asks the owner about the firewall for every program path that opens a port on all addresses. So on Windows the
+# sandbox is always the same folder, and MISTRIMULTI_TEST_LOOPBACK makes the launcher and helper bind 127.0.0.1 only.
+SANDBOX = Path(__file__).resolve().parent.parent / "build" / "lchtest"
+LOOPBACK = {"MISTRIMULTI_TEST_LOOPBACK": "1"} if on_windows else {}
 launcher, helper, fake = (Path(a).resolve() for a in sys.argv[1:4])
 updater_exe = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
 fake_update = Path(sys.argv[5]).resolve() if len(sys.argv) > 5 else None     # build/fakeupdate.exe (the update tests)
@@ -32,7 +36,16 @@ def wpath(p):
 
 class Sandbox:
     def __init__(self):
-        self.root = Path(tempfile.mkdtemp(prefix="lchtest-"))
+        if on_windows:
+            for _ in range(50):          # the last sandbox's programs may hold a file for a moment after they exit
+                shutil.rmtree(SANDBOX, ignore_errors=True)
+                if not SANDBOX.exists():
+                    break
+                time.sleep(0.1)
+            SANDBOX.mkdir(parents=True)
+            self.root = SANDBOX
+        else:
+            self.root = Path(tempfile.mkdtemp(prefix="lchtest-"))
         self.bin = self.root / "bin"
         self.game = self.root / "game"
         if on_windows:
@@ -63,7 +76,7 @@ class Sandbox:
         (self.mod / "launcher.cfg").write_text(text)
 
     def env(self):
-        extra = {"LOCALAPPDATA": str(self.local)} if on_windows else {}
+        extra = dict({"LOCALAPPDATA": str(self.local)}, **LOOPBACK) if on_windows else {}
         return dict(os.environ, WINEDEBUG="-all", WINEPREFIX=os.environ.get("WINEPREFIX", "/tmp/wp"), **extra)
 
     def cmd(self, args):
@@ -134,6 +147,37 @@ def test_host():
         assert (sb.saves / "game-1-autosave.sav").read_bytes() == b"solo world", "solo save was changed"
         assert (sb.mod / "local_identity.json").exists()
         print("host: helper started, control.json written and disabled, exit code and args passed, solo saves backed up")
+    finally:
+        sb.cleanup()
+
+
+def bound(proto, port):
+    """The local addresses something has bound to `port` (Windows netstat; TCP: listening sockets only)."""
+    out = subprocess.run(["netstat", "-ano", "-p", proto], capture_output=True, text=True).stdout
+    found = set()
+    for parts in (line.split() for line in out.splitlines()):
+        if len(parts) >= 4 and parts[0] == proto and parts[1].endswith(f":{port}") and (proto == "UDP" or parts[3] == "LISTENING"):
+            found.add(parts[1].rsplit(":", 1)[0])
+    return sorted(found)
+
+
+def test_loopback_override():
+    """MISTRIMULTI_TEST_LOOPBACK (set by these tests on Windows only): the launcher's discovery answer and world server and the
+    helper's game port are bound to 127.0.0.1, so a test run never makes Windows ask about the firewall."""
+    if not on_windows:
+        print("loopback override: skipped (Windows only)")
+        return
+    sb = Sandbox()
+    try:
+        sb.config("mode=host\r\nport=47853\r\n")
+        proc = sb.steam(["--slow"])
+        assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists())
+        ports = (("UDP", 7776), ("TCP", 7775), ("UDP", 47853))
+        assert wait_for(lambda: all(bound(proto, port) for proto, port in ports)), [bound(proto, port) for proto, port in ports]
+        for proto, port in ports:
+            assert bound(proto, port) == ["127.0.0.1"], f"{proto} {port} bound to {bound(proto, port)}, not 127.0.0.1 only"
+        finish(proc)
+        print("loopback override: discovery, world server and the helper's port bound to 127.0.0.1 only")
     finally:
         sb.cleanup()
 
@@ -639,7 +683,7 @@ def port_free_udp(port):
     import socket
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.bind(("0.0.0.0", port))
+        s.bind(("127.0.0.1" if LOOPBACK else "0.0.0.0", port))
         return True
     except OSError:
         return False
@@ -1185,7 +1229,7 @@ def test_release_check_with_curl():
     print("release check (Windows): curl.exe from System32 with the quiet, bounded arguments; the answer is published and remembered for a day; the override is honoured")
 
 
-ALL = [test_host, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune, test_configure, test_fuzz,
+ALL = [test_host, test_loopback_override, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune, test_configure, test_fuzz,
        test_discovery_responder, test_scan, test_world_server, test_world_info, test_guest_refreshes_world, test_helper_dies_with_launcher, test_password,
        test_menu_standby, test_menu_host_and_stop, test_menu_scan_and_addresses, test_menu_join, test_menu_join_world_info, test_menu_world_note_lifetime, test_menu_command_validation,
        test_menu_helper_missing, test_menu_overrides_launcher_cfg,

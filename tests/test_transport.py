@@ -9,6 +9,12 @@ import subprocess
 import tempfile
 import time
 
+# Windows asks the owner about the firewall for every program path that opens a port on all addresses, so on Windows the
+# helpers these tests start (and those of test_trust, test_packet_faults and test_event_bridge, which import this module)
+# bind 127.0.0.1 only. Wine and Linux runs keep the default.
+if os.name == "nt":
+    os.environ.setdefault("MISTRIMULTI_TEST_LOOPBACK", "1")
+
 
 def wait_until(check, seconds=8, label="condition"):
     deadline = time.monotonic() + seconds
