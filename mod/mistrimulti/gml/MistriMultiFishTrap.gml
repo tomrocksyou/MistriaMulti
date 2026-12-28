@@ -68,8 +68,7 @@ function __mistrimulti_ft_warn(text) {
 }
 
 function __mistrimulti_ft_is_trap(subject) {
-    try { return (is_struct(subject) || is_real(subject)) && subject.object_index == obj_fish_trap; }
-    catch (e) { return false; }
+    return mistrimulti_is_instance_of(subject, obj_fish_trap);
 }
 
 // The game's own enum values (item ids in a rolled yield) are int64, which is_real does not accept; a bool is not a number here.

@@ -201,7 +201,7 @@ class SealNode(GmlNode):
                        player_sessions=gml.GArray([gml.GStruct(uid=f"uid-{i}") for i in range(8)]))
         self.tablets = {}
         for s in SEALS:
-            t = gml.GStruct(object_index=TABLET, seal_id=s, staging=Inv(4))
+            t = gml.GInstance(object_index=TABLET, seal_id=s, staging=Inv(4))
             t["inventory"] = t["staging"].struct
             t["complete_donation"] = self.vanilla(t)
             self.tablets[s] = t

@@ -22,7 +22,7 @@ import sys
 
 from event_sim import World, GmlNode
 import gml_subset as gml
-from gml_subset import GStruct, GArray
+from gml_subset import GStruct, GArray, GInstance
 
 DAY = 1000
 TRAP = "obj_fish_trap"
@@ -181,7 +181,7 @@ def press(game, key):
         return "unavailable"
     if key == "misc_local/open" and not can_open(node):
         return "unavailable"
-    allowed = node.interp.call("mistrimulti_fishtrap_take_press", GStruct(local_key=key, subject=GStruct(object_index=TRAP)))
+    allowed = node.interp.call("mistrimulti_fishtrap_take_press", GStruct(local_key=key, subject=GInstance(object_index=TRAP)))
     if allowed is False:
         return False
     if key == "misc_local/add_bait":
@@ -733,7 +733,7 @@ def test_host_and_single_player_untouched():
     world.run(1000)
     host = world.games[0]
     for key in ("misc_local/add_bait", "misc_local/open", "misc_local/inspect"):
-        out = host.node.interp.call("mistrimulti_fishtrap_take_press", GStruct(local_key=key, subject=GStruct(object_index=TRAP)))
+        out = host.node.interp.call("mistrimulti_fishtrap_take_press", GStruct(local_key=key, subject=GInstance(object_index=TRAP)))
         assert out is None, key
     assert press(host, "misc_local/add_bait") is None and host.node.trap() == (5000, "common")
     advance(world, DAY)
@@ -743,7 +743,7 @@ def test_host_and_single_player_untouched():
     # Single player (multiplayer off) and a guest's other presses are left to the game.
     world2 = start_world(10)
     g1 = world2.games[1]
-    call = lambda k, o: g1.node.interp.call("mistrimulti_fishtrap_take_press", GStruct(local_key=k, subject=GStruct(object_index=o)))
+    call = lambda k, o: g1.node.interp.call("mistrimulti_fishtrap_take_press", GStruct(local_key=k, subject=GInstance(object_index=o)))
     assert call("misc_local/inspect", TRAP) is None and call("misc_local/add_bait", OTHER) is None and call("misc_local/open", OTHER) is None
     g1.node.rt["enabled"] = False
     assert call("misc_local/add_bait", TRAP) is None and call("misc_local/open", TRAP) is None

@@ -65,6 +65,11 @@ is allowed, and a late answer is still honoured).
 
 1. `input.take_press` gives `local_key` `misc_local/add_bait` and `misc_local/open` with `subject` the `obj_fish_trap` instance, and
    a vetoed press does nothing (the bait stays in the hand).
+   **Seen in the real game (0.4.19, 28 Dec):** the hook runs, but `ctx.subject` is an engine reference: `is_struct`, `is_real` and
+   `is_numeric` are false for it. The old test `(is_struct(subject) || is_numeric(subject)) && subject.object_index == ...`
+   therefore never matched, and a guest's press ran the game's own, unshared code (a guest's daffodil went into its own museum
+   only). Fixed in 0.4.20: `mistrimulti_is_instance_of` (MistriMultiEvents.gml) reads `object_index` with no type test first.
+   The tests model such an instance as `gml_subset.GInstance`.
 2. The mod's copy of the roll calls the same game functions as `obj_fish_trap` (`fiddle_get(format("fish/{FishId}", i))`,
    `FISH[i].rarity` as a string, `MUSEUM_DATA.get_collection(...).items`, `ITEM_PROTOTYPES[i].tags.contains`) and gets the same
    lists. `scripts/audit-gml-ids.py` finds every identifier in the game's scripts.

@@ -121,6 +121,11 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
 2. Setting a new variable on the tablet instance (`mm_seal_orig`) and reading a missing one throws, which the mod catches.
 3. `input.take_press` runs for `misc_local/interact` on `obj_seal_tablet` before the interaction opens the menu (the 0.4.15
    refusal relied on the same thing).
+   **Seen in the real game (0.4.19, 28 Dec):** the hook runs, but `ctx.subject` is an engine reference: `is_struct`, `is_real` and
+   `is_numeric` are false for it. The old test `(is_struct(subject) || is_numeric(subject)) && subject.object_index == ...`
+   therefore never matched, and a guest's press ran the game's own, unshared code (a guest's daffodil went into its own museum
+   only). Fixed in 0.4.20: `mistrimulti_is_instance_of` (MistriMultiEvents.gml) reads `object_index` with no type test first.
+   The tests model such an instance as `gml_subset.GInstance`.
 4. `fiddle_get(format("seals/{Seal}", s))`, `CONTENT_REGISTRY.validate_quest/validate_cutscene`, `QUESTS.get(q).tasks`,
    `Requirement.SuppliedItems`, `Inventory.add/remove/item_id_quantity/drain/slot/size`, `item_id_to_string`,
    `try_string_to_item_id`, `deserialize_live_item` have the shapes read from the scripts (`scripts/audit-gml-ids.py` finds every

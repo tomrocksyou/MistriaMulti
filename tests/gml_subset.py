@@ -49,6 +49,14 @@ class GStruct(dict):
         return self is not other
 
 
+class GInstance(GStruct):
+    """A live game instance as the real runtime hands it to a hook (`self` in an object event): its variables read like a
+    struct's, but it is an engine reference, not a struct and not a number (is_struct, is_real and is_numeric are false,
+    typeof is "ref"). Seen in 1.0.9: the MMAPI debug agent's encoder, which tries is_real and is_struct, gives
+    "<unserializable>" for an instance's id and object_index."""
+    __hash__ = object.__hash__
+
+
 class GArray(list):
     __hash__ = object.__hash__
 
@@ -556,6 +564,8 @@ def gml_type(value):
         return "string"
     if isinstance(value, GArray) or isinstance(value, list):
         return "array"
+    if isinstance(value, GInstance):
+        return "ref"
     if isinstance(value, GStruct) or isinstance(value, dict):
         return "struct"
     if callable(value):
@@ -1123,7 +1133,7 @@ class Interpreter:
             "string_digits": lambda s: "".join(c for c in s if c.isdigit()),
             "string_replace_all": lambda s, a, b: s.replace(a, b),
             "json_stringify": to_json, "json_parse": json_parse,
-            "is_struct": lambda v: isinstance(v, dict), "is_array": lambda v: isinstance(v, list),
+            "is_struct": lambda v: isinstance(v, dict) and not isinstance(v, GInstance), "is_array": lambda v: isinstance(v, list),
             "is_string": lambda v: isinstance(v, str), "is_real": is_real, "typeof": gml_type,
             "is_int64": lambda v: isinstance(v, Int64), "int64": lambda v: Int64(math.floor(number(v, "int64"))),
             "real": lambda v: int(v) if isinstance(v, Int64) else number(v, "real"),

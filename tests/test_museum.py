@@ -102,7 +102,7 @@ class MuseumFake:
         self.local_donations = 0
         self.completions = A()
         self.records = {k: dict(v) for k, v in (save["records"] if save else shared.get("records", {})).items()} if node.slot == 0 else {}
-        self.museum_inst = G(object_index="obj_museum", spawn_menu=self.native_spawn_menu, menu_inst=None)
+        self.museum_inst = gml.GInstance(object_index="obj_museum", spawn_menu=self.native_spawn_menu, menu_inst=None)
         self.in_museum = True
 
     # -- game data ------------------------------------------------------------------------------------------------
@@ -663,7 +663,7 @@ def test_host_and_single_player_unchanged():
     # Other presses are left to the game too.
     ctx = gml.GStruct(local_key="misc_local/inspect", subject=g1.museum_inst, input_id=6)
     assert node.call("mistrimulti_museum_press", ctx) is None
-    ctx = gml.GStruct(local_key="misc_local/interact", subject=gml.GStruct(object_index="obj_other"), input_id=6)
+    ctx = gml.GStruct(local_key="misc_local/interact", subject=gml.GInstance(object_index="obj_other"), input_id=6)
     assert node.call("mistrimulti_museum_press", ctx) is None
     # A guest that has not received the host's museum yet is told to wait.
     world.games[2].node.call("mistrimulti_museum_peer", 0, True, "new")

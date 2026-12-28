@@ -35,6 +35,15 @@
 
 // ---- lifecycle ---------------------------------------------------------------------------------------
 
+// Is `subject` (a hook's `self`, such as input.take_press's ctx.subject) a live instance of object `asset`? The real runtime's
+// instances are engine references: is_struct, is_real and is_numeric are all false for them (1.0.9), so a type test before
+// reading object_index turned every guest's museum, seal tablet and fish trap press into the game's own, unshared one.
+function mistrimulti_is_instance_of(subject, asset) {
+    if (subject == undefined || is_string(subject) || is_array(subject) || typeof(subject) == "bool") return false;
+    try { return subject.object_index == asset; }
+    catch (e) { return false; }
+}
+
 function mistrimulti_events_initialize() {
     var r = __mistrimulti_runtime();
     if (!is_struct(r[$ "ev"])) r.ev = { handlers: {} };

@@ -192,8 +192,7 @@ function mistrimulti_ranch_register_hooks() {
 // MistriMultiSeals.gml, MistriMultiFishTrap.gml).
 
 function __mistrimulti_guest_obj(subject, asset) {
-    try { return is_struct(subject) || is_numeric(subject) ? subject.object_index == asset : false; }
-    catch (e) { return false; }
+    return mistrimulti_is_instance_of(subject, asset);
 }
 
 // input.take_press: nothing is refused any more (the museum, seal tablets and fish trap are shared).

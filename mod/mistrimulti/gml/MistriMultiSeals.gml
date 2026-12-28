@@ -82,8 +82,7 @@ function __mistrimulti_seals_warn(text) {
 }
 
 function __mistrimulti_seals_is_tablet(subject) {
-    try { return (is_struct(subject) || is_numeric(subject)) && subject.object_index == obj_seal_tablet; }
-    catch (e) { return false; }
+    return mistrimulti_is_instance_of(subject, obj_seal_tablet);
 }
 
 // What obj_seal_tablet's create event reads for a seal (the same fiddle and registry calls), without needing the instance.

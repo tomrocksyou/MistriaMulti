@@ -355,7 +355,7 @@ function mistrimulti_museum_press(ctx) {
     try {
         if (ctx.local_key != "misc_local/interact") return undefined;
         var subject = ctx.subject;
-        if (!(is_struct(subject) || is_numeric(subject)) || subject.object_index != obj_museum) return undefined;
+        if (!mistrimulti_is_instance_of(subject, obj_museum)) return undefined;
         var mm = __mistrimulti_museum();
         if (!mm.synced) {
             __mistrimulti_museum_say("Waiting for the host's museum.");

@@ -453,6 +453,12 @@ function mmdev_types() {
         ["ARI.mana_max", function() { return ARI.mana_max; }],
         ["ARI.birthday", function() { return ARI.birthday; }],
         ["ARI.gold", function() { return ARI.gold; }],
+        ["the player instance: typeof", function() { var o = undefined; with (obj_ari) o = self; return typeof(o); }],
+        ["the player instance: is_struct", function() { var o = undefined; with (obj_ari) o = self; return is_struct(o); }],
+        ["the player instance: is_numeric", function() { var o = undefined; with (obj_ari) o = self; return is_numeric(o); }],
+        ["the player instance: is_real", function() { var o = undefined; with (obj_ari) o = self; return is_real(o); }],
+        ["the player instance: object_index == obj_ari", function() { var o = undefined; with (obj_ari) o = self; return o.object_index == obj_ari; }],
+        ["mistrimulti_is_instance_of(player, obj_ari)", function() { var o = undefined; with (obj_ari) o = self; return mistrimulti_is_instance_of(o, obj_ari); }],
         ["a monster's current_state_id", function() { with (par_monster) if (variable_instance_exists(id, "fsm") && fsm != undefined) return fsm.current_state_id(); return "no monster here"; }],
     ];
     var out = {};
