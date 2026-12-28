@@ -95,6 +95,16 @@ class EventLayer:
 
     # ---- lifecycle -------------------------------------------------------------------------------------
 
+    @staticmethod
+    def mistrimulti_is_instance_of(subject, asset):
+        """Mirror of the GML helper: reads object_index with no struct/number test first (a real instance is neither)."""
+        if subject is None or isinstance(subject, (str, list, bool)):
+            return False
+        try:
+            return subject["object_index"] == asset
+        except Exception:
+            return False
+
     def mistrimulti_events_initialize(self):
         if self.r.ev is None:
             self.r.ev = Struct(handlers={})
