@@ -105,6 +105,8 @@ The new file must be added to `release/latest.txt` (`sh scripts/make-release.sh`
    `is_numeric` are false for it. The old test `(is_struct(subject) || is_numeric(subject)) && subject.object_index == ...`
    therefore never matched, and a guest's press ran the game's own, unshared code (a guest's daffodil went into its own museum
    only). Fixed in 0.4.20: `mistrimulti_is_instance_of` (MistriMultiEvents.gml) reads `object_index` with no type test first.
+   **Retested in the real game (0.4.20, 28 Dec, laptop as guest):** the ledger opens the mod's Donate menu; a trout and a coin lump
+   were taken once and are in both games' collections; a fish put in the basket and cancelled came back and the host was not asked.
    The tests model such an instance as `gml_subset.GInstance`.
 2. The copied UI calls behave as in the game's own code: `MultipleChoicePopup.option`, `buttons.last().add_width`,
    `ANCHOR.spawn_menu(Menu.Storage).set_inventories(...).with_right_banner().with_alt_stack_behavior().build()`, `nine_slice`,

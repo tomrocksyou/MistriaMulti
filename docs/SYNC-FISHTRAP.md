@@ -69,6 +69,8 @@ is allowed, and a late answer is still honoured).
    `is_numeric` are false for it. The old test `(is_struct(subject) || is_numeric(subject)) && subject.object_index == ...`
    therefore never matched, and a guest's press ran the game's own, unshared code (a guest's daffodil went into its own museum
    only). Fixed in 0.4.20: `mistrimulti_is_instance_of` (MistriMultiEvents.gml) reads `object_index` with no type test first.
+   **Retested in the real game (0.4.20, 28 Dec, laptop as guest):** one of two baits was taken and both games showed the baited trap;
+   once ready (the host's bait time set back a day), the catch went to the guest once and the trap was empty in both games.
    The tests model such an instance as `gml_subset.GInstance`.
 2. The mod's copy of the roll calls the same game functions as `obj_fish_trap` (`fiddle_get(format("fish/{FishId}", i))`,
    `FISH[i].rarity` as a string, `MUSEUM_DATA.get_collection(...).items`, `ITEM_PROTOTYPES[i].tags.contains`) and gets the same

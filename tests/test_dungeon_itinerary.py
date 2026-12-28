@@ -17,6 +17,7 @@ from gml_subset import GStruct, GArray
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DUNGEON = ROOT / "mod/mistrimulti/gml/MistriMultiDungeon.gml"
+EVENTS = ROOT / "mod/mistrimulti/gml/MistriMultiEvents.gml"
 ROOMS = ["rm_mines_upper_snake", "rm_mines_upper_amoeba", "rm_mines_upper_muscle", "rm_mines_upper_boomerang",
          "rm_mines_upper_crossroad", "rm_mines_upper_floor1"]
 
@@ -24,6 +25,7 @@ ROOMS = ["rm_mines_upper_snake", "rm_mines_upper_amoeba", "rm_mines_upper_muscle
 def make(ranges):
     dg = None if ranges is None else GStruct(level_ranges=GArray([GArray(list(r)) for r in ranges]))
     interp = gml.Interpreter({"asset_to_string": lambda rm: rm, "DUNGEON": dg})
+    interp.load(EVENTS.read_text(encoding="utf-8"), EVENTS.name)  # mistrimulti_text_before
     interp.load(DUNGEON.read_text(encoding="utf-8"), DUNGEON.name)
     interp.dg = dg
     return interp
@@ -71,7 +73,24 @@ def test_idempotent_and_safe():
     print("PASS: sorting twice changes nothing; a missing DUNGEON, an empty list or a non-list entry is left alone")
 
 
+def test_text_before():
+    """The runtime cannot order strings (`"a" < "b"` throws there and in the harness): the mod's own comparison is Python's."""
+    interp = make(None)
+    words = ["", "a", "A", "b", "ab", "abc", "abd", "rm_mines_upper_snake", "rm_mines_upper_staple", "0", "10", "9", "é", "_"]
+    for a in words:
+        for b in words:
+            assert interp.call("mistrimulti_text_before", a, b) == (a < b), (a, b)
+    try:
+        gml.Interpreter({}).binary("<", "a", "b", 1)
+    except gml.GmlError:
+        pass
+    else:
+        raise AssertionError("the harness orders strings, which the game cannot")
+    print("PASS: names are ordered by character code without the runtime's own string comparison")
+
+
 if __name__ == "__main__":
+    test_text_before()
     test_orders_converge()
     test_idempotent_and_safe()
     print("all dungeon itinerary tests passed")

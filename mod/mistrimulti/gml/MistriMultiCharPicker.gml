@@ -43,7 +43,7 @@ function mistrimulti_history_canon(v) {
     if (is_struct(v)) {
         var names = struct_get_names(v);
         for (var i = 1; i < array_length(names); i++) {
-            for (var j = i; j > 0 && names[j] < names[j - 1]; j--) {
+            for (var j = i; j > 0 && mistrimulti_text_before(names[j], names[j - 1]); j--) {
                 var held = names[j];
                 names[j] = names[j - 1];
                 names[j - 1] = held;

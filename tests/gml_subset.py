@@ -967,10 +967,10 @@ class Interpreter:
                 return a + b
             return number(a, where) + number(b, where)
         if op in ("<", "<=", ">", ">="):
-            if isinstance(a, str) and isinstance(b, str):
-                x, y = a, b
-            else:
-                x, y = number(a, where), number(b, where)
+            # The game's runtime has no order for strings: 'bad binary op "a" `is_less` "b"' (seen in 1.0.9, 28 Dec).
+            if isinstance(a, str) or isinstance(b, str):
+                raise GmlError(f"{where}: bad binary op: ordering {gml_type(a)} and {gml_type(b)}")
+            x, y = number(a, where), number(b, where)
             return {"<": x < y, "<=": x <= y, ">": x > y, ">=": x >= y}[op]
         if op == "-":
             return number(a, where) - number(b, where)

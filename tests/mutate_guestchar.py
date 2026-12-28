@@ -19,6 +19,8 @@ V = "MistriMultiSaveSpace.gml"
 K = "MistriMultiCharPicker.gml"
 
 MUTATIONS = [
+    ("a record's names are ordered with the runtime's own < (0.4.18 to 0.4.20)", K, "mistrimulti_text_before(names[j], names[j - 1])", "names[j] < names[j - 1]",
+     ["test_new_game_into_a_world_with_a_character_asks"]),
     ("the editor starts from the host's character", C, "preset = create_default_player_animation_assets();", "preset = ARI.animation_assets().clone();",
      ["test_new_world_starts_fresh"]),
     ("the name of the host's character is kept", C, "        ARI.name = mistrimulti_character_default_name();\n", "", ["test_new_world_starts_fresh"]),

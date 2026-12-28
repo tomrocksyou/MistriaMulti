@@ -135,6 +135,9 @@ neither the host's character nor another player's can appear. Code: `MistriMulti
   written with its keys in a fixed order) and are stored and offered once. The record is part of it because revisions start again
   at 0 for every new character: a second character with the first one's name, made on the same day, used to look like a copy and
   was dropped by the next "New character".
+  **0.4.18 to 0.4.20 kept nothing in the real game:** the fixed order was made with `<` on two strings, which the game's runtime
+  does not have ("bad binary op"), so the parking failed with a warning in the log and the replaced character was left only in the
+  `.bak` files. Fixed in 0.4.21 with `mistrimulti_text_before` (MistriMultiEvents.gml).
 - **Host reloads.** A host save commit notes, per player, the history's newest `seq` (`hist`). When the host loads that save and the
   number differs, another character became the current one after the save ("New character" or a swap): before the committed
   records are written back, the current character is parked in the history (it would otherwise survive only in `.bak` and

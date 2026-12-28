@@ -125,6 +125,8 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
    `is_numeric` are false for it. The old test `(is_struct(subject) || is_numeric(subject)) && subject.object_index == ...`
    therefore never matched, and a guest's press ran the game's own, unshared code (a guest's daffodil went into its own museum
    only). Fixed in 0.4.20: `mistrimulti_is_instance_of` (MistriMultiEvents.gml) reads `object_index` with no type test first.
+   **Retested in the real game (0.4.20, 28 Dec, laptop as guest, water seal):** a lantern moth and a ruby were taken once and stand
+   in both games' tablets; the menu does not let a second ruby in. Finishing a tablet and its scene are not tried yet.
    The tests model such an instance as `gml_subset.GInstance`.
 4. `fiddle_get(format("seals/{Seal}", s))`, `CONTENT_REGISTRY.validate_quest/validate_cutscene`, `QUESTS.get(q).tasks`,
    `Requirement.SuppliedItems`, `Inventory.add/remove/item_id_quantity/drain/slot/size`, `item_id_to_string`,

@@ -438,6 +438,9 @@ function mmdev_types() {
         ["mod 7 div 2", function() { return 7 div 2; }],
         ["is_real(int64(1))", function() { return is_real(int64(1)); }],
         ["is_numeric(true)", function() { return is_numeric(true); }],
+        ["\"a\" < \"b\"", function() { return "a" < "b"; }],
+        ["array_sort of names", function() { var a = ["b", "c", "a"]; array_sort(a, true); return a; }],
+        ["mistrimulti_text_before(\"a\", \"b\")", function() { return mistrimulti_text_before("a", "b"); }],
         ["json 1", function() { return json_parse("[1,3000000000,1.5]")[0]; }],
         ["json 3000000000", function() { return json_parse("[1,3000000000,1.5]")[1]; }],
         ["json 1.5", function() { return json_parse("[1,3000000000,1.5]")[2]; }],
@@ -465,7 +468,7 @@ function mmdev_types() {
     var text = "types:";
     for (var i = 0; i < array_length(probes); i++) {
         var t;
-        try { var v = probes[i][1](); t = typeof(v) + " " + string(v); } catch (e) { t = "error: " + string(e[$ "message"] ?? e); }
+        try { var v = probes[i][1](); t = typeof(v) + " " + string(v); } catch (e) { t = "error: " + string(e); }
         out[$ probes[i][0]] = t;
         text += " | " + probes[i][0] + " = " + t;
     }

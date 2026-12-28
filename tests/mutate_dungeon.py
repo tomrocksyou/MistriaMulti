@@ -13,6 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiDungeon.gml"
 
 MUTATIONS = [
+    ("the room names are ordered with the runtime's own < (0.4.17 to 0.4.20)", "mistrimulti_text_before(nm, names[p])", "names[p] > nm", ["test_same_floor"]),
     ("an int64 monster state is sent as 0", '''            is_real(st) || is_int64(st) ? clamp(floor(real(st)), 0, 63) : 0,''',
      '''            is_real(st) ? clamp(floor(st), 0, 63) : 0,''', ["test_followers_move_with_the_authority"]),
     ("a copy may die by itself", '''        tarball.damage = max(0, min(amount, mon.hit_points >= 2 ? mon.hit_points - 1 : mon.hit_points / 4));''', '''        tarball.damage = tarball.damage;''',

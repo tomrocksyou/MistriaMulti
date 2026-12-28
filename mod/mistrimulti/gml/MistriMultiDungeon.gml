@@ -374,7 +374,7 @@ function mistrimulti_dg_canon_ranges() {
             var v = a[j];
             var nm = names[j];
             var p = j - 1;
-            while (p >= 0 && names[p] > nm) {
+            while (p >= 0 && mistrimulti_text_before(nm, names[p])) {
                 a[p + 1] = a[p];
                 names[p + 1] = names[p];
                 p--;

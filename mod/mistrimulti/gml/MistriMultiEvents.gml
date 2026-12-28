@@ -44,6 +44,20 @@ function mistrimulti_is_instance_of(subject, asset) {
     catch (e) { return false; }
 }
 
+// Does text `a` come before text `b` (by character code)? The game's runtime cannot order strings: `a < b` on two of them throws
+// "bad binary op" (1.0.9), which kept every player out of the shared mines run and lost the characters' history.
+function mistrimulti_text_before(a, b) {
+    var na = string_length(a);
+    var nb = string_length(b);
+    var n = min(na, nb);
+    for (var i = 1; i <= n; i++) {
+        var ca = string_char_at(a, i);
+        var cb = string_char_at(b, i);
+        if (ca != cb) return ord(ca) < ord(cb);
+    }
+    return na < nb;
+}
+
 function mistrimulti_events_initialize() {
     var r = __mistrimulti_runtime();
     if (!is_struct(r[$ "ev"])) r.ev = { handlers: {} };

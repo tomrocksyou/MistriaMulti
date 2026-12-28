@@ -105,6 +105,11 @@ class EventLayer:
         except Exception:
             return False
 
+    @staticmethod
+    def mistrimulti_text_before(a, b):
+        """Mirror of the GML helper: names in character order, without the string comparison the game does not have."""
+        return a < b
+
     def mistrimulti_events_initialize(self):
         if self.r.ev is None:
             self.r.ev = Struct(handlers={})
