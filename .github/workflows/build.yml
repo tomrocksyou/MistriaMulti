@@ -1,7 +1,27 @@
 name: Build and test native helpers
-on: [push, pull_request, workflow_dispatch]
+# The full tests run on the developer's PC before a push. GitHub runs only the small `check` job, once per pull request
+# update; a newer update cancels the run before it. The other jobs (Linux, Windows and Wine builds with all their tests)
+# start only by hand: Actions > this workflow > Run workflow.
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release list is current
+        run: sh scripts/make-release.sh && git diff --exit-code release/latest.txt
+      - run: python3 scripts/lint-asm.py .
+      - run: sh -n install.sh
   linux:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,6 +64,7 @@ jobs:
             LICENSE
             CONTACT.md
   windows:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -66,6 +87,7 @@ jobs:
             LICENSE
             CONTACT.md
   updater:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04  # Wine jobs: ubuntu-26.04 (ubuntu-latest since Dec 2026) has no /usr/lib/wine/wine64
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +106,7 @@ jobs:
           name: mistrimulti-manager
           path: build/MistriMulti.exe
   launcher:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04  # Wine jobs: ubuntu-26.04 (ubuntu-latest since Dec 2026) has no /usr/lib/wine/wine64
     steps:
       - uses: actions/checkout@v4
