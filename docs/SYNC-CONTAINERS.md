@@ -161,7 +161,12 @@ it. Every `obj_item` instance is a puppet of an entry, or a private item that no
    cancels this for bound instances the same way the game refuses a full inventory (`kill_timer = -1; lerping_to_player = false`)
    and sends `item_claim`. The host removes the entry and broadcasts; **every** game deletes its instance; the claimant (and
    only the claimant) receives the items (`give_item`, or `use_item_fast` for auto-use items). A second claimant gets
-   `gone` and its instance disappears.
+   `gone` and its instance disappears. A claim whose answer **expired** from the host's cache (`docs/EVENT-LAYER.md`) was
+   handled, but may have been a grant or a refusal: the host keeps each guest's newest 64 grants (claim id, entry, items) for
+   the identity bound to its install, and the guest asks `item_claim { w: claim id }`; a grant comes back once as an ordinary
+   one, a refusal has none. Up to 0.4.18 the guest only forgot the claim: a grant had already taken the item out of the world
+   and into its stored record, so the player never got it and the next checkpoint dropped it from the record too
+   (`test_an_expired_claim_answer_still_gives_the_items`).
 4. **Day change** (`game.new_day`, host): every entry is pushed into the host's `GRIDS[loc].lost_items` (the game's own place for
    items left behind, saved with the world), the table is cleared, every game destroys its puppets and the dropper's bound
    instances. A new loot seed is chosen.
@@ -244,6 +249,9 @@ through the player record. `store.purchase`, `store.stock` and `items.give` are 
 
 - Hostile guests: structure, ranges and capacity are validated; **provenance is not** (the host cannot check that a guest owned
   what it puts into a chest or claims to have dropped). Same as the rest of the player data.
+- A modified guest can ask again for one of its own kept grants that it was already answered for (`item_claim { w }`) and get
+  those items a second time in its own inventory; nothing leaves the world or anyone else (the same as the fish trap's parcels).
+  A guest whose grant answer and then the answer to its `w` request both expire gets nothing.
 - A refusal that must take items back from a player who has already put them into a request that is still in flight (only
   possible when the host changes the same slot at the very moment, with lag) records a **debt**: what the refusal of that
   other request gives back is cancelled against it. If that other request is accepted instead, the debt stays and one

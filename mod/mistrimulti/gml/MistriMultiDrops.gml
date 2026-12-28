@@ -8,7 +8,8 @@
 // then without any traffic). After that it is published: `item_drop` (request) makes the host create the entry and tell
 // everybody, and the other games spawn a matching instance. Picking up is a claim: the game's own pickup is cancelled at the
 // last moment (the same way it refuses a full inventory), `item_claim` (request) asks the host, the host removes the entry
-// and the answer is broadcast, so exactly one player receives the items and every other instance disappears.
+// and the answer is broadcast, so exactly one player receives the items and every other instance disappears. The host keeps
+// each guest's grants for a while: a guest whose answer expired asks `item_claim { w: claim id }` and gets that grant once.
 // Kinds: item_drop, item_claim (requests); item_snap (host event to one guest), item_day (host event to everybody).
 
 #macro MISTRIMULTI_DR_TABLE 256
@@ -21,6 +22,9 @@
 #macro MISTRIMULTI_DR_RETRY_TICKS 120
 #macro MISTRIMULTI_DR_REACH 200
 #macro MISTRIMULTI_DR_GIVE_REACH 96
+// Grants the host keeps per player for claims whose answers may expire: a guest has at most 64 requests unanswered
+// (MISTRIMULTI_EV_PENDING_LIMIT), so those claims are among its newest 64 grants.
+#macro MISTRIMULTI_DR_PARCELS 64
 
 function mistrimulti_drops_register_events() {
     mistrimulti_event_register("item_drop", { on_request: mistrimulti_drops_drop_request, on_result: mistrimulti_drops_drop_result,
@@ -38,7 +42,7 @@ function __mistrimulti_dr() {
     var r = __mistrimulti_runtime();
     var dr = r[$ "dr"];
     if (!is_struct(dr) || dr.stream != r.ev.stream) {
-        dr = { stream: r.ev.stream, table: {}, ids: [], next: 1, recs: {}, bound: {}, rids: {}, claims: {}, gives: {}, pending: 0,
+        dr = { stream: r.ev.stream, table: {}, ids: [], next: 1, recs: {}, bound: {}, rids: {}, claims: {}, gives: {}, pending: 0, parcels: {},
             snaps: array_create(8, undefined), room: -1, seed: 0, reseed: 0, respawn: 0, day: false, scene_until: -1 };
         if (r.mode == "host") dr.seed = irandom_range(1, 2147483000);
         r.dr = dr;
@@ -390,8 +394,10 @@ function __mistrimulti_dr_location_ok(peer, loc) {
 // Host only, once per request id. At most one player gets an entry.
 function mistrimulti_drops_claim_request(player, data, ctx) {
     var r = __mistrimulti_runtime();
-    if (r.mode != "host" || !is_struct(data) || !is_real(data[$ "id"])) return { ok: false, why: "bad" };
+    if (r.mode != "host" || !is_struct(data)) return { ok: false, why: "bad" };
     var dr = __mistrimulti_dr();
+    if (is_string(data[$ "w"])) return __mistrimulti_dr_redeem(dr, player, data.w);
+    if (!is_real(data[$ "id"])) return { ok: false, why: "bad" };
     var e = dr.table[$ string(data.id)];
     if (e == undefined) return { ok: false, id: data.id, why: "gone" };
     var peer = r.peers[player];
@@ -409,8 +415,37 @@ function mistrimulti_drops_claim_request(player, data, ctx) {
         var flows = [];
         for (var i = 0; i < array_length(e.g); i++) array_push(flows, { it: e.g[i][0], n: e.g[i][1] });
         mistrimulti_ct_record_apply(player, flows);
+        __mistrimulti_dr_keep(dr, uid, { w: ctx.id, id: data.id, g: e.g });
     }
     return { ok: true, id: data.id, by: player, g: e.g };
+}
+
+// Host: a guest's grant, kept for its identity (the one bound to its install) in case the answer never reaches it.
+function __mistrimulti_dr_keep(dr, uid, parcel) {
+    if (!is_string(uid)) return;
+    var list = dr.parcels[$ uid];
+    if (!is_array(list)) {
+        list = [];
+        dr.parcels[$ uid] = list;
+    }
+    array_push(list, parcel);
+    if (array_length(list) > MISTRIMULTI_DR_PARCELS) array_delete(list, 0, 1);
+}
+
+// Host: { w: claim id } from a guest whose answer to that claim expired. Its grant again, once, as an ordinary grant (the guest's
+// on_result gives it); a claim that was refused, or someone else's, has none.
+function __mistrimulti_dr_redeem(dr, player, w) {
+    var uid = mistrimulti_peer_uid(player);
+    var list = is_string(uid) ? dr.parcels[$ uid] : undefined;
+    if (is_array(list)) {
+        for (var i = 0; i < array_length(list); i++) {
+            if (list[i].w != w) continue;
+            var parcel = list[i];
+            array_delete(list, i, 1);
+            return { ok: true, id: parcel.id, by: player, g: parcel.g };
+        }
+    }
+    return { ok: false, why: "none" };
 }
 
 function __mistrimulti_dr_claim_done(dr, rid) {
@@ -453,9 +488,13 @@ function mistrimulti_drops_claim_reply(player, result, ctx) {
         if (is_struct(result)) {
             if (r.mode == "host") __mistrimulti_dr_claim_settled(dr, result, ctx);
         } else {
-            // Lost: the host that held the table restarted, nothing was granted. Expired: granted, but the answer is gone.
-            var rec = __mistrimulti_dr_claim_done(dr, ctx.id);
-            if (ctx.expired) mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "An item claim answer expired.");
+            // Lost: the host that held the table restarted, nothing was granted. Expired: the host handled the claim but the
+            // answer is gone. A grant took the entry out of the world and put the items into this player's stored record: the
+            // host keeps it for this player, so ask for it (it comes back as an ordinary grant). A refusal left the item there.
+            __mistrimulti_dr_claim_done(dr, ctx.id);
+            if (ctx.expired && mistrimulti_event_request("item_claim", { w: ctx.id }) == undefined) {
+                mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "An item claim answer expired and could not be asked for again.");
+            }
         }
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "An item claim could not be settled: " + string(e));

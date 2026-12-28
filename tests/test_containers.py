@@ -1085,6 +1085,69 @@ def test_an_expired_drop_answer_after_leaving_the_room_keeps_one_copy():
     print("PASS: an expired drop answer after the dropper left the room leaves one copy (the game's lost item is forgotten)")
 
 
+def instance_of(node, name):
+    return next(inst for inst in node.instances.values() if inst["items"]["get"](0)["name"] == name)
+
+
+def expire_claim(node):
+    """What __mistrimulti_ev_result_in does with the host's expired answer to this guest's claim in flight."""
+    claims = list(node.rt["dr"]["claims"].keys())
+    assert len(claims) == 1, claims
+    node.interp.call("__mistrimulti_ev_result_in", 0, gml.GStruct(k="item_claim", i=claims[0], f=node.slot, x=True), True)
+    return claims[0]
+
+
+def test_an_expired_claim_answer_still_gives_the_items():
+    # Found in the code review (27 Dec 2026, #4): the host's answer to a pickup claim can expire (the guest asked again after
+    # the host had forgotten it, "x"). A granted claim had already taken the entry out of the world for everyone and put the
+    # items into the guest's stored record, but the guest only forgot its claim: the player never got the items, and its next
+    # checkpoint took them out of the record too. The answer may also have been a refusal (somebody else was first), which
+    # must give nothing.
+    world = make_world(100, guests=2, jitter=20)
+    settle(world, 4000)
+    host, g1 = world.games[0].node, world.games[1].node
+    host.drop("apple", 5, 100, 100)
+    host.drop("bread", 2, 90, 100)
+    host.drop("coin", 3, 110, 100)
+    world.run(3500)
+    assert table_units(world, "apple") == 5 and table_units(world, "bread") == 2 and table_units(world, "coin") == 3
+    # Granted, answer expired.
+    world.net.block(0, 1)                       # the host's answers do not reach the guest for now
+    g1.chase(instance_of(g1, "apple"))
+    world.run(500)
+    assert table_units(world, "apple") == 0, "the host did not grant the claim"
+    rid = expire_claim(g1)
+    world.net.block(0, 1, False)
+    settle(world, 4000)
+    assert g1.player.total("apple") == 5, ("the granted items never reached the player", g1.player.total("apple"))
+    assert len(g1.instances) == 2               # the bread and the coins
+    conserved(world, "apple", 5, "expired grant")
+    # Asking for the same grant again gives nothing more.
+    g1.call("mistrimulti_event_request", "item_claim", {"w": rid})
+    settle(world, 2000)
+    assert g1.player.total("apple") == 5, ("a grant was given twice", g1.player.total("apple"))
+    # An ordinary claim (its answer arrives) is not given again either.
+    g1.chase(instance_of(g1, "coin"))
+    settle(world, 2000)
+    assert g1.player.total("coin") == 3
+    # Refused (the host picked it up first), answer expired: nothing.
+    world.net.block(0, 1)
+    host.chase(instance_of(host, "bread"))
+    world.run(300)
+    assert host.player.total("bread") == 2
+    g1.chase(instance_of(g1, "bread"))          # g1 has not seen it go
+    world.run(500)
+    expire_claim(g1)
+    world.net.block(0, 1, False)
+    settle(world, 4000)
+    assert g1.player.total("bread") == 0, ("a refused claim gave the items", g1.player.total("bread"))
+    conserved(world, "bread", 2, "expired refusal")
+    conserved(world, "coin", 3, "expired refusal")
+    assert all(len(game.node.instances) == 0 for game in world.games.values())
+    clean(world, "expired claim")
+    print("PASS: a claim whose answer expired: a grant still reaches the player once, a refusal gives nothing")
+
+
 def test_a_thrown_shared_item_is_not_taken_by_a_chest():
     # obj_item.step (obj_item.gml): an item the player threw goes into a chest it touches as soon as that chest has room.
     # A shared item must not: the table would still hold it, and somebody could claim it a second time.
@@ -1594,6 +1657,7 @@ def main():
     test_claim_races_under_faults()
     test_a_guest_away_keeps_one_copy_of_its_drops()
     test_an_expired_drop_answer_after_leaving_the_room_keeps_one_copy()
+    test_an_expired_claim_answer_still_gives_the_items()
     test_a_thrown_shared_item_is_not_taken_by_a_chest()
     test_day_change_and_lost_items()
     test_leaving_and_entering_a_room_keeps_one_copy()

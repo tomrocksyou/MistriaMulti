@@ -82,6 +82,8 @@ class FeatureNode(GmlNode):
             "mistrimulti_player_capture": lambda: gml.GStruct(captured=True),
             "mistrimulti_player_fresh": self.player_fresh,
             "NPCS": gml.GArray([self.make_npc(i) for i in range(NPCS_LEN)]), "NpcId": gml.GStruct(LEN=NPCS_LEN),
+            # The game's npc_heart_level_to_points over the test's heart table (100 points a level, like make_npc's heart_level).
+            "npc_heart_level_to_points": lambda level: int(level) * 100,
             "Menu": gml.GStruct(Dingaling=7),
             "Requirement": gml.GStruct(ReachedHeartLevel=5),
             "refresh_achievements": lambda f: self.achievements.append(list(f)),
@@ -1248,6 +1250,33 @@ def test_shared_hearts_refuse_nan():
     print("PASS: shared hearts: a heart request naming NaN changes nobody's hearts")
 
 
+def test_shared_hearts_set_stays_in_the_heart_table():
+    """Found in the code review (27 Dec 2026, #31): a value a guest's game writes itself (a heart level set by a scene) reaches
+    the host as "at least this much" (heart_add "s"), which the host took up to 100000000 and wrote into its villager, so a
+    modified guest could put any number into the host's save and every game. A scene sets a level of the game's heart table
+    (Npc.set_heart_level, fiddle misc/npc_heart_point_table, 1850 at 10 hearts): the host keeps a set within the table, and a
+    villager at the last level takes no more, as with a gain. A scene may raise more than one level at once (cutscenes.toml,
+    break_fire_seal: Caldarus 4 -> 6 and Seridia 2 -> 4), so a bigger step stays allowed."""
+    world = World(35, {i: FeatureNode for i in range(3)}, loss=0.0, jitter=10)
+    for game in world.games.values():
+        game.feature = HeartsDriver(game, {"v": 1, "hearts": "shared"})
+    host, guest, other = (world.games[i].node for i in range(3))
+    world.run(3000)
+    gain(host, 1, 400)
+    world.run(2000)
+    guest.interp.builtins["NPCS"][1]["heart_points"] = 600          # a scene sets 6 hearts from 4
+    world.run(3000)
+    assert [hearts(n)[1] for n in (host, guest, other)] == [600] * 3, [hearts(n) for n in (host, guest, other)]
+    guest.call("mistrimulti_event_request", "heart_add", {"n": 2, "s": 99999999})
+    world.run(3000)
+    assert [hearts(n)[2] for n in (host, guest, other)] == [1000] * 3, (
+        "a set above the heart table was kept", [hearts(n) for n in (host, guest, other)])
+    guest.call("mistrimulti_event_request", "heart_add", {"n": 2, "s": 1500})           # at the last level: no more
+    world.run(3000)
+    assert [hearts(n)[2] for n in (host, guest, other)] == [1000] * 3, [hearts(n) for n in (host, guest, other)]
+    print("PASS: shared hearts: a value a guest's game sets stays within the game's heart table; a scene's bigger step is kept")
+
+
 def test_own_hearts():
     world = World(32, {i: FeatureNode for i in range(2)}, loss=0.05, jitter=40)
     for game in world.games.values():
@@ -1283,4 +1312,5 @@ if __name__ == "__main__":
     test_shared_hearts_like_the_game()
     test_shared_hearts_set_directly()
     test_shared_hearts_refuse_nan()
+    test_shared_hearts_set_stays_in_the_heart_table()
     test_own_hearts()

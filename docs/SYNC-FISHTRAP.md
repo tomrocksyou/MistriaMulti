@@ -33,7 +33,8 @@ their trap looks and offers exactly what the host's does. Before the host's stat
 
 | Request | Host (once per request id) | Requester's reply |
 | --- | --- | --- |
-| `{ a: "bait", it }` | `it` must be one of the three baits; the trap must be empty. Sets the globals (time = the host's clock), takes one bait out of the guest's stored record | on `ok`: one bait leaves the inventory **now** (never before) |
+| `{ a: "bait", it }` | `it` must be one of the three baits; the trap must be empty. Sets the globals (time = the host's clock), takes one bait out of the guest's stored record, remembers that press (request id, bait) for that player | on `ok`: one bait leaves the inventory **now** (never before) |
+| `{ a: "paid", w }` | `ok` once if bait press `w` is the one remembered for this player (the bound identity, as for `claim`); a refused press never was | on `ok`: one bait leaves the inventory |
 | `{ a: "open", t }` | the trap must hold the bait baited at `t` and be a day old. Rolls the yield once with the host's RNG (`__mistrimulti_ft_roll`, the game's rules), empties the trap, adds the yield to the guest's stored record, keeps it as a parcel for that player | on `ok`: the yield goes into the inventory (`ARI.give_item`, overflow drops at the feet as the game does) |
 | `{ a: "claim", w }` | hands over the parcel of open `w` of this player once (the player is the identity bound to the slot's verified install, not just the uid its frame names: docs/SECURITY.md) | the yield, as above |
 
@@ -51,7 +52,7 @@ is allowed, and a late answer is still honoured).
 | Guest away > 10 s mid-request, same game session | its request reaches the host when it is back, or the cached answer is re-sent: applied once, paid once |
 | The trap changed while that guest was away (someone baited it again) | the re-sent answer still pays the guest once, but its old state is not applied: the guest shows the host's newer trap and can open it when it is ready (up to 0.4.18 it showed the old, empty trap and was never offered the open) |
 | Guest game restarts mid-request | the request dies with the session; if the host applied it, the guest's stored record already says so (bait gone, yield there), and the restarted game loads that record |
-| Answer expired from the host's cache | applied: a bait is paid; an open's yield is claimed from the parcel |
+| Answer expired from the host's cache | handled, but it may have been a refusal: a bait is paid only if the host answers `paid` with yes (up to 0.4.18 a refused press whose answer expired still cost a bait); an open's yield is claimed from the parcel |
 | Host restart | requests in flight come back `lost` and are forgotten: the host's trap and every guest's record go back to the host's save together (`docs/SYNC-PROGRESS.md`, host save commit), and the new host publishes its trap |
 
 ## Hooks and shared files
@@ -77,6 +78,9 @@ is allowed, and a late answer is still honoured).
   checkpoint (the same window as chests, `docs/SYNC-CONTAINERS.md`).
 * A bait thrown away between the press and the yes is not charged (a warning is logged).
 * A hostile guest can claim the parcel of an open it was already answered for (provenance is not checked, as elsewhere).
+* The host remembers only a player's last bait: if that player baited again (after somebody opened the trap) before asking about
+  an earlier press whose answer expired, the earlier bait is not charged (the guest keeps one bait the host's record already took;
+  its next checkpoint gives it back to the record). An answer to `paid` or `claim` that itself expires settles nothing.
 
 ## In-game checklist
 
@@ -90,6 +94,6 @@ is allowed, and a late answer is still honoured).
 ## Tests
 
 ```sh
-python3 tests/test_fishtrap.py         # 15 scenarios, about a minute
-python3 tests/mutate_fishtrap.py       # 21 mutations of the GML, each must fail a test
+python3 tests/test_fishtrap.py         # 18 scenarios, about a minute and a half
+python3 tests/mutate_fishtrap.py       # 26 mutations of the GML, each must fail a test
 ```

@@ -631,6 +631,66 @@ def test_parcel_is_not_claimed_under_another_identity():
     print("PASS: a parcel is claimed only by its opener's verified install, not by a guest naming the opener's identity")
 
 
+def expire_answer(game):
+    """What __mistrimulti_ev_result_in does when the host's answer to this guest's request in flight expired from its cache."""
+    rid = list(game.node.rt["fishtrap"]["pending"].keys())[0]
+    game.node.interp.call("__mistrimulti_ev_result_in", 0, GStruct(k="fishtrap_act", i=rid, f=game.slot, x=True), True)
+    return rid
+
+
+def test_expired_bait_answer_pays_only_a_yes():
+    """Found in the code review (27 Dec 2026, #32): a bait press whose answer expired from the host's cache was settled as a yes
+    and the guest gave up a bait. `expired` only says the host handled the request: it may have refused it (another player
+    baited the trap first), and then neither the trap nor the guest's stored record changed, so the guest lost a bait for
+    nothing. The host keeps the bait it took from each player; a guest whose answer expired asks whether that press was it."""
+    world = start_world(19, jitter=10)
+    host, g1, g2 = games(world)
+    # A yes whose answer expired: the bait is paid, once.
+    g1.node.held = BAIT_U
+    world.net.block(0, 1)                                                 # the host's answers do not reach g1 for now
+    assert press(g1, "misc_local/add_bait") is False
+    world.run(500)
+    assert host.node.trap() == (5000, "uncommon"), host.node.trap()
+    rid = expire_answer(g1)
+    world.net.block(0, 1, False)
+    settle(world, 4000)
+    assert g1.node.inv[BAIT_U] == START[BAIT_U] - 1, ("an accepted bait was not paid", g1.node.inv)
+    # Asking about the same press again pays nothing more.
+    cid = g1.node.call("mistrimulti_event_request", "fishtrap_act", {"a": "paid", "w": rid})
+    g1.node.rt["fishtrap"]["pending"][cid] = GStruct(a="paid", it=BAIT_U)
+    settle(world, 2000)
+    assert g1.node.inv[BAIT_U] == START[BAIT_U] - 1, ("a bait was paid twice", g1.node.inv)
+    check_same(world, "expired yes")
+    check_records(world, "expired yes")
+    # An ordinary yes (its answer arrives) after the trap was emptied.
+    advance(world, DAY)
+    press(host, "misc_local/open")
+    settle(world, 2000)
+    g1.node.held = BAIT_C
+    assert press(g1, "misc_local/add_bait") is False
+    settle(world, 2000)
+    assert host.node.trap()[1] == "common" and g1.node.inv[BAIT_C] == START[BAIT_C] - 1
+    advance(world, DAY)
+    press(host, "misc_local/open")
+    settle(world, 2000)
+    # A refusal whose answer expired: the host baits first, g1 (which has not seen that yet) is refused. Nothing is paid.
+    host.node.held = BAIT_R
+    world.net.block(0, 1)
+    press(host, "misc_local/add_bait")
+    assert press(g1, "misc_local/add_bait") is False
+    world.run(500)
+    assert host.node.trap()[1] == "rare", host.node.trap()
+    expire_answer(g1)
+    world.net.block(0, 1, False)
+    settle(world, 4000)
+    assert g1.node.inv[BAIT_C] == START[BAIT_C] - 1, ("the refused bait was taken", g1.node.inv)
+    assert host.node.rt["fishtrap"]["baited"] == 2
+    check_same(world, "expired refusal")
+    check_records(world, "expired refusal")
+    clean(world, "expired refusal")
+    print("PASS: a bait press whose answer expired is paid only when the host took it, once; a refusal costs nothing")
+
+
 def test_hostile_requests_and_state():
     world = start_world(8, jitter=10)
     host, g1, g2 = games(world)
@@ -792,7 +852,8 @@ def test_int64_item_ids():
 
 TESTS = [test_int64_item_ids, test_int64_clock, test_guest_baits_host_applies_once, test_refusal_costs_nothing, test_open_by_guest_and_by_host, test_two_players_race,
          test_lossy_rounds, test_guest_drop_mid_request, test_old_answer_after_outage, test_host_restart, test_expired_answer_is_claimed,
-         test_parcel_needs_the_bound_install, test_parcel_is_not_claimed_under_another_identity, test_hostile_requests_and_state,
+         test_parcel_needs_the_bound_install, test_parcel_is_not_claimed_under_another_identity, test_expired_bait_answer_pays_only_a_yes,
+         test_hostile_requests_and_state,
          test_host_and_single_player_untouched, test_waiting_for_host, test_joining_mid_day]
 
 

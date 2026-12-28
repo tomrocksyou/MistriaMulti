@@ -111,6 +111,9 @@ function mistrimulti_hearts_request(player, data, ctx) {
     if (s != undefined) {
         // s != s: NaN, which every range check written as "below or above" lets through (mistrimulti_nan, MistriMultiBoot.gml).
         if (!is_real(s) || s != s || s <= 0 || s > 100000000) return { ok: false };
+        // A scene sets a level of the game's heart table (Npc.set_heart_level): nothing above its last level, which also stops
+        // a villager already there, as a gain does. A scene may step more than one level (break_fire_seal: Caldarus 4 -> 6).
+        s = min(s, npc_heart_level_to_points(10));
         if (s <= npc.heart_points) return { ok: true };
         npc.heart_points = s;
     } else {
