@@ -627,7 +627,7 @@ def test_fresh_and_defaults():
     node.interp.call("mistrimulti_progress_fresh")
     state = node.state
     assert state["recipes"] == {"created": [], "unlocks": ["apple"]}            # only the default recipes
-    assert state["almanac"]["sold"] == {} and state["quests"]["done"] == [] and state["seen"] == {"scenes": ["host_scene"], "tutorials": []}
+    assert state["almanac"]["sold"] == {} and state["quests"]["done"] == [] and state["seen"] == {"scenes": ["host_scene"], "tutorials": [], "steps_checked": 1}
     assert state["cosmetics"]["outfits"] == ["hat_default"] and state["cosmetics"]["animal_variants"]["chicken"] == ["white"]
     assert state["romance"]["wedding_date"] is None and state["romance"]["children"] == []
     assert [m["path"] for m in state["inbox"]["letters"]] == ["welcome"], "first letters are delivered like in a new game"
