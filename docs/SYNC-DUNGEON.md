@@ -51,6 +51,9 @@ unseeded itinerary is replaced by `create_dungeon_itinerary(count)` run again un
 (with `has_seen_arena_level_today` forced to false for the call and restored). The runner's side rooms stay as they were
 (they depend on the player's perks and are the player's own).
 
+**0.4.17 to 0.4.20 shared no floor in the real game.** The room list was sorted with `<` on strings, which the runtime does not have
+("bad binary op"), so no game joined the run. 0.4.21 compares with `mistrimulti_text_before`, and the test harness refuses `<` on strings.
+
 `dungeon.room_build_begin` (event): if the floor is shareable (no side room, not a special room, the run is
 known and the host is reachable), `random_set_seed(hash(run seed, "floor:" + floor))`. `dungeon.floor_built` calls `randomize()`,
 so the game's own randomness resumes before anything else rolls.
