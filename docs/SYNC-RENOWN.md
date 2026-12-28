@@ -124,7 +124,9 @@ answered yet`, so its own gain is never delivered back to it as a carrier.
   its rollover come the next day. The rewards of a level are given when the player's game applies it, not when the pool reached it.
 - **The guest's own shipping copy still adds to its end-of-day summary and animation** (the game files a gold entry for it): the
   popup may show a climb that the host's sale will be counted for instead, and the real rank-up comes with the carrier. The entry is
-  dropped at the rollover. The summary of the receipt shows the carrier as renown from gold.
+  dropped at the rollover. The summary of the receipt shows the carrier as renown from gold. **Seen in the real game (0.4.21,
+  28 Dec), for a story quest:** the guest gets "Level Up" and an empty reward chest, and the same "Level Up" with the reward a day
+  later. To be fixed.
 - **A request lost with a host restart is dropped**: the guest keeps what it applied and is ahead of the pool until it passes.
 - **Negative deltas** (another mod) lower the pool and the player who got them; others are not taken back.
 - The pool of a guest that joins a world before `renown_state` arrives (about a second) is unknown: nothing is done until then.

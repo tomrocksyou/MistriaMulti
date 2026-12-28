@@ -126,7 +126,9 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
    therefore never matched, and a guest's press ran the game's own, unshared code (a guest's daffodil went into its own museum
    only). Fixed in 0.4.20: `mistrimulti_is_instance_of` (MistriMultiEvents.gml) reads `object_index` with no type test first.
    **Retested in the real game (0.4.20, 28 Dec, laptop as guest, water seal):** a lantern moth and a ruby were taken once and stand
-   in both games' tablets; the menu does not let a second ruby in. Finishing a tablet and its scene are not tried yet.
+   in both games' tablets; the menu does not let a second ruby in. **Finished in the real
+   game (0.4.21, 28 Dec):** the guest gave the last two items, each taken once; the scene played for the guest, the quest was
+   completed and the gate stood open in both games.
    The tests model such an instance as `gml_subset.GInstance`.
 4. `fiddle_get(format("seals/{Seal}", s))`, `CONTENT_REGISTRY.validate_quest/validate_cutscene`, `QUESTS.get(q).tasks`,
    `Requirement.SuppliedItems`, `Inventory.add/remove/item_id_quantity/drain/slot/size`, `item_id_to_string`,
@@ -143,8 +145,8 @@ Shared files changed: `MistriMultiBoot.gml` (register events and hooks, one tick
 1. Host and guest at the water seal (floor 20). The guest offers one item: it leaves the guest's inventory, appears in the host's
    tablet and in the guest's menu after reopening.
 2. The guest offers more than needed: only what is needed is taken, the rest stays in the inventory (the game would drop it).
-3. The guest completes the tablet: the scene plays for the guest, the quest moves on for everybody, the host sees the scene
-   through the story package, gates open once.
+3. The guest completes the tablet: the scene plays for the guest, the quest moves on for everybody, gates open once. The host gets
+   the scene's result without the scene and a "Story reward" notice (scenes started by an object, `docs/SYNC-STORY.md`).
 4. Both offer the last item at the same moment: one is taken, the other keeps it; one scene.
 5. Priestess's tablet finished by a guest: the key drops at that guest's feet only.
 6. Kill the guest's game right after Offer, restart, rejoin: no duplicate, no loss.
