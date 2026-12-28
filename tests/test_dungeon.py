@@ -337,6 +337,14 @@ class Mine:
         if not absorbed:
             mon["hit_points"] -= tarball["damage"] if take is None else take(tarball["damage"])
 
+    def swat(self, thing, damage=1):
+        """A blow on a damage receiver whose parent is not a monster: a monster projectile's (obj_monster_clod_projectile.gml
+        line 54 makes it with the projectile itself as the parent; a sword reflects the shot) or a trigger's. The combat.damage
+        filter runs for every receiver (obj_damage_receiver.try_take_damage). Returns the damage the tarball still carries."""
+        tarball = S(damage=damage, alive=True)
+        self.node.call("mistrimulti_dg_damage", tarball, S(parent_id=thing))
+        return tarball["damage"]
+
     def poison(self, mon, amount):
         mon["hit_points"] -= amount
 
@@ -1115,6 +1123,35 @@ def test_a_frozen_host_releases_the_hold():
     print("PASS: a host that does not answer releases the hold before live after a few seconds")
 
 
+def test_projectiles_swatted_while_held():
+    """The combat.damage filter runs for every damage receiver (obj_damage_receiver.try_take_damage), and a monster projectile's
+    receiver has the projectile as its parent (the rock clod's stones and bombs, the spirit's and the enchantern's fireballs, the
+    bat's sonic attack): only par_monster has hit points. A player who swats such a shot back in the first seconds on a floor,
+    while the record is on its way, must not count a mines error each time: at 40 the mines sync switches itself off in that
+    game for the rest of the session."""
+    world = make_world(15, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    go(world, 0, 3, ms=300)
+    wait_live(world, (0,))
+    go(world, 1, 3, ms=0)                          # arrives; the floor is held until the record is there
+    assert dg(g1)["f"] == 3 and dg(g1)["st"] != "live"
+    kept = []
+    for i in range(45):
+        shot = g1.mine.fire(40 + i, 40, 1, 0)
+        kept.append(g1.mine.swat(shot, 3))
+        g1.mine.swat(S(uid=9000 + i, alive=True, x=10, y=10), 2)   # a trigger's receiver: no hit points either
+    assert dg(g1)["errors"] == 0, (dg(g1)["errors"], world.games[1].warnings[:2])
+    assert kept == [3] * 45, "the shot takes the blow as the game deals it (it is reflected)"
+    mon = copy_of(world.games[1], key_of(pick_monsters(g1.mine)[0]))
+    g1.mine.strike(mon, 99)
+    assert mon.alive and mon.hit_points == 1, "the floor's monsters are still held"
+    wait_live(world, (0, 1))
+    world.run(2000)
+    synced(world, (0, 1), "after the swats")
+    clean(world, "swats while held")
+    print("PASS: monster projectiles swatted while the floor is held cost the mines nothing")
+
+
 def test_arena_reward_chest_is_left_alone():
     """DungeonRunner.on_room_start writes the arena's chest with choose(gold, silver) after the generator's seed is
     given back, and keeps it as the trapdoor's linked_chest: the record must never erase or replace it."""
@@ -1397,6 +1434,7 @@ def test_hostile_input():
             {"o": "pick", "run": run, "f": 3, "x": "a", "y": 0}, {"o": "pick", "run": run, "f": 3, "x": 1e9, "y": 0, "i": 4},
             {"o": "use", "run": run, "f": 3, "x": 0, "y": 0}, {"o": "gone", "run": run, "f": 99, "x": 0, "y": 0},
             {"o": "gone", "run": run, "f": 3, "x": -1, "y": 0}, {"o": "lad", "run": run, "f": 3, "x": "a", "y": []},
+            {"o": "gone", "run": run, "f": 3, "m": 5}, {"o": "gone", "run": run, "f": 3, "m": "9" * 40}, {"o": "gone", "run": run, "f": 3, "m": "nope"},
             {"o": "man", "run": run, "f": 3, "i": 0, "n": 1, "nd": [], "mo": []},
             {"o": "man", "run": run, "f": 3, "i": 0, "n": 1, "nd": [["rock", 1, 1, 1, 1]] * 80, "mo": [], "h": {"need": 1, "rv": 0}},
             {"o": "here", "run": run, "f": 1e12}, {"o": "here", "run": "q", "f": 3}, {"o": "here", "run": run, "f": -7},
@@ -2388,8 +2426,136 @@ def test_floor_shared_again_after_an_outage():
     print("PASS: a guest whose host comes back within the 20 s takes its floor up again: shared, met, exactly once")
 
 
+def paused_while_lost(game):
+    """Boot's tick for a guest: the features tick only while its record session runs, which pauses while the host is lost."""
+    def boot_tick(now):
+        node = game.node
+        node.rt["player_ready"] = node.rt["mask"] & 1 != 0
+        if node.rt["player_ready"]:
+            node.call("mistrimulti_dungeon_tick")
+        node.mine.frame()
+        node.mine.move_shots()
+        node.call("mistrimulti_dungeon_step")
+    return boot_tick
+
+
+def at(mine, name, cell):
+    return [n for n in mine.named(name) if (n["top_left_x"], n["top_left_y"]) == cell]
+
+
+def cell_of(node):
+    return node["top_left_x"], node["top_left_y"]
+
+
+def test_what_a_guest_took_alone_in_an_outage_pays_once():
+    """A guest cut off for longer than the grace plays its floor by the game's own rules: what it mines, picks, digs, opens and
+    kills pays there and then, and the host hears nothing of it. When the floor is taken up again, the record still holds all of
+    it: it must not be built or spawned again in the guest's room (a second yield, on every floor, for anyone who pulls the
+    cable), and the host and the others must lose it too, so that nobody takes it a second time."""
+    world = make_world(24, guests=2, loss=0.05, jitter=30)
+    host, g1, g2 = nodes(world)
+    for slot in (0, 1, 2):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1, 2))
+    game = world.games[1]
+    game.feature.tick = paused_while_lost(game)
+    rock, herb, dig, chest = (cell_of(g1.mine.named(k)[0]) for k in ("rock", "herb", "dig_site", "chest"))
+    slain = key_of(pick_monsters(g1.mine)[0])
+    drops = total(world, "drops")
+    world.net.partition(0, 1)
+    world.net.partition(1, 2)
+    world.run(17000)
+    assert dg(g1)["st"] == "off" and dg(g1)["back"] == 3, (dg(g1)["st"], dg(g1)["back"])
+    for _ in range(2):
+        swing(game, "pickaxe", [rock])
+    press(game, at(g1.mine, "herb", herb)[0])
+    swing(game, "shovel", [dig])
+    press(game, chest_at(game, *chest))
+    g1.mine.strike(copy_of(game, slain), 99)
+    world.run(3000)
+    assert g1.mine.items == {"rock_item": 1, "herb_item": 1, "artifact": 1, "loot": 1}, g1.mine.items
+    assert copy_of(game, slain) is None and total(world, "drops") - drops == 1
+    world.net.partition(0, 1, on=False)
+    world.net.partition(1, 2, on=False)
+    world.run(6000)
+    assert dg(g1)["st"] == "live" and dg(g1)["f"] == 3, (dg(g1)["st"], dg(g1)["f"])
+    world.run(3000)
+    for slot in (1, 0, 2):
+        mine = world.games[slot].node.mine
+        assert not at(mine, "rock", rock) and not at(mine, "herb", herb) and not at(mine, "dig_site", dig), (slot, "built again")
+        assert copy_of(world.games[slot], slain) is None, (slot, "spawned again")
+        assert chest_at(world.games[slot], *chest)["is_open"], slot
+    fl = dg(host)["floors"][dg(host)["key"]]
+    for cell in (rock, herb, dig):
+        assert "%d,%d" % cell not in fl["nodes"], cell
+    assert "%d,%d" % slain not in fl["mons"] and fl["nodes"]["%d,%d" % chest][4] == 1
+    assert len({n.mine.runner["ladder_score"] for n in (host, g1, g2)}) == 1, "what went counts towards the ladder everywhere"
+    # nobody takes any of it a second time
+    for slot in (1, 0, 2):
+        g = world.games[slot]
+        for _ in range(2):
+            swing(g, "pickaxe", [rock])
+            next_swing(world, g)
+        swing(g, "shovel", [dig])
+        press(g, chest_at(g, *chest))
+        world.run(3000)
+    got = {k: sum(n.mine.items.get(k, 0) for n in (host, g1, g2)) for k in ("rock_item", "herb_item", "artifact", "loot")}
+    assert got == {"rock_item": 1, "herb_item": 1, "artifact": 1, "loot": 1}, got
+    assert total(world, "drops") - drops == 1
+    synced(world, (0, 1, 2), "after the outage")
+    # the floor is shared as before: a kill resolves once
+    k = key_of(pick_monsters(g1.mine)[0])
+    g1.mine.strike(copy_of(game, k), 99)
+    world.run(2500)
+    assert all(copy_of(world.games[s], k) is None for s in (0, 1, 2)) and total(world, "drops") - drops == 2
+    clean(world, "taken alone in an outage")
+    print("PASS: what a guest took alone during an outage is reported when its floor is taken up again: it pays once")
+
+
+def test_a_floor_taken_up_again_is_held():
+    """When the host is back after an outage, the guest's room is the one it played alone until the record arrives: the rock and
+    the monster the host took meanwhile are still there. The floor is held as after any arrival (MISTRIMULTI_DG_HOLD), or they
+    pay a second time to the guest before the record removes them."""
+    world = make_world(24, guests=1)
+    host, g1 = nodes(world)
+    for slot in (0, 1):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1))
+    game = world.games[1]
+    game.feature.tick = paused_while_lost(game)
+    rock = cell_of(host.mine.named("rock")[0])
+    k = key_of(pick_monsters(host.mine)[0])
+    drops = total(world, "drops")
+    world.net.partition(0, 1)
+    world.run(1000)
+    for _ in range(2):
+        swing(world.games[0], "pickaxe", [rock])
+        next_swing(world, world.games[0])
+    host.mine.strike(copy_of(world.games[0], k), 99)
+    world.run(13000)
+    assert host.mine.items.get("rock_item") == 1 and copy_of(world.games[0], k) is None
+    assert dg(g1)["st"] == "off" and at(g1.mine, "rock", rock) and copy_of(game, k) is not None
+    world.net.partition(0, 1, on=False)
+    for _ in range(600):
+        if dg(g1)["f"] >= 0:
+            break
+        world.run(10)
+    assert dg(g1)["f"] == 3 and dg(g1)["st"] != "live", (dg(g1)["f"], dg(g1)["st"])
+    for _ in range(2):
+        swing(game, "pickaxe", [rock])
+    g1.mine.strike(copy_of(game, k), 99)
+    wait_live(world, (0, 1))
+    world.run(3000)
+    assert sum(n.mine.items.get("rock_item", 0) for n in (host, g1)) == 1, [n.mine.items for n in (host, g1)]
+    assert total(world, "drops") - drops == 1, total(world, "drops") - drops
+    assert not at(g1.mine, "rock", rock) and copy_of(game, k) is None
+    synced(world, (0, 1), "held after the outage")
+    clean(world, "held after the outage")
+    print("PASS: a floor taken up again after an outage is held until its record is back")
+
+
 TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit,
-         test_last_health_point, test_species_own_damage, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_monsters_and_rocks_before_the_floor_is_live, test_a_frozen_host_releases_the_hold, test_arena_reward_chest_is_left_alone, test_ladder,
+         test_last_health_point, test_species_own_damage, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_monsters_and_rocks_before_the_floor_is_live, test_a_frozen_host_releases_the_hold, test_projectiles_swatted_while_held, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
          test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_an_upload_the_host_forgot_starts_over, test_different_rooms_are_not_shared, test_hostile_input,
          test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,
@@ -2399,7 +2565,7 @@ TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_tw
          test_projectiles_are_seen_by_everybody, test_hostile_projectile_streams, test_projectile_failures_stay_contained,
          test_monsters_born_on_the_floor_are_shared,
          test_children_survive_a_host_restart, test_lost_host_unshares_the_floor_in_the_real_tick,
-         test_floor_shared_again_after_an_outage]
+         test_floor_shared_again_after_an_outage, test_what_a_guest_took_alone_in_an_outage_pays_once, test_a_floor_taken_up_again_is_held]
 
 if __name__ == "__main__":
     wanted = sys.argv[1:]
