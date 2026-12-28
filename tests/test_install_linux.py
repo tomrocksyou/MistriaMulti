@@ -473,6 +473,27 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("0.10.0", (self.mod / "manifest.toml").read_text())
         self.assertEqual((self.mod / "gml/A.gml").read_bytes(), MOD_V1["gml/A.gml"])
 
+    def test_newer_install_keeps_its_programs(self):
+        """A newer release unpacked by hand and installed (programs and mod), then --update while the published release is older:
+        the programs and the update script do not go back to the published version either, or they no longer match the mod."""
+        newer = {b: "#!/bin/sh\necho %s 0.10.0\n" % b for b in BINS}
+        for b, text in newer.items():
+            (self.dir / b).write_text(text)
+        script = (self.dir / "mistrimulti-update.sh").read_text() + "# 0.10.0\n"
+        (self.dir / "mistrimulti-update.sh").write_text(script)
+        (self.mod / "manifest.toml").write_text('name = "MistriaMulti"\nversion = "0.10.0"\n')
+        self.site.publish("0.2.0", dict(MOD_V2, **{"manifest.toml": b'name = "MistriaMulti"\nversion = "0.2.0"\n'}))
+        for args in ((), ("--result", str(self.tmp / "result.txt"))):
+            r = self.upd("--update", *args)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            for b, text in newer.items():
+                self.assertEqual((self.dir / b).read_text(), text, "%s went back to the published 0.2.0 %s" % (b, args))
+            self.assertEqual((self.dir / "mistrimulti-update.sh").read_text(), script, args)
+            self.assertIn("0.10.0", (self.mod / "manifest.toml").read_text())
+            self.assertEqual(r.stderr, "", args)
+        self.assertIn("newer", r.stdout)
+        self.assertIn("state=done", (self.tmp / "result.txt").read_text())
+
     def test_foreign_mod_and_missing_game(self):
         self.site.publish("0.9.0", MOD_V2)
         (self.mod / "manifest.toml").write_text('name = "SomethingElse"\n')
@@ -684,6 +705,30 @@ class UpdateTests(unittest.TestCase):
         shutil.rmtree(self.dir)
         r, f = self.result()
         self.assertEqual((r.returncode, f["state"], f["error"]), (13, "failed", "13"), f)
+
+    def test_result_file_when_the_mod_files_were_not_updated(self):
+        """The game's Update button: when the mod files could not be updated (another mod in their folder, or no game folder found),
+        the answer is not "done", which the game shows as "Installed. Restart the game"; the game shows the message (90 characters at
+        most) and offers the button again. Nothing is changed, as on Windows: the programs belong with the mod."""
+        self.site.publish("0.9.0", MOD_V2)
+        (self.mod / "manifest.toml").write_text('name = "SomethingElse"\n')
+        before = self.snapshot()
+        r, f = self.result()
+        self.assertEqual((r.returncode, f["state"], f["error"]), (13, "failed", "13"), (r.stdout, f))
+        self.assertIn("nothing was updated", f["message"])
+        self.assertLessEqual(len(f["message"]), 90, f["message"])
+        self.assertEqual(self.snapshot(), before, "the programs or the other mod were changed")
+        shutil.rmtree(self.game)
+        before = tree(self.dir)
+        r, f = self.result()
+        self.assertEqual((r.returncode, f["state"], f["error"]), (13, "failed", "13"), (r.stdout, f))
+        self.assertIn("game folder was not found", f["message"])
+        self.assertLessEqual(len(f["message"]), 90, f["message"])
+        self.assertEqual(tree(self.dir), before, "the programs were changed without the mod")
+        # Without --result (a person reads the note) the programs are still updated, as before.
+        r = self.upd("--update")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("0.9.0", (self.dir / "mistrimulti-launcher").read_text())
 
     def test_manager_update_result(self):
         manager = ROOT / "build" / "mistrimulti-manager"

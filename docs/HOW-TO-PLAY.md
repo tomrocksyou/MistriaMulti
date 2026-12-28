@@ -1,7 +1,7 @@
 # How to play MistriaMulti
 
 Co-op for Fields of Mistria: one player hosts their farm, friends join it. Everyone needs the same MistriaMulti version.
-Supported game versions: 1.0.6 and 1.0.8 (on any other version the badge says the mod needs an update).
+Supported game versions: 1.0.6, 1.0.8 and 1.0.9 (on any other version the badge says the mod needs an update).
 
 ## What you need
 

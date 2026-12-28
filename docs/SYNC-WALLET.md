@@ -149,6 +149,17 @@ runs when gold is corrected, which the game does on every change anyway.
    false then (it is set in the menu's fade callback, right before `sell_shipping_bin_items`); the mod's 20 Hz tick runs at least
    once in that fade (240 frames). `sell_shipping_bin_items` raises `ARI.items_sold` before it calls `modify_gold`, and nothing
    else changes `items_sold` between the menu opening and the payout.
+10. Every gold delta (and every renown delta, `docs/SYNC-RENOWN.md`) is a real, never an int64: the filters skip anything that is not
+   `is_real`, which would let the host's pull undo the change. Read from the extracted game scripts (code review of 27 Dec 2026,
+   finding 7): the deltas are data numbers from `fiddle_get` (quest `reward.gold`, letter `purse`, recipe gold, bathhouse and
+   wishing-well prices, museum `value.renown`, quest `reward.renown`), sums and `round`/`ceil` of them, plain literals, or the T2
+   `Gold` action.
+   Fiddle integers are reals: the game's own `query_item_price` returns a price only if `is_real` (otherwise it parses it as a
+   string expression), on the same integer data (`value = { bin = 35 }`), and `create_blueprint_prototypes` asserts `is_real` on
+   integer counts. Saves come back through `json_parse` as reals (the game re-wraps `mana`, the date and the clock in `int64()`
+   after a load). T2 numbers are untagged in `parse_t2_action`; the game converts its tagged `i64` facts and schedule times with
+   `int64()` itself, which points the same way, but only the game can confirm it: after Stillwell's fortune (`gold = -100`) as the
+   host, the host's gold stays 100 lower (it does not jump back within a tick) and the guests' gold follows.
 
 ## Known limitations
 

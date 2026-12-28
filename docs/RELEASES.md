@@ -93,8 +93,8 @@ tools left by a crash). A user is therefore never left without a working `Mistri
 new, verified one, and the old one is kept until the new one is in place.
 
 An installed mod version that is newer than the published one (compared number by number, so `0.10.0` > `0.9.0` and `0.2` =
-`0.2.0`) is reported as "newer" and is never updated. The tools carry no version of their own: they are compared by hash, so
-an equal mod version with a stale tool still offers an update.
+`0.2.0`) is reported as "newer" and nothing is updated, the programs included (they belong with that mod). The tools carry no
+version of their own: they are compared by hash, so an equal mod version with a stale tool still offers an update.
 
 ## The update flow for players
 
@@ -119,7 +119,10 @@ names and `install.sh` (never anything else), then replaces the programs (copy t
 `mods/mistrimulti` folder from verified files (the old folder is kept until the new one is in place; a file that is no longer in
 the release is dropped; `LICENSE` and `CONTACT.md` stay). A release without that line updates the mod files only. Nothing is changed
 unless everything was downloaded and verified. Mod versions are compared number by number: a newer installed mod is not touched,
-and a folder holding another mod is not touched.
+and neither are the programs then (they would no longer match it); a folder holding another mod is not touched. With `--result`
+(the game's Update button) a mod that cannot be updated (no game folder found, another mod in its folder) changes nothing at all
+and the answer is `failed` 13 with the reason, as on Windows; without it the programs are still updated and the note says why the
+mod was not.
 
 For tests `MISTRIMULTI_RELEASE_BASE=<http://host:port>` replaces GitHub: the list is read from `<base>/release/latest.txt`, a mod file
 from `<base>/mod/mistrimulti/<file>` and the archive from `<base>/dl/<name>`.
