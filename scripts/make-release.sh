@@ -6,7 +6,7 @@
 #   end <number of file lines>           the manager rejects a list without it (a truncated download)
 #
 #   sh scripts/make-release.sh                         release/latest.txt, mod files only. Run it whenever the mod changes
-#                                                      or its version is bumped; CI fails if the committed list is stale.
+#                                                      or its version is bumped; the `check` job on GitHub fails if the committed list is stale.
 #   sh scripts/make-release.sh --bin <dir> <outfile> [<Linux tar.gz>]
 #                                                      mod files plus the four tools found in <dir>, and (with the third
 #                                                      argument) a comment line "#linux-tar <sha256> <file name>" that
