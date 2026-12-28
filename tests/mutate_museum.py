@@ -14,6 +14,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiMuseum.gml"
 
 MUTATIONS = [
+    ("a real instance refused by a type test first (0.4.19)", '''if (!mistrimulti_is_instance_of(subject, obj_museum)) return''',
+     '''if (!is_struct(subject) || subject.object_index != obj_museum) return''', ["test_guest_donates"]),
     ("int64 item id refused", '''    if (id == undefined || !(is_real(id) || is_int64(id)) || id < 0''', '''    if (id == undefined || !is_real(id) || id < 0''',
      ["test_int64_item_ids"]),
     ("expired answer not claimed", '''    if (ctx.expired && !mm.claiming) {''', '''    if (false) {''', ["test_expired_answer_is_claimed"]),

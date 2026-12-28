@@ -34,7 +34,7 @@ def make(mode, enabled=True):
 
 
 def press(interp, obj, key):
-    return interp.call("mistrimulti_guest_world_press", GStruct(local_key=key, subject=GStruct(object_index=obj), input_id=6))
+    return interp.call("mistrimulti_guest_world_press", GStruct(local_key=key, subject=gml.GInstance(object_index=obj), input_id=6))
 
 
 def menu_stub():

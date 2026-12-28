@@ -13,6 +13,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiFishTrap.gml"
 
 MUTATIONS = [
+    ("a real instance refused by a type test first (0.4.19)", "return mistrimulti_is_instance_of(subject, obj_fish_trap);",
+     "return is_struct(subject) && subject.object_index == obj_fish_trap;", ["test_guest_baits_host_applies_once"]),
     ("int64 bait refused", '''    if (!__mistrimulti_ft_number(item_id)) return undefined;''', '''    if (!is_real(item_id)) return undefined;''',
      ["test_int64_item_ids"]),
     ("int64 refused", '''    return typeof(v) == "number" || typeof(v) == "int64";''', '''    return is_real(v);''',

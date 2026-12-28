@@ -14,6 +14,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiSeals.gml"
 
 MUTATIONS = [
+    ("a real instance refused by a type test first (0.4.19)", "return mistrimulti_is_instance_of(subject, obj_seal_tablet);",
+     "return is_struct(subject) && subject.object_index == obj_seal_tablet;", ["test_guest_offer_applied_once"]),
     ("charge one too many", "if (take > 0) ARI.inventory.remove(id, take);", "if (take > 0) ARI.inventory.remove(id, take + 1);",
      ["test_guest_offer_applied_once"]),
     ("no refund when a restarted host takes less", "            __mistrimulti_seals_give(deserialize_live_item(it), -diff);\n", "",

@@ -211,7 +211,7 @@ def test_no_record_while_a_menu_holds_items():
         menu, is_basket = make(st, held)
         st.menus.append(menu)
         if is_basket:
-            st.ledger = GStruct(menu_inst=menu)
+            st.ledger = gml.GInstance(menu_inst=menu)
         # The item leaves the backpack (or the reward inventory) for the menu.
         st.bag.names.remove("lantern")
         st.rewards.names.remove("ring")
@@ -231,7 +231,7 @@ def test_menus_holding_nothing_do_not_stop_records():
     it, st = holding_game()
     chest = storage_menu(Bag("turnip"), Bag())            # a chest with things in it: they are the chest's
     st.menus.extend([chest, GStruct(inventory=Bag("x").struct)])   # a menu whose `inventory` is no InventoryMenu
-    st.ledger = GStruct(menu_inst=storage_menu(Bag("lantern"), Bag()))   # a basket that is not open any more
+    st.ledger = gml.GInstance(menu_inst=storage_menu(Bag("lantern"), Bag()))   # a basket that is not open any more
     st.tablets.append(GStruct(inventory=Bag().struct))                  # a seal tablet in the room, not open
     st.menus.append(GStruct(left_menu=GStruct(inventory=Bag("turnip").struct, hand=Bag().struct)))   # a chest beside it
     assert len(checkpoints(it, st)) == 2
@@ -242,7 +242,7 @@ def test_view_wings_menu_does_not_stop_records():
     it, st = holding_game()
     wings = GStruct(type=9)                # the ledger's other option: the game's MuseumMenu has no `left`
     st.menus.append(wings)
-    st.ledger = GStruct(menu_inst=wings)
+    st.ledger = gml.GInstance(menu_inst=wings)
     assert len(checkpoints(it, st)) == 2
     print("PASS: looking at the museum's wings does not stop the records")
 
@@ -314,7 +314,7 @@ def test_restore_while_a_menu_holds_items():
         menu = tablet_menu(st, held, Bag()) if basket == "tablet" else storage_menu(held, Bag()) if basket else storage_menu(Bag("hoe"), held)
         st.menus.append(menu)
         if basket is True:
-            st.ledger = GStruct(menu_inst=menu)
+            st.ledger = gml.GInstance(menu_inst=menu)
         st.bag.names.remove("turnip")
         held.names.append("turnip")
         assert checkpoints(it, st) == []
@@ -339,7 +339,7 @@ def test_seal_tablet_offering_slots_hold_items():
     st.bag.names[:] = ["hoe"]
     assert len(checkpoints(it, st)) == 2
     staging = Bag(size=4)
-    st.tablets.append(GStruct(object_index="obj_seal_tablet", inventory=staging.struct))
+    st.tablets.append(gml.GInstance(object_index="obj_seal_tablet", inventory=staging.struct))
     st.bag.names.append("turnip")
     sent = checkpoints(it, st)
     assert len(sent) == 2, "a tablet in the room with empty slots does not stop the records"

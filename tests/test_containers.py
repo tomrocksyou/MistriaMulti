@@ -113,7 +113,7 @@ class Inv:
         return {s["index"]: (s["item"]["name"], s["item"]["infusion"], s["count"]) for s in self.slots if s["count"] > 0}
 
 
-class Inst(gml.GStruct):
+class Inst(gml.GInstance):
     """An obj_item instance (or the player's object)."""
 
 

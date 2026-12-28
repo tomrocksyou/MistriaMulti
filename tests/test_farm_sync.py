@@ -197,7 +197,7 @@ class Grid:
         return node
 
     def draw(self, node):
-        node["renderer"] = S(x=node["top_left_x"] * 8, y=node["top_left_y"] * 8)
+        node["renderer"] = gml.GInstance(x=node["top_left_x"] * 8, y=node["top_left_y"] * 8)
         self.engine.draws += 1
 
     def erase(self, node):

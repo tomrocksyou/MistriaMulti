@@ -149,7 +149,7 @@ def hold(fake, item_id, count=1):
 
 
 def press(node, key, subject):
-    ctx = G(local_key=key, subject=subject, input_id=0, interaction=None)
+    ctx = G(local_key=key, subject=gml.GInstance(subject), input_id=0, interaction=None)
     return node.hook("mistrimulti_ranch_take_press", ctx)
 
 

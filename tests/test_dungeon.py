@@ -33,6 +33,10 @@ class S(gml.GStruct):
             raise AttributeError(name) from None
 
 
+class I(S, gml.GInstance):
+    """A live game instance (monster, renderer, projectile, ladder, player): an engine reference, not a struct."""
+
+
 def vec(x, y):
     return S(x=x, y=y)
 
@@ -87,8 +91,8 @@ class Mine:
         self.ladder_alive = False
         self.reward_chest = None
         self.arena = None             # the arena floor's fight: None, "ongoing" or "finished" (DungeonRunner.finished_enemy_floor)
-        self.ladder_obj = S(x=0, y=0)
-        self.player = S(x=40, y=40)
+        self.ladder_obj = I(x=0, y=0)
+        self.player = I(x=40, y=40)
         self.in_mines = False
         self.aggro_radius, self.wander, self.struck = 48, False, 0
         self.raw = None
@@ -118,7 +122,7 @@ class Mine:
         if any(c is None or self.grid["node_object_id"][c] is not None for c in cells):
             return None
         proto = NODE_PROTOS[oid]
-        renderer = S(image_speed=1, alive=True, sprite_index="closed", frames=0)
+        renderer = I(image_speed=1, alive=True, sprite_index="closed", frames=0)
         renderer["set_sprite"] = lambda spr: renderer.__setitem__("sprite_index", spr)
         node = S(object_id=oid, prototype=proto, top_left_x=x, top_left_y=y, renderer=renderer)
         if OBJECTS[oid][1] in ("Rock", "Breakable"):
@@ -185,7 +189,7 @@ class Mine:
         self.uid += 1
         name = MONSTERS[monster_id][0]
         catalogue = gml.GArray(gml.GArray("spr_%s_%d_%d" % (name, st, c) for c in range(4)) for st in range(4))
-        mon = S(uid=self.uid, monster_id=monster_id, hit_points=MONSTERS[monster_id][1], original_spawn_pos=vec(x, y), x=x, y=y,
+        mon = I(uid=self.uid, monster_id=monster_id, hit_points=MONSTERS[monster_id][1], original_spawn_pos=vec(x, y), x=x, y=y,
                 depth=0, skip_destroy_logic=False, alive=True, dir=0, z=0, aggro=False, image_index=0, image_xscale=1,
                 draw_y_offset=0, state=0, config=S(sprite_catalogue=catalogue), sprite_index="spr_%s_0_0" % name)
         # The game registers states with its own enum literals (StateBuilder(BatState.Idle), obj_monster_bat.gml), which are
@@ -264,7 +268,7 @@ class Mine:
         self.runner["ladder_score_needed"] = max(1, int(total * (0.4 + 0.4 * self.rng.random())))
         self.runner["ladder_score"] = 0
         if impl == 1:
-            renderer = S(image_speed=0, alive=True, sprite_index="opening", frames=0)
+            renderer = I(image_speed=0, alive=True, sprite_index="opening", frames=0)
             renderer["set_sprite"] = lambda spr: renderer.__setitem__("sprite_index", spr)
             self.reward_chest = S(object_id=OBJ_ID["chest"], prototype=NODE_PROTOS[OBJ_ID["chest"]], top_left_x=0, top_left_y=0,
                                   is_open=False, is_locked=True, renderer=renderer)
@@ -374,7 +378,7 @@ class Mine:
     # -- monster projectiles (objects/Combat/*_projectile.gml): fired by this game's copies -------------------------------
     def fire(self, x, y, vx, vy, life=60, sprite="spr_monster_flame_spirit_projectile_main"):
         self.uid += 1
-        shot = S(uid=self.uid, x=x, y=y, vx=vx, vy=vy, life=life, sprite_index=sprite, image_angle=0, alive=True)
+        shot = I(uid=self.uid, x=x, y=y, vx=vx, vy=vy, life=life, sprite_index=sprite, image_angle=0, alive=True)
         self.shots.append(shot)
         return shot
 
@@ -388,7 +392,7 @@ class Mine:
                 self.shots.remove(shot)
 
     def ghost_new(self, x, y, sprite):
-        g = S(x=x, y=y, sprite_index=sprite, image_angle=0, depth=0, alive=True)
+        g = I(x=x, y=y, sprite_index=sprite, image_angle=0, depth=0, alive=True)
         self.ghosts.append(g)
         return g
 
@@ -1139,7 +1143,7 @@ def test_projectiles_swatted_while_held():
     for i in range(45):
         shot = g1.mine.fire(40 + i, 40, 1, 0)
         kept.append(g1.mine.swat(shot, 3))
-        g1.mine.swat(S(uid=9000 + i, alive=True, x=10, y=10), 2)   # a trigger's receiver: no hit points either
+        g1.mine.swat(I(uid=9000 + i, alive=True, x=10, y=10), 2)   # a trigger's receiver: no hit points either
     assert dg(g1)["errors"] == 0, (dg(g1)["errors"], world.games[1].warnings[:2])
     assert kept == [3] * 45, "the shot takes the blow as the game deals it (it is reflected)"
     mon = copy_of(world.games[1], key_of(pick_monsters(g1.mine)[0]))

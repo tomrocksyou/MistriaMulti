@@ -699,6 +699,33 @@ def test_parity():
     print(f"PASS: GML and the model define the same {len(gml_functions)} functions and {len(macros)} limits")
 
 
+def test_instance_helper():
+    """mistrimulti_is_instance_of: a live instance is an engine reference (not a struct, not a number), as in the real game."""
+    node = GmlNode(1, "abcdef0123", __import__("event_sim").Clock(), lambda *a: None)
+    gmlfn = lambda subject, asset: node.interp.call("mistrimulti_is_instance_of", subject, asset)
+
+    class Destroyed(gml.GInstance):
+        """An instance that is gone: reading any of its variables is a runtime error."""
+
+        def _gone(self, *_):
+            raise gml.GmlError("instance does not exist")
+        __getitem__ = __contains__ = get = _gone
+
+    live = gml.GInstance(object_index="obj_museum")
+    for is_type in ("is_struct", "is_real"):
+        assert not node.interp.builtins[is_type](live), "the stand-in instance passes " + is_type + ", which a real one does not"
+    assert node.interp.builtins["typeof"](live) == "ptr"
+    cases = [(live, True), (gml.GInstance(object_index="obj_other"), False), (gml.GInstance(), False),
+             (Destroyed(object_index="obj_museum"), False), (None, False), (-4, False), (-1, False), (0, False), (100001, False),
+             ("obj_museum", False), (True, False), (gml.GArray([live]), False), (gml.GStruct(), False),
+             (gml.GStruct(node=gml.GStruct()), False)]
+    for subject, expected in cases:
+        shown = type(subject).__name__ + " " + (gml.gml_type(subject))
+        assert gmlfn(subject, "obj_museum") is expected, ("GML", shown, expected)
+        assert model.EventLayer.mistrimulti_is_instance_of(subject, "obj_museum") is expected, ("model", shown, expected)
+    print("PASS: the instance check accepts a live instance of the object and nothing else (undefined, noone, destroyed, structs)")
+
+
 def test_syntax():
     files = sorted((EVENTS_GML.parent).glob("*.gml"))
     for path in files:
@@ -910,6 +937,7 @@ def main():
     test_syntax()
     test_parity()
     test_hash()
+    test_instance_helper()
     kinds = ["model"] if args.quick else ["model", "gml", "mixed"]
     if args.only:
         kinds = [args.only]

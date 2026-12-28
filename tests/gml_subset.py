@@ -52,7 +52,7 @@ class GStruct(dict):
 class GInstance(GStruct):
     """A live game instance as the real runtime hands it to a hook (`self` in an object event): its variables read like a
     struct's, but it is an engine reference, not a struct and not a number (is_struct, is_real and is_numeric are false,
-    typeof is "ref"). Seen in 1.0.9: the MMAPI debug agent's encoder, which tries is_real and is_struct, gives
+    typeof is "ptr", which is what MMAPI's own instance check looks for). Seen in 1.0.9: the MMAPI debug agent's encoder, which tries is_real and is_struct, gives
     "<unserializable>" for an instance's id and object_index."""
     __hash__ = object.__hash__
 
@@ -565,7 +565,7 @@ def gml_type(value):
     if isinstance(value, GArray) or isinstance(value, list):
         return "array"
     if isinstance(value, GInstance):
-        return "ref"
+        return "ptr"
     if isinstance(value, GStruct) or isinstance(value, dict):
         return "struct"
     if callable(value):
