@@ -16,6 +16,7 @@ hex_digits db '0123456789abcdef'
 auth_cfg_suffix db '/auth.cfg',0
 auth_json_suffix db '/auth_0.json',0
 world_key_suffix db '/world_0.key',0
+trust_json_name db 'trust.json',0
 pfx_key db 'key=',0
 pfx_keys db 'keys=',0
 pfx_deny db 'deny=',0
@@ -66,6 +67,10 @@ auth_out resb 160
 ks_count resd 1
 ks_tab resb KS_MAX*KS_ENTRY
 ks_text resb KS_TEXT
+tb_count resd 1
+tb_fp resb 16*TB_MAX
+tb_path resb 1048
+tb_text resb TB_TEXT+8
 dn_fp_count resd 1
 dn_ip_count resd 1
 dn_fp resb 16*DN_MAX
@@ -687,6 +692,158 @@ FN ks_load
 .done:
 END_FN
 
+FN json_skip_space
+    mov rax, rcx
+.loop:
+    movzx edx, byte [rax]
+    cmp edx, ' '
+    je .more
+    cmp edx, 9
+    jb .done
+    cmp edx, 13
+    ja .done
+.more:
+    inc rax
+    jmp .loop
+.done:
+END_FN
+
+FN ks_make_room
+    cmp byte [keys_path], 0
+    je .no
+    lea rcx, [tb_path]
+    lea rdx, [keys_path]
+    call text_copy
+    lea rdx, [tb_path]
+.sep:
+    cmp rax, rdx
+    je .name
+    movzx ecx, byte [rax-1]
+    cmp ecx, '/'
+    je .name
+    cmp ecx, '\'
+    je .name
+    dec rax
+    jmp .sep
+.name:
+    mov rcx, rax
+    lea rdx, [trust_json_name]
+    call text_copy
+    lea rcx, [tb_path]
+    lea rdx, [tb_text]
+    mov r8d, TB_TEXT
+    call pl_read
+    test rax, rax
+    js .missing
+    cmp rax, TB_TEXT
+    jae .no
+    jmp .parse
+.missing:
+    lea rcx, [tb_path]
+    call pl_exists
+    test eax, eax
+    jnz .no
+    xor eax, eax
+.parse:
+    lea r12, [tb_text]
+    lea r13, [r12+rax]
+    mov byte [r13], 0
+    mov dword [tb_count], 0
+.scan:
+    lea rax, [r12+4]
+    cmp rax, r13
+    ja .scanned
+    cmp dword [r12], '"fp"'
+    jne .next
+    lea rcx, [r12+4]
+    call json_skip_space
+    cmp byte [rax], ':'
+    jne .next
+    lea rcx, [rax+1]
+    call json_skip_space
+    cmp byte [rax], '"'
+    jne .next
+    lea rsi, [rax+1]
+    cmp dword [tb_count], TB_MAX
+    jae .no
+    mov eax, [tb_count]
+    shl eax, 4
+    lea rdx, [tb_fp]
+    add rdx, rax
+    mov rcx, rsi
+    mov r8d, 16
+    call hex_get
+    test eax, eax
+    jz .next
+    cmp byte [rsi+32], '"'
+    jne .next
+    inc dword [tb_count]
+    lea r12, [rsi+33]
+    jmp .scan
+.next:
+    inc r12
+    jmp .scan
+.scanned:
+    xor ebx, ebx
+.cand:
+    cmp ebx, [ks_count]
+    jae .no
+    imul rax, rbx, KS_ENTRY
+    lea r14, [ks_tab]
+    add r14, rax
+    xor r15d, r15d
+.bound:
+    cmp r15d, [tb_count]
+    jae .live_first
+    mov eax, r15d
+    shl eax, 4
+    lea rdx, [tb_fp]
+    add rdx, rax
+    mov rcx, r14
+    mov r8d, 16
+    call ct_equal
+    test eax, eax
+    jnz .keep
+    inc r15d
+    jmp .bound
+.live_first:
+    mov r15d, 1
+.live:
+    cmp r15d, MAX_PLAYERS
+    jae .drop
+    mov ecx, r15d
+    call auth_pointer
+    cmp dword [rax+A_STATE], 1
+    jne .live_next
+    lea rdx, [rax+A_FP]
+    mov rcx, r14
+    mov r8d, 16
+    call ct_equal
+    test eax, eax
+    jnz .keep
+.live_next:
+    inc r15d
+    jmp .live
+.keep:
+    inc ebx
+    jmp .cand
+.drop:
+    mov rdi, r14
+    lea rsi, [r14+KS_ENTRY]
+    mov ecx, [ks_count]
+    sub ecx, ebx
+    dec ecx
+    imul ecx, ecx, KS_ENTRY
+    cld
+    rep movsb
+    dec dword [ks_count]
+    mov eax, 1
+    jmp .done
+.no:
+    xor eax, eax
+.done:
+END_FN
+
 FN deny_match
     mov r12, rcx
     mov r13d, edx
@@ -1199,7 +1356,11 @@ FN host_proof
     cmp dword [is_new], 0
     je .store_done
     cmp dword [ks_count], KS_MAX
-    jae .full
+    jb .store
+    call ks_make_room
+    test eax, eax
+    jz .full
+.store:
     mov eax, [ks_count]
     imul rax, rax, KS_ENTRY
     lea rdi, [ks_tab]

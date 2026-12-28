@@ -1194,6 +1194,7 @@ END_FN
 
 FN disc_start
     mov qword [disc_sock], 0
+    mov qword [tcp_sock], 0
     cmp dword [cfg_mode], 1
     jne .d
     mov ecx, 0x0202
@@ -1206,7 +1207,7 @@ FN disc_start
     mov r8d, 17
     call socket
     cmp rax, -1
-    je .d
+    je .tcp
     mov rbx, rax
     lea rdi, [disc_from]
     xor eax, eax
@@ -1220,9 +1221,13 @@ FN disc_start
     mov r8d, 16
     call bind
     test eax, eax
-    jnz .fail
+    jnz .udpfail
     mov [disc_sock], rbx
-    mov qword [tcp_sock], 0
+    jmp .tcp
+.udpfail:
+    mov rcx, rbx
+    call closesocket
+.tcp:
     mov ecx, 2
     mov edx, 1
     mov r8d, 6
@@ -1275,10 +1280,6 @@ FN disc_start
     lea rcx, [disc_resp+8]
     lea rdx, [q_len]
     call GetComputerNameA
-    jmp .d
-.fail:
-    mov rcx, rbx
-    call closesocket
 .d:
 END_FN
 
@@ -1473,6 +1474,10 @@ FN disc_serve
     jmp .check
 .have:
     mov rax, [disc_sock]
+    test rax, rax
+    jnz .u
+    mov rax, -1
+.u:
     mov [disc_pfds], rax
     mov word [disc_pfds+8], 0x0100
     mov word [disc_pfds+10], 0

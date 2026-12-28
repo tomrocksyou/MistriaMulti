@@ -121,7 +121,8 @@ helper and the host in front of the real guest helper. `test_trust.py` covers: j
 the password nor its hash crosses the wire); a wrong or missing password; slot hijack, stolen fingerprints and two slots for one
 install; datagrams without a handshake and in the old unauthenticated format; replayed PROOFs and old-session packets; a bit flip
 in every byte of a packet; identity keys (registration, known identity with garbage in the registration field, stable host
-fingerprint, damaged and oversized key stores); the deny list (fingerprints, addresses, comments, junk, removal); rate limits
+fingerprint, damaged and oversized key stores, a full store making room from the oldest install without a character that is not
+connected and never from a bound one); the deny list (fingerprints, addresses, comments, junk, removal); rate limits
 (snapshot bursts, a packet flood, a HELLO flood, reply sizes); 3 700 hostile datagrams including correctly tagged ones with
 impossible headers; the guest side (missing and wrong passwords, a host without the right tag, RESYNC, a silent host);
 `auth.cfg` parsing and absurd arguments. `test_trust_gml.py` covers binding, approval, refusal and bans, legacy records, uploads
@@ -217,7 +218,8 @@ the real MOMI.
 helper start and cleanup, `control.json` lifecycle, exit code and argument pass-through, stable identity, the rolling
 solo-save backup (newest 10 kept, foreign folders untouched), every invalid-configuration fallback (the game must always
 start), `--mistrimulti-direct`, wrong executables, the `--configure` prompts, 24 fuzzed configuration files and the helper
-being stopped when the launcher is killed, the host's discovery responder (valid 64-byte queries only) and the manager's scan
+being stopped when the launcher is killed, the host's discovery responder (valid 64-byte queries only), the world server still
+running when another program holds the discovery port, and the manager's scan
 (`MistriMulti.exe --scan <file>`, with `MISTRIMULTI_SCAN_EXTRA=<ip>` adding a target) against both a fake host and the real
 launcher. Build with `sh scripts/build-launcher.sh` and `sh scripts/build-updater.sh`. `python3 scripts/lint-asm.py .`
 rejects `[label+register]` addresses, which crash 64-bit Windows programs.

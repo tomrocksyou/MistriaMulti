@@ -117,7 +117,8 @@ is the kernel's node name (`uname`), and a scan never lists the computer's own n
 While a host plays, the launcher also listens on TCP port 7775 and gives a joining player the host's newest multiplayer save
 (`%LOCALAPPDATA%\FieldsOfMistria\multiplayer\saves\game-<digits>-(autosave|<digits>).sav` on Windows,
 `<game folder>/multiplayer/saves/` on Linux, see `README.md` for how the folder is found; other names, such as `.old.sav`,
-are never sent; "newest" is the latest modification time).
+are never sent; "newest" is the latest modification time). The two ports are opened independently: if another program already
+holds UDP 7776, only discovery is lost (friends type the host's address) and the world server still runs, on both systems.
 
 **The world is released only to a player whose join the host's helper has authenticated** (version 2 of this protocol; the
 unauthenticated version 1 is refused). The proof is a challenge and response under a key derived from the join session, so it

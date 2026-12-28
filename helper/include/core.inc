@@ -25,6 +25,8 @@
 %define KS_MAX 256
 %define KS_ENTRY 48
 %define KS_TEXT (KS_MAX*98+16)
+%define TB_MAX 512
+%define TB_TEXT 262144
 %define DN_MAX 64
 %define A_STATE 0
 %define A_GEN 4

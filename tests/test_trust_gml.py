@@ -479,7 +479,7 @@ def test_guest_pins_the_host():
     guest.verdict(0, "", state=1)
     assert guest.interp.call("mistrimulti_trust_host_ok") is False
     # reasons the helper gives are shown to the player
-    for reason, word in ((1, "password"), (2, "banned"), (3, "slot"), (6, "needs a password")):
+    for reason, word in ((1, "password"), (2, "banned"), (3, "slot"), (4, "delete trust_keys.txt"), (6, "needs a password")):
         guest.rt["trust"]["warning"] = ""
         guest.verdict(0, "", state=0, reject=reason)
         assert word in guest.interp.call("mistrimulti_trust_status_text"), reason

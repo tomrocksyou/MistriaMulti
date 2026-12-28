@@ -38,8 +38,8 @@ Options: `--host ADDR` (IPv4), `--port 7777`, `--room 4d495354` (the launcher's 
 
 - **At most 7 guests** (slots 1-7; slot 0 is the host). Real players use slots too: with one friend connected, 6 bots fit.
 - **Identities are kept** in `build/botguest/keys/<name>.key` / `.uid`. The host's helper stores every new install
-  fingerprint in its `trust_keys.txt` (256 at most, then every newcomer is refused with reject 4), so re-runs reuse the same
-  bot names. Bots never send `profile_request`, so the host's `trust.json` and player records are not touched.
+  fingerprint in its `trust_keys.txt` (256 at most; when full, a newcomer pushes out the oldest install that has no character
+  and is not connected, which can be another bot), so re-runs reuse the same bot names. Bots never send `profile_request`, so the host's `trust.json` and player records are not touched.
 - **No world changes from requests**: wallet/renown/chest requests only read. Requests that change the world (pet, chest put,
   drops) are not sent. The `sleep` vote is the one thing a bot decides: it only says "bed" when someone is already in bed, so
   it can never end a day that would not have ended without it. `--no-requests` stops the periodic requests but not the sleep

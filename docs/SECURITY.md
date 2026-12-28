@@ -75,6 +75,12 @@ guest                                              host
   `(fingerprint, K)` in `trust_keys.txt`. Later joins are authenticated against the stored key; the field is ignored.
   With a password, only a password holder can unmask `K`. Without one, `K` crosses the network once in the clear (see
   below).
+  The store holds 256 installs. When it is full, a newcomer takes the place of the oldest stored install that no character
+  is bound to (no fingerprint in `trust.json`, the file next to `trust_keys.txt`) and that is not connected; so a stranger who
+  fills the store on a host without a password pushes out only other strangers (and bots), never a friend with a character.
+  A bound install is never dropped. If every stored install is bound, or `trust.json` exists but cannot be read, nothing is
+  dropped and the newcomer gets REJECT 4. A dropped install that comes back simply registers again: `K` and its fingerprint
+  follow from its install key, so its bindings still match.
 - `AK = HMAC(PWK, K)` signs the PROOF and the WELCOME (so a guest knows the host holds the same keys: a fake host without
   the password, or without the stored key of a returning guest, cannot complete the join), and
   `SK = HMAC(AK, "MMSK1" | nonces)` is the session key for the data tags. Tags cover the direction byte, the header and
@@ -82,7 +88,8 @@ guest                                              host
 - A slot is created only by a valid PROOF, never by a data packet. A live slot is released only after ten silent seconds
   or by the owner's own fingerprint (the same install rejoining replaces its own session).
 
-Reasons in REJECT: 1 wrong or missing password, 2 banned, 3 slot (or install) already in use, 4 key store full,
+Reasons in REJECT: 1 wrong or missing password, 2 banned, 3 slot (or install) already in use, 4 key store full (every
+stored install is bound to a character, or `trust.json` cannot be read),
 6 password needed but this install has none (set locally by the guest helper, never sent).
 
 ### World download (TCP 7775)
@@ -159,6 +166,10 @@ same world, the guest sends no record request and shows "the host's identity cha
   id is a new character; the host can move the old record file (`players/<old id>.json`, see `docs/PLAYER-DATA.md`) by hand.
 - **A binding was wrong or must go**: close the game, delete the entry from `trust.json` (or the whole file: records then
   need approval again). Bindings are never deleted automatically.
+- **A friend gets "the host's key store is full" (REJECT 4)**: all 256 stored installs have a character, or `trust.json`
+  cannot be read. Close the game and delete `trust_keys.txt` (`mod_data/mistrimulti/`); every install registers again on its
+  next join with the same fingerprint, so friends keep their characters. Without a password, each key then crosses the
+  network once more, as on a first join.
 
 ### Deny list and kicking
 
@@ -180,7 +191,7 @@ fingerprint is in `<bridge>/auth_<slot>.json`. Refusing a request with Shift+F7 
 | Replayed PROOF | the last eight accepted nonces are refused | dropped |
 | Game packets, per peer | 400 per second, burst 800 | dropped, counted in `limited` |
 | Completed snapshots, per peer | 30 per second, burst 60 (each costs a file write and up to six forwards) | not published; the sender retransmits |
-| Stored keys, deny list | 256 guests; 64 fingerprints and 64 addresses; `auth.cfg` 4096 B, password 64 B | extra entries ignored |
+| Stored keys, deny list | 256 guests; 64 fingerprints and 64 addresses; `auth.cfg` 4096 B, password 64 B | extra entries ignored; a full key store makes room by dropping the oldest install without a character that is not connected (REJECT 4 when there is none) |
 | Events, per guest (host side) | 300 per second, burst 600 | the event waits, unacknowledged; the guest keeps its queue |
 | Requests, per guest | 40 per second, burst 80 | the same: ordered, nothing lost or applied twice |
 | Blob bytes, per guest | 512 KiB per second, burst 1 MiB (blobs are at most 256 KiB, 8 at a time) | the same |
