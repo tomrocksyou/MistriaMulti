@@ -213,7 +213,7 @@ upgrades and farm expansion, animals, crops or chests.
 
 ```sh
 python3 tests/test_furniture.py           # about 2 minutes
-python3 tests/mutate_furniture.py         # 48 rules broken in turn; each must make a test fail
+python3 tests/mutate_furniture.py         # 57 rules broken in turn; each must make a test fail
 ```
 
 | Test | What it checks |
