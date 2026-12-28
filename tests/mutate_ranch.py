@@ -36,6 +36,11 @@ MUTATIONS = [
     ("unresolved sale ignored", '''        if (struct_exists(rc.known, string(u.i))) {
             ARI.modify_gold(-u.g);''', '''        if (false) {
             ARI.modify_gold(-u.g);''', ["test_sale_with_lost_answer"]),
+    ("expired sale still watched", '''            struct_remove(rc.known, string(p.i));
+            array_push(rc.unresolved, { i: p.i, g: p.g, after: rc.snapped });''', '''            array_push(rc.unresolved, { i: p.i, g: p.g, after: rc.snapped });''',
+     ["test_sale_with_expired_answer"]),
+    ("unresolved sale decided before the host's snapshot", '''        if (rc.snapped <= (u[$ "after"] ?? -1)) continue;
+''', "", ["test_sale_with_expired_answer"]),
     ("guest runs production", '''    if (__mistrimulti_ranch_on("join")) return false;
     return undefined;''', '''    return undefined;''', ["test_solo_and_hooks"]),
     ("pool not emptied", '''    rc.pool[$ d.b] = [];
@@ -56,6 +61,17 @@ MUTATIONS = [
     ("products beyond the pool lost", '''            for (var k = 0; k < array_length(left); k++) lists[l].push(left[k]);''', "", ["test_products_beyond_the_pool"]),
     ("a host pet record without its flag throws", '''        rc.pet_known = rec.pet[$ "u"] == true && rec.pet.p;''', '''        rc.pet_known = rec.pet.u == true && rec.pet.p;''',
      ["test_hostile_input"]),
+    ("the host's world record wipes the guest's own pet of the farm pet", '''            PET.has_been_pat = rec.pet.p || own_pet;''', '''            PET.has_been_pat = rec.pet.p;''',
+     ["test_farm_pet_petted_during_an_outage"]),
+    ("the farm pet's undecided pet not kept for a new session", '''            carry[$ "pet:-1"] = { d: { a: "pet", i: PET_ID }, tries: 0,''', '''            if (false) carry[$ "pet:-1"] = { d: { a: "pet", i: PET_ID }, tries: 0,''',
+     ["test_farm_pet_petted_during_an_outage"]),
+    ("a breeding treat asked before the player answers", '''    if (treat) {
+        try {
+            __mistrimulti_ranch_treat_talk(me, item);''', '''    if (false) {
+        try {
+            __mistrimulti_ranch_treat_talk(me, item);''', ["test_breeding_treat_asks_first"]),
+    ("a breeding treat asked whatever the answer", '''    if (driver.prompt_index_selected != 0 || !__mistrimulti_ranch_on("join")) return;''',
+     '''    if (!__mistrimulti_ranch_on("join")) return;''', ["test_breeding_treat_asks_first"]),
     ("the Animal Festival ribbon is not in the animal record", ''', ft: __mistrimulti_ranch_ribbon(a) };''', ''' };''', ["test_animal_festival_ribbon"]),
     ("a guest's ribbon is not reported", '''            else if (__mistrimulti_ranch_ribbon(a) > (k[$ "ft"] ?? 0)) __mistrimulti_ranch_ask(rc, "ribbon:" + key''', '''            else if (false) __mistrimulti_ranch_ask(rc, "ribbon:" + key''', ["test_animal_festival_ribbon"]),
 ]

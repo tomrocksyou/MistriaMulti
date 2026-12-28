@@ -12,7 +12,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml"
 
-ADD = '    ok = __mistrimulti_ranch_send("ranch_struct", { bld: rc.bnew, add: __mistrimulti_ranch_live_ledger(rc) }, slot) && ok;\n'
+ADD = '    ok = __mistrimulti_ranch_send("ranch_struct", { brm: rc.brm, bld: rc.bnew, add: __mistrimulti_ranch_live_ledger(rc) }, slot) && ok;\n'
 DELS = """    var part = [];
     for (var g = 0; g < array_length(rc.gone); g++) {
         array_push(part, rc.gone[g]);

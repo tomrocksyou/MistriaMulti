@@ -46,7 +46,11 @@ The host (`__mistrimulti_ranch_do_pick`):
 3. takes the same layer as `pick_node` (the highest layer of what stands on a table, else the piece; a rug alone), refuses what
    the game would refuse (not destructable with nothing destructable on it, not placeable in this room, an animal using the
    toy) and what it cannot hand over faithfully (a chest or machine with something inside: `not_empty` "Empty it first."; the
-   Tesserae tree, the cradle: `refused`); a date photo must be the one the guest saw (`dk`, below), else `gone`;
+   Tesserae tree, the cradle: `refused`); a date photo must be the one the guest saw (`dk`, below), else `gone`. At most 32
+   pieces a swing (`MISTRIMULTI_RANCH_PICK_MAX`), the same number every guest removes and the requester is given: the game's
+   biggest tables have 16 child cells (`furniture.toml`), so in practice the whole layer, as in the game; a larger layer goes
+   with the next swing. Before this the host erased the whole layer while guests removed only 8 pieces (the rest stayed on
+   their tables, gone on the host's) and the requester was given only 16 items;
 4. erases it without the game's drop (nothing lands on the host's ground), forgets it in its ledger and pick watch, adds the
    removal to `rc.gone` (for joiners), and answers `{ ok, del: [removal records], gv: [{ i, inf }] }`.
 
@@ -60,6 +64,14 @@ infusion. So the item reaches exactly one player exactly once. A refusal gives n
 | Host restarted before answering (`lost`) | nothing given; the piece is still on the new host (its save) and was never removed on the guest; "The host did not confirm that." |
 | Answer expired (`expired`, the cache forgot it after a long outage) | the host did take it but the details are gone: **the item is lost** (never duplicated). Rare: the cache holds the last 64 answers |
 | Host restarted after answering | the guest keeps the item and the restarted host (from its save) has the piece again, as for every other change of a lost host session |
+
+A placement taken back (`nb: 1`: the guest's item left its bag before the host's yes, docs/SYNC-RANCH.md) is not aimed like a
+swing: it names the piece by its top-left in its own grid (`tx, ty`, and `p` for the tables it stands on, from the host's
+yes: `at`), and the host removes exactly that piece, or nothing if something was put on it meanwhile (`not_empty`; nothing is
+given for a take-back, so someone else's piece must not go with it) or the game would not let it go (`refused`, as a forged
+take-back at a fixed piece is: `test_refusals_and_hostile_requests`). Before this the take-back named the placement cell, which
+for a piece on a table is the table's and for a rug can be an object standing on its corner: refused as gone, the piece stayed
+for everyone, unpaid (`test_item_gone_before_a_placement_on_a_table_or_rug`).
 
 ### Removal records
 
@@ -201,7 +213,7 @@ upgrades and farm expansion, animals, crops or chests.
 
 ```sh
 python3 tests/test_furniture.py           # about 2 minutes
-python3 tests/mutate_furniture.py         # 48 rules broken in turn; each must make a test fail
+python3 tests/mutate_furniture.py         # 57 rules broken in turn; each must make a test fail
 ```
 
 | Test | What it checks |
@@ -209,6 +221,8 @@ python3 tests/mutate_furniture.py         # 48 rules broken in turn; each must m
 | `test_place_move_pick_up` | guest place (vetoed, host applies, paid once), pick up (swing taken over, item once, removed everywhere), move, the host's own pick-up, infusion kept |
 | `test_two_players_pick_the_same_piece` | 8 seeds at 20 % loss and duplication, two guests (and on even seeds the host) at one chair: exactly one chair in the world |
 | `test_rugs_and_pieces_on_tables` | rugs and stacked pieces placed by a guest and by the host, kept by the ledger, late joiners, picking layer by layer and the rug last, the host's pickaxe at a table from the save |
+| `test_item_gone_before_the_placement_answer`, `test_item_gone_before_a_placement_on_a_table_or_rug` | an item that left the bag before the host's yes: the chair, a vase on a table and a rug under a chair are taken back, nothing given; never what was put on the piece meanwhile |
+| `test_many_pieces_on_one_table` | a table with 16 pieces (the game's biggest) emptied in one swing in every game, all 16 given; 36 pieces: as many as every guest applies per swing, nothing lost |
 | `test_lossy_network_no_duplicates` | two guests sweeping a row of lamps three times at 25 % loss and duplication; the host's six lamps placed in one go each announced in their own place |
 | `test_host_restart` | an unanswered pick-up across a host restart gives nothing, the piece stays everywhere; the new session works |
 | `test_late_joiner` | pick-ups (also of save pieces) and a move during the session reach a game that joins later |

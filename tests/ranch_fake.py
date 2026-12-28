@@ -58,14 +58,21 @@ ENUMS = {
               WelcomeHome=PERK_WELCOME_HOME, WelcomeHomeTwo=PERK_WELCOME_HOME_TWO, LEN=4),
     "ItemUse": G(PlaceObject=USE_PLACE, Blueprint=USE_BLUEPRINT, Flooring=USE_FLOORING, Wallpaper=USE_WALLPAPER),
     "AnimalKind": G(LEN=2),
-    "Sex": G(LEN=2),
+    "Sex": G(Male=0, Female=1, LEN=2),
     "Blueprint": G(LEN=2),
     "HomeUpgrade": G(Small=0, Large=1, LargeWest=2, LargeWestEast=3, LEN=4),
     "HomeVariant": G(LEN=13),
     "FactoryTier": G(LEN=5),
     "Menu": G(Adoption=7, Title=0, Daycare=8),
     "Skill": G(Ranching=3),
+    "NpcId": G(Caldarus=9),
+    # FiddleParsers.gml GpTriggeredConversation: the lines Caldarus says about a breeding treat (obj_player_animal "misc_local/feed")
+    "GpTriggeredConversation": G(AnimalTreatInitial=0, AnimalTreatSecond=1, AnimalTreatAlreadyIncubating=2, AnimalTreatAlreadyTaken=3,
+                                 AnimalTreatBaby=4, AnimalTreatBelowTwoHearts=5, AnimalTreatNoRoom=6, AnimalTreatNoIncubatorSpace=7,
+                                 AnimalTreatAlreadyTakenByOther=8),
 }
+TREAT_TALKS = ["treat_initial", "treat_second", "treat_incubating", "treat_taken", "treat_baby", "treat_hearts", "treat_no_room",
+               "treat_no_incubator", "treat_taken_by_other"]
 
 VARIANTS = {CHICKEN: {"white": 0, "brown": 1}, COW: {"spotted": 0, "red": 1, "gold": 3}}
 COSMETICS = {CHICKEN: ["bow"], COW: []}
@@ -118,7 +125,8 @@ def item_protos():
 def animal_proto(kind):
     variants = {name: G(key=name, tier=tier, acquirable=name != "gold", default_cosmetic="bow" if kind == CHICKEN else None)
                 for name, tier in VARIANTS[kind].items()}
-    return G(core=G(size=SMALL if kind == CHICKEN else LARGE), breeding=G(treat=ITEM_TREAT, uses_egg=kind == CHICKEN),
+    return G(core=G(size=SMALL if kind == CHICKEN else LARGE, male_other="misc_local/female_" + str(kind),
+                    female_other="misc_local/male_" + str(kind)), breeding=G(treat=ITEM_TREAT, uses_egg=kind == CHICKEN),
              variants=make_map(variants), cosmetics=make_map({c: True for c in COSMETICS[kind]}),
              pricing=G(buy_price=200, tier_sell_price_multipliers=A([1, 2, 3, 4])))
 
@@ -144,6 +152,8 @@ class Fake:
         self.grid_dyn = None
         self.rolls = []
         self.warnings = []
+        self.talks = []                       # conversations the game played (play_conversation_from_path), newest last
+        self.breeding_ctx = G(animal_name=None, animal_pair=None, breeding_partner=None, treat_item=None)    # BREEDING_ANIMAL_CTX
         self.protos = item_protos()
         self.animal_protos = [animal_proto(CHICKEN), animal_proto(COW)]
         self.buildings = []
@@ -400,7 +410,8 @@ class Fake:
         ari.gain_xp = lambda skill, xp: setattr(fake, "xp", fake.xp + xp)
         ari.perk_active = lambda perk: int(perk) in fake.perks
         ari.perk_value = lambda perk: PERK_VALUES.get(int(perk), 1) if int(perk) in fake.perks else 0
-        ari.held_item = lambda: None if fake.held is None else G(item_id=fake.held, prototype=fake.protos[fake.held], infusion=None)
+        ari.held_item = lambda: None if fake.held is None else G(item_id=fake.held, prototype=fake.protos[fake.held], infusion=None,
+                                                                 get_display_name=lambda: "item" + str(fake.held))
         return ari
 
     # ---- engine functions ----------------------------------------------------------------------------
@@ -598,6 +609,12 @@ class Fake:
             "NPC_PROTOTYPES": A([G(date_photo_offset=A([0, 0])), G(date_photo_offset=A([2, -4])), G(date_photo_offset=None)]),
             "animation_decompress": self.decompress, "animation_remove": lambda spr: self.sprites.remove(spr),
             "INPUT": G(check=lambda key: False), "InputId": G(UseToolCharged=5), "ToolType": G(Axe=0, PickAxe=1, Shovel=2),
+            # ConversationDriver.gml: the conversation runs on, then close_callback(driver, args...) with driver.prompt_index_selected
+            # (undefined without a prompt, 0 for the first answer). The test answers it (test_ranch.answer).
+            "play_conversation_from_path": lambda npc, path, cb=None, args=None: fake.talks.append(
+                G(npc=npc, path=path, cb=cb, args=list(args or []), done=False, ctx=G(fake.breeding_ctx))),
+            "GAMEPLAY_CONVERSATIONS": A(TREAT_TALKS), "BREEDING_ANIMAL_CTX": self.breeding_ctx,
+            "local_get": lambda key: "text:" + key, "capitalize": lambda t: t[:1].upper() + t[1:],
         }
         interp.builtins.update(builtins)
 

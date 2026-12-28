@@ -345,9 +345,15 @@ def test_treat_and_manger():
     world = make_world(4, loss=0.05, jitter=30)
     host, g1, g2 = fakes(world)
     settle(world, 4000)
-    # Breeding treat: needs two hearts and a free stall. Refused attempts are free.
+    # Breeding treat: needs two hearts and a free stall (the game's conversation says so, test_breeding_treat_asks_first). Refused
+    # attempts are free: one the player said yes to while the guest's copy was behind is refused by the host.
     hold(g1, ITEM_TREAT, 2)
     assert press(world.games[1].node, "misc_local/feed", G(me=g1.find_animal(1001))) is False
+    assert g1.talks[-1].path == "treat_hearts", g1.talks[-1].path
+    answer(world, 1, None)
+    g1.find_animal(1001).heart_points = 250              # this game's copy says two hearts, the host's does not
+    press(world.games[1].node, "misc_local/feed", G(me=g1.find_animal(1001)))
+    answer(world, 1, 0)
     settle(world, 3000)
     assert g1.items[ITEM_TREAT] == 2 and host.find_animal(1001).ate_breeding_treat is False
     assert any("hearts" in n for n in g1.notes), g1.notes
@@ -355,10 +361,12 @@ def test_treat_and_manger():
     host.find_animal(1002).heart_points = 250
     settle(world, 2000)
     press(world.games[1].node, "misc_local/feed", G(me=g1.find_animal(1001)))
+    answer(world, 1, 0)
     settle(world, 3000)
     assert g1.items[ITEM_TREAT] == 1 and host.find_animal(1001).ate_breeding_treat is True
     hold(g2, ITEM_TREAT, 1)
     press(world.games[2].node, "misc_local/feed", G(me=g2.find_animal(1002)))
+    answer(world, 2, 0)
     settle(world, 3000)
     assert g2.items[ITEM_TREAT] == 0
     assert host.find_animal(1001).breeding_with == 1002 and host.find_animal(1002).breeding_with == 1001
@@ -381,6 +389,58 @@ def test_treat_and_manger():
     assert any("full" in n for n in g1.notes), g1.notes
     assert_clean(world)
     print("PASS: breeding treat and manger: validated by the host, pairing replicated, arrays edited in place, refusals are free")
+
+
+def answer(world, slot, index):
+    """The player answers the conversation its game shows (ConversationDriver: close_callback(driver, args...); the first answer
+    of a prompt is index 0, a conversation without one leaves it undefined)."""
+    node = world.games[slot].node
+    talk = node.fake.talks[-1]
+    assert not talk.done, "no conversation open"
+    talk.done = True
+    node.interp.call_value(talk.cb, [G(prompt_index_selected=index)] + talk.args, 0)
+    return talk
+
+
+def test_breeding_treat_asks_first():
+    # obj_player_animal "misc_local/feed": a breeding treat opens Caldarus' conversation, and the treat is used only when the player
+    # says yes (`if driver.prompt_index_selected != 0 return`). A guest's press was sent to the host at once: the treat was taken
+    # with no chance to say no, for example from the hotbar while walking through the barn.
+    world = make_world(13, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    host.find_animal(1001).heart_points = 250
+    host.find_animal(1002).heart_points = 250
+    settle(world, 4000)
+    hold(g1, ITEM_TREAT, 2)
+    assert feed_press(world.games[1].node, 1001) is False
+    talk = g1.talks[-1]
+    assert talk.path == "treat_initial" and talk.ctx.animal_name == "Bessie", (talk.path, dict(talk.ctx))
+    settle(world, 3000)
+    assert g1.items[ITEM_TREAT] == 2 and host.find_animal(1001).ate_breeding_treat is False, "asked before the player answered"
+    answer(world, 1, 1)                                   # no
+    settle(world, 3000)
+    assert g1.items[ITEM_TREAT] == 2 and host.find_animal(1001).ate_breeding_treat is False, "the player said no"
+    assert g1.breeding_ctx.animal_name is None, "the conversation's names are cleared, as the game does"
+    feed_press(world.games[1].node, 1001)
+    answer(world, 1, 0)                                   # yes
+    settle(world, 3000)
+    assert g1.items[ITEM_TREAT] == 1 and host.find_animal(1001).ate_breeding_treat is True
+    # The second animal of a pair: the game's "second" lines, with the partner's name; yes pairs them.
+    hold(g2, ITEM_TREAT, 1)
+    feed_press(world.games[2].node, 1002)
+    assert g2.talks[-1].path == "treat_second" and g2.talks[-1].ctx.breeding_partner == "Bessie", dict(g2.talks[-1].ctx)
+    answer(world, 2, 0)
+    settle(world, 3000)
+    assert g2.items[ITEM_TREAT] == 0 and host.find_animal(1001).breeding_with == 1002 and host.find_animal(1002).breeding_with == 1001
+    # What the game only tells (the chicken has too few hearts): its own lines, nothing asked, nothing taken.
+    feed_press(world.games[1].node, 2001)
+    assert g1.talks[-1].path == "treat_hearts", g1.talks[-1].path
+    answer(world, 1, None)
+    settle(world, 3000)
+    assert g1.items[ITEM_TREAT] == 1 and host.find_animal(2001).ate_breeding_treat is False
+    assert_same_animals(world, "treats")
+    assert_clean(world)
+    print("PASS: a guest's breeding treat goes through the game's conversation and is asked of the host only on yes")
 
 
 PAIR_PLAN = dict(PLAN, buildings=PLAN["buildings"] + [(130, 52, 13, LARGE, 4)])
@@ -510,6 +570,52 @@ def test_sale_with_lost_answer():
     assert g1.find_animal(1002) is not None
     assert any("sale" in n for n in g1.notes), g1.notes
     print("PASS: a sale whose answer is lost is decided by the restarted host's state: gold taken back, animal restored")
+
+
+def _expire_sale(seed, refuse):
+    """A guest sells a cow; the host applies the sale but its answer is evicted from its cache (docs/EVENT-LAYER.md: on_reply with
+    expired: "it was applied, the details are gone"), as after large chest or pick-up results on a bad connection."""
+    world = make_world(seed, loss=0.0)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    if refuse:
+        host.find_animal(1002).is_incubating = True      # the host refuses the sale: it is expecting
+    gold = g1.gold
+    world.net.block(0, 1)                                # the answer does not come back for now
+    a = g1.find_animal(1002)
+    value = a.sell_value()
+    a.stable.deregister(a)
+    g1.gold += value
+    world.run(1500)
+    assert (host.find_animal(1002) is None) != refuse, "the host decided the sale"
+    gnode = world.games[1].node
+    rc = gnode.interp.call("__mistrimulti_ranch")
+    rids = [k for k in rc["pending"].keys() if rc["pending"][k]["a"] == "sell"]
+    assert len(rids) == 1, dict(rc["pending"])
+    gnode.interp.call("mistrimulti_ranch_reply", 0, None, G(id=rids[0], kind="ranch_act", lost=False, expired=True, mine=True))
+    world.net.block(0, 1, False)
+    settle(world, 8000)                                  # (the real answer arriving late is ignored)
+    return world, gold, value
+
+
+def test_sale_with_expired_answer():
+    # Applied and agreed: the sale stands once. It used to be taken for a host restart: the gold went back at once (the sold cow
+    # was still in what the guest knew of the host) and the sale was asked again, refused as gone, and taken back a second time.
+    for seed in (6, 7):
+        world, gold, value = _expire_sale(seed, refuse=False)
+        host, g1, g2 = fakes(world)
+        assert g1.gold == gold + value, ("the sale stood on the host: the seller keeps its gold", seed, g1.gold, gold, value)
+        assert g1.find_animal(1002) is None and host.find_animal(1002) is None
+        assert_same_animals(world, "expired sale")
+        assert_clean(world)
+    # Applied and refused (the cow is expecting): the host's state decides, the gold is taken back once and the cow comes back.
+    world, gold, value = _expire_sale(8, refuse=True)
+    host, g1, g2 = fakes(world)
+    assert g1.gold == gold, ("the host kept the cow: the sale's gold goes back once", g1.gold, gold, value)
+    assert g1.find_animal(1002) is not None and host.find_animal(1002) is not None
+    assert_same_animals(world, "expired refused sale")
+    assert_clean(world)
+    print("PASS: a sale whose answer expired from the host's cache is decided by the host's state: kept once, or taken back once")
 
 
 def test_products_pool():
@@ -1451,6 +1557,67 @@ def test_pet_during_an_outage():
         assert_same_animals(world, "pet kept through a new guest session")
         assert_clean(world)
     print("PASS: a pet made while the connection was cut (or refused while the host counted the guest out) reaches the host")
+
+
+def test_farm_pet_petted_during_an_outage():
+    # The farm pet has no barn: its "petted" flag travels in the host's world record, which used to overwrite it with no check of
+    # the guest's own pet (the barns have one, test_pet_during_an_outage). A pet the event layer could not take while the
+    # connection was cut was wiped by the host's record after the reconnect, before the watch's next look, on both sides.
+    world = make_world(51, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    gnode = world.games[1].node
+    real_watch = gnode.interp.functions["__mistrimulti_ranch_watch_animals"]
+    real_world = gnode.interp.functions["__mistrimulti_ranch_apply_world"]
+    state = {"blind": True, "healed": False, "records": 0}
+
+    def watch(rc):
+        if not state["blind"]:
+            return real_watch(rc)
+
+    def apply_world(rc, rec):
+        out = real_world(rc, rec)
+        if state["healed"]:
+            state["records"] += 1
+            state["blind"] = False           # the watch looks again only after the host's record was applied
+        return out
+    gnode.interp.functions["__mistrimulti_ranch_watch_animals"] = watch
+    gnode.interp.functions["__mistrimulti_ranch_apply_world"] = apply_world
+    world.net.partition(0, 1)
+    settle(world, 1000)
+    g1.pet_state.has_been_pat = True
+    settle(world, 14000)
+    state["healed"] = True
+    world.net.partition(0, 1, False)
+    world.games[0].node.interp.call("__mistrimulti_ranch_want_snapshot", world.games[0].node.interp.call("__mistrimulti_ranch"), 1)
+    settle(world, 15000)
+    assert state["records"] >= 1, state
+    assert g1.pet_state.has_been_pat is True, "the guest's own pet of the farm pet was wiped by the host's record"
+    assert host.pet_state.has_been_pat is True and host.pet_state.heart_points == 4, (host.pet_state.has_been_pat, host.pet_state.heart_points)
+    assert g2.pet_state.has_been_pat is True and g2.pet_state.heart_points == 4
+    assert_clean(world)
+    # The guest's session starts over (a new event stream) with that pet never asked: it is kept and asked in the new session.
+    world = make_world(52, loss=0.05, jitter=30)
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    gnode = world.games[1].node
+    real_watch = gnode.interp.functions["__mistrimulti_ranch_watch_animals"]
+    blind = {"on": True}
+    gnode.interp.functions["__mistrimulti_ranch_watch_animals"] = lambda rc: None if blind["on"] else real_watch(rc)
+    world.net.partition(0, 1)
+    settle(world, 1000)
+    g1.pet_state.has_been_pat = True
+    settle(world, 3000)
+    gnode.interp.call("mistrimulti_events_reset")      # the guest's session starts over
+    settle(world, 500)
+    blind["on"] = False
+    settle(world, 10000)
+    world.net.partition(0, 1, False)
+    settle(world, 20000)
+    assert g1.pet_state.has_been_pat is True, "the guest's own pet of the farm pet was wiped"
+    assert host.pet_state.has_been_pat is True and host.pet_state.heart_points == 4, (host.pet_state.has_been_pat, host.pet_state.heart_points)
+    assert_clean(world)
+    print("PASS: the farm pet petted while the connection was cut reaches the host; the host's records do not wipe it")
 
 
 def test_undecided_actions_of_another_day_or_world():

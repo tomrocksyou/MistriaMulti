@@ -263,6 +263,56 @@ def test_rugs_and_pieces_on_tables():
           "the host's own rugs and stacked pieces shared, joiners see it all")
 
 
+def _big_table(world, x, y, side):
+    """The morning's save: a side x side table (every cell a child cell) with a 1x1 vase on each cell, in every game."""
+    for f in fakes(world):
+        f.node_protos()[O_DESK].size = G(x=side, y=side)
+        f.grids[HOME].write_node(x, y, O_DESK, 0)
+        for cx in range(side):
+            for cy in range(side):
+                assert f.grids[HOME].write_node(x + cx, y + cy, O_VASE, 0) is not None
+    return [(cx, cy) for cx in range(side) for cy in range(side)]
+
+
+def vases_on(fake, x, y, cells):
+    return sum(1 for cx, cy in cells if on_table(fake, x, y, cx, cy) == O_VASE)
+
+
+def test_many_pieces_on_one_table():
+    # Pick.gml takes the whole highest layer of a table in one swing. The game's biggest tables (furniture.toml: the 6x6 summer,
+    # fall, ladybug, dingy... tables) have 16 child cells, and 76 of its pieces are 1x1. The host took all 16 away, but every guest
+    # removed only the first 8 (the rest stayed on its table, gone on the host's), and the swinging guest was given only 16 items.
+    world = make_world(141, loss=0.1, dup=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    n1, n2 = world.games[1].node, world.games[2].node
+    stand(world, HOME)
+    cells = _big_table(world, 8, 8, 4)
+    settle(world, 3000)
+    assert [vases_on(f, 8, 8, cells) for f in (host, g1, g2)] == [16] * 3
+    swing(n1, 8, 8)
+    settle(world, 5000)
+    assert [vases_on(f, 8, 8, cells) for f in (host, g1, g2)] == [0] * 3, [vases_on(f, 8, 8, cells) for f in (host, g1, g2)]
+    assert g1.items.get(ITEM_VASE, 0) == 16, g1.items.get(ITEM_VASE, 0)
+    assert [obj(f, 8, 8) for f in (host, g1, g2)] == [O_DESK] * 3, "the table itself goes with the next swing"
+    # More pieces on one layer than one answer carries (no table of the game has that many cells): the host takes as many as
+    # every guest removes and the swinging guest is given, the rest with the next swing. Nothing is lost on the way.
+    world = make_world(142, loss=0.1, dup=0.1, jitter=40)
+    host, g1, g2 = fakes(world)
+    n1, n2 = world.games[1].node, world.games[2].node
+    stand(world, HOME)
+    cells = _big_table(world, 8, 8, 6)
+    settle(world, 3000)
+    swing(n2, 8, 8)
+    settle(world, 5000)
+    left = [vases_on(f, 8, 8, cells) for f in (host, g1, g2)]
+    assert left[0] > 0 and left == [left[0]] * 3 and g2.items.get(ITEM_VASE, 0) == 36 - left[0], (left, g2.items.get(ITEM_VASE, 0))
+    swing(n2, 8, 8)
+    settle(world, 5000)
+    assert [vases_on(f, 8, 8, cells) for f in (host, g1, g2)] == [0] * 3 and g2.items.get(ITEM_VASE, 0) == 36
+    assert_clean(world)
+    print("PASS: a table with many pieces: every guest removes what the host took away, the swinging guest gets every item")
+
+
 def test_lossy_network_no_duplicates():
     for seed in range(140, 144):
         world = make_world(seed, loss=0.25, dup=0.25, jitter=80)
@@ -461,8 +511,14 @@ def test_refusals_and_hostile_requests():
            {"a": "pick"}, dict(base, o=[O_CHAIR])]
     for payload in bad:
         n2.call("mistrimulti_event_request", "ranch_act", payload)
+    # Forged take-backs (nb: 1, the undo of a placement, which names the piece itself): a piece the game would not let go stays,
+    # and so does one behind a table path that is not there.
+    for payload in (dict(base, x=2, y=2, o=O_FIXED, tx=2, ty=2, nb=1), dict(base, nb=1, p=[[14, 2]]), dict(base, nb=1, p="x"),
+                    dict(base, nb=1, p=[[1, 2, 3]]), dict(base, nb=1, tx=0, ty=0, p=[[14, 2]])):
+        n2.call("mistrimulti_event_request", "ranch_act", payload)
     settle(world, 4000)
     assert obj(host, 14, 2) == O_CHAIR and obj(g1, 14, 2) == O_CHAIR and g2.items.get(ITEM_CHAIR, 0) == 0
+    assert obj(host, 2, 2) == O_FIXED and obj(g1, 2, 2) == O_FIXED, "a forged take-back removed a piece the game would not let go"
     # Forged removal records (only the host's are read, and they are checked): no change, no error.
     for rec in ({"k": "f", "l": HOME, "x": 14, "y": 2, "o": O_CHAIR, "tx": 14, "ty": 2, "p": [[14, 2]]},
                 {"k": "f", "l": HOME, "x": 14, "y": 2, "o": O_CHAIR, "tx": 14, "ty": 2, "p": "x"},
@@ -996,6 +1052,51 @@ def test_item_gone_before_the_placement_answer():
     assert g1.items.get(ITEM_CHAIR, 0) == 0, "and none is given back for it"
     assert_clean(world)
     print("PASS: an item that left the bag before the host's yes is taken out of the world again, nothing given for it")
+
+
+def test_item_gone_before_a_placement_on_a_table_or_rug():
+    # The same for a vase put on a table (the host's write_node puts it in the table's child grid) and for a rug laid under a chair
+    # that covers its corner. The take-back named the placement cell, which a swing would aim at the table, or at the chair on
+    # the rug's corner (pick_node: an object before a rug): the host answered "gone" (not shown for a take-back) and the piece
+    # stayed for everyone, unpaid.
+    world = make_world(208)
+    host, g1, g2 = fakes(world)
+    n1 = world.games[1].node
+    stand(world, HOME)
+    for f in (host, g1, g2):                                  # the morning's save: a table, and a chair
+        f.grids[HOME].write_node(12, 12, O_DESK, 0)
+        f.grids[HOME].write_node(3, 3, O_CHAIR, 0)
+    settle(world, 3000)
+    hold(g1, ITEM_VASE, 1)
+    assert use_item(n1, ITEM_VASE, 13, 12, location=HOME) is False
+    g1.items[ITEM_VASE] = 0                                   # put in a chest while the request is on its way
+    settle(world, 8000)
+    vases = [on_table(f, 12, 12, 1, 0) for f in (host, g1, g2)]
+    assert vases == [None] * 3, "a vase that left the bag before the answer stayed on the table: " + str(vases)
+    assert [obj(f, 12, 12) for f in (host, g1, g2)] == [O_DESK] * 3, "the table stays"
+    assert g1.items.get(ITEM_VASE, 0) == 0 and g1.items.get(ITEM_DESK, 0) == 0
+    hold(g1, ITEM_RUG, 1)
+    assert use_item(n1, ITEM_RUG, 4, 4, location=HOME) is False
+    g1.items[ITEM_RUG] = 0                                    # sold while the request is on its way
+    settle(world, 8000)
+    rugs = [rug(f, 4, 4) for f in (host, g1, g2)]
+    assert rugs == [None] * 3, "a rug that left the bag before the answer stayed in the world: " + str(rugs)
+    assert [obj(f, 4, 4) for f in (host, g1, g2)] == [O_CHAIR] * 3, "the chair on its corner stays"
+    assert g1.items.get(ITEM_RUG, 0) == 0 and g1.items.get(ITEM_CHAIR, 0) == 0
+    # A take-back never takes what someone put on the piece meanwhile (nothing is given for a take-back): the host's vase on
+    # the guest's new table stays, and so does the table.
+    hold(g1, ITEM_DESK, 1)
+    world.net.blocked.add((0, 1))                             # the answer does not come back for now
+    assert use_item(n1, ITEM_DESK, 20, 20, location=HOME) is False
+    run_until(world, lambda: obj(host, 20, 20) == O_DESK)
+    host_place(world, ITEM_VASE, 20, 20)
+    g1.items[ITEM_DESK] = 0
+    world.net.blocked.discard((0, 1))
+    settle(world, 8000)
+    assert [on_table(f, 20, 20, 0, 0) for f in (host, g1, g2)] == [O_VASE] * 3, [on_table(f, 20, 20, 0, 0) for f in (host, g1, g2)]
+    assert g1.items.get(ITEM_VASE, 0) == 0 and host.items.get(ITEM_VASE, 0) == 0
+    assert_clean(world)
+    print("PASS: a vase put on a table, or a rug under a chair, whose item left the bag before the host's yes is taken back")
 
 
 def test_expired_placement_answer_still_charges():

@@ -40,7 +40,11 @@ ridden animal is local to the player doing it.
 Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors, wallpapers, handing an item to a machine.
 
 1. The guest's press is vetoed (`input.take_press`, `items.use_guard`, `furniture.place_guard`, or the adoption menu's
-   purchase method). Nothing is taken from the player.
+   purchase method). Nothing is taken from the player. A breeding treat first plays the game's own conversation with Caldarus
+   (`obj_player_animal`, "misc_local/feed": the same lines, picked from the guest's copy of the animals as the game picks them,
+   for example "needs two hearts"), and the request is sent only when the player says yes, as the game uses the treat up only
+   then. Before this the treat was asked at once, with no chance to say no (`test_breeding_treat_asks_first`). If the
+   conversation cannot be shown the request is sent at once, as before.
 2. The guest sends one `ranch_act` request, with what and where, never a price. One paid request at a time
    (`busy`), so the same held item cannot be promised twice.
 3. The host validates against its own state and the game's data (the animal exists and is not fed, the tile is free, the
@@ -49,6 +53,12 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
    (`wh`: 0, 1 or 2 for none, Welcome Home, Welcome Home II): the new animal starts with that guest's bonus hearts, read
    from the game's perk data, never with the host's. A hand feed says when the guest has Currency of Care III (`c3`), which
    lets the game feed cooked dishes; without it the host refuses a dish, as the game's own check does.
+   **Perk claims.** `wh` and `c3` are the guest's word and are not checked. Perks are per player, and the only place the host
+   learns a guest's perks is the player record that the guest's own game uploads (`docs/PLAYER-DATA.md`), which a modified
+   client writes as freely as the request; the stored copy also lags a perk just taken by up to a checkpoint, so checking against
+   it would also refuse an honest bonus. What a false claim can do is bounded: `wh` only 1 or 2 (one or two heart levels on an
+   animal the guest pays for), `c3` only lets the game's edible dishes be fed (once a day per animal). `docs/SECURITY.md`: a
+   modified client can ask for anything the protocol allows.
 4. The layer calls `on_reply` once per request id. Only there does the guest pay (`pay`), and it receives what the host
    says it earned (`items`, `ret`, `xp`). A floor or wallpaper keeps its infusion (Quality: 10% on the sale price), as the game keeps it
    (`AriFsm.gml`, `Decor.gml`): the request carries it (`inf`), the host stores it with the covering, and the covering it
@@ -60,7 +70,7 @@ Hand feed, breeding treat, manger feed, adopting, furniture, blueprints, floors,
 | Reply lost, host restarted (`lost`) or answer forgotten (`expired`) | nothing was charged; the guest asks for a snapshot. A host that restarted from its save did not keep the action; if it did, the snapshot shows it and the item stays with the player. An expired furniture or blueprint placement was applied by the host: when the snapshot brings that piece (same place, same object, within a minute) the item is charged then, once |
 | Duplicate or retransmitted request | the layer applies it once; the cached reply is repeated, `on_reply` still runs once |
 | Two players, one animal, tile or machine | the host handles them in order; the second gets "already done" / "something is in the way" and pays nothing |
-| The player no longer has the item when the yes arrives (sold or put away meanwhile) | a furniture piece is asked back with a pick-up that gives nothing (`nb: 1`) and the player gets a notice. Otherwise (a date photo, a blueprint, a piece the undo cannot find, for example one put on a table or after the player left the room) the action stands and the player pays what is left: the remaining ways to get something for less |
+| The player no longer has the item when the yes arrives (sold or put away meanwhile) | a furniture piece is asked back with a pick-up that gives nothing (`nb: 1`) and the player gets a notice. The host's yes says where it put the piece (`at: { tx, ty, p?, rg? }`: its top-left in its own grid, the tables it stands on), and the take-back removes exactly that piece, also one on a table or a rug under a chair (before this it named the placement cell, which a swing aims at the table or at the chair on the rug's corner: refused as gone, and the piece stayed unpaid). Never what was put on it meanwhile: then it stays. Otherwise (a date photo, a blueprint, a piece the undo cannot find, for example after the player left the room, or after an expired answer) the action stands and the player pays what is left: the remaining ways to get something for less. Tests: `test_item_gone_before_the_placement_answer`, `test_item_gone_before_a_placement_on_a_table_or_rug` |
 | The host does not answer for 10 s | the guest can try again; a late yes is still honoured |
 
 ### Reported actions: the game acts first, the host decides
@@ -76,8 +86,8 @@ work inside closures), so they happen locally and the guest's tick notices the d
 | A house upgrade, while the host stands in the house | accepted and told to every guest at once; the host's own house is built when the host has left it, or just before its save (the game rebuilds the house only when the room starts and never upgrades it with the player inside: `Decor.gml` `setup_room`, `obj_ryis_store.gml`). Until then the host's game refuses guests' furniture in the new rooms ("Something is in the way") |
 | The farm expansion, while the host stands on the farm | applied at once; the host's view is widened as the game's own "farm expand" command does (`Camera.gml` sets the bound only when the room starts). The new ground tiles show when the host enters the farm again |
 | Host refuses (already sold, expecting, already bought) | the sale's gold is taken back, or the purchase (gold and items) is given back, **once**, from the cost the game's data defines |
-| Answer lost because the host restarted | a sale waits for the first snapshot of the new host: if the animal is still there the sale did not happen and the gold is taken back; if it is gone, it stands |
-| Never decided: the connection was cut, the answer was lost, or the host had counted the player out for a moment (`not_in_world`) | the action is asked again (up to 30 times, a second apart) until the host decides; meanwhile host records keep this player's pet and typed name. Found in the game: a pet made during a 15 s outage was lost on both sides. Kept through a new session of the guest only for the world (the host frame's world key) and the day it was made in: a guest that left for the title screen and came back days later, or joined another world, does not replay an old rename, move or pet |
+| Answer lost because the host restarted, or forgotten (`expired`) | a sale waits for the first complete snapshot of the host after the answer: if the animal is still there the sale did not happen and the gold is taken back; if it is gone, it stands. An expired answer was applied (the host sold it, or refused it and kept it), so the animal stops being watched at once: before this the guest still had it in its copy of the host's state, took the gold back straight away, asked the sale again (refused as gone) and took the gold back a second time. Test: `test_sale_with_expired_answer` |
+| Never decided: the connection was cut, the answer was lost, or the host had counted the player out for a moment (`not_in_world`) | the action is asked again (up to 30 times, a second apart) until the host decides; meanwhile host records keep this player's pet and typed name. Found in the game: a pet made during a 15 s outage was lost on both sides. The farm pet's "petted" flag (in the world record) is kept the same way, while the host's last record said not petted or the pet is being asked, and through a new session of the guest; before this every world record overwrote it (`test_farm_pet_petted_during_an_outage`). Kept through a new session of the guest only for the world (the host frame's world key) and the day it was made in: a guest that left for the title screen and came back days later, or joined another world, does not replay an old rename, move or pet |
 | A move asked again after someone else moved the animal (another player, or the host meanwhile) | refused like a daycare move: the move names where the guest saw the animal (`f`), the later move stands and the guest's animal goes back where the host has it |
 | Host state arrives before the guest's tick noticed | the changes are reported first (`watch` runs before every barn and world message is applied), and an animal in a pending sale is not recreated |
 
@@ -281,7 +291,7 @@ python3 tests/mutate_daycare.py        # seventeen daycare rules broken in turn
 `tests/ranch_fake.py` is the stand-in for the game (animals, barns, a farm grid, house decor, a pet, apiaries, an
 inventory), one per simulated game; the GML runs unmodified in `tests/gml_subset.py` over the simulated helpers and lossy
 network (5 to 20 % loss, duplicates, jitter) with one host and two guests. The tests cover: snapshot and changes,
-rejoin, a guest away for 14 s, host restart (an unanswered feed, an unanswered sale, placements of the lost session), undecided
+rejoin, a guest away for 14 s, host restart (an unanswered feed, an unanswered sale, placements of the lost session), a sale whose answer expired, undecided
 actions of an earlier day or another world not replayed, a move asked again after a later move,
 payment exactly once under loss and duplication and under races (feed, adoption, sale, expansion, house upgrade,
 placement on one tile, a machine), refusals that cost nothing, products pooled/collected once/kept across a save, pet, treat
@@ -292,7 +302,7 @@ a site from the save removed at the host's crafting table (`test_site_from_the_s
 while the host is inside (`test_house_upgrade_bought_while_the_host_is_inside`), the expansion while the host is on the farm
 (`test_expansion_bought_while_the_host_is_on_the_farm`),
 room rules, the single-player no-op, and hostile requests and records (about forty malformed requests, bad and forged
-state: no change and no exception). `python3 tests/mutate_ranch.py` breaks 26 rules of the GML in turn (charge twice,
+state: no change and no exception). `python3 tests/mutate_ranch.py` breaks 32 rules of the GML in turn (charge twice,
 no refund, no veto, no price check, no room check, no beads, the guest's perks ignored, a rename, a cosmetic or a festival ribbon not reported, ...)
 and requires the tests to notice each one.
 What the tests cannot show is the real game: everything they run against is the faked part.
