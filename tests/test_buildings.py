@@ -297,8 +297,12 @@ def test_guest_actions_inside():
         assert game.engine.at(GH, 10, 10) is None, game.slot
     assert g1.engine.at(GH, 10, 10) is None and g1.engine.inventory.get("seed_turnip", 0) == 1, g1.engine.inventory
     assert_same(world, "edits inside")
-    # A guest who is not in that building is refused, even if it names it: the room key has to match.
+    # A guest who is not in that building is refused, even if it names it: the room key has to match. (A pick-up or a cut is
+    # reported after it happened, so the host also takes one from a guest that stood there within reach in the last half
+    # minute; here that is longer ago.)
     world.games[2].node.engine.enter(0)
+    world.run(500)
+    host.rt["farm"]["tick"] += 700                         # half a minute of the host's farm ticks later
     before = host.engine.at(GH, 4, 2)["stage"]
     for ref in (GH_REF, BARN_REF):
         g2.call("mistrimulti_event_request", "farm_act", {"a": "harvest", "l": ref, "x": 4, "y": 2})

@@ -32,6 +32,8 @@
 #macro MISTRIMULTI_FARM_EDITS 16
 #macro MISTRIMULTI_FARM_ERRORS 40
 #macro MISTRIMULTI_FARM_PRESS 20
+#macro MISTRIMULTI_FARM_TRAIL 600
+#macro MISTRIMULTI_FARM_TRAIL_STEP 10
 
 // ---- registration -------------------------------------------------------------------------------------------
 
@@ -61,7 +63,8 @@ function mistrimulti_farm_state() {
     if (!is_struct(r[$ "farm"])) {
         r.farm = { ids: undefined, locs: {}, errors: 0, bypass: 0, tick: 0, rotate: 0, idle: true,
             swing: {}, swing_at: -100, press: {}, pending: {}, pending_keys: [], full: false, jobs: [], chunks: [],
-            hello: false, day_left: 0, day_flag: false, next_digest: 0, here: "", known: "" };
+            hello: false, day_left: 0, day_flag: false, next_digest: 0, here: "", known: "",
+            trail: [[], [], [], [], [], [], [], []] };
     }
     return r.farm;
 }
@@ -695,6 +698,7 @@ function mistrimulti_farm_host_tick(r, f) {
             }
         }
     }
+    mistrimulti_farm_trail_tick(r, f);
     mistrimulti_farm_scan_all(r, f);
     mistrimulti_farm_flush(f);
     if (f.day_flag && f.day_left == 0) {
@@ -1110,6 +1114,34 @@ function mistrimulti_farm_reach(peer, ls, x, y) {
         && point_distance(peer.x, peer.y, x * 8 + 8, y * 8 + 8) <= MISTRIMULTI_FARM_REACH;
 }
 
+// Where each guest has been lately: one [farm tick, room, x, y] every half second, kept for half a minute.
+function mistrimulti_farm_trail_tick(r, f) {
+    if (f.tick mod MISTRIMULTI_FARM_TRAIL_STEP != 0) return;
+    for (var slot = 1; slot < 8; slot++) {
+        var trail = f.trail[slot];
+        while (array_length(trail) > 0 && f.tick - trail[0][0] > MISTRIMULTI_FARM_TRAIL) array_delete(trail, 0, 1);
+        var peer = r.peers[slot];
+        if (is_struct(peer) && peer[$ "active"] == true && is_string(peer[$ "room"]) && is_real(peer[$ "x"]) && is_real(peer[$ "y"])) {
+            array_push(trail, [f.tick, peer.room, peer.x, peer.y]);
+        }
+    }
+}
+
+// The reach for a pick-up, a cut or a charge, which the guest's scanner reports some time after it happened (a slow pass, a
+// full event queue): by then the player may have walked on or out of the door. A refused removal would leave the item with
+// the player and the object on the farm, so one is taken from a guest that is in reach now or was in the last half minute.
+function mistrimulti_farm_reached(f, player, peer, ls, x, y) {
+    if (mistrimulti_farm_reach(peer, ls, x, y)) return true;
+    var room = mistrimulti_room_of_grid(ls.grid);
+    var trail = f.trail[player];
+    for (var i = array_length(trail) - 1; i >= 0; i--) {
+        var spot = trail[i];
+        if (f.tick - spot[0] <= MISTRIMULTI_FARM_TRAIL && spot[1] == room
+            && point_distance(spot[2], spot[3], x * 8 + 8, y * 8 + 8) <= MISTRIMULTI_FARM_REACH) return true;
+    }
+    return false;
+}
+
 // Adds the current state of anchor ni to a result and to the pending publication.
 function mistrimulti_farm_touch(f, ls, res, ni) {
     var node = mistrimulti_farm_refresh(ls, ni);
@@ -1135,7 +1167,7 @@ function mistrimulti_farm_request(player, data, ctx) {
     if (ls == undefined || !is_struct(peer) || peer[$ "active"] != true) return refuse;
     var res = { ok: false, a: data.a, l: ls.ref, n: [], g: [] };
     try {
-        if (data.a == "edit") mistrimulti_farm_op_edit(f, ls, peer, data, res);
+        if (data.a == "edit") mistrimulti_farm_op_edit(f, ls, player, peer, data, res);
         else if (mistrimulti_farm_cell(ls, data[$ "x"], data[$ "y"]) != undefined) {
             res.x = data.x;
             res.y = data.y;
@@ -1292,7 +1324,7 @@ function mistrimulti_farm_fell(f, ls, res, tree) {
 
 // A guest's hand-made changes, each checked by itself. The result lists the host's state of every cell involved
 // (which also corrects a refused one) and the items to give back for a refused planting.
-function mistrimulti_farm_op_edit(f, ls, peer, data, res) {
+function mistrimulti_farm_op_edit(f, ls, player, peer, data, res) {
     res.rf = [];
     var edits = data[$ "e"];
     if (!is_array(edits)) return;
@@ -1309,7 +1341,7 @@ function mistrimulti_farm_op_edit(f, ls, peer, data, res) {
             continue;
         }
         var ni = array_length(e) >= 3 ? mistrimulti_farm_cell(ls, e[1], e[2]) : undefined;
-        if (ni == undefined || !mistrimulti_farm_reach(peer, ls, e[1], e[2])) continue;
+        if (ni == undefined || !mistrimulti_farm_reached(f, player, peer, ls, e[1], e[2])) continue;
         var node = mistrimulti_farm_node_at(ls.grid, ni);
         var cat = node == undefined ? -1 : object_id_to_object_category(node.object_id);
         if (e[0] == "c" && (cat == ObjectCategory.Grass || cat == ObjectCategory.Breakable)) mistrimulti_farm_erase(ls, ni);
@@ -1340,7 +1372,7 @@ function mistrimulti_farm_edit_add(f, ls, peer, rec, res) {
     var planted = (cat == ObjectCategory.Crop && rec[3] == 0) || (cat == ObjectCategory.Tree && rec[3] == 0)
         || cat == ObjectCategory.Grass || cat == ObjectCategory.Furniture;
     var node = undefined;
-    if (planted && mistrimulti_farm_reach(peer, ls, rec[1], rec[2]) && mistrimulti_farm_can_add(ls, cat, rec[1], rec[2])) {
+    if (planted && mistrimulti_farm_reach(peer, ls, rec[1], rec[2]) && mistrimulti_farm_can_add(ls, id, cat, rec[1], rec[2])) {
         node = mistrimulti_farm_apply(ls, rec, true);
     }
     if (node == undefined && cat != ObjectCategory.Grass && array_length(res.rf) < MISTRIMULTI_FARM_EDITS) {
@@ -1409,10 +1441,23 @@ function mistrimulti_farm_refund_stone(res, supply) {
     }
 }
 
-// The same ground rules as can_plant_seed, can_plant_sapling and can_plant_grass, on the host's own grid.
-function mistrimulti_farm_can_add(ls, cat, x, y) {
+// The same ground rules as can_plant_seed, can_plant_sapling and can_plant_grass, on the host's own grid. A fence or sprinkler
+// needs free cells, as furniture_test_flag_mask asks (can_write_object_on_node): otherwise mistrimulti_farm_apply would take the
+// node anchored there for a stale copy and erase it, or keep the same fence and give nothing back. Only the cells it covers in
+// either rotation are looked at here; write_furniture_to_location checks the rest of the footprint and the terrain.
+function mistrimulti_farm_can_add(ls, id, cat, x, y) {
     var grid = ls.grid;
-    if (cat == ObjectCategory.Furniture) return true; // write_furniture_to_location checks the footprint
+    if (cat == ObjectCategory.Furniture) {
+        var fs = mistrimulti_node_size(id);
+        var side = max(1, min(fs.x, fs.y));
+        for (var fx = 0; fx < side; fx++) {
+            for (var fy = 0; fy < side; fy++) {
+                var fi = mistrimulti_farm_cell(ls, x + fx, y + fy);
+                if (fi == undefined || grid.node_object_id[fi] != undefined) return false;
+            }
+        }
+        return true;
+    }
     var size = cat == ObjectCategory.Tree ? 6 : (cat == ObjectCategory.Grass ? 1 : 2);
     for (var xx = 0; xx < size; xx++) {
         for (var yy = 0; yy < size; yy++) {
