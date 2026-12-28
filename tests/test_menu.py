@@ -26,7 +26,8 @@ from gml_subset import GStruct, GArray
 
 ROOT = Path(__file__).resolve().parent.parent
 GML_DIR = ROOT / "mod/mistrimulti/gml"
-FILES = ("MistriMultiSaveSpace.gml", "MistriMultiStatus.gml", "MistriMultiMenu.gml", "MistriMultiHudText.gml", "MistriMultiUpdateUI.gml")
+FILES = ("MistriMultiSaveSpace.gml", "MistriMultiStatus.gml", "MistriMultiMenu.gml", "MistriMultiHudText.gml", "MistriMultiUpdateUI.gml",
+         "MistriMultiIdentity.gml")
 MOD = "mod"                       # stands for mmapi_mod_data_dir("mistrimulti")
 FRAME_US = 16667
 
@@ -2172,6 +2173,40 @@ def test_continue_world_is_never_a_friends_world():
     print("PASS: menu: Continue world continues the host's own world, never a friend's world downloaded as a guest")
 
 
+def test_continue_world_keeps_a_world_this_player_hosted():
+    # This player hosts world 111. One evening a friend who had downloaded it hosted it instead, and this player joined as a guest:
+    # characters/worlds.json names 111 under the friend's identity. 111 is still this player's own world: this install hosted it
+    # (worlds/<its identity>_111/world.json, MistriMultiPlayerSync.gml). The identity is the launcher's (control.json), else the local
+    # one this install kept (local_identity.json).
+    friend_hosted = json.dumps({"v": 1, "worlds": {"111": "steam_76561198000000002_111", "222": "steam_76561198000000002_222"}})
+    for uid, folder in (("steam:76561198000000001", "steam_76561198000000001"), (None, "local_" + "e" * 32)):
+        control = {"enabled": True, "mode": "host"}
+        if uid:
+            control["uid"] = uid
+        for worlds, expect in (([111], 111), ([222, 111], 111)):
+            env = make()
+            env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+            real_space(env, worlds)
+            env.files[f"{MOD}/control.json"] = json.dumps(control)
+            env.files[f"{MOD}/local_identity.json"] = json.dumps({"uid": "local:" + "e" * 32})
+            env.files[f"{MOD}/characters/worlds.json"] = friend_hosted
+            env.files[f"{MOD}/worlds/{folder}_111/world.json"] = json.dumps({"v": 1, "world": f"{folder}_111", "game_id": 111})
+            env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+            assert env.screen_text()[0] == "Multiplayer world", (uid, worlds, env.screen_text())
+            env.tap("Continue world")
+            assert env.title_calls == [("enter_game", ("load", expect))], (uid, worlds, env.title_calls)
+    # A world another identity of this computer hosted is not this player's: skipped as before.
+    env = make()
+    env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+    real_space(env, [111])
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host", "uid": "steam:76561198000000001"})
+    env.files[f"{MOD}/characters/worlds.json"] = friend_hosted
+    env.files[f"{MOD}/worlds/steam_76561198000000002_111/world.json"] = "{}"
+    env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+    assert env.screen_text()[0] == "Hearts with villagers" and env.title_calls == [], (env.screen_text(), env.title_calls)
+    print("PASS: menu: Continue world offers this player's own world even after it joined a friend who hosted it")
+
+
 def test_abandoned_new_world_options():
     for leave in ("back", "title"):               # out of the character creator, with or without the title screen reloading
         env = make()
@@ -2221,7 +2256,7 @@ ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel,
        test_the_downloaded_world_is_the_one_loaded, test_continue_world_is_the_hosts_own, test_guest_with_another_game_version_is_told,
        test_guest_load_menu_enters_only_the_downloaded_world,
        test_guest_silent_launcher_is_not_blamed_on_the_host, test_switching_role_without_the_title_screen, test_continue_world_is_never_a_friends_world,
-       test_abandoned_new_world_options]
+       test_continue_world_keeps_a_world_this_player_hosted, test_abandoned_new_world_options]
 
 if __name__ == "__main__":
     only = [n for n in os.environ.get("ONLY", "").split(",") if n]

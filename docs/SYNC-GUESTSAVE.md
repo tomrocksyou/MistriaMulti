@@ -86,7 +86,10 @@ being torn down. So:
   see "A character per world" there). If the old slot is still counted (the game vanished without a goodbye: alt-F4, network drop, crash;
   the helper expires a silent peer after 10 s) the host refuses with "This player identity is already connected". That
   refusal used to be final for the session; the guest now asks again every 3 s, at most 10 times, so it is let in as soon as
-  the old slot expires (silently; only if all 10 fail is "already connected" shown on screen).
+  the old slot expires (silently; only if all 10 fail is "already connected" shown on screen). The old slot counts only while it
+  still holds the game that vanished (its last frame, the same game session and identity): once someone else has taken that slot
+  (a newcomer still waiting for the host's approval, for example) the player who crashed is let in at once, through any other slot
+  (`tests/test_trust_gml.py::test_a_crashed_player_comes_back_through_another_slot`).
 - **Refused.** Any other refusal of the host (the host uses the same identity, the install needs the host's approval, the record
   needs recovery, ...) leaves the guest without a character and invisible to the others: the reason is shown on screen once
   ("Multiplayer: ..."), and stays in the F8 status.

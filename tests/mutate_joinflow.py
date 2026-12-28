@@ -34,7 +34,14 @@ MENU_MUTATIONS = [
     ("Try again after a slot in use searches again", M, "f.err == 49 || f.err == 23)", "f.err == 49)", ["test_slot_in_use_is_retried_without_starting_over"]),
     ("a zero-padded address is sent as typed", M, "            text = mistrimulti_menu_plain_ip(text);\n", "", ["test_typed_address_with_leading_zeros"]),
     ("a guest's silent launcher is blamed on the host", M, "mistrimulti_menu_fail(f.stage == \"wait_host\" ? 8 : 9); }", "mistrimulti_menu_fail(f.stage == \"wait_host\" ? 8 : 4); }", ["test_guest_silent_launcher_is_not_blamed_on_the_host"]),
-    ("Continue world takes a friend's world", V, "        if (is_string(key) && key != \"\") continue;\n", "", ["test_continue_world_is_never_a_friends_world"]),
+    ("Continue world takes a friend's world", V, "        if (is_string(key) && key != \"\" && (hosted == \"\" || !file_exists(hosted + ident + \"/world.json\"))) continue;\n", "",
+     ["test_continue_world_is_never_a_friends_world"]),
+    ("Continue world skips a world this player hosted", V, " && (hosted == \"\" || !file_exists(hosted + ident + \"/world.json\"))", "",
+     ["test_continue_world_keeps_a_world_this_player_hosted"]),
+    ("any hosted world counts as this player's", V, "    var hosted = mistrimulti_savespace_hosted_prefix();", "    var hosted = mistrimulti_data_dir() + \"/worlds/steam_76561198000000002_\";",
+     ["test_continue_world_keeps_a_world_this_player_hosted"]),
+    ("the launcher's identity is ignored for hosted worlds", V, "        var uid = is_struct(cfg) ? cfg[$ \"uid\"] : undefined;", "        var uid = undefined;",
+     ["test_continue_world_keeps_a_world_this_player_hosted"]),
     ("Start playing keeps the role of the session that was left", V, "    s.mode = \"\";\n    var mode_before", "    var mode_before", ["test_switching_role_without_the_title_screen"]),
     ("unsaved world words changed", M, "has not saved it yet. Ask them to sleep or save once, then press Join again.", "has not saved it.", CHECK),
     ("the host list does not mark an unsaved world", M, "if ((h.flags & 4) != 0 && (h.flags & 8) == 0) text +=", "if (false) text +=", CHECK),
@@ -65,6 +72,8 @@ MENU_MUTATIONS = [
 
 GUEST_MUTATIONS = [
     ("the guest stays in the wrong world", G, 'if (state != "closed" && r[$ "world_mismatch"] == true) state = "wrongworld";', "", "test_guestsave.py", ["test_wrong_world_is_left"]),
+    ("a vanished game's slot no longer counts as connected", P, 'occupant[$ "epoch"] == existing.epoch', 'occupant[$ "epoch"] != existing.epoch', "test_guestsave.py",
+     ["test_returning_through_another_slot_retries"]),
     ("the guest hands its character to the wrong world", P, '        if (r[$ "world_mismatch"] == true) { r.player_ready = false; r.player_error = "The host plays another world."; return; }', "", "test_guestsave.py", ["test_wrong_world_gets_no_character"]),
     ("wrong-world words missing", G, 'case "mistrimulti/guest_wrong_body": return "The host is playing a different world', 'case "mistrimulti/guest_wrong_body_x": return "The host is playing a different world', "test_guestsave.py", ["test_wrong_world_is_left"]),
 ]
