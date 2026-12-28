@@ -65,7 +65,7 @@ function mistrimulti_player_capture() {
         array_push(relations, { hearts: npc.heart_points,
             status: T2R.read(npc_id_to_string(i) + "_status") ?? "undefined",
             gift: npc.gift_flag, talk: npc.talk_flag, spoken: npc.times_spoken_today,
-            gifts: npc.gifts_given.keys(), preferences: npc.known_gift_preferences.keys() });
+            gifts: mistrimulti_player_item_names(npc.gifts_given), preferences: mistrimulti_player_item_names(npc.known_gift_preferences) });
     }
     return { v: 1, uid: r.uid, world: r.world_key, day: string(CALENDAR.time),
         character: { v: 1, uid: r.uid, name: string(ARI.name), birthday: ARI.birthday,
@@ -89,8 +89,10 @@ function mistrimulti_player_inventory_valid(slots, minimum, maximum) {
         if (!is_real(s[$ "count"]) || s.count < 0 || s.count != floor(s.count)) return false;
         if (is_nullish(s[$ "item"])) { if (s.count != 0) return false; continue; }
         if (!is_struct(s.item) || !is_string(s.item[$ "item_id"])) return false;
-        var id = try_string_to_item_id(s.item.item_id);
-        if (id == undefined || s.count < 1 || s.count > ITEM_PROTOTYPES[id].max_stack) return false;
+        // An item this game does not know (renamed or removed by an update, another mod's) is kept: the game's loader makes it
+        // ItemId.UnknownItem (LiveItem.gml deserialize_live_item, string_to_item_id_or_unknown) instead of refusing the save.
+        var id = try_string_to_item_id(s.item.item_id) ?? ItemId.UnknownItem;
+        if (s.count < 1 || s.count > ITEM_PROTOTYPES[id].max_stack) return false;
     }
     return true;
 }
@@ -133,14 +135,47 @@ function mistrimulti_player_bool_valid(value) {
     return typeof(value) == "bool";
 }
 
+// A villager's gift history (gifts_given, known_gift_preferences: HashSets of ItemIds) is kept by item name, as the game's own
+// save keeps it (Npc.gml serialize), because ItemId numbers move when an update adds items. Records written before hold the
+// numbers themselves (digits, as HashSet.keys() gives them, or numbers); they still load.
+function mistrimulti_player_item_names(set) {
+    var keys = set.keys();
+    var names = [];
+    for (var i = 0; i < array_length(keys); i++) array_push(names, item_id_to_string(real(keys[i])));
+    return names;
+}
+
+function mistrimulti_player_item_key_is_name(value) {
+    return is_string(value) && string_digits(value) != value;
+}
+
 function mistrimulti_player_item_keys_valid(values) {
     if (!is_array(values) || array_length(values) > ItemId.LEN) return false;
     for (var i = 0; i < array_length(values); i++) {
-        if (!is_string(values[i]) && !is_real(values[i])) return false;
-        var number = real(values[i]);
-        if (number < 0 || number >= ItemId.LEN || number != floor(number)) return false;
+        var value = values[i];
+        if (is_string(value)) {
+            if (string_length(value) < 1 || string_length(value) > 96) return false;
+            if (mistrimulti_player_item_key_is_name(value)) continue;
+            value = real(value);
+        }
+        // An older record's number past ItemId.LEN (an update removed items) is left out on restore, not refused.
+        if (!is_real(value) || value < 0 || value != floor(value)) return false;
     }
     return true;
+}
+
+// The HashSet of a validated list: a name this game does not know (an update removed the item) is left out, like an older
+// record's number past the item table; an older record's numbers are kept as they were.
+function mistrimulti_player_item_set(values) {
+    var ids = [];
+    for (var i = 0; i < array_length(values); i++) {
+        var value = values[i];
+        if (mistrimulti_player_item_key_is_name(value)) {
+            var id = try_string_to_item_id(value);
+            if (id != undefined) array_push(ids, id);
+        } else if (real(value) < ItemId.LEN) array_push(ids, value);
+    }
+    return HashSetFromArray(ids);
 }
 
 function mistrimulti_player_restore(data) {
@@ -158,12 +193,6 @@ function mistrimulti_player_restore(data) {
     for (var i = 0; i < array_length(fields); i++) ARI[$ fields[i]] = data.stats[$ fields[i]];
     ARI.mana_current = int64(data.stats.mana_current);
     ARI.mana_max = int64(data.stats.mana_max);
-    // A record from an earlier day (the host's end-of-day save commits it before this player's own new day; or the player
-    // left at night): the night has passed for this character too, so it starts the day rested, as after the game's night.
-    if (data.day != string(CALENDAR.time)) {
-        ARI.health_current = ARI.base_health;
-        ARI.stamina_current = ARI.base_stamina;
-    }
     // The record has what an open menu holds (none was taken since): the menu must not give it back a second time.
     var held = mistrimulti_player_menu_items();
     for (var i = 0; i < array_length(held); i++) held[i].drain();
@@ -174,12 +203,24 @@ function mistrimulti_player_restore(data) {
     ARI.skill_xp = clone_value(data.xp);
     ARI.perks = clone_value(data.perks);
     ARI.spells_learned = clone_value(data.spells);
+    // A record from an earlier day (the host's end-of-day save commits it before this player's own new day; or the player
+    // left at night): the night has passed for this character too, so it starts the day as the game's night leaves the player
+    // (NewDay.gml new_day_non_grid). The maxima add the record's equipment (Fortified, Tireless) and A Day Well Spent is the
+    // record's perk, so this comes after they are restored. (The perk's on/off switch is the progress record's, restored
+    // after this one: the game's current switch is used, normally on.)
+    if (data.day != string(CALENDAR.time)) {
+        var stamina = ARI.get_max_stamina();
+        if (ARI.perk_active(Perk.ADayWellSpent) && ARI.stamina_current <= stamina * 0.05) stamina += ARI.perk_value(Perk.ADayWellSpent);
+        ARI.stamina_current = stamina;
+        ARI.health_current = ARI.get_max_health();
+        ARI.mana_current = int64(min(ARI.mana_current + 1, ARI.mana_max));
+    }
     for (var i = 0; i < NpcId.LEN; i++) {
         var p = data.relations[i];
         var npc = NPCS[i];
         if (!mistrimulti_hearts_shared()) npc.heart_points = p.hearts;   // shared hearts: the host's value stays
-        npc.known_gift_preferences = HashSetFromArray(p.preferences);
-        npc.gifts_given = HashSetFromArray(p.gifts);
+        npc.known_gift_preferences = mistrimulti_player_item_set(p.preferences);
+        npc.gifts_given = mistrimulti_player_item_set(p.gifts);
         var same_day = data.day == string(CALENDAR.time);
         npc.gift_flag = same_day ? p.gift : true;
         npc.talk_flag = same_day ? p.talk : true;

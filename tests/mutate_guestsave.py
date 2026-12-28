@@ -46,6 +46,41 @@ MUTATIONS = [
      '''if (sl.offers[i].id''', ["test_player_record.py"]),
     ("a seal offering of an earlier session stops the records", D, '''if (is_struct(sl) && sl.stream == r.ev.stream) {''',
      '''if (is_struct(sl)) {''', ["test_player_record.py"]),
+    ("an item this game does not know refuses the record", D, '''try_string_to_item_id(s.item.item_id) ?? ItemId.UnknownItem;
+        if (s.count < 1''', '''try_string_to_item_id(s.item.item_id);
+        if (id == undefined || s.count < 1''', ["test_player_record.py"]),
+    ("the gift history is saved by number", D, '''gifts: mistrimulti_player_item_names(npc.gifts_given), preferences: mistrimulti_player_item_names(npc.known_gift_preferences) });''',
+     '''gifts: npc.gifts_given.keys(), preferences: npc.known_gift_preferences.keys() });''', ["test_player_record.py"]),
+    ("a saved gift name is restored without looking it up", D, '''            if (id != undefined) array_push(ids, id);''',
+     '''            array_push(ids, value);''', ["test_player_record.py"]),
+    ("a gift name this game does not know is restored", D, '''            if (id != undefined) array_push(ids, id);''',
+     '''            array_push(ids, id);''', ["test_player_record.py"]),
+    ("an older record's gift number past the item table refuses the record", D,
+     '''if (!is_real(value) || value < 0 || value != floor(value)) return false;''',
+     '''if (!is_real(value) || value < 0 || value >= ItemId.LEN || value != floor(value)) return false;''', ["test_player_record.py"]),
+    ("an older record's gift number past the item table is restored", D, '''} else if (real(value) < ItemId.LEN) array_push(ids, value);''',
+     '''} else array_push(ids, value);''', ["test_player_record.py"]),
+    ("an earlier day's record keeps its tiredness", D, '''    if (data.day != string(CALENDAR.time)) {
+        var stamina''', '''    if (false) {
+        var stamina''', ["test_player_record.py"]),
+    ("the night's stamina leaves out the equipment", D, '''        var stamina = ARI.get_max_stamina();''', '''        var stamina = ARI.base_stamina;''',
+     ["test_player_record.py"]),
+    ("the night's health leaves out the equipment", D, '''        ARI.health_current = ARI.get_max_health();''', '''        ARI.health_current = ARI.base_health;''',
+     ["test_player_record.py"]),
+    ("A Day Well Spent is left out", D, '''if (ARI.perk_active(Perk.ADayWellSpent) && ARI.stamina_current''', '''if (false && ARI.stamina_current''',
+     ["test_player_record.py"]),
+    ("A Day Well Spent without an exhausting day", D, ''' && ARI.stamina_current <= stamina * 0.05) stamina +=''', ''') stamina +=''',
+     ["test_player_record.py"]),
+    ("no overnight mana point", D, '''        ARI.mana_current = int64(min(ARI.mana_current + 1, ARI.mana_max));''', '''''', ["test_player_record.py"]),
+    ("the overnight mana point passes the maximum", D, '''int64(min(ARI.mana_current + 1, ARI.mana_max))''', '''int64(ARI.mana_current + 1)''',
+     ["test_player_record.py"]),
+    ("the 1.0.9 tallies keep the host's essence and kills", P, '''    if (is_struct(tallies)) {
+        tallies.gross_essence''', '''    if (false) {
+        tallies.gross_essence''', ["test_progress.py", "test_counters_are_the_achievement_tallies"]),
+    ("the 1.0.9 tallies keep the host's kills", P, '''        tallies.enemies_killed = GAME_STATS.enemies_killed;
+''', '''''', ["test_progress.py", "test_counters_are_the_achievement_tallies"]),
+    ("a game without tallies (1.0.8) cannot restore the counters", P, '''var tallies = global[$ "__tallies"];''',
+     '''var tallies = global.__tallies;''', ["test_progress.py", "test_counters_are_the_achievement_tallies"]),
     ("the progress record ignores the menus", P, '''    if (mistrimulti_player_items_unsettled()) return false;''', '''''', ["test_player_record.py"]),
     ("any menu flushes", G, ''' || ctx[$ "kind"] != Menu.Settings) return;''', ''') return;''', ["test_final_flush_on_quit_and_return"]),
     ("settings menu does not flush", G, '''        __mistrimulti_guestsave().export_now = true;
