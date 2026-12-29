@@ -1,8 +1,8 @@
 # Ranch sync: animals, pet, products, buildings, furniture, machines, farm and house
 
 `mod/mistrimulti/gml/MistriMultiRanch.gml` on the event layer (`docs/EVENT-LAYER.md`). It was written against the game's
-own scripts and the MMAPI hook catalog, and its logic is tested with the engine faked (`tests/test_ranch.py`). **It has
-never run in the real game.** The assumptions that only the game can confirm are listed below, with an in-game checklist.
+own scripts and the MMAPI hook catalog, and its logic is tested with the engine faked (`tests/test_ranch.py`). What
+was seen in the real game is in the [real-game results](COVERAGE.md#real-game-results-december-2026-test-pass); the assumptions behind the rest are listed below, with an in-game checklist.
 
 ## What is shared
 

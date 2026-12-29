@@ -15,6 +15,22 @@ GML = ROOT / "mod/mistrimulti/gml"
 R, H = "MistriMultiRanch.gml", "MistriMultiHearts.gml"
 
 MUTATIONS = [
+    ("a shared fence is taken for the guest's own", R, [("if (__mistrimulti_furn_farm_owned(node)) mistrimulti_farm_seen(rec.l, node.top_left_x, node.top_left_y);\n                else array_push", "array_push")],
+     ["test_fence_belongs_to_the_farm_sync"]),
+    ("a fence the farm sync brought first is not told", R, [("                        mistrimulti_farm_seen(rec.l, here[h].node.top_left_x, here[h].node.top_left_y);\n", "")],
+     ["test_fence_belongs_to_the_farm_sync"]),
+    ("a fence loses its infusion", R, [("                        here[h].node.infusion = rec.inf", "                        var lost = rec.inf")],
+     ["test_fence_belongs_to_the_farm_sync"]),
+    ("a fence is put up again later", R, [("if (__mistrimulti_furn_farm_owned({ prototype: NODE_PROTOTYPES[rec.o] })) ok = true;", "")],
+     ["test_fence_belongs_to_the_farm_sync"]),
+    ("the ledger keeps a fence", R, [("    if (is_struct(node) && __mistrimulti_furn_farm_owned(node)) return; ", "    ")],
+     ["test_fence_belongs_to_the_farm_sync"]),
+    ("the taking back of a fence is refused", R, [("(!take_back && __mistrimulti_furn_farm_owned(t.node))", "__mistrimulti_furn_farm_owned(t.node)")],
+     ["test_fence_belongs_to_the_farm_sync"]),
+    ("a fence taken back is not told", R, [("if (farms) mistrimulti_farm_seen", "if (false) mistrimulti_farm_seen")],
+     ["test_fence_belongs_to_the_farm_sync"]),
+    ("a fence taken back is kept as a removal", R, [("if (!__mistrimulti_furn_farm_owned(node)) __mistrimulti_ranch_gone_add", "__mistrimulti_ranch_gone_add")],
+     ["test_fence_belongs_to_the_farm_sync"]),
     ("placement charged by item id only", R, [('''__mistrimulti_ranch_charge(pay, item))''', '''__mistrimulti_ranch_charge(pay))''')],
      ["test_placing_takes_the_very_item_placed"]),
     ("a piece whose item was sold meanwhile stays placed", R, [('''    __mistrimulti_ranch_ask(rc, "", back, {});''', '''    if (false) __mistrimulti_ranch_ask(rc, "", back, {});''')],

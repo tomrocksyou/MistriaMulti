@@ -1293,7 +1293,8 @@ def test_dropout_while_the_question_or_editor_is_open():
 
 
 def test_drop_only_the_host_noticed():
-    """The guest hears the host again just before its own timeout: it never saw a drop, but the host had given up on it."""
+    """The guest's helper keeps hearing the host (parts of frames, never a whole one): the guest never saw a drop, but the host had
+    given up on it, and with it on the answer to the guest's last upload."""
     world, host, alice = first_world(47)
     world.run(3000)
     alice.engine.ari["gold"] = 701
@@ -1301,15 +1302,22 @@ def test_drop_only_the_host_noticed():
     while core_file(host, ALICE)["data"]["gold"] != 701:
         assert world.clock.ms < end
         world.run(10)
-    world.net.queue.clear()
-    world.net.block(1, 0)                             # only the guest's packets are lost: it keeps hearing the host
-    world.net.block(0, 1)
-    world.run(3000)
-    world.net.block(0, 1, False)
-    world.run(12000)
-    assert host.rt["mask"] & 2 == 0 and alice.rt["mask"] & 1, "the host expired the guest, the guest saw nothing"
-    world.net.block(1, 0, False)
-    world.run(3000)
+    world.net.queue.clear()                           # the answer is lost
+    world.net.partition(0, 1)
+    helper, present = world.net.helpers[1], []
+
+    def heard():
+        if 0 in helper.seen:
+            helper.seen[0] = world.clock.ms
+        present.append(alice.rt["mask"] & 1)
+
+    world.run(13000, check=heard)
+    assert host.rt["mask"] & 2 == 0 and all(present), "the host expired the guest, the guest saw nothing"
+    assert alice.rt["player_revision"] == alice.rt["player_saved_revision"] + 1, "the answer is lost"
+    gaps = alice.rt["ev"]["gaps"]
+    world.net.partition(0, 1, False)
+    world.run(3000, check=heard)
+    assert all(present) and alice.rt["ev"]["gaps"] > gaps, "the guest noticed only that events are missing"
     alice.engine.ari["gold"] = 702
     run_until(world, lambda: core_file(host, ALICE)["data"]["gold"] == 702, 30000, "later play is stored")
     assert alice.rt["player_ready"] and alice.question() is None

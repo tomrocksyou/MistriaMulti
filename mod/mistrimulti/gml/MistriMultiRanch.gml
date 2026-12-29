@@ -1806,6 +1806,7 @@ function __mistrimulti_ranch_find_site(grid, x, y, bp) {
 }
 
 function __mistrimulti_ranch_ledger_add(rc, grid, rec, node) {
+    if (is_struct(node) && __mistrimulti_furn_farm_owned(node)) return;        // the farm sync keeps, repeats and removes it
     if (is_struct(node) && is_struct(node[$ "parent_grid"])) grid = node.parent_grid;      // a piece on a table: its table's grid
     if (array_length(rc.led) >= MISTRIMULTI_RANCH_LEDGER_MAX) array_delete(rc.led, 0, 1);
     array_push(rc.led, { rec: rec, node: node, grid: grid });
@@ -2003,7 +2004,8 @@ function __mistrimulti_ranch_place_local(rec) {
             if (node != undefined) {
                 node.infusion = rec.inf == "" ? undefined : rec.inf;
                 var home = is_struct(node[$ "parent_grid"]) ? node.parent_grid : grid;
-                array_push(rc.applied, { rec: rec, node: node, grid: home });
+                if (__mistrimulti_furn_farm_owned(node)) mistrimulti_farm_seen(rec.l, node.top_left_x, node.top_left_y);
+                else array_push(rc.applied, { rec: rec, node: node, grid: home });
                 ok = true;
                 __mistrimulti_photo_attach(rc, node, home, rec[$ "dk"]);
             } else {
@@ -2011,8 +2013,14 @@ function __mistrimulti_ranch_place_local(rec) {
                 var here = __mistrimulti_furn_nodes_at(grid, rec.x, rec.y);
                 for (var h = 0; h < array_length(here) && !ok; h++) {
                     ok = here[h].node.object_id == rec.o;
+                    if (ok && __mistrimulti_furn_farm_owned(here[h].node)) {
+                        here[h].node.infusion = rec.inf == "" ? undefined : rec.inf;       // the farm sync was faster: it sends none
+                        mistrimulti_farm_seen(rec.l, here[h].node.top_left_x, here[h].node.top_left_y);
+                    }
                     if (ok) __mistrimulti_photo_attach(rc, here[h].node, here[h].grid, rec[$ "dk"]);
                 }
+                // Something else is there: the farm sync brings a fence or sprinkler, it must not be put up again later here.
+                if (__mistrimulti_furn_farm_owned({ prototype: NODE_PROTOTYPES[rec.o] })) ok = true;
             }
         } else {
             ok = __mistrimulti_ranch_find_site(grid, rec.x, rec.y, rec.bp) != undefined;
@@ -2067,8 +2075,10 @@ function __mistrimulti_ranch_remove_local(rec) {
                 if (ni != undefined && grid.node_rug_id[ni] == rec[$ "o"] && grid.node_rug_parent[ni].top_left_x == rec.tx
                     && grid.node_rug_parent[ni].top_left_y == rec.ty) erase_rug_node(grid, ni);
             } else if (ni != undefined && grid.node_object_id[ni] == rec[$ "o"]) {
+                var farms = __mistrimulti_furn_farm_owned(grid.node_parent[ni]);
                 __mistrimulti_furn_empty_chests(grid.node_parent[ni]);
                 erase_object_node(grid, ni);
+                if (farms) mistrimulti_farm_seen(rec.l, rec.tx, rec.ty);
             }
         } else if (rec.k == "b" && __mistrimulti_ranch_int(rec[$ "bp"], 0, Blueprint.LEN - 1)) {
             // Only while the site is still a site: a finished building stands on the same cells.
@@ -2334,7 +2344,9 @@ function __mistrimulti_furn_empty_chests(node) {
     }
 }
 
-// Fences and sprinklers are the farm sync's (docs/SYNC-FARM.md).
+// Fences and sprinklers are the farm sync's (docs/SYNC-FARM.md): it tells the other games, repeats them and takes them away. Only
+// the placement itself comes through here (paid once, with the permission and the infusion); mistrimulti_farm_seen tells the
+// scanner of a guest that the copy is the host's.
 function __mistrimulti_furn_farm_owned(node) {
     return node.prototype[$ "fence"] == true || node.prototype[$ "sprinkler"] != undefined;
 }
@@ -2546,7 +2558,7 @@ function __mistrimulti_ranch_do_pick(rc, d, from, rid) {
     if (t == undefined || !t.furn || t.rug != (d.rg == 1) || t.node.object_id != d.o || t.node.top_left_x != d.tx || t.node.top_left_y != d.ty) {
         return __mistrimulti_ranch_no("gone");
     }
-    if (__mistrimulti_furn_farm_owned(t.node) || !array_contains(t.node.prototype.placeable_locations, grid.location_id)) return __mistrimulti_ranch_no("refused");
+    if ((!take_back && __mistrimulti_furn_farm_owned(t.node)) || !array_contains(t.node.prototype.placeable_locations, grid.location_id)) return __mistrimulti_ranch_no("refused");
     var layer = undefined;
     if (take_back) {
         // The piece alone; never what was put on it meanwhile (someone else's, and nothing is given for a take-back), nor one the
@@ -2595,7 +2607,7 @@ function __mistrimulti_ranch_do_pick(rc, d, from, rid) {
             if (__mistrimulti_furn_is_rug(node)) erase_rug_node(g, ni);
             else erase_object_node(g, ni);
             array_push(dels, rem);
-            __mistrimulti_ranch_gone_add(rc, rem);
+            if (!__mistrimulti_furn_farm_owned(node)) __mistrimulti_ranch_gone_add(rc, rem);
             if (item != undefined) array_push(items, item);
         }
     } catch (e) {

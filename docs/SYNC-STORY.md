@@ -10,7 +10,7 @@ Two things sit on top of that and are described in their own sections: [every pl
 step](#rewards-of-a-shared-step-for-the-players-who-did-not-do-it) (exactly once, also a player who was away), and [the spouse of
 any player lives at the farm](#spouses-of-other-players-live-at-the-farm) (in every game, also while that player is away).
 
-Nothing here has run in the real game. The GML ran against a stand-in game (see [Tests](#tests)). [What to check in the
+What has been seen in the real game is in the [real-game results](COVERAGE.md#real-game-results-december-2026-test-pass); the rest ran against a stand-in game only (see [Tests](#tests)). [What to check in the
 game](#assumptions-about-the-game-that-could-not-be-verified) and the [checklist](#in-game-checklist) list everything the stand-in
 cannot show, and [Known limitations](#known-limitations) is the honest list of what this does not do.
 

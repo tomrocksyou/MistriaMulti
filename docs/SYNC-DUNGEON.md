@@ -1,7 +1,8 @@
 # Mines sync: shared run and floors, monsters (health, movement, projectiles, children), rocks, chests and ladders
 
 `mod/mistrimulti/gml/MistriMultiDungeon.gml`, on the event layer (`docs/EVENT-LAYER.md`). Tests: `tests/test_dungeon.py`
-(about 20 s, no ports) and `tests/mutate_dungeon.py`. Nothing in this document has run in the real game yet; the logic and
+(about 20 s, no ports) and `tests/mutate_dungeon.py`. What was seen in the real game is in the
+[real-game results](COVERAGE.md#real-game-results-december-2026-test-pass); the logic and
 wiring are tested with the engine stubbed, and [Assumptions](#assumptions-about-the-game-to-verify) lists everything that
 still has to be checked there. The Farm package leaves the mines out on purpose (its location list skips
 `LocationId.Dungeon`); this file is the mines' counterpart. Containers already seeds treasure-chest and rock loot per

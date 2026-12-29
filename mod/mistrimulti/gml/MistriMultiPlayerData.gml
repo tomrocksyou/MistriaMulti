@@ -191,6 +191,7 @@ function mistrimulti_player_restore(data) {
     local_set_pronouns(ARI.pronouns);
     var fields = mistrimulti_player_stat_fields();
     for (var i = 0; i < array_length(fields); i++) ARI[$ fields[i]] = data.stats[$ fields[i]];
+    mistrimulti_player_show_gold();
     ARI.mana_current = int64(data.stats.mana_current);
     ARI.mana_max = int64(data.stats.mana_max);
     // The record has what an open menu holds (none was taken since): the menu must not give it back a second time.
@@ -254,6 +255,7 @@ function mistrimulti_player_fresh() {
         slot.add(string_to_item_id(armor[$ tags[i]]));
     }
     ARI.gold = 0;
+    mistrimulti_player_show_gold();
     ARI.renown = 0;
     ARI.essence = fiddle_get("misc/ari_stats/starting_essence");
     ARI.mana_max = fiddle_get("misc/ari_stats/base_mana");
@@ -319,6 +321,13 @@ function mistrimulti_player_store(uid, revision, data) {
         mmapi_warn_rate_limited("mistrimulti_player_save", "mistrimulti", r.player_error);
         return false;
     }
+}
+
+// The gold on screen is the HUD's own number, which only Ari.set_gold moves: without this a restored character saw the world
+// save's gold until the next sale. At once, without the coin sound: nothing was earned.
+function mistrimulti_player_show_gold() {
+    var hud = ANCHOR.get_menu(Menu.InfoHud);
+    if (hud != undefined) hud.gold_animator.set_gold(ARI.gold, true);
 }
 
 // Inventory.deserialize sets the slots without counting an update, so the toolbar (an InventorySubscriber that redraws on

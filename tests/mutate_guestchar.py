@@ -29,7 +29,7 @@ MUTATIONS = [
      ["test_new_game_into_a_world_with_a_character_asks"]),
     ("the guest never says it entered through New Game", S, '''
                 intent: r[$ "character_entry"] ?? "load", again:''', ''' again:''', ["test_new_game_into_a_world_with_a_character_asks"]),
-    ("New character restores the old record", S, "    } else if (data.keep == 1 && saved != undefined) {", "    } else if (saved != undefined) {",
+    ("New character restores the old record", S, "    } else if (data.keep == 1) {", "    } else if (saved != undefined) {",
      ["test_new_game_into_a_world_with_a_character_asks"]),
     ("the replaced records are not copied aside", S, "        mistrimulti_player_keep_replaced(data.uid);\n", "", ["test_new_game_into_a_world_with_a_character_asks"]),
     ("the new character gets the old progress", P, 'var replaced = core[$ "replaced"] == true;', "var replaced = false;",
@@ -67,7 +67,8 @@ MUTATIONS = [
      ["test_brief_dropout_resumes_silently"]),
     ("an unacknowledged character upload is not sent again after a drop", S, "if (r.player_revision != r.player_saved_revision && !mistrimulti_event_send_blob(",
      "if (false && !mistrimulti_event_send_blob(", ["test_saving_goes_on_when_the_drop_hides_an_answer"]),
-    ("an unacknowledged progress upload is not sent again after a drop", P, "    if (r.progress_revision == r.progress_saved_revision) return true;\n    var sections", "    return true;\n    var sections",
+    ("an unacknowledged progress upload is not sent again after a drop", P,
+     "        return true;\n    }\n    if (r.progress_revision == r.progress_saved_revision) return true;", "        return true;\n    }\n    return true;",
      ["test_saving_goes_on_when_the_drop_hides_an_answer"]),
     ("a drop only the host noticed is ignored", S, "on_gap: mistrimulti_player_gap", "on_gap: undefined", ["test_drop_only_the_host_noticed"]),
     ("a lost first answer is not asked for again", S, "        r.player_again = true;\n", "", ["test_dropout_during_the_handshake"]),
@@ -83,9 +84,8 @@ MUTATIONS = [
      ["test_resume_checks_the_hosts_identity"]),
     ("a new host session asks a settled guest again", S, '            if (settled) r.character_entry = "load";\n', "",
      ["test_dropout_then_host_restart_does_not_ask_again", "test_guest_loses_the_host_for_a_moment"]),
-    ("a short loss of the host asks about the character again", S, ' || r.player_signature != "";', ";",
-     ["test_guest_loses_the_host_for_a_moment"]),
-    ("a lost answer to 'New character' is never asked for again", S, 'if (r[$ "character_phase"] == "keep" || r[$ "character_phase"] == "edit") {', 'if (r[$ "character_phase"] == "keep") {',
+    ("a lost answer to 'New character' is never asked for again", S, 'if (r[$ "character_phase"] == "ask") return true;',
+     'if (r[$ "character_phase"] == "ask" || r[$ "character_phase"] == "edit") return true;',
      ["test_new_character_answer_survives_a_drop"]),
     ("the new events are not registered", S, '    mistrimulti_event_register("profile_choice", plain);\n', "", ["test_wiring"]),
     # The choice between a player's characters in a world, and the Load Game list (MistriMultiCharPicker.gml).
@@ -129,6 +129,23 @@ MUTATIONS = [
 ]
 
 originals = {}
+# After a drop two paths repair what was lost, each on its own: the guest resumes by itself (mistrimulti_player_resume), and the
+# host tells it to ask again (profile_resync). A mutation of one is only noticed while the other is switched off.
+# A host that remembers the drop also answers a repeated request that does not say "again": HOST_FORGETS switches that off as
+# well as the profile_resync that depends on it.
+NO_RESYNC = (S, 'mistrimulti_event_emit("profile_resync", { peer_epoch: session.epoch }, slot);', "")
+NO_RESUME = (S, 'if (r[$ "player_resume"] == true && !mistrimulti_player_resume()) return;', "if (false) return;")
+HOST_FORGETS = (S, "    if (!joined) {\n        session.dropped = stream;", "    if (false) {\n        session.dropped = stream;")
+ALONE = {
+    'the same host session never resumes after a drop': NO_RESYNC,
+    'an unacknowledged character upload is not sent again after a drop': NO_RESYNC,
+    'an unacknowledged progress upload is not sent again after a drop': NO_RESYNC,
+    'a drop only the host noticed is ignored': NO_RESYNC,
+    'a lost first answer is not asked for again': HOST_FORGETS,
+    'a lost progress answer is not asked for again': HOST_FORGETS,
+    "a lost answer to 'New character' is never asked for again": NO_RESUME,
+}
+
 bad = 0
 try:
     for name, which, old, new, tests in MUTATIONS:
@@ -139,9 +156,26 @@ try:
             print("MISSING PATTERN:", name)
             bad += 1
             continue
-        path.write_text(text.replace(old, new, 1))
+        if name not in ALONE:
+            path.write_text(text.replace(old, new, 1))
+        else:
+            other, a, b = ALONE[name]
+            side = ROOT / "mod/mistrimulti/gml" / other
+            originals.setdefault(side, side.read_text())
+            now = side.read_text()
+            assert a in now, (name, a)
+            side.write_text(now.replace(a, b, 1))
+            # The other path alone switched off must pass, or the mutation itself was not what the test noticed.
+            if subprocess.run([sys.executable, "test_guestchar.py"] + tests, cwd=ROOT / "tests", capture_output=True, timeout=900).returncode:
+                print("FAILS WITHOUT THE MUTATION:", name, flush=True)
+                bad += 1
+            now = path.read_text()
+            assert old in now, (name, old)
+            path.write_text(now.replace(old, new, 1))
         out = subprocess.run([sys.executable, "test_guestchar.py"] + tests, cwd=ROOT / "tests", capture_output=True, text=True, timeout=900)
         path.write_text(text)
+        if name in ALONE:
+            side.write_text(originals[side])
         caught = out.returncode != 0
         print(("caught " if caught else "NOT CAUGHT ") + name, flush=True)
         bad += 0 if caught else 1

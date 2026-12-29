@@ -3,8 +3,8 @@
 Furniture, rugs, things standing on tables, wall pieces, floors, wallpapers and blueprints are shared the Coral Island way: the
 host's world is the one world, every change goes through the host exactly once, and the host decides who may change it. The
 code is the "furniture" section of `mod/mistrimulti/gml/MistriMultiRanch.gml` (the placement part was already there,
-`docs/SYNC-RANCH.md`), the world option lives in `MistriMultiHearts.gml` with the other world options. **It has never run in the
-real game**; the logic is tested with the engine faked (`tests/test_furniture.py`). What only the game can confirm is listed below.
+`docs/SYNC-RANCH.md`), the world option lives in `MistriMultiHearts.gml` with the other world options. The logic
+is tested with the engine faked (`tests/test_furniture.py`); what was seen in the real game is in the [real-game results](COVERAGE.md#real-game-results-december-2026-test-pass).
 
 ## Audit (before this change)
 
@@ -22,7 +22,7 @@ What the game does, and what the mod did with it. Game files are the decompiled 
 | Floors, wallpapers | `DECOR.apply_flooring` / `apply_wallpaper` | paid request, world record | none |
 | Blueprints (new buildings) | `use_item.gml:126-139` | paid request; the host finishes buildings | none |
 | Chests | `GridUtils.gml:287-321`: erasing a chest drops its contents | a guest's pick-up dropped its replica contents as private items | refused for guests while not empty (below) |
-| Fences, sprinklers | furniture, but the farm sync owns them (`docs/SYNC-FARM.md`) | a guest's pick-up is a reported edit | **not changed**: two guests picking the same fence can both get it |
+| Fences, sprinklers | furniture, but the farm sync owns them (`docs/SYNC-FARM.md`): no entry in the furniture ledger, and a shared one is never handed to a guest as if it were its own (fixed in 0.4.25) | a guest's pick-up is a reported edit | **not changed**: two guests picking the same fence can both get it |
 | Date photos | `use_item.gml:122` copies the photo into the node | placement records carry no photo | a guest could not put one up, saw no picture in the host's and could not pick one up; now shared with the picture ("Date photos" below) |
 | Who may build | | nobody could be stopped | new world option |
 

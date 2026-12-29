@@ -298,6 +298,11 @@ def restorable(it, st):
     it.builtins["T2R"]["write"] = lambda k, v: None
     it.builtins.update({"player_animation_assets_deserialize": lambda look: GStruct(), "build_obj_ari_par_from": lambda p: None,
                         "local_set_pronouns": lambda p: None, "HashSetFromArray": lambda a: hash_set(a), "int64": lambda v: v})
+    # InfoHudMenu.gml: the gold on screen is the animator's own number; set_gold(value, true) shows it at once.
+    st.hud_gold = 0
+    animator = GStruct(set_gold=lambda v, instant=False: setattr(st, "hud_gold", v if instant else st.hud_gold))
+    it.builtins["Menu"] = GStruct(InfoHud="InfoHud")
+    it.builtins["ANCHOR"]["get_menu"] = lambda m: GStruct(gold_animator=animator) if st.hud_gold is not None else None
     it.load("function mistrimulti_hearts_shared() { return false; } function mistrimulti_progress_core_ready() {}", "restore stub")
 
 
@@ -325,6 +330,23 @@ def test_restore_while_a_menu_holds_items():
         if not basket:
             assert menu["left"]["is_empty"]() is False, "a chest's own contents are not touched"
     print("PASS: a record restored while a menu holds items neither loses nor duplicates them")
+
+
+def test_restored_gold_is_on_screen():
+    """A guest who rejoins and picks a character gets that character's gold: the number on screen is the HUD's own and has
+    to follow (29 Dec, real game: 13137 in the purse, 10337 on screen, until the next sale)."""
+    it, st = holding_game()
+    restorable(it, st)
+    for field in it.call("mistrimulti_player_stat_fields"):
+        it.builtins["ARI"][field] = 10
+    record = json.loads(checkpoints(it, st)[0])
+    record["stats"]["gold"] = 13137
+    it.builtins["ARI"]["gold"] = st.hud_gold = 10337
+    assert it.call("mistrimulti_player_restore", gml.from_json(record)) is True
+    assert it.builtins["ARI"]["gold"] == 13137 and st.hud_gold == 13137, st.hud_gold
+    st.hud_gold = None   # no HUD at that moment (a menu or a scene without it): nothing to show it on
+    assert it.call("mistrimulti_player_restore", gml.from_json(record)) is True
+    print("PASS: a restored character's gold is also what the screen shows")
 
 
 def test_seal_tablet_offering_slots_hold_items():
@@ -497,6 +519,7 @@ if __name__ == "__main__":
     test_no_record_while_a_donation_is_unanswered()
     test_no_record_while_a_seal_offer_is_unanswered()
     test_restore_while_a_menu_holds_items()
+    test_restored_gold_is_on_screen()
     test_seal_tablet_offering_slots_hold_items()
     test_restore_on_a_later_day_is_rested()
     test_later_day_rest_is_the_games_night()

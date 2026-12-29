@@ -1728,6 +1728,28 @@ def test_guest_load_skips_the_hosts_wedding_photo():
     print("PASS: a guest loading the save of the morning after the host's wedding is not given the host's wedding photo")
 
 
+def test_guest_load_skips_the_hosts_knock_out():
+    """Seen in the real game on 0.4.25: after a day the host ended knocked out in the mines, everybody who joined read "After
+    returning home from the Clinic, I overslept...". The player file of the end-of-day autosave holds the host's
+    end_of_day_status in its stats (Ari.gml serialize_stats), and wake_up_sequence (AriUtils.gml) shows its text, takes a quarter of the health and stamina
+    and jumps the clock to 10:00. How the host's day ended is the host's own: a guest loads without it."""
+    FILESYSTEMS.clear(); ENGINES.clear()
+    for mode, status in (("join", None), ("host", "died")):
+        node = ProgressNode(5, "epoch0005", World(1, {}).clock, lambda *a: None)
+        node.rt["mode"] = mode
+        path = "C:/saves/game-777-autosave.sav"
+        player = {"name": "Host", "stats": {"end_of_day_status": "died", "health_current": 0}, "gold": 9}
+        loader = GStruct(save_path=path, vault_id=3, cannot_be_ran=False)
+        loader["load_file"] = lambda name: gml.from_json(json.loads(json.dumps(player)))
+        node.interp.builtins["Game"] = GStruct(unique_identifier=777, load_state=GStruct(loader=loader))
+        node.call("mistrimulti_progress_game_loaded", node.data({"save_path": path}))
+        got = loader["load_file"]("player")
+        got_status = got["stats"].get("end_of_day_status")     # ARI.deserialize_stats(files.player.stats), LoadGame.gml
+        assert (got_status == "died") is (status == "died"), (mode, got_status)
+        assert got["name"] == "Host" and got["gold"] == 9 and node.warnings == [], node.warnings[:3]
+    print("PASS: a guest loading the save after the host was knocked out does not wake up as the one who overslept")
+
+
 def test_guest_load_skips_the_hosts_wedding_photo_at_the_next_wake_up():
     """The wedding scene notes the photo in ARI.quest_artifacts (Mist.gml, scene "wedding": wedding_photo_index) and the game
     hands it over at the NEXT wake_up_sequence (AriUtils.gml: try_take, the photo item and its popup). The host's day ends after
@@ -1828,6 +1850,7 @@ def main():
     test_guest_load_skips_the_hosts_wedding()
     test_guest_load_skips_the_hosts_wedding_photo()
     test_guest_load_skips_the_hosts_wedding_photo_at_the_next_wake_up()
+    test_guest_load_skips_the_hosts_knock_out()
     test_festival_date_partner_is_for_its_day()
     print("ALL PASS")
 

@@ -370,6 +370,16 @@ function mistrimulti_farm_refresh(ls, ni) {
     return node;
 }
 
+// The furniture sync (MistriMultiRanch.gml) wrote or took away a fence or sprinkler at (x, y) of a location as the host said: the
+// scanner takes it as seen. Otherwise a guest reported it as put up by its own hand, the host's tile was already taken (by that
+// very fence), and the guest was given "back" a fence it had not spent on it: a free fence at every placement.
+function mistrimulti_farm_seen(ref, x, y) {
+    if (!mistrimulti_farm_ok(mistrimulti_farm_state())) return;
+    var ls = mistrimulti_farm_loc(ref);
+    var ni = ls == undefined ? undefined : mistrimulti_farm_cell(ls, x, y);
+    if (ni != undefined) mistrimulti_farm_refresh(ls, ni);
+}
+
 // A guest's own change that the scanner has not reached yet is reported before the host's state replaces it
 // (otherwise two players planting the same tile at once would leave the loser without a refund).
 function mistrimulti_farm_note_local(ls, ni) {

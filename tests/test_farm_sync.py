@@ -1082,6 +1082,37 @@ def test_fence_on_a_taken_tile():
     print("PASS: a guest's fence on a tile the host has already taken is refused and given back; the host's node stays")
 
 
+def test_shared_fence_is_not_the_guests_own():
+    """A guest's fence is placed and paid through the host (MistriMultiRanch.gml), whose answer writes it into every guest's
+    game. The guests' scanners took it for one put up by hand and reported it, the host's tile was taken by that very fence,
+    and the "refused" fence came back: a free fence for every guest at each placement (29 Dec, real game)."""
+    world = setup_world(50, jitter=20)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    world.run(5000)
+    place(world.games[1], 13, 10)
+    world.run(1000)
+    host.engine.put(0, "fence", 14, 10, cardinal_index=0)
+    for g in (g1, g2):
+        node = g.engine.put(0, "fence", 14, 10, cardinal_index=0)
+        g.call("mistrimulti_farm_seen", 0, node["top_left_x"], node["top_left_y"])
+    world.run(6000)
+    for who, g in (("host", host), ("guest 1", g1), ("guest 2", g2)):
+        assert g.engine.at(0, 14, 10)["object_id"] == OBJ_ID["fence"], who
+        assert g.engine.inventory.get("fence_item", 0) == 0, (who, "was given a fence for the shared one", g.engine.inventory)
+    # Taken back by the host (the item had left the bag): the guests' copies go without a report of a pick-up.
+    host.engine.remove(0, 14, 10)
+    for g in (g1, g2):
+        g.engine.remove(0, 14, 10)
+        g.call("mistrimulti_farm_seen", 0, 14, 10)
+    host.engine.put(0, "stone", 14, 10, hitpoints=6)
+    world.run(6000)
+    assert_same(world, "after the shared fence")
+    g1.call("mistrimulti_farm_seen", 99, 14, 10)      # a place that is not known here, or outside of it: nothing happens
+    g1.call("mistrimulti_farm_seen", 0, -1, 4000)
+    assert_clean(world)
+    print("PASS: a fence the host's answer put into a guest's world is not reported as the guest's own (no fence for free)")
+
+
 def test_pick_up_and_leave():
     """A guest's pick-up of a fence and cut of a weed are reported by its scanner some time after they happened (a slow pass,
     a full event queue). A player who picks up a fence by the door and walks straight out is in another room by the time the
@@ -1585,6 +1616,7 @@ if __name__ == "__main__":
     test_hit_shake()
     test_guest_edits()
     test_fence_on_a_taken_tile()
+    test_shared_fence_is_not_the_guests_own()
     test_pick_up_and_leave()
     test_conflicts()
     test_rejoin_and_gap()

@@ -1054,6 +1054,55 @@ def test_item_gone_before_the_placement_answer():
     print("PASS: an item that left the bag before the host's yes is taken out of the world again, nothing given for it")
 
 
+def fenced_world(seed):
+    """The lamp stands in for a fence: a piece the farm sync owns. seen: what each game told its farm scanner."""
+    world = make_world(seed)
+    seen = {}
+    for slot, game in world.games.items():
+        game.node.fake.node_protos()[O_LAMP]["fence"] = True
+        seen[slot] = []
+        game.node.interp.builtins["mistrimulti_farm_seen"] = lambda l, x, y, s=slot: seen[s].append((l, x, y))
+    stand(world, FARM)
+    settle(world, 3000)
+    return world, seen
+
+
+def test_fence_belongs_to_the_farm_sync():
+    """A fence or sprinkler is placed and paid here (once, with its infusion and the permission), but it is the farm sync's
+    (docs/SYNC-FARM.md): the guests' scanners are told of each copy, and neither the ledger nor the removals keep it, which
+    would put it up or take it away again behind the farm sync's back."""
+    world, seen = fenced_world(207)
+    host, g1, g2 = fakes(world)
+    n0, n1 = world.games[0].node, world.games[1].node
+    ranch = lambda node: node.rt["ranch"]
+    hold(g1, ITEM_LAMP, 1)
+    assert use_item(n1, ITEM_LAMP, 10, 10) is False
+    settle(world, 5000)
+    assert [obj(f, 10, 10, FARM) for f in (host, g1, g2)] == [O_LAMP] * 3 and g1.items.get(ITEM_LAMP, 0) == 0
+    assert seen == {0: [], 1: [(FARM, 10, 10)], 2: [(FARM, 10, 10)]}, seen
+    assert not list(ranch(n0)["led"]) and not list(ranch(n1)["applied"]), "the ledger holds a fence"
+    # The host's own: it reaches the guests with its infusion, also where the farm sync was faster.
+    early = g2.grids[FARM].write_node(14, 10, O_LAMP, 0)
+    host_place(world, ITEM_LAMP, 14, 10, location=FARM).infusion = "glow"
+    settle(world, 5000)
+    assert [obj(f, 14, 10, FARM) for f in (g1, g2)] == [O_LAMP] * 2 and seen[1][-1] == seen[2][-1] == (FARM, 14, 10)
+    assert early.infusion == "glow" and not list(ranch(n0)["led"])
+    # Another thing stands there in a guest's game: the farm sync settles it, nothing is tried again later.
+    g2.grids[FARM].write_node(18, 10, O_CHAIR, 0)
+    host_place(world, ITEM_LAMP, 18, 10, location=FARM)
+    settle(world, 3000)
+    assert not list(ranch(world.games[2].node)["retry"])
+    # The item left the bag before the answer: taken out of the world again, and no removal is kept for later joiners.
+    hold(g1, ITEM_LAMP, 1)
+    assert use_item(n1, ITEM_LAMP, 22, 10) is False
+    g1.items[ITEM_LAMP] = 0
+    settle(world, 8000)
+    assert [obj(f, 22, 10, FARM) for f in (host, g1, g2)] == [None] * 3 and g1.items.get(ITEM_LAMP, 0) == 0
+    assert seen[1].count((FARM, 22, 10)) == 2 and not list(ranch(n0)["gone"])
+    assert_clean(world)
+    print("PASS: a fence is placed and paid once through the host, and is the farm sync's from then on")
+
+
 def test_item_gone_before_a_placement_on_a_table_or_rug():
     # The same for a vase put on a table (the host's write_node puts it in the table's child grid) and for a rug laid under a chair
     # that covers its corner. The take-back named the placement cell, which a swing would aim at the table, or at the chair on
