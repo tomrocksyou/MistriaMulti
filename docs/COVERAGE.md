@@ -124,6 +124,13 @@ Verified:
   * Shift+F6 as in the table above.
   * Mines: both games on floor 9, a chest opened by both at once paid once. The guest's connection was cut for 30 s on floor 1 while the
     host mined on: back in the same run, the host's rocks gone, nothing doubled. Both knocked out at once: both woke the next day.
+* Bad network, 29 Dec (0.4.25): PC as host, laptop as guest through `tools/netmuddle`, four bots alongside for ten minutes (609 of 609
+  requests answered). Five rounds of both players petting, earning gold and placing and taking each other's fences at the same moment:
+  2% loss and 125 ms; 15% loss and 250 ms; a cut of 14 s; a cut of 40 s; five cuts of 3 s. After each round gold, animals, bags
+  and farm were equal and nothing was lost or doubled. The night with all six asleep and a cut of 8 s as the day ended: same morning
+  in both games. Mines: a cut of 30 s while both broke rocks, back in the same run with the same rocks. No errors in either log.
+  Seen: the end-of-day summary of a player who was away for days showed 40 renown too many (see
+  [SYNC-RENOWN](SYNC-RENOWN.md#known-limitations)); the rank itself was right.
 * Bugs seen that night and fixed in 0.4.25:
   * Each fence placed by anyone was given back to the guest (3 fences became 5). `test_shared_fence_is_not_the_guests_own`,
     `test_fence_belongs_to_the_farm_sync`. Seen working afterwards.
@@ -174,5 +181,5 @@ Still to test in the real game: everything marked "pending" above, in particular
 
 * the shipping bin sale at the host's end of day (an item is in the bin);
 * gifts, villager talk compared on both games;
-* the laptop guest through `tools/netmuddle` with a WAN profile, and a soak of an hour or more with the laptop and bots;
+* a soak of an hour or more with the laptop and bots;
 * one try of each system the mod does not share (fishing, bugs, cooking, crafting, mail, mount, shovel, map).

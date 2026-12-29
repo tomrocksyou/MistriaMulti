@@ -128,6 +128,9 @@ answered yet`, so its own gain is never delivered back to it as a carrier.
   host sends its date with every total to tell the two apart. If the host's sale was smaller than the guest's copy, the guest is
   ahead by the difference until the total passes it. While the host is lost the copy is still dropped, and the reward can come a
   day late. Checked in the real game on 29 Dec.
+- **The summary of a player who was away can show too much.** The catch-up entry holds the whole gap to the shared total, and the copies
+  of story quests the player catches up on are listed beside it, although the total already holds them. Only the number shown is too
+  high (seen on 29 Dec: 100 shown, 60 applied); a "Level Up" shown too early is possible but was not seen.
 - **A request lost with a host restart is dropped**: the guest keeps what it applied and is ahead of the pool until it passes.
 - **Negative deltas** (another mod) lower the pool and the player who got them; others are not taken back.
 - The pool of a guest that joins a world before `renown_state` arrives (about a second) is unknown: nothing is done until then.
