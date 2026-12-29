@@ -128,6 +128,7 @@ function __mistrimulti_ranch_reset(rc) {
     rc.deferred = {};         // guest: building records for buildings that do not exist yet
     rc.held = [];             // guest: host records and put-backs waiting for the daycare menu to close { k, d, s }
     rc.releasing = false;
+    rc.turned = {};           // guest: "move:<animal>" -> the place the host refused it while the daycare menu here was open
     rc.retry = [];            // guest: structures that could not be placed yet
     rc.applied = [];          // guest: placements applied for the current host session { rec, node, grid }
     rc.use = undefined;       // the item being used this frame
@@ -1095,6 +1096,8 @@ function __mistrimulti_ranch_do_collect(rc, d, from) {
 // or undefined when the layer cannot take it now (the caller tries again later).
 function __mistrimulti_ranch_ask(rc, key, data, extra) {
     if (key != "" && struct_exists(rc.inflight, key)) return "";
+    // Refused, and the put-back waits for the open daycare menu: asking for the same place again would be refused again at once.
+    if (data.a == "move" && rc.turned[$ key] == data.b) return "";
     var rid = mistrimulti_event_request("ranch_act", data);
     if (rid == undefined) return undefined;
     extra.a = data.a;
@@ -3327,6 +3330,7 @@ function __mistrimulti_ranch_hold(rc, kind, data) {
 // not (the new one sends everything again).
 function __mistrimulti_ranch_release(rc) {
     if (array_length(rc.held) == 0 || __mistrimulti_ranch_dc_menu_open()) return;
+    rc.turned = {};
     var held = rc.held;
     rc.held = [];
     rc.releasing = true;
@@ -3525,11 +3529,15 @@ function __mistrimulti_ranch_move_answer(rc, p, result) {
     var k = rc.known[$ string(p.d.i)];
     if (result[$ "ok"] == true) {
         if (is_struct(k)) k.b = p.d.b;
+        struct_remove(rc.turned, p.key);
         return true;
     }
     if (result[$ "why"] == "not_in_world") return true;      // asked again (redo)
     var a = find_animal(p.d.i, true);
-    if (a != undefined && !__mistrimulti_ranch_hold(rc, "settle", a.idx)) __mistrimulti_ranch_settle(rc, a);
+    if (a != undefined) {
+        if (__mistrimulti_ranch_hold(rc, "settle", a.idx)) rc.turned[$ p.key] = p.d.b;
+        else __mistrimulti_ranch_settle(rc, a);
+    }
     var text = __mistrimulti_ranch_why(result[$ "why"]);
     if (text != "") __mistrimulti_ranch_say(text);
     mistrimulti_event_emit("ranch_resync", {}, 0);

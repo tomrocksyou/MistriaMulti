@@ -460,6 +460,9 @@ function mistrimulti_requests_take_reply(from, result, ctx) {
         if (q == undefined || q == "" || b.pending[$ q] != ctx.id) return true;
         struct_remove(b.pending, q);
         if (result[$ "ok"] != true) __mistrimulti_rb_give_back(b, q);
+        // Settled: while the board menu stays open the list it showed is kept, and the request must not be claimed again from it.
+        var at = __mistrimulti_rb_index(b.shown, q);
+        if (at >= 0) array_delete(b.shown, at, 1);
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_requests", "mistrimulti", "A request board claim could not be settled: " + string(e));
     }

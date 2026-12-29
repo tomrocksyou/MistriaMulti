@@ -13,6 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 RB = ROOT / "mod/mistrimulti/gml/MistriMultiRequests.gml"
 
 MUTATIONS = [
+    ("an open board claims again after every answer", "        if (at >= 0) array_delete(b.shown, at, 1);\n", "", ["test_open_board_claims_once"]),
     ("the rebuild keeps requests players hold", "        if (held[$ q] == true || __mistrimulti_rb_index(out, q) >= 0",
      "        if (__mistrimulti_rb_index(out, q) >= 0", ["test_one_board_for_everyone", "test_accept_takes_it_off_every_board_and_pays_once",
                                                        "test_guest_drops_with_a_request"]),

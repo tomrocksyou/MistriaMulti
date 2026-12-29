@@ -16,6 +16,11 @@ D = "MistriMultiPlayerData.gml"
 P = "MistriMultiProgress.gml"
 
 MUTATIONS = [
+    ("a host that comes back does not take the message away", G, "        else mistrimulti_guestsave_host_back(g);\n", "", ["test_host_comes_back_under_the_message"]),
+    ("the message goes although the player already left", G, 'if (g.reason != "lost" || g.exiting || g.popup', 'if (g.reason != "lost" || g.popup', ["test_host_comes_back_under_the_message"]),
+    ("the message goes for a host that started again", G, 'if (mistrimulti_guestsave_host_state(g) != "ok") return;', 'if (mistrimulti_guestsave_host_state(g) == "lost") return;', ["test_host_comes_back_under_the_message"]),
+    ("after the host came back the guest stays half gone", G, "    if (!popup.close_requested) popup.close();\n    g.leaving = false;", "    if (!popup.close_requested) popup.close();", ["test_host_comes_back_under_the_message"]),
+    ("the guest's own standstill counts as silence", G, "now - g.checked_at > MISTRIMULTI_GUESTSAVE_STALL)", "false)", ["test_own_stall_is_not_the_hosts_silence"]),
     ("a guest may save", G, '''        mistrimulti_guestsave_blocked();
         return true;''', '''        mistrimulti_guestsave_blocked();
         return false;''', ["test_guest_save_is_vetoed", "test_wiring"]),

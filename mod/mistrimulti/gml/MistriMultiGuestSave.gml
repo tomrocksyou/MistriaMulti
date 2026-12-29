@@ -12,6 +12,7 @@
 #macro MISTRIMULTI_GUESTSAVE_GRACE_CLOSED 3000000
 #macro MISTRIMULTI_GUESTSAVE_GRACE_RESTART 2000000
 #macro MISTRIMULTI_GUESTSAVE_WARN 4000000
+#macro MISTRIMULTI_GUESTSAVE_STALL 3000000
 #macro MISTRIMULTI_GUESTSAVE_NOTICE_GAP 5000000
 #macro MISTRIMULTI_GUESTSAVE_RETRY_GAP 3000000
 #macro MISTRIMULTI_GUESTSAVE_RETRIES 10
@@ -28,6 +29,7 @@ function __mistrimulti_guestsave() {
         r.guestsave = {
             in_session: false, leaving: false, reason: "", blocked: 0, notified_at: -1,
             host_epoch: "", host_world: "", state: "ok", state_at: 0, warned: false,
+            checked_at: -1, popup: undefined, exiting: false,
             notice_due: -1, rewrites: 0,
             flush_pending: false, retries: 0, retry_at: 0, exported: "", exported_at: -1, export_now: false, export_error: "",
         };
@@ -182,6 +184,7 @@ function mistrimulti_guestsave_tick() {
             mistrimulti_guestsave_retry(g);
             mistrimulti_guestsave_export_tick(g);
         }
+        else mistrimulti_guestsave_host_back(g);
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_guestsave_tick", "mistrimulti", "Guest session check failed: " + string(e));
     }
@@ -199,22 +202,13 @@ function mistrimulti_guestsave_forget_departed() {
 
 // Guest: what is the host doing? ok | lost (no frames: closed, crashed or network down) | closed (its final frame) | restarted
 // (a new world session or another world). Each non-ok state is given a short grace period; then the guest is sent to the title.
+// A stall of this very computer (the game stood still between two looks) is not the host's silence and does not count.
 function mistrimulti_guestsave_watch_host(g) {
-    var r = __mistrimulti_runtime();
-    var host = r.peers[0];
-    var state = "lost";
-    if ((r.mask & 1) != 0 && is_struct(host) && is_string(host[$ "epoch"]) && is_string(host[$ "world"])) {
-        if (host.world == "") state = "closed";
-        else if (g.host_epoch == "") {
-            g.host_epoch = host.epoch;
-            g.host_world = host.world;
-            state = "ok";
-        } else state = (host.epoch == g.host_epoch && host.world == g.host_world) ? "ok" : "restarted";
-        // The host plays another world than the one this game downloaded (MistriMultiMenu.gml sets r.world_mismatch): never stay in it.
-        if (state != "closed" && r[$ "world_mismatch"] == true) state = "wrongworld";
-    }
+    var state = mistrimulti_guestsave_host_state(g);
     if (g.host_epoch == "") return;   // the host has never been seen in this session: the guest is simply waiting for it
     var now = get_timer();
+    if (g.checked_at >= 0 && now - g.checked_at > MISTRIMULTI_GUESTSAVE_STALL) g.state_at += now - g.checked_at;
+    g.checked_at = now;
     if (state != g.state) {
         g.state = state;
         g.state_at = now;
@@ -228,6 +222,41 @@ function mistrimulti_guestsave_watch_host(g) {
         g.warned = true;
         create_notification(ANCHOR.wrap_for_local("Connection to the host lost. Waiting for it to come back..."));
     }
+}
+
+// Guest: the message about a lost host is on screen and the player has not left yet. The same host in the same world is there
+// again (its computer or the network had only stood still): take the message away and play on. Everything the two games missed
+// is settled by the event layer and the snapshots, as after any outage.
+function mistrimulti_guestsave_host_back(g) {
+    if (g.reason != "lost" || g.exiting || g.popup == undefined) return;
+    if (mistrimulti_guestsave_host_state(g) != "ok") return;
+    var popup = g.popup;
+    g.popup = undefined;
+    if (!popup.close_requested) popup.close();
+    g.leaving = false;
+    g.reason = "";
+    g.state = "ok";
+    g.warned = false;
+    g.checked_at = -1;
+    mmapi_log_info("mistrimulti", "The host is back; playing on.");
+    create_notification(ANCHOR.wrap_for_local("The host is back."));
+}
+
+function mistrimulti_guestsave_host_state(g) {
+    var r = __mistrimulti_runtime();
+    var host = r.peers[0];
+    var state = "lost";
+    if ((r.mask & 1) != 0 && is_struct(host) && is_string(host[$ "epoch"]) && is_string(host[$ "world"])) {
+        if (host.world == "") state = "closed";
+        else if (g.host_epoch == "") {
+            g.host_epoch = host.epoch;
+            g.host_world = host.world;
+            state = "ok";
+        } else state = (host.epoch == g.host_epoch && host.world == g.host_world) ? "ok" : "restarted";
+        // The host plays another world than the one this game downloaded (MistriMultiMenu.gml sets r.world_mismatch): never stay in it.
+        if (state != "closed" && r[$ "world_mismatch"] == true) state = "wrongworld";
+    }
+    return state;
 }
 
 // Guest: a player returning through another slot while the host still counts the old one is refused ("already connected") until
@@ -258,6 +287,7 @@ function mistrimulti_guestsave_leave(reason) {
             reason == "lost" ? "mistrimulti/guest_lost_body" : (reason == "wrongworld" ? "mistrimulti/guest_wrong_body" : "mistrimulti/guest_closed_body"));
         popup.create_button("misc_local/return_to_main_menu", mistrimulti_guestsave_exit);
         popup.spawn();
+        g.popup = popup;
     } catch (e) {
         mmapi_log_error("mistrimulti", "Could not show the disconnect message: " + string(e));
         mistrimulti_guestsave_exit();
@@ -265,6 +295,7 @@ function mistrimulti_guestsave_leave(reason) {
 }
 
 function mistrimulti_guestsave_exit() {
+    __mistrimulti_guestsave().exiting = true;
     try { SCREEN_FADER.fade_out(FADE_SPEED_TRANSITION, mistrimulti_guestsave_exit_now); }
     catch (e) { mistrimulti_guestsave_exit_now(); }
 }

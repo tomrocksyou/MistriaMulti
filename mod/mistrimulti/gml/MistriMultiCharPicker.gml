@@ -270,11 +270,13 @@ function mistrimulti_charpicker_keep(epoch) {
 function mistrimulti_charpicker_ask(r, ask) {
     var list = r[$ "character_chars"] ?? [];
     var mcp = new MultipleChoicePopup(mistrimulti_menu_t("Your characters here"));
+    var labels = [];
     for (var i = 0; i < array_length(list); i++) {
-        mcp.option(mistrimulti_menu_t(mistrimulti_charpicker_label(list[i])), mistrimulti_character_chosen, [list[i].id == 0 ? 1 : 2, ask.epoch, list[i].id]);
+        array_push(labels, mistrimulti_charpicker_label(list[i]));
+        mcp.option(mistrimulti_menu_t(labels[i]), mistrimulti_character_chosen, [list[i].id == 0 ? 1 : 2, ask.epoch, list[i].id]);
     }
     mcp.option(mistrimulti_menu_t("New character"), mistrimulti_character_chosen, [0, ask.epoch, 0]);
-    mistrimulti_widen_choices(mcp);
+    mistrimulti_widen_choices(mcp, labels);
     ask.popup = mcp;
     ask.gone = 0;
     mistrimulti_character_log("asked which of the " + string(array_length(list)) + " characters to continue with, or a new one.");

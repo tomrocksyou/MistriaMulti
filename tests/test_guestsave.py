@@ -427,6 +427,67 @@ def test_short_outage_and_waiting_guest_stay():
     print("PASS: an outage shorter than the grace is survived; a guest that never saw its host keeps waiting")
 
 
+def test_host_comes_back_under_the_message():
+    """Seen in the real game on 29 Dec: the PC stood still for about a minute. The guest was told the host was gone; the connection
+    was back seconds later, but the message only offered the way to the title screen. Now the message goes and the game goes on."""
+    world, host, alice, record = host_gone_fixture(21)
+    world.net.partition(0, 1)
+    run_until(world, lambda: alice.popups, 45000, "the disconnect message")
+    world.run(20000)
+    assert len(alice.popups) == 1
+    world.net.partition(0, 1, False)
+    run_until(world, lambda: not alice.popups, 15000, "the message goes away")
+    world.run(3000)
+    g = alice.rt["guestsave"]
+    assert g["leaving"] is False and g["state"] == "ok" and alice.exits == [] and alice.fades == []
+    assert alice.notes[-1] == "The host is back." and alice.notes.count("The host is back.") == 1, alice.notes
+    # Everything goes on: the character still reaches the host, and a second, real loss is told again.
+    alice.engine.ari["gold"] = 777
+    world.run(40000)
+    assert core_file(host, ALICE)["data"]["gold"] == 777, core_file(host, ALICE)["data"]["gold"]
+    crash_game(world, 0)
+    run_until(world, lambda: alice.popups, 45000, "the second message")
+    tap_return(world, alice)
+    world.run(5000)
+    assert alice.exits == [1]
+    # The player pressed the button, or the host closed its world: coming back changes nothing any more.
+    world, host, alice, _ = host_gone_fixture(22)
+    world.net.partition(0, 1)
+    run_until(world, lambda: alice.popups, 45000, "the message")
+    popup_of(alice).tap("misc_local/return_to_main_menu")
+    world.net.partition(0, 1, False)
+    world.run(20000)
+    assert alice.rt["guestsave"]["leaving"] is True and "The host is back." not in alice.notes and len(alice.fades) == 1
+    world, host, alice, _ = host_gone_fixture(23)
+    world.net.partition(0, 1)
+    run_until(world, lambda: alice.popups, 45000, "the message")
+    restart(world, 0)
+    world.net.partition(0, 1, False)
+    world.run(20000)
+    assert len(alice.popups) == 1 and alice.rt["guestsave"]["leaving"] is True, "a host that started again is another session"
+    assert "The host is back." not in alice.notes, alice.notes
+    print("PASS: the host comes back while the guest reads the message: it goes away and both play on; not after leaving or a restart")
+
+
+def test_own_stall_is_not_the_hosts_silence():
+    """The guest's own computer stands still for a minute (sleep, a busy disk): when it goes on it waits for the host as if the
+    silence had just begun."""
+    world, host, alice, _ = host_gone_fixture(24)
+    world.net.partition(0, 1)
+    world.run(16000)                                      # expired by the helper; the 20 s of grace have begun
+    game = world.games.pop(1)                             # the guest's game does not run
+    world.run(60000)
+    world.games[1] = game
+    world.net.partition(0, 1, False)                      # and the host is reachable again
+    world.run(15000)
+    assert alice.popups == [] and alice.rt["guestsave"]["state"] == "ok" and alice.exits == [], alice.notes
+    assert "The host is back." not in alice.notes, "the message was never shown, not shown and taken away again"
+    # Without the host the message still comes, after the full grace.
+    world.net.partition(0, 1)
+    run_until(world, lambda: alice.popups, 45000, "the message")
+    print("PASS: a standstill of the guest's own computer does not count as the host's silence")
+
+
 def test_leave_is_safe():
     world, host, alice, _ = host_gone_fixture(12)
     alice.call("mistrimulti_guestsave_leave", "lost")
@@ -620,7 +681,7 @@ def test_refused_guest_is_told():
 TESTS = [test_guest_save_is_vetoed, test_save_attempt_sends_character, test_save_attempt_with_an_item_on_the_cursor, test_final_flush_on_quit_and_return, test_goodbye_frame,
          test_host_forgets_a_departed_guest, test_returning_through_another_slot_retries,
          test_host_crash_returns_guest_to_title, test_host_closes_or_restarts_the_world, test_wrong_world_is_left, test_wrong_world_gets_no_character, test_short_outage_and_waiting_guest_stay,
-         test_leave_is_safe, test_export_and_import, test_import_restores_the_whole_character, test_wiring,
+         test_host_comes_back_under_the_message, test_own_stall_is_not_the_hosts_silence, test_leave_is_safe, test_export_and_import, test_import_restores_the_whole_character, test_wiring,
          test_refused_guest_is_told]
 
 

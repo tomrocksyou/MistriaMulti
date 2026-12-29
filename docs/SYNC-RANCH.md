@@ -151,7 +151,8 @@ stops the game; put-in does `animal.stable.deregister(animal)`, which stops the 
 animal removed by mistake was then reported as sold, and the refusal took its price from the guest's gold. So while a guest has
 the menu open its game holds the host's barn and world records (and the put-back of a refused move) and applies them, in the
 order they came, once the menu has closed; the player's own moves in the menu are reported as usual and decided by the host
-like any other. A menu left open very long (400 held messages) asks for the host's whole state again instead.
+like any other. A move refused while the menu is open is reported and told once, not again for the same place until the menu has
+closed (0.4.24: with both menus open the guest asked about eight times a second). A menu left open very long (400 held messages) asks for the host's whole state again instead.
 
 ### Products
 

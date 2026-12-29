@@ -19,6 +19,7 @@ V = "MistriMultiSaveSpace.gml"
 K = "MistriMultiCharPicker.gml"
 
 MUTATIONS = [
+    ("the popup does not know how long its rows are", K, "mistrimulti_widen_choices(mcp, labels);", "mistrimulti_widen_choices(mcp);", ["test_picker_lists_own_characters"]),
     ("a record's names are ordered with the runtime's own < (0.4.18 to 0.4.20)", K, "mistrimulti_text_before(names[j], names[j - 1])", "names[j] < names[j - 1]",
      ["test_new_game_into_a_world_with_a_character_asks"]),
     ("the editor starts from the host's character", C, "preset = create_default_player_animation_assets();", "preset = ARI.animation_assets().clone();",

@@ -95,8 +95,18 @@ function mistrimulti_savespace_try_set(multiplayer) {
 }
 
 // The game's choice buttons are 97 px wide, too narrow for long labels (keep them under about 18 characters): use the popup's width.
-function mistrimulti_widen_choices(mcp) {
+// labels (optional): the longest of these texts decides how wide the popup gets (a character's row is longer than the game's 180 px).
+function mistrimulti_widen_choices(mcp, labels = undefined) {
     try {
+        if (is_array(labels)) {
+            var need = 0;
+            for (var j = 0; j < array_length(labels); j++) need = max(need, ANCHOR.width_for_text_container(labels[j], 18) + 16);
+            need = min(need, 380);
+            if (need > mcp.popup.backplate.get_width()) {
+                mcp.popup.backplate.set_width(need);
+                mcp.popup.header.set_width(need);
+            }
+        }
         var w = mcp.popup.backplate.get_width() - 16;
         if (!is_real(w) || w <= 97) return;
         for (var i = 0; i < mcp.buttons.count(); i++) mcp.buttons.get(i).set_width(w);

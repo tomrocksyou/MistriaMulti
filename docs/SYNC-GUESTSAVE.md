@@ -122,6 +122,16 @@ appears once. If the popup cannot be built the guest still goes to the title.
 and the settings (which the save space already redirects to the multiplayer folder). On the host, records are written as
 `.tmp` then rename, with a `.bak`, and a damaged record is refused and recovered, never replaced (`docs/SYNC-PROGRESS.md`).
 
+### A host that comes back (0.4.24)
+
+A computer can stand still for a minute (sleep, a very busy machine) and go on as if nothing had happened. Seen on 29 Dec: both
+games stopped for about a minute, the link was back seconds later, and the guest still had to leave.
+
+* While the `lost` message is on screen and its button has not been pressed, the guest keeps looking. When the same host session in the
+  same world is there again, the message is closed, "The host is back." is shown and the game goes on. Not after `closed`,
+  `restarted` or `wrongworld`, and not once the player pressed the button.
+* A standstill of the guest's own game (more than 3 s between two looks) does not count as the host's silence.
+
 ### What is lost
 
 | Event | Loss window |

@@ -15,6 +15,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiRanch.gml"
 
 MUTATIONS = [
+    ("a refused move is asked again and again while the menu is open",
+     """    if (data.a == "move" && rc.turned[$ key] == data.b) return "";\n""", "", ["test_both_menus_open_refused_once"]),
+    ("a refused place stays refused after the menu closed", "    rc.turned = {};\n    var held", "    var held", ["test_both_menus_open_refused_once"]),
     ("barn record leaves the guest's daycare animal alone",
      '''    if (a == undefined) a = __mistrimulti_ranch_dc_leave(rc, stable, rec.i);\n''', "",
      ["test_deposit_and_withdraw", "test_records_while_undecided"]),
@@ -28,14 +31,16 @@ MUTATIONS = [
     __mistrimulti_ranch_dc_take(a);''', ["test_refusals_leave_the_guest_as_it_was"]),
     ("an expecting animal accepted", '''        if (a.is_incubating) return __mistrimulti_ranch_no("pregnant");
         if (DAYCARE.count()''', '''        if (DAYCARE.count()''', ["test_refusals_leave_the_guest_as_it_was"]),
-    ("no undo on a refusal", '''    if (a != undefined && !__mistrimulti_ranch_hold(rc, "settle", a.idx)) __mistrimulti_ranch_settle(rc, a);
-    var text = __mistrimulti_ranch_why''', '''    var text = __mistrimulti_ranch_why''', ["test_refusals_leave_the_guest_as_it_was"]),
+    ("no undo on a refusal", '''        else __mistrimulti_ranch_settle(rc, a);
+    }
+    var text''', '''    }
+    var text''', ["test_refusals_leave_the_guest_as_it_was"]),
     ("the host's records applied under a guest's open daycare menu",
      '''    if (rc.releasing || (array_length(rc.held) == 0 && !__mistrimulti_ranch_dc_menu_open())) return false;''',
      '''    return false;''', ["test_list_changed_under_an_open_menu"]),
     ("a refused move put back under the open daycare menu",
-     '''    if (a != undefined && !__mistrimulti_ranch_hold(rc, "settle", a.idx)) __mistrimulti_ranch_settle(rc, a);''',
-     '''    if (a != undefined) __mistrimulti_ranch_settle(rc, a);''', ["test_list_changed_under_an_open_menu"]),
+     '''        if (__mistrimulti_ranch_hold(rc, "settle", a.idx)) rc.turned[$ p.key] = p.d.b;''',
+     '''        if (false) {}''', ["test_list_changed_under_an_open_menu"]),
     ("a host with its daycare menu open moves animals for guests",
      '''    if (here == d.b) return { ok: true };
     if (__mistrimulti_ranch_dc_menu_open()) return __mistrimulti_ranch_no("busy");''', '''    if (here == d.b) return { ok: true };''',

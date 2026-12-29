@@ -467,6 +467,27 @@ def test_accept_takes_it_off_every_board_and_pays_once():
     print("PASS: accepting takes the request off every board; the taker alone has it and is paid once; it never returns")
 
 
+def test_open_board_claims_once():
+    """Seen in the real game on 29 Dec: a guest accepted a request and left the board open. Its game claimed the same request again
+    after every answer, about 8 times a second, until the menu was closed."""
+    world = start_world(12, jitter=20)
+    host, g1 = (world.games[i].node for i in range(2))
+    q = takeable(world)[0]
+    g1.open_menu()
+    before = g1.call("mistrimulti_events_debug")["next"]
+    g1.accept(q)
+    settle(world, 10000)
+    sent = g1.call("mistrimulti_events_debug")["next"] - before
+    assert owners(world, q) == [1] and q not in host_board(world)
+    assert not g1.call("mistrimulti_requests_debug")["pending"], "the claim is settled although the board is still open"
+    assert sent <= 3, f"one claim is enough, {sent} events were sent"
+    g1.close_menu()
+    settle(world)
+    check(world, "closed")
+    clean(world, "open board")
+    print("PASS: a guest that leaves the board open after accepting claims the request once")
+
+
 def test_two_accept_at_once():
     for seed, faults, pair in ((3, dict(jitter=40), (1, 2)), (4, dict(loss=0.15, dup=0.15, jitter=60, latency=25), (0, 1)),
                                (5, dict(jitter=10), (2, 0)), (6, dict(loss=0.25, jitter=80, latency=40), (1, 2))):
@@ -850,7 +871,7 @@ def test_solo_game_is_left_alone():
     print("PASS: solo play: the day's pick is the game's own and the board hooks log nothing")
 
 
-TESTS = [test_one_board_for_everyone, test_accept_takes_it_off_every_board_and_pays_once, test_two_accept_at_once,
+TESTS = [test_one_board_for_everyone, test_accept_takes_it_off_every_board_and_pays_once, test_open_board_claims_once, test_two_accept_at_once,
          test_random_play_under_faults, test_guest_away_and_back, test_guest_drops_with_a_request, test_host_restart,
          test_stale_menu_never_breaks_the_list, test_crown_chain_for_the_world, test_story_quest_on_the_board, test_hostile_claims,
          test_claim_needs_the_bound_install, test_claim_in_another_players_name,

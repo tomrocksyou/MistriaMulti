@@ -497,6 +497,35 @@ def test_list_changed_under_an_open_menu():
     print("PASS: a list changed under an open daycare menu: the right animal moves, none is lost or sold, nobody pays")
 
 
+def test_both_menus_open_refused_once():
+    """Seen in the real game on 29 Dec: the host stood in its daycare menu (choosing a barn) when the guest, whose menu was open too,
+    put a cow in. The move was refused, the put-back waited for the guest's menu, and the guest's game asked again after every
+    answer: about eight requests and eight messages a second, for as long as both menus were open."""
+    world = make_world(75, guests=1, plan=PLAN, jitter=20)
+    host, g1 = fakes(world)
+    settle(world, 4000)
+    theirs, mine = open_menu(host), open_menu(g1)
+    g1.notes.clear()
+    menu_put_in(g1, g1.find_animal(1001))
+    before = world.games[1].node.call("mistrimulti_events_debug")["next"]
+    settle(world, 10000)
+    sent = world.games[1].node.call("mistrimulti_events_debug")["next"] - before
+    assert len([n for n in g1.notes if "using the daycare" in n]) == 1, (len(g1.notes), g1.notes[:3])
+    assert sent <= 12, f"{sent} events in 10 s"
+    assert places(host)[1001] == B11, places(host)
+    close_menu(g1, mine)
+    settle(world, 4000)
+    assert_same(world, "the cow is back in its barn")
+    close_menu(host, theirs)
+    settle(world, 4000)
+    deposit(g1, 1001)                                    # and now it goes through
+    settle(world, 4000)
+    assert places(host)[1001] == DC, places(host)
+    assert_same(world, "after both menus were closed")
+    assert_clean(world)
+    print("PASS: a move refused while both daycare menus are open is asked and told once, put back, and works afterwards")
+
+
 def test_records_while_undecided():
     # The host's records keep coming while a guest's move waits (here: in a cut connection). They must not undo the move on the
     # guest, which would then be reported back the other way once the host has said yes.

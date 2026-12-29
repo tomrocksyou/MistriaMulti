@@ -283,7 +283,8 @@ Unverified in the real game. A host and a Windows guest; read the guest's log (`
 1. Guest with one character in the world: New Game > Join > Keep mine: no second question, the character as it was.
 2. Make two more characters (Join > New character > Continue, twice). Join once more > Keep mine: a popup "Your characters here" with
    the current character first (marked "(now)"), the two earlier ones newest first, **New character** last. Check that the rows fit
-   on the screen, the text is not cut off and the buttons can be tapped (7 rows is the most it is built for).
+   on the screen, the text is not cut off and the buttons can be tapped (7 rows is the most it is built for). The popup is as wide as its longest row since 0.4.24
+   (seen on 29 Dec: the first row did not fit).
 3. Pick an earlier character: no editor; the guest has that name, look, inventory, gold and progress (recipes, mail). On the host
    `players/<id>.json` is that character and the one that was current is in `.h<N>.json`. Join again: the list shows the new order.
 4. Make seven characters in total: the host has five `.h<N>.json` and the first one made is no longer listed.

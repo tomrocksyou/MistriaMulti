@@ -132,7 +132,7 @@ class CharNode(P.ProgressNode):
             "string_upper": lambda s: s.upper(), "real": float, "date_current_datetime": lambda: 45000.5,
             "season_to_string": lambda i: ["spring", "summer", "fall", "winter"][int(i)], "get_seasons": lambda t: (int(t) // 28) % 4,
             "get_days": lambda t: int(t) % 28, "get_years": lambda t: int(t) // 112,
-            "mistrimulti_widen_choices": lambda mcp: self.widened.append(mcp),
+            "mistrimulti_widen_choices": lambda mcp, labels=None: self.widened.append(labels),
             "save_text_file": self.save_counted, "file_rename": self.rename_counted,
         })
         return b
@@ -657,7 +657,7 @@ def test_picker_lists_own_characters():
     assert labels[2].startswith("Alice the fi, ") and labels[2].endswith("g") and "Y1" in labels[2]
     assert len({labels[0], labels[1], labels[2]}) == 3
     assert all(len(label) <= 36 for label in labels), "rows stay short"
-    assert alice.widened, "the popup's buttons are widened like the other long lists"
+    assert list(alice.widened[-1]) == labels[:3], "the popup gets as wide as the longest of the rows"
     assert not any("Host" in label for label in labels), "only this player's characters"
     assert alice.rt["character_pending"] is True and alice.editors == []
     assert alice.log("choosing between 3 characters") and alice.log("asked which of the 3")

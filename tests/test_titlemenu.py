@@ -196,6 +196,28 @@ def test_popup_buttons_do_not_overlap():
     assert not log
 
 
+def test_choice_popup_is_as_wide_as_its_longest_row():
+    """29 Dec, real game: "Guest (now), Spring 17, Y1, 10337g" broke into two lines that hung out of its button."""
+    log = []
+    it = gml.Interpreter({"mmapi_warn_rate_limited": lambda k, m, t: log.append(t),
+                          "ANCHOR": S(width_for_text_container=lambda text, pad=8: 6 * len(text) + pad)})
+    it.load((GML / "MistriMultiSaveSpace.gml").read_text(encoding="utf-8"), "MistriMultiSaveSpace.gml")
+
+    def widened(*labels):
+        back, head, rows = Node(), Node(), [Node(), Node()]
+        back.s["width"] = head.s["width"] = 180           # the game's PopupMenu
+        mcp = S(popup=S(backplate=back.s, header=head.s), buttons=S(count=lambda: 2, get=lambda i: rows[int(i)].s))
+        it.call("mistrimulti_widen_choices", mcp, *labels)
+        assert head.s["width"] == back.s["width"] and rows[0].s["width"] == rows[1].s["width"] == back.s["width"] - 16
+        return back.s["width"]
+
+    long = "Guest (now), Spring 17, Y1, 10337g"
+    assert widened(GArray(["Bea", long])) - 16 >= 6 * len(long)
+    assert widened(GArray(["Bea"])) == 180 and widened() == 180, "short rows and the other lists keep the game's width"
+    assert widened(GArray(["x" * 200])) <= 400, "never wider than the screen"
+    assert not log, log
+
+
 def MenuList(items):
     return S(count=lambda: len(items), get=lambda i: items[int(i)])
 

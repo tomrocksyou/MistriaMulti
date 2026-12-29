@@ -401,7 +401,7 @@ class Popup:
     def __init__(self, node, title):
         self.node, self.title, self.buttons, self.open = node, title, [], False
         self.struct = gml.GStruct(create_button=self.create_button, spawn=self.spawn, close=self.close,
-                                  close_callback=None)
+                                  close_callback=None, close_requested=False)
 
     def create_button(self, label, callback=None, args=None):
         self.buttons.append((label, callback, args))
