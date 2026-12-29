@@ -1,4 +1,4 @@
-; manager for Linux and the Steam Deck
+; manager
 
 bits 64
 default rel

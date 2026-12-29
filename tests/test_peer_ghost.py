@@ -1,8 +1,3 @@
-"""Other players' characters (MistriMultiPeers.gml): odd animation numbers must not make the ghost restart its animation every frame,
-and the ghost plays its animation the way the other game plays it (standing still in a menu).
-
-    python3 tests/test_peer_ghost.py
-"""
 import json
 import re
 from pathlib import Path
@@ -13,11 +8,10 @@ from gml_subset import GArray, GStruct
 ROOT = Path(__file__).resolve().parent.parent
 SRC = (ROOT / "mod/mistrimulti/gml/MistriMultiPeers.gml").read_text(encoding="utf-8")
 FUNCS = SRC[SRC.index("function mistrimulti_hide_peer"):]
-MODIFIER, BASE = 7, 2   # animation 7 is a modifier (tool swing), 2 a base animation (walk)
+MODIFIER, BASE = 7, 2
 
 
 class Par:
-    """The game's PlayerAnimationRuntime, reduced to the slots: set_animation puts a modifier on the modifier slot."""
     def __init__(self):
         self.base, self.mod, self.cardinal, self.resets = 0, None, 0, 0
 
@@ -55,22 +49,19 @@ def test_odd_animation_numbers_do_not_restart_every_frame():
 
 
 def test_two_identical_swings_both_play():
-    """Two swings of the same tool one after the other: frames go out at 20 Hz and only the newest one is read, so the short
-    pause between the swings is usually never seen and both frames say "swing". The ghost must still play the second swing."""
     peer = GStruct(room="farm", x=1, y=1, c=0, ba=BASE, ma=MODIFIER, mn=1)
     interp, par = make(peer)
     interp.call("mistrimulti_update_peer", 0)
     swings = par.resets
-    interp.call("mistrimulti_update_peer", 0)                      # the same frame read again: nothing restarts
+    interp.call("mistrimulti_update_peer", 0)
     assert par.resets == swings, (par.resets, swings)
-    peer["mn"] = 2                                                  # the next frame: a new swing has started meanwhile
+    peer["mn"] = 2
     interp.call("mistrimulti_update_peer", 0)
     assert par.resets == swings + 1 and par.mod == MODIFIER, ("the second swing was not played", vars(par))
     print("PASS: a second identical swing restarts the ghost's swing")
 
 
 def test_swing_counter_of_the_local_player():
-    """The sending side counts the swings it sees at the game's frame rate (a pause of one frame is enough)."""
     src = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="utf-8")
     start = src.index("function mistrimulti_local_modifier")
     end = src.index("function mistrimulti_swing_watch")
@@ -88,13 +79,12 @@ def test_swing_counter_of_the_local_player():
     print("PASS: the local player's swings are counted at the frame rate")
 
 
-FRAME = 0.016666667     # the game's FRAME_TIME: one step of an animation at the normal speed
-SPRITES = {"spr_ui_item_crop_turnip": 101, "spr_seed_bag": 102, "obj_ari": 3,      # what try_string_to_asset finds
+FRAME = 0.016666667
+SPRITES = {"spr_ui_item_crop_turnip": 101, "spr_seed_bag": 102, "obj_ari": 3,
            "spr_horse_run_base": 201, "spr_horse_run_top": 202, "spr_horse_saddle": 203, "spr_horse_lut": 204, "spr_horse_shadow": 205}
 
 
 class Renderable(GStruct):
-    """What create_renderable gives an object: one sprite drawn at its own place and depth (obj_ari's mount layers)."""
     def __init__(self, animation=None):
         super().__init__(animation=animation, animation_frame=0, speed=1.0, x=0, y=0, x_scale=1, depth=0, depth_sub_offset=0, alpha=1.0,
                          draw_kind="normal", lut=None, teleported=0)
@@ -105,7 +95,6 @@ BOOT = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="ut
 
 
 class FullPar:
-    """The game's PlayerAnimationRuntime as the ghost uses it (PlayerAnimationRuntime.gml): t is how far its animation went."""
     def __init__(self):
         self.base, self.mod, self.t, self.hold, self.held = 0, None, 0.0, False, None
         self.s = GStruct(cardinal=0, alpha=1.0, base_animation=lambda: self.base, set_cardinal=self.set_cardinal,
@@ -130,7 +119,6 @@ class FullPar:
 
 
 def make_ghost(peer):
-    """The ghost object as the game makes it (its create event), shown for `peer`, and a function that runs its step event."""
     events = {}
     warnings = []
     par = FullPar()
@@ -165,16 +153,12 @@ def make_ghost(peer):
 
 
 def test_ghost_of_a_player_in_a_menu_stands_still():
-    """A player who opens a pausing menu (inventory, map) or whose window loses focus while walking: the game stops that
-    character's animation where it is (obj_ari step_begin: par_anim_spd * !non_cutscene_pause(); the step returns before the
-    player's state machine runs), so it stays on one frame of the walk. The other players must not see it walk on the spot.
-    The same for a tool charge and the fishing windup (par_anim_spd 0)."""
     peer = GStruct(room="farm", x=1, y=1, c=0, ba=BASE, ma=-1, fz=1)
     interp, ghost, par, step = make_ghost(peer)
     interp.call("mistrimulti_update_peer", 0)
     for _ in range(30): step()
     assert par.base == BASE and par.t == 0, ("the ghost walks on the spot while its player is in a menu", par.base, par.t)
-    peer["fz"] = 0                                                  # the menu closed: the walk goes on
+    peer["fz"] = 0
     interp.call("mistrimulti_update_peer", 0)
     for _ in range(30): step()
     assert abs(par.t - 30 * FRAME) < 1e-9, par.t
@@ -182,7 +166,6 @@ def test_ghost_of_a_player_in_a_menu_stands_still():
 
 
 def local_pose(state):
-    """mistrimulti_local_pose (MistriMultiBoot.gml) with the game state in `state`, and the local character it reads."""
     body = ""
     for name in ("mistrimulti_local_pose", "mistrimulti_sprite_name"):
         part = BOOT[BOOT.index("function " + name + "("):]
@@ -198,7 +181,6 @@ def local_pose(state):
 
 
 def test_local_pose_sends_a_standing_animation():
-    """What this game sends about its own character: fz 1 exactly when the game stops its animation."""
     state = {"pause": False, "textbox": None}
     interp, ari = local_pose(state)
     cases = ((False, None, FRAME, 0), (True, None, FRAME, 1), (True, GStruct(), FRAME, 0), (False, None, 0, 1))
@@ -212,10 +194,6 @@ def test_local_pose_sends_a_standing_animation():
 
 
 def test_ghost_holds_the_last_frame_like_its_player():
-    """Casting the rod and waiting for a bite, fainting (2 am, no health), a charged hoe, the celebration before a teleport: the game
-    keeps the character on the last frame of the animation (set_base_hold_on_last_frame: FishingState.Cast, AnimateAndThen with
-    hold_animation_forever, the ChargeHoe tool) until the state ends (set_base_loop). The ghost must hold it as well instead of
-    casting the rod, or fainting, over and over."""
     peer = GStruct(room="farm", x=1, y=1, c=0, ba=BASE, ma=-1, bh=1)
     interp, ghost, par, step = make_ghost(peer)
     interp.call("mistrimulti_update_peer", 0)
@@ -238,10 +216,6 @@ def test_local_pose_sends_a_held_animation():
 
 
 def test_ghost_holds_what_its_player_holds():
-    """An item with hold_over_head selected (a crop, a fish), the seed bag while sowing, bait before a throw, an item a cutscene
-    hands over: the game shows it in the character's hands (par.set_held_sprite, drawn in the HeldItem slot: Ari.gml
-    check_for_held_items, AriFsm.gml Sow and Fishing, Std.gml ari_hold_item). The ghost raises its arms (the Pickup modifier)
-    but its hands stayed empty."""
     held = GArray(["spr_ui_item_crop_turnip", 0, 8, 16, 8, 0])
     peer = GStruct(room="farm", x=1, y=1, c=0, ba=BASE, ma=MODIFIER, hs=held)
     interp, ghost, par, step = make_ghost(peer)
@@ -250,10 +224,9 @@ def test_ghost_holds_what_its_player_holds():
     peer["hs"] = GArray(["spr_seed_bag", 2, 4, 6, 10, 1])
     interp.call("mistrimulti_update_peer", 0)
     assert par.held == (102, 2, 4, 6, 10, True), par.held
-    del peer["hs"]                                                  # put away
+    del peer["hs"]
     interp.call("mistrimulti_update_peer", 0)
     assert par.held is None, par.held
-    # Only the game's own sprites, with sane numbers.
     for hostile in (GArray(["obj_ari", 0, 0, 0, 0, 0]), GArray(["spr_missing", 0, 0, 0, 0, 0]), GArray(["spr_seed_bag", 0, 0]),
                     GArray(["spr_seed_bag", "x", 0, 0, 0, 0]), GArray(["spr_seed_bag", 0, 1e9, 0, 0, 0]), "spr_seed_bag",
                     GArray(["spr_" + "x" * 80, 0, 0, 0, 0, 0])):
@@ -273,7 +246,7 @@ def test_local_pose_sends_what_the_player_holds():
     ari["par"]["held_sprite"] = GStruct(sprite_index=101, image_index=0, x_offset=8, flipped_x_offset=8, y_offset=16, flips=False)
     interp.call("mistrimulti_local_pose", ari, frame)
     assert list(frame["hs"]) == ["spr_ui_item_crop_turnip", 0, 8, 16, 8, 0], frame
-    ari["par"]["held_sprite"]["sprite_index"] = 7                  # not one of the game's named sprites: not sent
+    ari["par"]["held_sprite"]["sprite_index"] = 7
     frame = GStruct()
     interp.call("mistrimulti_local_pose", ari, frame)
     assert "hs" not in frame, frame
@@ -281,10 +254,6 @@ def test_local_pose_sends_what_the_player_holds():
 
 
 def test_ghost_rides_its_players_mount():
-    """A player on the horse (or the giant chicken): the game draws the mount in four layers around the rider (obj_ari
-    mount_per_frame: mount_main and mount_cosmetics behind, mount_top and mount_top_cosmetics in front, coloured by the variant's
-    LUT), raises the rider onto its back (par_offset + the animation's player_offsets) and gives it the mount's shadow. The ghost
-    played the riding animation on the ground with no mount under it."""
     mount = GArray(["spr_horse_run_base", "spr_horse_saddle", "spr_horse_run_top", "", "spr_horse_lut", 3, 2, "spr_horse_shadow", 2, -9])
     peer = GStruct(room="farm", x=100, y=50, z=0, c=3, ba=BASE, ma=-1, mt=mount)
     interp, ghost, par, step = make_ghost(peer)
@@ -295,17 +264,17 @@ def test_ghost_rides_its_players_mount():
     main, cosmetics, top, top_cosmetics = layers
     assert (main["animation"], cosmetics["animation"], top["animation"], top_cosmetics["animation"]) == (201, 203, 202, None)
     assert main["animation_frame"] == 2 and top["animation_frame"] == 2 and cosmetics["animation_frame"] == 2
-    assert all(l["speed"] == 0 for l in layers) and all(l["teleported"] == 1 for l in layers)   # the frames are the rider's game's
+    assert all(l["speed"] == 0 for l in layers) and all(l["teleported"] == 1 for l in layers)
     assert main["lut"] == 204 and main["draw_kind"] == ("animal", 0.25, 0.5, 3) and top["draw_kind"] == ("animal", 0.25, 0.5, 3)
     assert [l["depth_sub_offset"] for l in layers[:3]] == [65, 64, -64], [l["depth_sub_offset"] for l in layers]
-    assert all(l["x_scale"] == -1 for l in layers[:3])                         # facing west
+    assert all(l["x_scale"] == -1 for l in layers[:3])
     assert ghost["shadow"]["animation"] == 205
     assert (ghost["par_offset"]["x"], ghost["par_offset"]["y"]) == (-38, -79), ghost["par_offset"]
     peer["x"] = 110
     for _ in range(40): step()
     assert all(l["x"] == ghost["x"] and l["y"] == ghost["y"] and l["depth"] == ghost["depth"] for l in layers[:3]), \
         "the mount stays behind while its rider moves"
-    del peer["mt"]                                                  # got off
+    del peer["mt"]
     interp.call("mistrimulti_update_peer", 0)
     assert all(l["animation"] is None for l in layers), [l["animation"] for l in layers]
     assert ghost["shadow"]["animation"] == "spr_npc_shadow" and (ghost["par_offset"]["x"], ghost["par_offset"]["y"]) == (-40, -70)
@@ -338,10 +307,6 @@ def test_local_pose_sends_the_mount():
 
 
 def test_ghost_is_as_visible_as_its_player():
-    """The game does not always draw its player fully: blinking after a hit (obj_ari iframe_can_invisible: par.alpha from the
-    hurtbox's ibounds), gone in the teleport (ari_teleport_to_room: par.alpha 0), and not at all once its end of day began
-    (obj_ari draw returns while ARI.end_of_day_sequence: a player who fainted in the mines waits there for the others). The ghost
-    was always drawn fully, so a fainted player stayed in the mines in everyone else's game until the day ended."""
     peer = GStruct(room="farm", x=1, y=1, c=0, ba=BASE, ma=-1, al=0)
     interp, ghost, par, step = make_ghost(peer)
     interp.call("mistrimulti_update_peer", 0)
@@ -372,22 +337,14 @@ def test_local_pose_sends_how_visible_the_player_is():
         assert frame.get("al") == sent, (alpha, eod, frame)
     print("PASS: a game sends how visible its character is (al), nothing while it is drawn fully")
 def read_peers_source():
-    """mistrimulti_read_peers and the NaN check before it (MistriMultiBoot.gml)."""
     src = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="utf-8")
     start = src.index("function mistrimulti_nan")
     return src[start:src.index("\n}\n", src.index("function mistrimulti_read_peers")) + 3]
 
 
 def test_a_frame_never_names_the_character_instance_or_its_look():
-    """A player's frame is the other game's JSON, read from rx_<slot>.json. The character instance this game made for that player
-    (`ghost`) and the look learned from its validated "look" events are this game's own fields of the same struct: a frame that
-    carries them must not set them. Found by reading mistrimulti_read_peers: on a player's first frame (or a new epoch) the
-    frame's own fields were kept, so a hostile guest naming a number as its `ghost` had mistrimulti_hide_peer destroy that
-    instance (an instance id, or an object index: every instance of that object, the host's own player included), and a
-    malformed `look` made the game's player_animation_assets_deserialize throw inside the bridge tick, which then skipped
-    every later player, the event layer and every feature (each tick, with a new epoch in every frame)."""
     body = read_peers_source()
-    alive = {}                       # this game's instances: numbers (ids, object indexes) or the ghosts it made
+    alive = {}
     destroyed = []
     received = []
 
@@ -403,7 +360,7 @@ def test_a_frame_never_names_the_character_instance_or_its_look():
 
     def instance_create_depth(x, y, depth, kind):
         ghost = gml.GInstance(target_x=x, target_y=y, z=0, remote_modifier=-1, remote_swing=0, applied_look=GStruct(assets=GArray()),
-                        shadow=GStruct(x=x, y=y, depth=0, alpha=1.0, animation="spr_npc_shadow"))   # its create event's shadow
+                        shadow=GStruct(x=x, y=y, depth=0, alpha=1.0, animation="spr_npc_shadow"))
         ghost["par"] = GStruct(cardinal=0, base_animation=lambda: 0, set_cardinal=lambda c: None, set_animation=lambda a: None,
                                unset_all_modifiers=lambda: None, set_attachment=lambda a: None, remove_attachment=lambda: None,
                                remove_asset=lambda name: None)
@@ -411,7 +368,6 @@ def test_a_frame_never_names_the_character_instance_or_its_look():
         return ghost
 
     def deserialize(look):
-        """PlayerAnimationAssets.gml: the game reads `deserialize_struct.assets` (an error when it is missing) and each name."""
         assets = look.get("assets") if isinstance(look, dict) else None
         if not isinstance(assets, list):
             raise gml.GmlError("player_animation_assets_deserialize: variable assets not set before reading it")
@@ -431,7 +387,7 @@ def test_a_frame_never_names_the_character_instance_or_its_look():
     interp.load(body, "MistriMultiBoot.gml")
     interp.load(FUNCS, "MistriMultiPeers.gml")
     interp.globals["__mistrimulti_peer_object"] = "obj_mistrimulti_peer"
-    host_player, an_object = 100001, 7          # the host's own player instance; an object index (all its instances)
+    host_player, an_object = 100001, 7
     alive[key(host_player)] = "obj_ari"
     alive[key(an_object)] = "obj_npc"
     friend = {"v": 2, "id": 2, "epoch": "f1", "active": True, "room": "town:0", "x": 5, "y": 5, "c": 0, "ba": 0}
@@ -443,7 +399,6 @@ def test_a_frame_never_names_the_character_instance_or_its_look():
                                  "ba": 0, "ghost": named}
         interp.call("mistrimulti_read_peers")
     assert instance_exists(host_player) and instance_exists(an_object), ("a frame had instances destroyed", destroyed)
-    # A malformed look in every frame, with a new epoch each time, while that player stands in this game's room.
     received.clear()
     for n in range(5):
         frames["b/rx_1.json"] = {"v": 2, "id": 1, "epoch": "x%d" % n, "active": True, "room": "farm:0", "x": 5, "y": 5, "c": 0,
@@ -457,19 +412,12 @@ def test_a_frame_never_names_the_character_instance_or_its_look():
 
 
 def test_a_frame_with_a_number_that_is_not_a_number_is_ignored():
-    """JSON readers take NaN as a number (Python's does; GameMaker's json_parse is assumed to, as the json-c it is built on),
-    is_real is true for it and every comparison with it is false, so the frame checks written as "refuse when below or above"
-    (`p.c < 0 || p.c >= Cardinal.LEN`, `abs(p.x) > 100000`) let it through. Found by reading mistrimulti_read_peers: a guest
-    sending NaN as its base animation made mistrimulti_update_peer index the modifier table with it inside the bridge tick,
-    which then skipped every later player, the event layer and every feature (each tick, while it stood in this game's room);
-    NaN as its position became the position the host checks reach with, and the gift and drop pickup refuses only a player
-    "farther than" its reach, which NaN never is (it picked up drops anywhere in the room)."""
     body = read_peers_source()
     received = []
 
     def instance_create_depth(x, y, depth, kind):
         ghost = gml.GInstance(target_x=x, target_y=y, z=0, remote_modifier=-1, remote_swing=0,
-                        shadow=GStruct(x=x, y=y, depth=0, alpha=1.0, animation="spr_npc_shadow"))   # its create event's shadow
+                        shadow=GStruct(x=x, y=y, depth=0, alpha=1.0, animation="spr_npc_shadow"))
         ghost["par"] = GStruct(cardinal=0, base_animation=lambda: 0, set_cardinal=lambda c: None, set_animation=lambda a: None,
                                unset_all_modifiers=lambda: None, set_attachment=lambda a: None, remove_attachment=lambda: None)
         return ghost

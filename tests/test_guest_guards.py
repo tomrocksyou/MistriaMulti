@@ -1,14 +1,3 @@
-"""Guest refusals for three world actions that are not shared yet (MistriMultiRanch.gml, "guest refusals").
-
-    python3 tests/test_guest_guards.py
-
-The museum, seal tablets and fish trap are shared and their presses are left alone. The daycare is shared too
-(tests/test_daycare.py); its menu is closed on a guest only until the host's state has arrived. The real GML runs in
-tests/gml_subset.py against stand-ins for the parts of the game it
-touches (the interacting object, the daycare menu, notifications). Checks that a guest's press is dropped (input.take_press
-returns false) with a notification, that the daycare menu is closed before the host's state arrived, that nothing the guest holds is touched, and that the host,
-single player and every other interaction are left to the game (undefined).
-"""
 import pathlib
 import sys
 
@@ -64,12 +53,10 @@ def test_guest_is_refused():
     assert menu["closed"] == 1 and len(notes) == 1 and "Waiting" in notes[0], (menu["closed"], notes)
     interp.call("mistrimulti_guest_world_tick")
     assert menu["closed"] == 1 and len(notes) == 1, "closed twice"
-    # The museum, seal tablets and fish trap are shared (MistriMultiMuseum.gml, MistriMultiSeals.gml, MistriMultiFishTrap.gml).
     notes.clear()
     assert press(interp, MUSEUM, "misc_local/interact") is None and notes == []
     assert press(interp, SEAL, "misc_local/interact") is None and notes == []
     assert press(interp, TRAP, "misc_local/add_bait") is None and notes == []
-    # Once the host's state has arrived the daycare is shared: the menu stays open.
     interp.call("__mistrimulti_ranch")["synced"] = True
     menu = menu_stub()
     interp.call("mistrimulti_guest_world_menu_opened", GStruct(kind=MENU["Daycare"], menu=menu))
@@ -84,7 +71,6 @@ def test_other_interactions_untouched():
     assert press(interp, SEAL, "misc_local/inspect") is None
     assert press(interp, SEAL, "misc_local/interact") is None, "seal offerings are shared (MistriMultiSeals.gml)"
     assert press(interp, TRAP, "misc_local/interact") is None
-    # The fish trap is shared now (MistriMultiFishTrap.gml, tests/test_fishtrap.py): this guard leaves it alone.
     assert press(interp, TRAP, "misc_local/add_bait") is None and press(interp, TRAP, "misc_local/open") is None
     assert press(interp, OTHER, "misc_local/interact") is None
     assert press(interp, OTHER, "misc_local/add_bait") is None

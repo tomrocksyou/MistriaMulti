@@ -1,14 +1,3 @@
-"""Identity binding and abuse limits of the mod (MistriMultiTrust.gml) on the event layer, engine stubbed.
-
-    python3 tests/test_trust_gml.py
-
-MistriMultiTrust.gml, MistriMultiPlayerSync.gml, MistriMultiIdentity.gml, MistriMultiProgress.gml and the terrain feature
-run unmodified in tests/gml_subset.py over the simulated helpers and network (tests/event_sim.py). The stubs are the
-FeatureNode of test_event_features.py plus a fake file system and the helper's auth_<slot>.json verdicts: the helper's
-side (handshake, tags, deny list) is tested in tests/test_trust.py with the real assembly.
-
-Not provable here: how GameMaker reads files, the F7 / Shift+F7 hotkey chord, the notification popup.
-"""
 import json
 
 from event_sim import World
@@ -102,8 +91,7 @@ def test_first_use_binds():
     assert guest.calls == [("fresh",)] and guest.errors() == "", guest.errors()
     assert host.trust()["bound"][uid]["fp"] == FP_A
     text = host.interp.call("mistrimulti_trust_status_text")
-    assert "Friend1 " + FP_A[:8] in text, text          # F8 shows each guest with the code to put in deny.txt
-    # the same install, new session (re-entering the world): still admitted, nothing to approve
+    assert "Friend1 " + FP_A[:8] in text, text
     guest.interp.call("mistrimulti_player_reset_session")
     guest.calls.clear()
     assert request(guest, uid)
@@ -121,7 +109,6 @@ def test_claim_by_another_install():
     assert request(guest, uid)
     world.run(3000)
     host.store[uid] = {"revision": 1, "data": profile}
-    # the friend leaves; someone else claims the same id (a Steam id is only a claim)
     guest.interp.call("mistrimulti_events_reset")
     host.rt["player_sessions"][1] = None
     host.verdict(1, FP_A, state=0)
@@ -133,21 +120,17 @@ def test_claim_by_another_install():
     assert not any(c[0] == "restore" for c in other.calls), "the record must not be handed over"
     assert len(host.rt["trust"]["pending"]) == 1 and host.trust()["bound"][uid]["fp"] == FP_A
     assert any("approve" in n.lower() for n in host.notes), host.notes
-    # a second try neither duplicates the request nor leaks anything
     assert request(other, uid)
     world.run(2000)
     assert len(host.rt["trust"]["pending"]) == 1
-    # the record is not accepted from the claimant either: an upload for the uid is ignored
     other.rt["player_revision"] = 1
     other.interp.call("mistrimulti_player_send", "profile_update", 0, other.rt["epoch"], 1, other.data(dict(profile, inventory=["stolen"])))
     world.run(4000)
     assert host.store[uid]["data"]["inventory"] == ["sword"]
-    # the host approves (F7): the claimant now receives the record
     assert host.call("mistrimulti_trust_approve") is True
     world.run(6000)
     assert ("restore", profile) in other.calls, other.calls
     assert host.trust()["bound"][uid]["fp"] == FP_B
-    # the old install now needs approval to come back
     host.verdict(1, FP_A)
     guest.rt["epoch"] += "x"
     guest.interp.call("mistrimulti_player_reset_session")
@@ -208,7 +191,6 @@ def test_upload_requires_the_verified_install():
     guest.interp.call("mistrimulti_player_send", "profile_update", 0, guest.rt["epoch"], 1, guest.data(profile))
     world.run(5000)
     assert host.store[uid]["data"] == profile
-    # the slot changes hands underneath (the helper now reports another install): uploads are ignored
     host.verdict(1, FP_C, gen=2)
     guest.rt["player_revision"] = 2
     guest.interp.call("mistrimulti_player_send", "profile_update", 0, guest.rt["epoch"], 2, guest.data(dict(profile, inventory=["b"])))
@@ -222,7 +204,6 @@ def test_upload_requires_the_verified_install():
 
 
 def ask(node, uid):
-    """A new game session of the guest, entered through New Game: with a record on the host it is asked (profile_exists)."""
     node.interp.call("mistrimulti_player_reset_session")
     return node.call("mistrimulti_event_emit", "profile_request", {"world": "world_1", "uid": uid, "intent": "new"}, 0)
 
@@ -232,9 +213,6 @@ def choose(node, uid, keep, gen=0):
 
 
 def test_choice_requires_the_verified_install():
-    """The answer to "You have a character here" (profile_choice) counts only while the slot is still the install the identity is
-    bound to. A guest that vanished while asked (crash, network loss: no goodbye frame) leaves its session behind, and whoever takes
-    the slot after the helper expired it can claim the uid and epoch from earlier frames. The player's own answer still counts."""
     world = make_world(49)
     host, guest, other = (world.games[i].node for i in range(3))
     connected(world, host)
@@ -248,7 +226,6 @@ def test_choice_requires_the_verified_install():
     world.run(3000)
     session = host.rt["player_sessions"][1]
     assert session["asking"] is True and guest.rt["character_phase"] == "ask", (dict(session), guest.rt["character_phase"])
-    # Another install holds slot 1 now and answers with the vanished guest's uid and epoch: nothing is handed out or changed.
     host.verdict(1, FP_C, gen=2)
     for keep in (1, 2, 0):
         assert choose(guest, uid, keep, gen=1)
@@ -258,7 +235,6 @@ def test_choice_requires_the_verified_install():
     assert session["asking"] is True and not session["replaced"] and not session["swapped"], dict(session)
     assert host.store[uid] == {"revision": 1, "data": profile}
     assert not any("/history" in path or ".swap" in path for path in host.files), sorted(host.files)
-    # The player's own install (the slot reports it again): its answer is honoured, keep and start over alike.
     host.verdict(1, FP_A, gen=3)
     assert choose(guest, uid, 1)
     world.run(3000)
@@ -274,9 +250,6 @@ def test_choice_requires_the_verified_install():
 
 
 def test_a_crashed_player_comes_back_through_another_slot():
-    """A guest's game vanished (crash, network loss: no goodbye frame), so its record session stays with slot 1. After the helper
-    expired the slot, a newcomer took it and has no record session of its own yet (its identity waits for the host's approval). The
-    player who crashed comes back through slot 3: the session of slot 1's previous player is not "already connected"."""
     world = make_world(50)
     host, guest, other = (world.games[i].node for i in range(3))
     connected(world, host)
@@ -285,14 +258,12 @@ def test_a_crashed_player_comes_back_through_another_slot():
     assert request(guest, uid)
     world.run(3000)
     host.store[uid] = {"revision": 1, "data": profile}
-    # The game and its helper vanish without a word; the host's helper expires the silent slot after 10 s.
     world.games.pop(1)
     world.net.helpers[1].alive = False
     del world.net.helpers[1]
     world.run(12000)
     host.verdict(1, FP_A, state=0)
     assert host.rt["player_sessions"][1]["uid"] == uid and (host.rt["mask"] & 2) == 0
-    # A newcomer takes slot 1 with an identity that has a record made before bindings: it waits for the host's approval (F7).
     game = world.start(1, TrustNode)
     game.feature = NamedDriver(game)
     newcomer = game.node
@@ -304,7 +275,6 @@ def test_a_crashed_player_comes_back_through_another_slot():
     world.run(3000)
     assert "approval" in newcomer.errors() and (host.rt["mask"] & 2) != 0, newcomer.errors()
     assert host.rt["player_sessions"][1]["uid"] == uid, "the crashed player's session is still there"
-    # The player who crashed is back, through slot 3, on its own install.
     game = world.start(3, TrustNode)
     game.feature = NamedDriver(game)
     back = game.node
@@ -319,8 +289,6 @@ def test_a_crashed_player_comes_back_through_another_slot():
 
 
 def test_snapshot_uid_is_only_a_claim():
-    """r.trust_bound is what the feature handlers (request board, seal offers, museum and fish trap parcels, gifts) ask before
-    they act for the uid in a guest's snapshot: true only for the uid the slot's verified install is bound to."""
     world = make_world(47)
     host, guest, other = (world.games[i].node for i in range(3))
     connected(world, host)
@@ -335,7 +303,7 @@ def test_snapshot_uid_is_only_a_claim():
     assert check(2, uid) is False, "slot 2's install may act as the player bound to slot 1's install"
     assert check(1, host.rt["uid"]) is False, "a guest may act as the host"
     assert check(1, "local:" + "9" * 32) is False, "a uid nobody bound"
-    host.verdict(1, FP_C, gen=2)                                     # the slot changed hands
+    host.verdict(1, FP_C, gen=2)
     assert check(1, uid) is False
     print("PASS: the uid in a guest's snapshot counts only for the install it is bound to")
 
@@ -345,12 +313,10 @@ def test_unverified_and_limits_on_identities():
     host, guest, other = (world.games[i].node for i in range(3))
     world.run(4000)
     uid = guest.rt["uid"]
-    # no verdict from the helper (it has not authenticated this slot): nothing is handed out
     request(guest, uid)
     world.run(3000)
     assert "not verified" in guest.errors() and not host.rt["trust"]["bound"], guest.errors()
     host.verdict(1, FP_A)
-    # one install may hold at most four identities, and bindings are bounded
     for n in range(4):
         fake = "local:" + f"{n + 100:032x}"
         verdict = host.interp.call("mistrimulti_trust_admit", 1, fake, "x", None)
@@ -397,8 +363,6 @@ def test_rate_limits():
     for node in (host, guest, other):
         node.call("mistrimulti_event_register", "flood", handlers)
     world.run(500)
-    # a guest sends 400 requests at once: the host handles them at its own pace, none is lost or applied twice,
-    # and the other guest's single request is not held up behind them
     for n in range(400):
         assert guest.call("mistrimulti_event_request", "flood", {"n": n}) is not None or n >= 64
     sent = guest.call("mistrimulti_events_debug")["requests"]
@@ -410,7 +374,6 @@ def test_rate_limits():
     world.run(15000)
     assert done[1] == sent and done[1] <= 64, (done, sent)
     assert host.rt["trust"]["failures"] >= 0
-    # a sustained flood is held to the rate: 200 per second offered, about 40 per second handled once the burst is spent
     done[1] = 0
     limit_hits = host.rt["trust"]["failures"]
     offered = 0
@@ -423,7 +386,6 @@ def test_rate_limits():
     assert host.rt["trust"]["failures"] > limit_hits, "the limiter must have refused some events"
     world.run(20000)
     assert done[1] == offered, (done[1], offered)
-    # new event streams (a guest that restarts its event layer over and over) are limited too
     peers = []
     host.call("mistrimulti_event_register", "watch", host.handlers(on_peer=lambda slot, joined, stream: peers.append((slot, joined))))
     world.run(1000)
@@ -467,18 +429,15 @@ def test_guest_pins_the_host():
     assert guest.interp.call("mistrimulti_trust_host_ok") is False and "changed" in guest.rt["trust"]["warning"]
     text = guest.interp.call("mistrimulti_trust_status_text")
     assert "changed" in text
-    # the player data tick refuses to send the request while the host is unverified
     guest.rt["world_key"] = ""
     assert guest.call("mistrimulti_trust_accept_host") is False
     guest.rt["world_key"] = "w1"
     assert guest.call("mistrimulti_trust_approve") is True
     assert guest.interp.call("mistrimulti_trust_host_ok") is True
     assert json.loads(guest.files["mod/known_hosts.json"])["hosts"]["w1"] == FP_B
-    # not authenticated yet
     guest.rt["trust"]["host_pin"] = ""
     guest.verdict(0, "", state=1)
     assert guest.interp.call("mistrimulti_trust_host_ok") is False
-    # reasons the helper gives are shown to the player
     for reason, word in ((1, "password"), (2, "banned"), (3, "slot"), (4, "delete trust_keys.txt"), (6, "needs a password")):
         guest.rt["trust"]["warning"] = ""
         guest.verdict(0, "", state=0, reject=reason)
@@ -487,7 +446,6 @@ def test_guest_pins_the_host():
 
 
 def junk(rng, depth=0):
-    """Any JSON value a hostile guest might put anywhere in a frame."""
     kind = rng.randrange(12 if depth < 3 else 8)
     if kind == 0:
         return None
@@ -532,7 +490,6 @@ def hostile_item(rng, seq):
 
 
 def test_hostile_frames():
-    """Nothing a guest puts in an event frame may raise out of the event layer or the trust code on the host."""
     import random
     rng = random.Random(77)
     world = make_world(51)
@@ -562,7 +519,6 @@ def test_hostile_frames():
         except Exception as error:
             errors += 1
             raise AssertionError(f"frame {n} raised {error!r}: {json.dumps(frame)[:400]}") from error
-    # the host still works afterwards: a normal guest request is answered and the trust rules still hold
     for slot in (1, 2):
         host.set_peer(slot, None)
     world.run(8000)

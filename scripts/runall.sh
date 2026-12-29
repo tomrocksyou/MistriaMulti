@@ -1,5 +1,4 @@
 #!/bin/sh
-# Runs the whole test matrix in a private network namespace: unshare -n sh scripts/runall.sh  (needs nasm, lld, llvm, wine64, xvfb)
 set -u
 cd "$(dirname "$0")/.."
 python3 - <<'PY'

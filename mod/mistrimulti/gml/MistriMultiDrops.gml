@@ -1,16 +1,4 @@
-// MistriaMulti world items: loose items on the ground (obj_item) as host-owned objects with ids, pickup claims that are
-// granted to exactly one player, direct gifts between players, and host-seeded loot rolls. Protocol, assumptions and the
-// in-game checklist: docs/SYNC-CONTAINERS.md. Chest contents are in MistriMultiContainers.gml.
-//
-// Every game has its own obj_item instances; they are puppets of one table that the host owns:
-//   table[id] = { id, loc, x, y, g: [[item, n], ...], by: slot that dropped it, f: uid it is meant for or "" }
-// A drop stays private to the game that made it for 2 seconds (the dropper has first pick, and most drops are collected by
-// then without any traffic). After that it is published: `item_drop` (request) makes the host create the entry and tell
-// everybody, and the other games spawn a matching instance. Picking up is a claim: the game's own pickup is cancelled at the
-// last moment (the same way it refuses a full inventory), `item_claim` (request) asks the host, the host removes the entry
-// and the answer is broadcast, so exactly one player receives the items and every other instance disappears. The host keeps
-// each guest's grants for a while: a guest whose answer expired asks `item_claim { w: claim id }` and gets that grant once.
-// Kinds: item_drop, item_claim (requests); item_snap (host event to one guest), item_day (host event to everybody).
+// Items on the ground
 
 #macro MISTRIMULTI_DR_TABLE 256
 #macro MISTRIMULTI_DR_GROUPS 6
@@ -22,8 +10,6 @@
 #macro MISTRIMULTI_DR_RETRY_TICKS 120
 #macro MISTRIMULTI_DR_REACH 200
 #macro MISTRIMULTI_DR_GIVE_REACH 96
-// Grants the host keeps per player for claims whose answers may expire: a guest has at most 64 requests unanswered
-// (MISTRIMULTI_EV_PENDING_LIMIT), so those claims are among its newest 64 grants.
 #macro MISTRIMULTI_DR_PARCELS 64
 
 function mistrimulti_drops_register_events() {
@@ -35,9 +21,8 @@ function mistrimulti_drops_register_events() {
     mistrimulti_event_register("item_day", { on_event: mistrimulti_drops_day_event, on_peer: mistrimulti_drops_peer });
 }
 
-// ---- state ---------------------------------------------------------------------------------------------
+// State
 
-// Per world session. recs: instance -> what this game knows about it; bound: entry id -> instance.
 function __mistrimulti_dr() {
     var r = __mistrimulti_runtime();
     var dr = r[$ "dr"];
@@ -50,10 +35,6 @@ function __mistrimulti_dr() {
     return dr;
 }
 
-// The place this game is in, or -1 when items are not shared here (no world, or the mines, whose floors differ per player).
-// A place is a LocationId, or the name of a building's inside ("b72_52", MistriMultiBuildings.gml): the insides of barns,
-// coops and greenhouses are numbered by each game itself. Found in the game: products dropped in a barn and anything a player
-// put down there stayed on that player's screen only, because insides were not shared at all.
 function __mistrimulti_dr_room() {
     if (!instance_exists(obj_ari) || GRID == undefined || ARI == undefined || CURRENT_LOCATION_ID == LocationId.Dungeon) return -1;
     if (GRID.dyn_index == undefined) return CURRENT_LOCATION_ID;
@@ -69,21 +50,17 @@ function __mistrimulti_dr_same(a, b) {
     return is_string(a) == is_string(b) && a == b;
 }
 
-// The game's grid of a place, or undefined.
 function __mistrimulti_dr_grid(loc) {
     if (is_string(loc)) return mistrimulti_grid_by_ref(loc);
     return is_real(loc) && loc >= 0 && loc < LocationId.LEN ? GRIDS[loc] : undefined;
 }
 
-// Every obj_item instance of this room.
 function __mistrimulti_dr_instances() {
     var list = [];
     with (obj_item) array_push(list, id);
     return list;
 }
 
-// items: the instance's own list, which the game stores by reference when it keeps the item as a lost item of the room
-// (see __mistrimulti_dr_unlost); loc: the shared location it lies in, or -1.
 function __mistrimulti_dr_track(dr, inst, state) {
     var rec = { inst: inst, state: state, wid: 0, born: __mistrimulti_runtime().ticks, rid: "", claim: "", retry: 0, origin: true,
         items: inst.items, loc: __mistrimulti_dr_room(), gone: false };
@@ -91,14 +68,11 @@ function __mistrimulti_dr_track(dr, inst, state) {
     return rec;
 }
 
-// The instance is gone without a pickup: the player left the room, and the game kept it as a lost item of that room, which
-// it would create again as a new item when someone comes back. A shared item lives in the table (it comes back as a puppet),
-// so that stored copy is taken out again. Private items keep the game's own behaviour.
 function __mistrimulti_dr_untrack(dr, rec) {
     if (rec.wid != 0 && dr.bound[$ string(rec.wid)] == rec.inst) struct_remove(dr.bound, string(rec.wid));
     struct_remove(dr.recs, string(rec.inst));
     if (rec.wid != 0) __mistrimulti_dr_unlost(rec);
-    else if (rec.state == "pub") rec.gone = true;      // its entry is on the way: decided when the host answers
+    else if (rec.state == "pub") rec.gone = true;
 }
 
 function __mistrimulti_dr_unlost(rec) {
@@ -115,9 +89,8 @@ function __mistrimulti_dr_unlost(rec) {
     }
 }
 
-// ---- entries ----------------------------------------------------------------------------------------------
+// Entries
 
-// An entry from the network (or built from a local instance) -> the normalised entry, or undefined when anything is wrong.
 function __mistrimulti_dr_entry(e) {
     if (!is_struct(e) || !is_real(e[$ "id"]) || e.id != floor(e.id) || e.id < 1) return undefined;
     var loc = e[$ "loc"];
@@ -146,7 +119,6 @@ function __mistrimulti_dr_entry(e) {
         by: is_real(by) && by >= 0 && by < 8 ? by : 0, f: is_string(f) && string_length(f) <= 80 ? f : "" };
 }
 
-// The units of an entry as live items (the game keeps one LiveItem per unit in an obj_item's list).
 function __mistrimulti_dr_units(e) {
     var units = [];
     for (var i = 0; i < array_length(e.g); i++) {
@@ -158,7 +130,6 @@ function __mistrimulti_dr_units(e) {
     return units;
 }
 
-// The groups of a local instance, or undefined when it cannot be shared.
 function __mistrimulti_dr_groups(inst) {
     var groups = [];
     var kind = -1;
@@ -186,7 +157,6 @@ function __mistrimulti_dr_put(dr, e) {
     dr.table[$ key] = e;
 }
 
-// Drop an entry: from the table, and its instance in this game (a mirror or the dropper's own).
 function __mistrimulti_dr_remove(dr, id) {
     var key = string(id);
     struct_remove(dr.table, key);
@@ -204,22 +174,19 @@ function __mistrimulti_dr_remove(dr, id) {
     if (instance_exists(inst)) instance_destroy(inst);
 }
 
-// A puppet instance of an entry, when this game is in its room and has none yet.
 function __mistrimulti_dr_spawn(dr, e) {
     if (!__mistrimulti_dr_same(__mistrimulti_dr_room(), e.loc)) return;
     var known = dr.bound[$ string(e.id)];
     if (known != undefined && instance_exists(known)) return;
     var units = __mistrimulti_dr_units(e);
     if (array_length(units) == 0) return;
-    // 1.0.9 asserts that an obj_item holds at most one stack (its own drops are split); a bigger entry can only come from an
-    // older game or a forged peer, and is not shown rather than stop the game.
     if (array_length(units) > units[0].prototype.max_stack) return;
     mistrimulti_trace("item", "spawn shared item " + string(e.id) + " at " + string(e.x) + "," + string(e.y) + " loc " + string(e.loc), 200);
     var inst = instance_create_layer(e.x, e.y, "Instances", obj_item);
     inst.setup(ListFromArray(units));
     inst.final_x = e.x;
     inst.final_y = e.y;
-    inst.v_counter = 60; // no bounce: it was lying there already
+    inst.v_counter = 60;
     inst.thrown_by_ari = false;
     var rec = __mistrimulti_dr_track(dr, inst, e.f != "" && e.f != __mistrimulti_runtime().uid ? "locked" : "shared");
     rec.wid = e.id;
@@ -227,8 +194,6 @@ function __mistrimulti_dr_spawn(dr, e) {
     dr.bound[$ string(e.id)] = inst;
 }
 
-// Forget everything shared: the host's table was replaced (restart) or a day passed. Instances that this game's player
-// dropped keep living as private items (and are published again) when `keep` is set.
 function __mistrimulti_dr_clear(dr, keep) {
     var names = struct_get_names(dr.recs);
     for (var i = 0; i < array_length(names); i++) {
@@ -242,7 +207,7 @@ function __mistrimulti_dr_clear(dr, keep) {
             rec.born = __mistrimulti_runtime().ticks;
         } else {
             if (instance_exists(rec.inst)) instance_destroy(rec.inst);
-            else __mistrimulti_dr_unlost(rec);      // gone with a room this game left: not a lost item of this game's
+            else __mistrimulti_dr_unlost(rec);
             struct_remove(dr.recs, names[i]);
         }
     }
@@ -254,8 +219,6 @@ function __mistrimulti_dr_clear(dr, keep) {
     dr.pending = 0;
 }
 
-// The same host sends its table again (this guest was out of reach): what it shares stays bound as it is. Only the entries
-// that are gone meanwhile (claimed, or a new day) go; making this game's drops private again would publish them twice.
 function __mistrimulti_dr_prune(dr, all) {
     var keep = {};
     for (var i = 0; i < array_length(all); i++) keep[$ string(all[i])] = true;
@@ -265,7 +228,7 @@ function __mistrimulti_dr_prune(dr, all) {
     }
 }
 
-// ---- publishing what this game dropped -------------------------------------------------------------------------
+// Publishing what this game dropped
 
 function __mistrimulti_dr_publish(dr, rec) {
     var inst = rec.inst;
@@ -277,8 +240,6 @@ function __mistrimulti_dr_publish(dr, rec) {
     var data = { loc: rec.loc, x: round(inst.x), y: round(inst.y), g: groups, f: "", inv: inst.thrown_by_ari == true };
     var rid = mistrimulti_event_request("item_drop", data);
     if (rid == undefined) return;
-    // A thrown item slides into a chest it touches as soon as that chest has room (obj_item.step): a shared item must not, the
-    // table would still hold it.
     inst.thrown_by_ari = false;
     rec.state = "pub";
     rec.rid = rid;
@@ -286,10 +247,6 @@ function __mistrimulti_dr_publish(dr, rec) {
     dr.pending++;
 }
 
-// A cutscene is playing in this game. Every player watches the story scenes themselves (docs/SYNC-STORY.md), so an item a
-// scene leaves on the ground (the axe of the tree scene) is made in each viewer's game: sharing it would give the world one
-// copy per viewer. Items that appear during a scene, or within a second after it (scenes drop at their clean-up), stay this
-// player's own, like the scene's other rewards.
 function __mistrimulti_dr_scene() {
     try { return MIST.is_running() == true; } catch (e) { return false; }
 }
@@ -312,14 +269,12 @@ function __mistrimulti_dr_scan(dr) {
             __mistrimulti_dr_publish(dr, rec);
         }
     }
-    // Instances that no longer exist (picked up, room left, destroyed by the game).
     var names = struct_get_names(dr.recs);
     for (var j = 0; j < array_length(names); j++) {
         if (alive[$ names[j]] == undefined) __mistrimulti_dr_untrack(dr, dr.recs[$ names[j]]);
     }
 }
 
-// Entering a room: puppets for every shared entry of it.
 function __mistrimulti_dr_enter(dr) {
     var room = __mistrimulti_dr_room();
     if (__mistrimulti_dr_same(room, dr.room)) return;
@@ -331,10 +286,8 @@ function __mistrimulti_dr_enter(dr) {
     }
 }
 
-// ---- picking up -----------------------------------------------------------------------------------------------
+// Picking up
 
-// Every frame: the moment the game starts to pick up a shared item, cancel it (the way it refuses a full inventory) and
-// ask the host. Private items are picked up by the game as usual.
 function mistrimulti_drops_frame() {
     var r = __mistrimulti_runtime();
     if (!r.enabled) return;
@@ -362,7 +315,6 @@ function mistrimulti_drops_frame() {
     }
 }
 
-// The items of a granted claim go to this game's player, the way the game's own pickup gives them.
 function __mistrimulti_dr_grant(groups) {
     if (!is_array(groups)) return;
     for (var i = 0; i < array_length(groups); i++) {
@@ -376,7 +328,6 @@ function __mistrimulti_dr_grant(groups) {
             if (live != undefined) ARI.give_item(live, n, true, true, true);
         }
     }
-    // A guest's record on the host already contains the items; the next checkpoint should say so too.
     var r = __mistrimulti_runtime();
     if (r.mode == "join") r.player_last_checkpoint = 0;
 }
@@ -391,7 +342,6 @@ function __mistrimulti_dr_location_ok(peer, loc) {
     return is_string(room) && string_copy(room, 1, string_length(prefix)) == prefix;
 }
 
-// Host only, once per request id. At most one player gets an entry.
 function mistrimulti_drops_claim_request(player, data, ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host" || !is_struct(data)) return { ok: false, why: "bad" };
@@ -407,7 +357,7 @@ function mistrimulti_drops_claim_request(player, data, ctx) {
             || !is_real(peer[$ "x"]) || !is_real(peer[$ "y"]) || point_distance(peer.x, peer.y, e.x, e.y) > MISTRIMULTI_DR_REACH) {
             return { ok: false, id: data.id, why: "away" };
         }
-        uid = mistrimulti_peer_uid(player);     // the identity bound to this install, not just the one its frame names
+        uid = mistrimulti_peer_uid(player);
     }
     if (e.f != "" && e.f != uid) return { ok: false, id: data.id, why: "locked" };
     __mistrimulti_dr_remove(dr, data.id);
@@ -420,7 +370,6 @@ function mistrimulti_drops_claim_request(player, data, ctx) {
     return { ok: true, id: data.id, by: player, g: e.g };
 }
 
-// Host: a guest's grant, kept for its identity (the one bound to its install) in case the answer never reaches it.
 function __mistrimulti_dr_keep(dr, uid, parcel) {
     if (!is_string(uid)) return;
     var list = dr.parcels[$ uid];
@@ -432,8 +381,6 @@ function __mistrimulti_dr_keep(dr, uid, parcel) {
     if (array_length(list) > MISTRIMULTI_DR_PARCELS) array_delete(list, 0, 1);
 }
 
-// Host: { w: claim id } from a guest whose answer to that claim expired. Its grant again, once, as an ordinary grant (the guest's
-// on_result gives it); a claim that was refused, or someone else's, has none.
 function __mistrimulti_dr_redeem(dr, player, w) {
     var uid = mistrimulti_peer_uid(player);
     var list = is_string(uid) ? dr.parcels[$ uid] : undefined;
@@ -480,7 +427,6 @@ function mistrimulti_drops_claim_result(player, result, ctx) {
     return true;
 }
 
-// The requester: the host's own claims arrive here (the host receives no results); lost or expired answers too.
 function mistrimulti_drops_claim_reply(player, result, ctx) {
     var r = __mistrimulti_runtime();
     try {
@@ -488,9 +434,6 @@ function mistrimulti_drops_claim_reply(player, result, ctx) {
         if (is_struct(result)) {
             if (r.mode == "host") __mistrimulti_dr_claim_settled(dr, result, ctx);
         } else {
-            // Lost: the host that held the table restarted, nothing was granted. Expired: the host handled the claim but the
-            // answer is gone. A grant took the entry out of the world and put the items into this player's stored record: the
-            // host keeps it for this player, so ask for it (it comes back as an ordinary grant). A refusal left the item there.
             __mistrimulti_dr_claim_done(dr, ctx.id);
             if (ctx.expired && mistrimulti_event_request("item_claim", { w: ctx.id }) == undefined) {
                 mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "An item claim answer expired and could not be asked for again.");
@@ -502,7 +445,7 @@ function mistrimulti_drops_claim_reply(player, result, ctx) {
     return true;
 }
 
-// ---- host: creating entries --------------------------------------------------------------------------------------
+// Host
 
 function mistrimulti_drops_drop_request(player, data, ctx) {
     var r = __mistrimulti_runtime();
@@ -518,7 +461,6 @@ function mistrimulti_drops_drop_request(player, data, ctx) {
     __mistrimulti_dr_put(dr, e);
     if (player != r.id) {
         if (data[$ "inv"] == true) {
-            // It came out of the guest's inventory; remove it from the stored record too (docs/SYNC-CONTAINERS.md).
             var flows = [];
             for (var i = 0; i < array_length(e.g); i++) array_push(flows, { it: e.g[i][0], n: -e.g[i][1] });
             mistrimulti_ct_record_apply(player, flows);
@@ -528,7 +470,6 @@ function mistrimulti_drops_drop_request(player, data, ctx) {
     return { ok: true, e: e };
 }
 
-// This game's request for an entry came back: bind the dropper's own instance to it, or spawn a puppet.
 function __mistrimulti_dr_created(dr, result, ctx) {
     var e = __mistrimulti_dr_entry(result[$ "e"]);
     var rec = ctx.mine ? dr.rids[$ ctx.id] : undefined;
@@ -540,18 +481,16 @@ function __mistrimulti_dr_created(dr, result, ctx) {
     if (give != undefined) struct_remove(dr.gives, ctx.id);
     if (result[$ "ok"] != true || e == undefined) {
         if (rec != undefined) rec.state = "local";
-        if (give != undefined) __mistrimulti_ct_player_give(give.it, give.n); // refused: the giver gets it back
+        if (give != undefined) __mistrimulti_ct_player_give(give.it, give.n);
         return;
     }
-    if (ctx.mine) mistrimulti_player_record_edited();     // a thrown item or a gift came out of the stored record as well
+    if (ctx.mine) mistrimulti_player_record_edited();
     __mistrimulti_dr_put(dr, e);
     if (rec != undefined && rec.gone) {
-        // The dropper left the room before the answer: the entry is now the item, not the copy the game kept.
         rec.wid = e.id;
         __mistrimulti_dr_unlost(rec);
     }
     if (rec != undefined && dr.recs[$ string(rec.inst)] == rec && instance_exists(rec.inst)) {
-        // A table sent again before this answer may have made a puppet of the entry already: the dropper's instance is the item.
         var puppet = dr.bound[$ string(e.id)];
         if (puppet != undefined && puppet != rec.inst) {
             struct_remove(dr.recs, string(puppet));
@@ -586,7 +525,6 @@ function mistrimulti_drops_drop_reply(player, result, ctx) {
         struct_remove(dr.gives, ctx.id);
         if (rec != undefined) dr.pending = max(dr.pending - 1, 0);
         if (ctx.lost) {
-            // The old host's table is gone with it: publish again to the new one, or hand the gift back.
             if (rec != undefined && dr.recs[$ string(rec.inst)] == rec) {
                 rec.state = "new";
                 rec.rid = "";
@@ -594,8 +532,6 @@ function mistrimulti_drops_drop_reply(player, result, ctx) {
             }
             if (give != undefined) __mistrimulti_ct_player_give(give.it, give.n);
         } else {
-            // Expired: the host has the entry (and edited the stored record), we never learned its id. The snapshot after a
-            // rejoin spawns it. A dropper that left the room meanwhile has the game's copy as a lost item: not the item either.
             mistrimulti_player_record_edited();
             if (rec != undefined && instance_exists(rec.inst)) instance_destroy(rec.inst);
             else if (rec != undefined && rec.gone) __mistrimulti_dr_unlost(rec);
@@ -606,10 +542,8 @@ function mistrimulti_drops_drop_reply(player, result, ctx) {
     return true;
 }
 
-// ---- gifts ---------------------------------------------------------------------------------------------------------
+// Gifts
 
-// Give the stack in hand to the participant `target` (a slot): it lands at their feet as an entry only they can claim.
-// The stack leaves the inventory at once and comes back if the host refuses.
 function mistrimulti_drops_give(target) {
     var r = __mistrimulti_runtime();
     var dr = __mistrimulti_dr();
@@ -627,7 +561,6 @@ function mistrimulti_drops_give(target) {
     return true;
 }
 
-// F9: give the stack in hand to the nearest player in this room.
 function mistrimulti_drops_give_hotkey() {
     var r = __mistrimulti_runtime();
     if (!r.enabled || ARI == undefined || !instance_exists(obj_ari)) return;
@@ -650,17 +583,14 @@ function mistrimulti_drops_give_hotkey() {
     }
 }
 
-// ---- snapshots, days, seeds --------------------------------------------------------------------------------------
+// Snapshots, days, seeds
 
-// A participant appeared or left. Host: the new guest gets the table. Guest: a (re)started host has a new table.
 function mistrimulti_drops_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     var dr = __mistrimulti_dr();
     if (r.mode == "host") {
         dr.snaps[slot] = joined ? { stream: stream, ids: undefined, pos: 0, first: true } : undefined;
     } else if (slot == 0 && joined && dr[$ "hs"] != stream) {
-        // A joining game reads the host's frame (and in it the start of the snapshot) before on_peer runs: a table that
-        // already came from this host session is kept, only one of an earlier session is cleared.
         __mistrimulti_dr_clear(dr, true);
     }
 }
@@ -676,7 +606,6 @@ function __mistrimulti_dr_stream(dr) {
     for (var slot = 1; slot < 8 && budget > 0; slot++) {
         var s = dr.snaps[slot];
         if (!is_struct(s)) continue;
-        // Taken when the first slice leaves: an entry made later is announced after it.
         if (s.first) s.ids = __mistrimulti_dr_copy(dr.ids);
         while (budget > 0 && (s.first || s.pos < array_length(s.ids))) {
             if (mistrimulti_event_backlog() >= 16 || !mistrimulti_event_can_emit(2)) return;
@@ -713,7 +642,7 @@ function mistrimulti_drops_snap_event(player, data, ctx) {
         if (data[$ "r"] == true) {
             if (dr[$ "hs"] == r.ev.rx[0].s && is_array(data[$ "all"])) __mistrimulti_dr_prune(dr, data.all);
             else __mistrimulti_dr_clear(dr, true);
-            dr.hs = r.ev.rx[0].s;           // the host session this table belongs to (see mistrimulti_drops_peer)
+            dr.hs = r.ev.rx[0].s;
         }
         if (is_real(data[$ "seed"])) dr.seed = data.seed;
         for (var i = 0; i < array_length(data.e); i++) {
@@ -728,9 +657,6 @@ function mistrimulti_drops_snap_event(player, data, ctx) {
     return true;
 }
 
-// game.new_day (host): loose items of the shared table follow the game's own rule for items left on the ground, they
-// stay in their location (the grid's lost items, saved with the world). Every game drops its puppets; the day also
-// brings a new seed for loot rolls.
 function mistrimulti_drops_new_day(ctx) {
     var r = __mistrimulti_runtime();
     if (!r.enabled || r.mode != "host") return;
@@ -743,7 +669,6 @@ function mistrimulti_drops_new_day(ctx) {
         }
         __mistrimulti_dr_clear(dr, false);
         dr.seed = irandom_range(1, 2147483000);
-        // Before any request of the new day is answered, so every guest sees the day change first.
         dr.day = !mistrimulti_event_emit("item_day", { seed: dr.seed });
         dr.room = -2;
     } catch (e) {
@@ -765,11 +690,6 @@ function mistrimulti_drops_day_event(player, data, ctx) {
     return true;
 }
 
-// save.game_loaded (guest): the world a guest loads is the host's download, with the host's lost items in it (the items left
-// on the ground at the last day change or save). The host makes them shared entries when it comes into their room; the guest
-// made them again as its own drops when it came there, so every one of them existed twice (found in the game: the farm had
-// two of everything the host had left there). On a guest those copies are taken out; the guest's own leftovers are added later.
-// The grids are not made yet when the save is read: the drops tick does it once they are.
 function mistrimulti_drops_game_loaded(ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode == "join") r.dr_forget_lost = true;
@@ -801,8 +721,6 @@ function __mistrimulti_dr_forget_lost() {
     }
 }
 
-// game.save_guard (host): the game is about to store the loose items of this room as lost items. Ours are in the table;
-// drop the puppets for the save and bring them back right after.
 function mistrimulti_drops_before_save() {
     var r = __mistrimulti_runtime();
     if (!r.enabled || r.mode != "host") return;
@@ -821,8 +739,6 @@ function mistrimulti_drops_before_save() {
     }
 }
 
-// Loot rolls that follow from the host's seed: the result depends only on (host seed, source), so no player can reroll
-// it and every game that rolls it gets the same answer. The game's own randomness resumes a few frames later.
 function __mistrimulti_dr_seed(source) {
     var r = __mistrimulti_runtime();
     if (!r.enabled) return;
@@ -832,20 +748,16 @@ function __mistrimulti_dr_seed(source) {
     dr.reseed = r.ticks + 6;
 }
 
-// The room a roll happens in, as every game names it: every mine floor is the same location, and the floors of one premade room
-// have their chests and rocks on the same cells, so the room key (which names the run and the floor there) is part of the source.
 function __mistrimulti_dr_seed_room() {
     var key = mistrimulti_room_key();
     return key != "" ? key : string(CURRENT_LOCATION_ID);
 }
 
-// dungeon.treasure_chest: fires before the chest's loot is rolled.
 function mistrimulti_drops_treasure(ctx) {
     try { __mistrimulti_dr_seed("chest:" + __mistrimulti_dr_seed_room() + ":" + string(round(ctx.x)) + "," + string(round(ctx.y))); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "Loot seed failed: " + string(e)); }
 }
 
-// resource.node_picked: fires when a rock breaks, before its drops are rolled.
 function mistrimulti_drops_rock(ctx) {
     try {
         if (ctx.result != "rock" || ctx.destroyed != true || ctx.burn == true || ctx.effect_override != undefined) return;
@@ -855,9 +767,8 @@ function mistrimulti_drops_rock(ctx) {
     }
 }
 
-// ---- tick ---------------------------------------------------------------------------------------------------------
+// Tick
 
-// Bridge tick (20 Hz) while a world is loaded.
 function mistrimulti_drops_tick() {
     var r = __mistrimulti_runtime();
     if (!r.enabled) return;

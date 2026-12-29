@@ -1,4 +1,3 @@
-# Gathers every mod log (mod_data\<mod>\logs\*.log) plus the game log into one zip on the Desktop.
 $root = Join-Path $env:LOCALAPPDATA 'FieldsOfMistria'
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('mistri-logs-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null

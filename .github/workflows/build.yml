@@ -1,7 +1,4 @@
 name: Build and test native helpers
-# The full tests run on the developer's PC before a push. GitHub runs only the small `check` job, once per pull request
-# update; a newer update cancels the run before it. The other jobs (Linux, Windows and Wine builds with all their tests)
-# start only by hand: Actions > this workflow > Run workflow.
 on:
   pull_request:
   workflow_dispatch:

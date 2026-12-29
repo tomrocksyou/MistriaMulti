@@ -1,30 +1,9 @@
-// MistriaMulti mines sync: one shared dungeon run, the same floors for everyone, host-owned monster health and
-// kills, and host-arbitrated rocks, chests, forageables, dig sites and ladders, on the event layer.
-// Design, assumptions and the in-game checklist: docs/SYNC-DUNGEON.md.
-//
-// A "run" (id + seed) is chosen by the host and sent to everybody before anyone enters. Every game builds its
-// itinerary and each floor from that seed, so the layouts agree as far as the game's own generator is
-// deterministic. The first game on a floor (its "founder") then reports what was actually built (nodes and
-// monsters, and what is left of them); the host keeps that as the floor's record, and every later arrival
-// reconciles its build with the record. The record lives in the host's memory, not in the host's room, so
-// it does not matter where the host is.
-//
-// Monsters: every game keeps its copies, but where they are comes from one game per floor, the floor's
-// "authority" (the host when it is on the floor, otherwise the lowest slot there). The authority's game runs the
-// monsters normally and streams their state in its peer frame (field dm, 10 Hz, latest wins); every other game
-// moves its copies to the streamed places (see the monster section). Their health is the host's: every hit is
-// reported, a game never lets its own copy die, and the host decides who struck the lethal blow. That game
-// kills its copy the normal way (drops, essence and xp are its own, once); every other game removes its copy
-// without drops.
-//
-// The seal rooms, the priestess's rooms and Seridia's chamber have no monsters; they only keep the run alive
-// for the players inside them. The arena floor is shared like any other floor.
+// Mines
 
 #macro MISTRIMULTI_DG_ERRORS 40
 #macro MISTRIMULTI_DG_SLICE 50
 #macro MISTRIMULTI_DG_NODES 800
 #macro MISTRIMULTI_DG_MONSTERS 200
-// Durations are in r.ticks (game frames, 60 a second); MISTRIMULTI_DG_OFFLINE counts bridge ticks (20 a second).
 #macro MISTRIMULTI_DG_RETRY 30
 #macro MISTRIMULTI_DG_SNAP_WAIT 1200
 #macro MISTRIMULTI_DG_FOUNDING 600
@@ -35,32 +14,21 @@
 #macro MISTRIMULTI_DG_DAMAGE 5000
 #macro MISTRIMULTI_DG_PENDING 300
 #macro MISTRIMULTI_DG_PRESS 20
-// For this long after arriving on a shared floor (or losing its results), while the record is on its way, the floor's monsters
-// cannot die and its rocks, dig sites, chests and forageables are not taken: the record may say another player already took
-// them. A host that takes longer (paused, overloaded) leaves the floor to the game's rules again for the rest of the wait.
 #macro MISTRIMULTI_DG_HOLD 300
-// Monster stream (peer frame): at most this many monsters per frame, one frame every this many ticks, and
-// the ticks after which a silent authority is replaced / a monster not heard of goes back to its own AI.
 #macro MISTRIMULTI_DG_STREAM 40
 #macro MISTRIMULTI_DG_STREAM_TICKS 6
 #macro MISTRIMULTI_DG_SILENT 240
 #macro MISTRIMULTI_DG_STALE 120
 #macro MISTRIMULTI_DG_SNAP_DIST 96
-// Monster projectiles (peer frame): every live game lists at most this many of its own per frame (10 Hz), with at most
-// MISTRIMULTI_DG_SHOT_NAMES sprite names; other games draw at most MISTRIMULTI_DG_GHOSTS ghosts, dropped when not heard of
-// for MISTRIMULTI_DG_SHOT_STALE ticks.
 #macro MISTRIMULTI_DG_SHOTS 16
 #macro MISTRIMULTI_DG_SHOT_NAMES 8
 #macro MISTRIMULTI_DG_GHOSTS 64
 #macro MISTRIMULTI_DG_SHOT_STALE 24
 #macro MISTRIMULTI_DG_SHOT_ERRORS 3
-// The arena floor (DungeonImpl.Enemy) is shared like the others. Set to false to leave it to each game.
 #macro MISTRIMULTI_DG_ARENA true
 
-// ---- registration -------------------------------------------------------------------------------------------
+// Registration
 
-// Event kinds: "dg_act" (requests: here, man, hit, pick, dig, use, gone, lad; the result goes to everybody),
-// "dg_run" (host to everyone: the run id and seed) and "dg_snap" (host to one game: a floor record in slices).
 function mistrimulti_dungeon_register_events() {
     mistrimulti_event_register("dg_act", { on_request: mistrimulti_dg_request, on_result: mistrimulti_dg_result,
         on_reply: mistrimulti_dg_reply });
@@ -82,36 +50,26 @@ function mistrimulti_dungeon_register_hooks() {
     mmapi_guard("object.chest_open_guard", mistrimulti_dg_chest_guard);
 }
 
-// ---- state --------------------------------------------------------------------------------------------------
+// State
 
-// Per world session (it starts over whenever the event stream does).
 function mistrimulti_dg_state() {
     var r = __mistrimulti_runtime();
     var d = r[$ "dg"];
     if (!is_struct(d) || d.stream != r.ev.stream) {
-        // the ghosts of the old session's state are pictures in the room: they go with it
         if (is_struct(d) && is_struct(d[$ "pg"])) {
             try { mistrimulti_dg_shots_clear(d); } catch (e) {}
         }
         d = { stream: r.ev.stream, errors: 0,
-            // host: the run, the floors' records, who is where, snapshots on their way
             run: 0, seed: 0, used: false, empty_at: 0, dirty: false, floors: {}, at: array_create(8, undefined), snaps: [],
-            // every game: the run this game's runner belongs to and the floor it is on
             my_run: 0, my_seed: 0, f: -1, st: "off", key: "", rid: "", asked: 0, retry: 0, build_at: 0, rejoin: false, held_at: -100000,
             offline: 0, up: undefined, rx: undefined, pend: [], gq: [], lad: undefined, reconciling: false, spawning: false,
             mons: {}, ikeys: {}, hp: {}, want: {}, give: {}, nodes: {}, bypass: 0, swing: {}, swing_at: -100, press: {}, scan_at: 0,
             mnames: undefined, hits: 0, lost: 0,
-            // special rooms (seal, priestess, Seridia): the floor number this game is in, or -1
             sp: -1,
-            // the floor a lost host unshared, taken up again when the host is back (or -1), and what its room held then
             back: -1, kept: undefined,
-            // on an arena floor: this player had an arena today before this one (its reward chest stays empty)
             ar: false,
-            // monster stream: elected authority (-1 none), the monsters being followed, what this game streams
             au: -1, fol: {}, fseq: -1, fau: -1, seen: array_create(8, undefined), out: [], out_at: 0, cnt: 0, cur: 0,
-            // monsters born on the floor (the sap's children): adds waiting for the host's answer, by request id
             adds: {}, born: 0, gone: {},
-            // projectiles: this game's own (sent), the other games' (drawn as ghosts)
             pout: [], pnames: [], pq: 0, pid: 0, pout_at: 0, pg: {}, pn: 0, pseen: array_create(8, -1), perr: 0 };
         r.dg = d;
     }
@@ -143,7 +101,6 @@ function mistrimulti_dg_floor_key(run, f) {
     return string(run) + ":" + string(f);
 }
 
-// A random seed for the game's generator from the run seed and a purpose.
 function mistrimulti_dg_hash(seed, text) {
     return __mistrimulti_ev_hash(MISTRIMULTI_EV_FNV_OFFSET, string(seed) + ":" + text);
 }
@@ -152,8 +109,6 @@ function mistrimulti_dg_in_dungeon() {
     return ARI != undefined && GRID != undefined && CURRENT_LOCATION_ID == LocationId.Dungeon && DUNGEON_RUNNER != undefined;
 }
 
-// What the room key of the mines carries, so that players only see each other on the same floor of the same run
-// (MistriMultiBoot.gml appends it to the key). A floor this game does not share is its own room.
 function mistrimulti_dg_room_suffix() {
     if (CURRENT_LOCATION_ID != LocationId.Dungeon) return "";
     var r = __mistrimulti_runtime();
@@ -162,11 +117,8 @@ function mistrimulti_dg_room_suffix() {
     return ":p" + string(r.id);
 }
 
-// The nodes of this room that can have a state worth sharing (rocks, ore, breakables and chests, forageables, dig sites).
 function mistrimulti_dg_syncable(node) {
     if (node.object_id == ObjectId.DigSiteDestroyed) return false;
-    // the arena's reward chest is each game's own: the game writes it with its own choice of gold or silver, keeps it on
-    // the trapdoor, and its arena_end scene opens it (DungeonRunner.gml, Std.gml __setup_arena)
     if (node == mistrimulti_dg_reward_chest()) return false;
     return mistrimulti_dg_category_ok(object_id_to_object_category(node.object_id));
 }
@@ -175,7 +127,7 @@ function mistrimulti_dg_category_ok(cat) {
     return cat == ObjectCategory.Rock || cat == ObjectCategory.DigSite || cat == ObjectCategory.Breakable || cat == ObjectCategory.Crop;
 }
 
-// ---- engine adapters (the only places that enumerate instances) -------------------------------------------------------
+// Engine adapters
 
 function mistrimulti_dg_reward_chest() {
     var chest = undefined;
@@ -199,12 +151,8 @@ function mistrimulti_dg_monster_list() {
     return out;
 }
 
-// The monsters' projectiles that live in this room (objects/Combat: the spirit's fireball, the enchantern's ball, the
-// rock clod's stones and bombs, the essence bat's sonic attack). Ghosts are obj_sprite_renderer and never listed.
 function mistrimulti_dg_projectile_list() {
     var out = [];
-    // a spirit's belt (fireballs still circling it in Windup, obj_monster_spirit.gml lines 194-229) is not listed: a copy
-    // that winds up for this game's player draws its own belt, and two belts round one spirit would look wrong
     var held = {};
     with (obj_monster_spirit) {
         var belt = self[$ "projectiles"];
@@ -218,7 +166,6 @@ function mistrimulti_dg_projectile_list() {
     return out;
 }
 
-// A projectile another game's monster fired: a picture only (no tarball, no receiver, no light, no sound).
 function mistrimulti_dg_ghost_new(xx, yy, sprite) {
     return instance_create_depth(xx, yy, get_instance_depth(yy), obj_sprite_renderer, { sprite_index: sprite });
 }
@@ -252,7 +199,7 @@ function mistrimulti_dg_node_at(node) {
     return ni != undefined && GRID.node_parent[ni] == node;
 }
 
-// ---- the run: seed, itinerary, floors ---------------------------------------------------------------------------------
+// The run
 
 function mistrimulti_dg_new_run(d) {
     d.run = irandom_range(1, 2147483000);
@@ -275,9 +222,6 @@ function mistrimulti_dg_run_event(player, data, ctx) {
     return true;
 }
 
-// game.new_day: a day's mines are over; the next entry starts a new run. Not under a guest that is inside already: every
-// game runs its own new_day() when its player leaves the end-of-day screens, so a guest can wake and walk into the mines
-// before the host's day starts (docs/SYNC-CLOCK.md). That run ends like any other, once the mine is empty.
 function mistrimulti_dg_new_day(ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
@@ -286,9 +230,6 @@ function mistrimulti_dg_new_day(ctx) {
     mistrimulti_dg_new_run(d);
 }
 
-// The host sends the run to a game that joined, and forgets where a game that left was. Only a leave forgets: the event layer
-// reports a join after it delivered the frame's events, so the joiner's first "here" (a guest inside the mines that sees a
-// restarted host, or comes back after an outage) may already have been answered in the same tick.
 function mistrimulti_dg_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
@@ -297,11 +238,9 @@ function mistrimulti_dg_peer(slot, joined, stream) {
             d.at[slot] = undefined;
             for (var i = array_length(d.snaps) - 1; i >= 0; i--) if (d.snaps[i].slot == slot) array_delete(d.snaps, i, 1);
         } else if (slot > 0 && slot < 8) {
-            // A full send queue at the moment of the join must not leave the joiner without the run: it then goes to everyone.
             if (d.run != 0 && !mistrimulti_event_emit("dg_run", { run: d.run, seed: d.seed }, slot)) d.dirty = true;
         }
     } else if (slot == 0 && joined) {
-        // A new host: it knows nothing of this floor. Ask again; it adopts our run if nobody has used its own.
         mistrimulti_dg_rejoin(d, true);
         mistrimulti_dg_special_send(d, true);
     }
@@ -323,8 +262,6 @@ function mistrimulti_dg_rejoin(d, restart) {
     d.pend = [];
 }
 
-// dungeon.runner_created: a new run of this game's runner. When the host's run is known, the itinerary becomes
-// the one its seed produces, so everybody walks the same floors.
 function mistrimulti_dg_runner_created(ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
@@ -355,10 +292,6 @@ function mistrimulti_dg_runner_created(ctx) {
     }
 }
 
-// The game builds each floor's list of candidate rooms (DUNGEON.level_ranges) from struct_get_names of a fiddle
-// table, whose order differs between game processes. The itinerary shuffles those lists, so the same seed picked
-// different rooms on two machines and no floor was shared. Every game sorts the lists by room name first, so the same
-// seed gives the same itinerary everywhere. Only the order changes; the rooms on offer stay the game's own.
 function mistrimulti_dg_canon_ranges() {
     var dg = DUNGEON;
     if (!is_struct(dg) || !is_array(dg[$ "level_ranges"])) return;
@@ -369,7 +302,6 @@ function mistrimulti_dg_canon_ranges() {
         var n = array_length(a);
         var names = array_create(n);
         for (var k = 0; k < n; k++) names[k] = string(asset_to_string(a[k]));
-        // insertion sort: the lists hold a handful of rooms
         for (var j = 1; j < n; j++) {
             var v = a[j];
             var nm = names[j];
@@ -385,15 +317,11 @@ function mistrimulti_dg_canon_ranges() {
     }
 }
 
-// dungeon.room_build_begin: seed the generator for this floor. Floors that are one player's own (side rooms,
-// the arena) and the special rooms are not shared.
 function mistrimulti_dg_build_begin(ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
     mistrimulti_dg_leave(d);
     mistrimulti_dg_unsync(d);
-    // The game offers the arena once a day (create_dungeon_itinerary); the run's itinerary offers it to everybody. Whether this
-    // player had one already is read here, before DungeonRunner.on_room_start notes this one.
     d.ar = false;
     if (mistrimulti_dg_ok(d)) {
         try {
@@ -412,7 +340,6 @@ function mistrimulti_dg_build_begin(ctx) {
             mistrimulti_dg_special_enter(d, flr);
             return;
         }
-        // a side room (treasure, ritual) or an unshared arena is this player's own, but the player is still inside the run
         if (level[$ "is_side_room"] == true || (level[$ "impl"] == DungeonImpl.Enemy && !MISTRIMULTI_DG_ARENA)) {
             mistrimulti_dg_special_enter(d, flr);
             return;
@@ -428,9 +355,6 @@ function mistrimulti_dg_build_begin(ctx) {
     }
 }
 
-// A seal room, the priestess's quarters or Seridia's chamber (static rooms with no monsters and no record), or a room of the
-// run this game does not share (a side room). The host is only told that this player is still inside the run, so the run
-// does not end under a player who stays there.
 function mistrimulti_dg_special_enter(d, flr) {
     d.sp = flr;
     mistrimulti_dg_special_send(d, false);
@@ -441,8 +365,6 @@ function mistrimulti_dg_special_send(d, restart) {
     mistrimulti_event_request("dg_act", { o: "here", run: d.my_run, seed: d.my_seed, f: d.sp, sp: true, rj: restart });
 }
 
-// dungeon.floor_built: the game's own randomness resumes; the floor is asked about a tick later, when the
-// runner has finished its room start (the ladder score it needs is known then).
 function mistrimulti_dg_floor_built(ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
@@ -451,13 +373,11 @@ function mistrimulti_dg_floor_built(ctx) {
     d.build_at = r.ticks;
 }
 
-// Tell the host this game is no longer on a shared floor. False when the request could not be queued yet.
 function mistrimulti_dg_leave(d) {
     if ((d.f < 0 && d.sp < 0) || d.my_run == 0) return true;
     return mistrimulti_event_request("dg_act", { o: "here", run: d.my_run, f: -1 }) != undefined;
 }
 
-// Forget this game's floor (leaving the mines, or a floor that is not shared).
 function mistrimulti_dg_unsync(d) {
     d.f = -1;
     d.sp = -1;
@@ -490,10 +410,6 @@ function mistrimulti_dg_unsync(d) {
     d.kept = undefined;
 }
 
-// The host was lost for longer than the grace: the floor is played on the game's own rules meanwhile (monsters must be
-// killable). A guest's game waits 20 s before it goes to the title (MistriMultiGuestSave.gml), and the session resumes if the
-// host is back by then: the floor is remembered, to be taken up again, with what its room holds now. What is gone from the room
-// when the record is back was taken by this player alone meanwhile: reconcile reports it to the host instead of building it again.
 function mistrimulti_dg_go_offline(d) {
     var f = d.f;
     mistrimulti_dg_unsync(d);
@@ -501,8 +417,6 @@ function mistrimulti_dg_go_offline(d) {
     if (mistrimulti_dg_in_dungeon()) d.kept = mistrimulti_dg_room_held();
 }
 
-// What this room holds now, by record key: the shared nodes as [node, object name] and the living monsters as [instance,
-// species name].
 function mistrimulti_dg_room_held() {
     var held = { nodes: {}, mons: {} };
     var nodes = mistrimulti_dg_node_list();
@@ -522,7 +436,6 @@ function mistrimulti_dg_room_held() {
     return held;
 }
 
-// A chest that is open, or opening in this game (its loot comes at the end of the animation: Breakables.gml).
 function mistrimulti_dg_chest_opened(n) {
     if (n.prototype[$ "chest"] == undefined) return false;
     if (n[$ "is_open"] == true) return true;
@@ -530,8 +443,6 @@ function mistrimulti_dg_chest_opened(n) {
     return rd != undefined && instance_exists(rd) && rd.sprite_index == n.prototype.chest.opening_sprite && rd.image_speed != 0;
 }
 
-// The host is back and this game is still on the floor it lost: ask for the floor's record again, as a game that is already
-// inside the run (a host that ended the run meanwhile and has not used its new one adopts this one, as after a restart).
 function mistrimulti_dg_resume(d) {
     var f = d.back;
     d.back = -1;
@@ -543,14 +454,13 @@ function mistrimulti_dg_resume(d) {
     d.st = "build";
     d.key = mistrimulti_dg_floor_key(d.my_run, f);
     d.build_at = -100;
-    d.held_at = __mistrimulti_runtime().ticks;   // held until the record is back, as after any rejoin (MISTRIMULTI_DG_HOLD)
+    d.held_at = __mistrimulti_runtime().ticks;
     d.retry = 0;
     d.rejoin = true;
 }
 
-// ---- tick ---------------------------------------------------------------------------------------------------------
+// Tick
 
-// Called from the bridge tick while a world is loaded.
 function mistrimulti_dungeon_tick() {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
@@ -566,16 +476,13 @@ function mistrimulti_dungeon_tick() {
 function mistrimulti_dg_client_tick(r, d) {
     if (d.f < 0) {
         if (d.back >= 0 && mistrimulti_dg_online(r)) mistrimulti_dg_resume(d);
-        // in a special room only the run's presence is kept; leaving the mines ends it
         if (d.sp >= 0 && (DUNGEON_RUNNER == undefined || ARI == undefined) && mistrimulti_dg_leave(d)) mistrimulti_dg_unsync(d);
         return;
     }
     if (!mistrimulti_dg_in_dungeon()) {
-        // left the mines (stairs, pass-out, death, a menu teleport): tell the host
         if (mistrimulti_dg_leave(d)) mistrimulti_dg_unsync(d);
         return;
     }
-    // A guest that lost its host for good plays this floor on its own rules (monsters must be killable).
     if (!mistrimulti_dg_online(r)) {
         d.offline++;
         if (d.offline > MISTRIMULTI_DG_OFFLINE) mistrimulti_dg_go_offline(d);
@@ -599,8 +506,6 @@ function mistrimulti_dg_client_tick(r, d) {
     }
 }
 
-// The name of the GameMaker room this floor was built in. Two games whose itineraries disagree would build different
-// rooms for the same floor number; they must not share a record.
 function mistrimulti_dg_room_name() {
     var name = asset_to_string(room());
     return is_string(name) && string_length(name) <= 64 ? name : "";
@@ -617,7 +522,7 @@ function mistrimulti_dg_ask(r, d) {
     d.pend = [];
 }
 
-// ---- host: the run, founding timeouts, snapshots ------------------------------------------------------------------------
+// Host
 
 function mistrimulti_dg_host_tick(r, d) {
     if (d.run == 0) mistrimulti_dg_new_run(d);
@@ -641,14 +546,12 @@ function mistrimulti_dg_host_tick(r, d) {
     }
 }
 
-// A copy of a record (a snapshot must not change while it is on its way).
 function mistrimulti_dg_copy(rec) {
     var out = [];
     for (var i = 0; i < array_length(rec); i++) array_push(out, rec[i]);
     return out;
 }
 
-// A floor record cut into slices of at most MISTRIMULTI_DG_SLICE entries; the first carries the header.
 function mistrimulti_dg_slices(d, fl) {
     var all = [];
     var names = struct_get_names(fl.nodes);
@@ -672,7 +575,7 @@ function mistrimulti_dg_slices(d, fl) {
     return out;
 }
 
-// ---- record validation (every field comes from the network) ---------------------------------------------------------------
+// Record validation
 
 function mistrimulti_dg_node_rec(v) {
     if (!is_array(v) || array_length(v) != 5 || !is_string(v[0]) || string_length(v[0]) > 64) return false;
@@ -695,7 +598,6 @@ function mistrimulti_dg_header_ok(h) {
     return lad == undefined || (is_array(lad) && array_length(lad) == 2 && mistrimulti_dg_int(lad[0], 0, 4000) && mistrimulti_dg_int(lad[1], 0, 4000));
 }
 
-// A slice from the network, checked as a whole. Returns whether every entry is valid.
 function mistrimulti_dg_slice_ok(d, s) {
     if (!is_struct(s) || !is_array(s[$ "nd"]) || !is_array(s[$ "mo"])) return false;
     if (!mistrimulti_dg_int(s[$ "i"], 0, 100) || !mistrimulti_dg_int(s[$ "n"], 1, 101) || s.i >= s.n) return false;
@@ -706,24 +608,20 @@ function mistrimulti_dg_slice_ok(d, s) {
     return true;
 }
 
-// Adds a (valid) slice's entries to the maps. Returns false when a limit is exceeded.
 function mistrimulti_dg_slice_add(s, nodes, mons) {
     for (var i = 0; i < array_length(s.nd); i++) nodes[$ mistrimulti_dg_cell_key(s.nd[i][1], s.nd[i][2])] = s.nd[i];
     for (var j = 0; j < array_length(s.mo); j++) mons[$ mistrimulti_dg_cell_key(s.mo[j][1], s.mo[j][2])] = s.mo[j];
     return array_length(struct_get_names(nodes)) <= MISTRIMULTI_DG_NODES && array_length(struct_get_names(mons)) <= MISTRIMULTI_DG_MONSTERS;
 }
 
-// ---- host: requests ------------------------------------------------------------------------------------------------------
+// Host
 
 function mistrimulti_dg_request(from, data, ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
     var refuse = { ok: false };
     if (r.mode != "host" || !is_struct(data) || !is_string(data[$ "o"]) || !mistrimulti_dg_int(from, 0, 7)) return refuse;
-    // The mines switched themselves off here (too many errors): every game plays its floors by its own rules.
     if (!mistrimulti_dg_ok(d)) return { ok: false, o: data.o, off: true };
-    // Presence ("here") also counts from a frame sent during a room change, which is not active for a second (Boot's room
-    // settling): leaving a floor and arriving in a seal or side room are announced by the room-build hook, exactly then.
     if (from > 0 && !(is_struct(r.peers[from]) && (r.peers[from][$ "active"] == true || data.o == "here"))) return refuse;
     var res = refuse;
     try {
@@ -739,7 +637,6 @@ function mistrimulti_dg_request(from, data, ctx) {
             else if (o == "gone") res = mistrimulti_dg_op_gone(d, from, fl, data);
             else if (o == "lad") res = mistrimulti_dg_op_lad(d, from, fl, data);
             else if (o == "add") res = mistrimulti_dg_op_add(d, from, fl, data);
-            // The host's own game applies what others did; its own requests are applied by the reply.
             if (from > 0 && res[$ "ok"] == true && o != "man") mistrimulti_dg_apply(d, res);
         }
     } catch (e) {
@@ -749,7 +646,6 @@ function mistrimulti_dg_request(from, data, ctx) {
     return res;
 }
 
-// The floor record a request names, when the requester is there and the run is the current one.
 function mistrimulti_dg_floor_of(d, from, data) {
     var at = d.at[from];
     if (at == undefined || !mistrimulti_dg_int(data[$ "run"], 1, 2147483647) || !mistrimulti_dg_int(data[$ "f"], 0, 1000)) return undefined;
@@ -765,7 +661,6 @@ function mistrimulti_dg_op_here(r, d, from, data) {
     }
     if (!mistrimulti_dg_int(f, 0, 1000) || !mistrimulti_dg_int(data[$ "run"], 1, 2147483647)) return { ok: false, o: "here", st: "off" };
     if (data.run != d.run) {
-        // A restarted host that nobody has used yet adopts the run of a game that is already inside it.
         if (typeof(data[$ "rj"]) == "bool" && data.rj && !d.used && mistrimulti_dg_int(data[$ "seed"], 1, 2147483647)) {
             d.run = data.run;
             d.seed = data.seed;
@@ -778,7 +673,6 @@ function mistrimulti_dg_op_here(r, d, from, data) {
     d.used = true;
     d.empty_at = r.ticks;
     if (typeof(data[$ "sp"]) == "bool" && data.sp) {
-        // a special room: present in the run, no record
         d.at[from] = { run: d.run, f: f, sp: true };
         return { ok: true, o: "here", run: d.run, f: f, st: "special" };
     }
@@ -809,7 +703,6 @@ function mistrimulti_dg_op_here(r, d, from, data) {
     return res;
 }
 
-// The founder's upload: slices in order, then the floor is ready.
 function mistrimulti_dg_op_man(r, d, from, fl, data) {
     var res = { ok: false, o: "man", run: d.run, f: fl.f };
     if (fl.st != "founding" || fl.founder != from || !mistrimulti_dg_slice_ok(d, data) || data.i != fl.next) return res;
@@ -841,7 +734,6 @@ function mistrimulti_dg_op_hit(d, from, fl, data) {
     var mon = fl.mons[$ data.m];
     res.ok = true;
     if (mon == undefined) {
-        // already dead: the requester's copy goes, with no drops
         res.dead = 1;
         res.k = -1;
         res.v = fl.rev;
@@ -861,7 +753,6 @@ function mistrimulti_dg_op_hit(d, from, fl, data) {
     return res;
 }
 
-// pick, dig and use: the damage rules of pick_node, shovel_node and interact, applied to the record only.
 function mistrimulti_dg_op_node(d, from, fl, data) {
     var o = data.o;
     var res = { ok: false, o: o, run: d.run, f: fl.f };
@@ -924,8 +815,6 @@ function mistrimulti_dg_op_node(d, from, fl, data) {
 function mistrimulti_dg_op_gone(d, from, fl, data) {
     var m = data[$ "m"];
     if (m != undefined) {
-        // a monster the requester killed alone while its host was lost (its floor taken up again after an outage): gone from
-        // the record, and from every other game without drops (the killer had them then)
         if (!is_string(m) || string_length(m) > 32) return { ok: false, o: "gone" };
         if (fl.mons[$ m] != undefined) {
             struct_remove(fl.mons, m);
@@ -961,8 +850,6 @@ function mistrimulti_dg_op_lad(d, from, fl, data) {
     return res;
 }
 
-// add: a monster born on the floor after it was recorded (the sap's children, obj_monster_sap.gml Splitting). The
-// game whose copy split names it by its birth place (a pixel, made unique by that game); the record keeps it as a child.
 function mistrimulti_dg_op_add(d, from, fl, data) {
     var res = { ok: false, o: "add", run: d.run, f: fl.f };
     if (!mistrimulti_dg_int(data[$ "x"], 0, 40000) || !mistrimulti_dg_int(data[$ "y"], 0, 40000) || !mistrimulti_dg_int(data[$ "hp"], 1, 100000)) return res;
@@ -982,14 +869,12 @@ function mistrimulti_dg_op_add(d, from, fl, data) {
     return res;
 }
 
-// ---- guests: results and replies --------------------------------------------------------------------------------------------
+// Guests
 
 function mistrimulti_dg_mutation(o) {
     return o == "hit" || o == "pick" || o == "dig" || o == "use" || o == "gone" || o == "lad" || o == "add";
 }
 
-// A result for everybody (the requester gets its reply as well). Mutations of this game's floor are applied;
-// while the floor record has not arrived yet they are kept, to be replayed after it.
 function mistrimulti_dg_result(from, res, ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
@@ -1007,8 +892,6 @@ function mistrimulti_dg_result(from, res, ctx) {
     return true;
 }
 
-// The requester's reply: its own part of the action (the engine's own pick, shovel or interaction), and the
-// answers to "here" and the upload. lost/expired (res undefined) means the host restarted or the answer is gone.
 function mistrimulti_dg_reply(from, res, ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
@@ -1025,7 +908,6 @@ function mistrimulti_dg_reply(from, res, ctx) {
             return;
         }
         if (res[$ "off"] == true) {
-            // the host's mines are switched off: this floor is this game's own
             if (d.f >= 0) mistrimulti_dg_unsync(d);
             return;
         }
@@ -1042,8 +924,6 @@ function mistrimulti_dg_reply(from, res, ctx) {
             else if (mistrimulti_dg_mutation(o) && res[$ "ok"] == true) mistrimulti_dg_apply(d, res);
         }
         if (res[$ "gone"] == 1 && (d.st == "live" || d.st == "found")) {
-            // the host knows nothing of this floor (it restarted or rotated, or forgot this game when it saw it join after
-            // its "here"; an upload answered so would otherwise wait for ever): start over
             mistrimulti_dg_rejoin(d, false);
         }
     } catch (e) {
@@ -1056,12 +936,11 @@ function mistrimulti_dg_reply_here(r, d, res) {
     var st = res[$ "st"];
     if (st == "found") {
         d.rejoin = false;
-        d.kept = undefined;   // the record is founded from what the room holds now
+        d.kept = undefined;
         var cap = mistrimulti_dg_capture(d);
         if (cap == undefined) {
             mistrimulti_dg_unsync(d);
         } else if (r.mode == "host") {
-            // the host's own record needs no upload
             var fl = d.floors[$ mistrimulti_dg_floor_key(d.run, d.f)];
             if (fl == undefined || fl.st != "founding") {
                 d.st = "build";
@@ -1114,7 +993,6 @@ function mistrimulti_dg_reply_man(r, d, res) {
     }
 }
 
-// The founder's upload goes out a few slices per tick, in order.
 function mistrimulti_dg_upload(d) {
     var up = d.up;
     if (up == undefined) {
@@ -1133,7 +1011,6 @@ function mistrimulti_dg_upload(d) {
     }
 }
 
-// dg_snap (host to this game): a slice of the floor record.
 function mistrimulti_dg_snap_event(player, data, ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
@@ -1158,9 +1035,8 @@ function mistrimulti_dg_snap_event(player, data, ctx) {
     return true;
 }
 
-// ---- capturing and reconciling a floor -------------------------------------------------------------------------------------------
+// Capturing and reconciling a floor
 
-// What this game's room holds now: node and monster records, the header, and (for a guest) the upload slices.
 function mistrimulti_dg_capture(d) {
     var nd = [];
     var mo = [];
@@ -1203,7 +1079,6 @@ function mistrimulti_dg_capture(d) {
     return cap;
 }
 
-// The record arrived (or is the host's own): bring this room to it, then replay what happened meanwhile.
 function mistrimulti_dg_enter_live(d, nodes, mons, header) {
     d.reconciling = true;
     d.bypass++;
@@ -1215,7 +1090,6 @@ function mistrimulti_dg_enter_live(d, nodes, mons, header) {
     d.bypass--;
     d.reconciling = false;
     d.st = "live";
-    // the natural spawn was held back while the room was brought to the record; if the score is met, it happens now
     if (d.lad == undefined && DUNGEON_RUNNER != undefined && instance_exists(obj_ari)) DUNGEON_RUNNER.check_ladder_score(obj_ari.x div 8, obj_ari.y div 8);
     var pend = d.pend;
     d.pend = [];
@@ -1228,13 +1102,8 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
     var runner = DUNGEON_RUNNER;
     if (header.need > 0) runner.ladder_score_needed = header.need;
     d.lad = header[$ "lad"];
-    // A floor taken up again after an outage (mistrimulti_dg_go_offline): what the room held then and has lost since was taken
-    // by this player alone (the game paid for it then). It is reported to the host, which tells the others, and not built or
-    // spawned again; a chest opened meanwhile is claimed as open.
     var kept = d.kept;
     d.kept = undefined;
-    // nodes: what the record does not hold goes (that also scores towards the ladder, as in the game), what it
-    // holds and this room lacks is built, and shared state is copied
     d.nodes = {};
     var local = mistrimulti_dg_node_list();
     for (var i = 0; i < array_length(local); i++) {
@@ -1272,7 +1141,6 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
             mistrimulti_dg_node_state(built, want[3], want[4]);
         }
     }
-    // monsters
     d.mons = {};
     d.ikeys = {};
     d.hp = {};
@@ -1285,7 +1153,7 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
         var mkey = mistrimulti_dg_monster_key(m);
         var mrec = mons[$ mkey];
         var dying = kept == undefined ? undefined : kept.mons[$ mkey];
-        if (dying != undefined && dying[0] == m && m.hit_points <= 0) continue;   // killed alone meanwhile: it dies the game's way
+        if (dying != undefined && dying[0] == m && m.hit_points <= 0) continue;
         if (mrec == undefined || struct_exists(d.mons, mkey) || names[$ mrec[0]] != m.monster_id) {
             if (instance_exists(m)) mistrimulti_dg_silent_kill(d, m);
         } else {
@@ -1308,7 +1176,6 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
             if (array_length(mr) > 4 && mr[4] == 1) mistrimulti_dg_child(spawned);
         }
     }
-    // the ladder: the record's position wins over a natural spawn
     if (d.lad != undefined && !instance_exists(obj_dungeon_ladder_down)) {
         d.spawning = true;
         runner.spawn_ladder(d.lad[0], d.lad[1]);
@@ -1323,7 +1190,6 @@ function mistrimulti_dg_track(d, key, mon, hp) {
     d.hp[$ key] = mon.hit_points;
 }
 
-// Shared state of a node: rocks have hitpoints, chests are open or not.
 function mistrimulti_dg_node_state(n, hp, open) {
     if (n[$ "hitpoints"] != undefined && hp > 0) n.hitpoints = hp;
     if (open == 1) mistrimulti_dg_open_chest(n);
@@ -1332,8 +1198,6 @@ function mistrimulti_dg_node_state(n, hp, open) {
 function mistrimulti_dg_open_chest(n) {
     if (n[$ "is_open"] == true || n.prototype[$ "chest"] == undefined) return;
     var rd = n[$ "renderer"];
-    // This game is opening it right now: the loot is dropped by the end of that animation, and only if the sprite is still
-    // the opening one (Breakables.gml). Leave it to finish.
     if (rd != undefined && instance_exists(rd) && rd.sprite_index == n.prototype.chest.opening_sprite && rd.image_speed != 0) return;
     n.is_open = true;
     if (rd != undefined && instance_exists(rd)) {
@@ -1342,10 +1206,7 @@ function mistrimulti_dg_open_chest(n) {
     }
 }
 
-// A monster that another game killed (or that the record does not hold): gone without drops, xp or kill count,
-// but its share of the floor's ladder score is counted.
 function mistrimulti_dg_silent_kill(d, mon) {
-    // a monster the game itself would remove silently (the sap's children) scores nothing on the killer's game either
     var counted = mon.skip_destroy_logic != true;
     var cx = mon.x div 8;
     var cy = mon.y div 8;
@@ -1358,7 +1219,7 @@ function mistrimulti_dg_silent_kill(d, mon) {
     if (counted) DUNGEON_RUNNER.on_monster_destroy(cx, cy);
 }
 
-// ---- applying a result to this game's room ----------------------------------------------------------------------------------------
+// Applying a result to this game's room
 
 function mistrimulti_dg_apply(d, res) {
     if (d.f < 0 || d.st != "live" || res[$ "f"] != d.f || res[$ "run"] != d.my_run) return;
@@ -1381,7 +1242,6 @@ function mistrimulti_dg_apply_hit(d, res) {
         struct_remove(d.ikeys, string(mon));
         struct_remove(d.hp, key);
         if (!instance_exists(mon)) return;
-        // the killer's copy dies the game's own way (drops, essence and xp are its own); the others just disappear
         if (res[$ "k"] == r.id) mon.hit_points = 0;
         else mistrimulti_dg_silent_kill(d, mon);
     } else if (is_real(res[$ "hp"]) && instance_exists(mon)) {
@@ -1390,7 +1250,6 @@ function mistrimulti_dg_apply_hit(d, res) {
     }
 }
 
-// A child born in another game: this game gets its copy (the requester already has its own).
 function mistrimulti_dg_apply_add(d, res) {
     var key = res[$ "m"];
     if (!is_string(key) || struct_exists(d.mons, key)) return;
@@ -1404,7 +1263,6 @@ function mistrimulti_dg_apply_add(d, res) {
     mistrimulti_dg_track(d, key, mon, res.hp);
 }
 
-// A copy of a monster born on the floor: removed without drops or ladder score, as the game removes the sap's children.
 function mistrimulti_dg_child(mon) {
     mon.skip_destroy_logic = true;
     mon.mmdg_b = true;
@@ -1419,15 +1277,11 @@ function mistrimulti_dg_untrack(d, key) {
     if (mon != undefined) struct_remove(d.ikeys, string(mon));
 }
 
-// monster.step_end, a monster this game does not track: one the game created on a live floor and removes silently (the
-// sap's children are made with skip_destroy_logic, obj_monster_sap.gml line 507) was born here. It gets a key of its own
-// (its children share one birth place) and is announced to the host, which adds it to the record and to every game.
 function mistrimulti_dg_birth(d, mon) {
     mon.mmdg_b = true;
     if (mon.hit_points <= 0 || array_length(struct_get_names(d.mons)) >= MISTRIMULTI_DG_MONSTERS) return;
     var bx = clamp(round(mon.x), 0, 39900);
     var by = clamp(round(mon.y), 0, 40000);
-    // never the key of a monster that is or was on the floor (the generator spawns on multiples of 8: those are avoided)
     if (bx mod 8 == 0) bx++;
     var key = mistrimulti_dg_cell_key(bx, by);
     var tries = 0;
@@ -1481,7 +1335,6 @@ function mistrimulti_dg_apply_ladder(d, res) {
     }
 }
 
-// dungeon.ladder_spawn: one ladder per floor, where the first game that earned it put it.
 function mistrimulti_dg_ladder_guard(ctx) {
     var d = mistrimulti_dg_state();
     if (d.f < 0 || d.spawning) return undefined;
@@ -1494,22 +1347,16 @@ function mistrimulti_dg_ladder_guard(ctx) {
     return undefined;
 }
 
-// ---- monsters: reporting hits, keeping every copy alive until the host says it died ----------------------------------------------
+// Monsters
 
 function mistrimulti_dg_report(d, key, amount) {
     d.hits++;
     if (mistrimulti_event_request("dg_act", { o: "hit", run: d.my_run, f: d.f, m: key, d: min(ceil(amount), MISTRIMULTI_DG_DAMAGE) }) == undefined) d.lost++;
 }
 
-// combat.damage: a hit on one of the floor's monsters is noted at its full size, and at most hp - 1 of it can be
-// dealt here, so this game's copy never dies by itself. Whether the species takes it (a shell, a phase in which it
-// cannot be hurt) is not known yet; monster.step_end below reports what it actually took.
 function mistrimulti_dg_damage(tarball, receiver) {
     var d = mistrimulti_dg_state();
     if (mistrimulti_dg_holding(__mistrimulti_runtime(), d)) {
-        // the record is on its way: no copy dies here (it may be dead already, or it would come back with the record). The filter
-        // runs for every receiver, and only a monster has hit points: a projectile's receiver has the projectile as its parent
-        // (obj_monster_clod_projectile.gml line 54), a trigger's the trigger.
         try {
             var held = receiver.parent_id;
             var hhp = held != undefined && instance_exists(held) ? held[$ "hit_points"] : undefined;
@@ -1528,7 +1375,6 @@ function mistrimulti_dg_damage(tarball, receiver) {
         var amount = tarball.damage;
         if (!is_real(amount) || amount <= 0) return undefined;
         d.want[$ key] = (d.want[$ key] ?? 0) + amount;
-        // at 1 health no whole point is left to give: a quarter of one still shows whether the species takes the hit
         tarball.damage = max(0, min(amount, mon.hit_points >= 2 ? mon.hit_points - 1 : mon.hit_points / 4));
         d.give[$ key] = (d.give[$ key] ?? 0) + tarball.damage;
     } catch (e) {
@@ -1537,8 +1383,6 @@ function mistrimulti_dg_damage(tarball, receiver) {
     return undefined;
 }
 
-// monster.step_end: health below what this game expects is damage the copy took (a tarball, venom). It is reported
-// at the size of the hit that was noted, if any, and the copy is kept alive. A hit the species ignored costs nothing.
 function mistrimulti_dg_monster_step(mon) {
     var r = __mistrimulti_runtime();
     var d = r[$ "dg"];
@@ -1559,9 +1403,6 @@ function mistrimulti_dg_monster_step(mon) {
         var expected = d.hp[$ key];
         var now = mon.hit_points;
         if (now >= expected) return;
-        // A species that took what it was given takes a hit as it comes: the hit's full size counts (the cap kept some back).
-        // One that took something else has its own rule (a rock clod's 1 a blow, a sap's hyper armor, a petrified cat's
-        // double): what it took counts.
         var took = expected - now;
         mistrimulti_dg_report(d, key, abs(took - given) < 0.01 ? max(took, wanted) : took);
         if (now < 1) mon.hit_points = 1;
@@ -1571,17 +1412,8 @@ function mistrimulti_dg_monster_step(mon) {
     }
 }
 
-// ---- monsters: one game per floor decides where they are -------------------------------------------------------------------------
-//
-// The authority is derived by every game from the same facts, so nothing has to be agreed on: the lowest slot among the games
-// that are live on this floor (each says so with dm.k in its peer frame), which is the host whenever the host is there. The
-// authority's game runs the monsters' AI as ever (they chase its player) and puts their state in its peer frame at 10 Hz. A
-// peer frame is a snapshot where the newest wins, which is what positions need (a lost frame is replaced 100 ms later); the
-// reliable event layer would resend stale positions. Every other game keeps its own copies, with their own AI running, but
-// puts each copy where the authority has it (monster.step_end, every frame, easing between two samples). A copy that is
-// aggro on this game's own player shows its own animation, so that what hurts this player is what this player sees.
+// Monsters
 
-// The slot that streams this floor, or -1. A peer counts while its counter keeps changing (a game that froze is dropped).
 function mistrimulti_dg_elect(r, d) {
     var best = d.st == "live" ? r.id : -1;
     for (var i = 0; i < 8; i++) {
@@ -1612,15 +1444,12 @@ function mistrimulti_dg_stream_tick(r, d) {
     if (au == r.id) {
         if (r.ticks - d.out_at >= MISTRIMULTI_DG_STREAM_TICKS) mistrimulti_dg_stream_build(r, d);
     } else {
-        // a counter that moves (once a second) shows the other games that this one is still here
         if (r.ticks - d.out_at >= 60) {
             d.out_at = r.ticks;
             d.cnt++;
         }
         if (au >= 0) mistrimulti_dg_follow_read(r, d, au);
     }
-    // projectiles: every game lists its own copies' shots and draws the others'. A picture is not worth the mines: a failure
-    // here switches off the projectiles only (after 3), never the rest of the floor's sync.
     if (d.perr >= MISTRIMULTI_DG_SHOT_ERRORS) return;
     try {
         if (r.ticks - d.pout_at >= MISTRIMULTI_DG_STREAM_TICKS) mistrimulti_dg_shots_build(r, d);
@@ -1638,7 +1467,6 @@ function mistrimulti_dg_shot_fault(d, e) {
     }
 }
 
-// peer frame: dm = { t: counter, k: floor key, a: 1 and m: monsters when this game is the authority }
 function mistrimulti_dungeon_frame(frame) {
     var r = __mistrimulti_runtime();
     var d = r[$ "dg"];
@@ -1655,7 +1483,6 @@ function mistrimulti_dungeon_frame(frame) {
     frame.dm = dm;
 }
 
-// [spawn x, spawn y, x, y, direction, state, frame, hidden, z] of the monsters the host's record holds, a slice per frame
 function mistrimulti_dg_stream_build(r, d) {
     d.out_at = r.ticks;
     d.cnt++;
@@ -1669,7 +1496,7 @@ function mistrimulti_dg_stream_build(r, d) {
         if (!instance_exists(mon) || mon.hit_points <= 0) continue;
         var p = mon.original_spawn_pos;
         var dir = ((round(mon.dir) mod 360) + 360) mod 360;
-        var st = mon[$ "fsm"] != undefined ? mon.fsm.current_state_id() : 0;   // the game's enum literal: an int64
+        var st = mon[$ "fsm"] != undefined ? mon.fsm.current_state_id() : 0;
         array_push(out, [round(p.x), round(p.y), clamp(round(mon.x), 0, 40000), clamp(round(mon.y), 0, 40000), dir,
             is_real(st) || is_int64(st) ? clamp(floor(real(st)), 0, 63) : 0, clamp(floor(mon.image_index), 0, 1000),
             mon.sprite_index == spr_nothing ? 1 : 0, clamp(round(mon[$ "z"] ?? 0), -200, 200)]);
@@ -1685,7 +1512,6 @@ function mistrimulti_dg_stream_ok(e) {
         && mistrimulti_dg_int(e[6], 0, 1000) && mistrimulti_dg_int(e[7], 0, 1) && mistrimulti_dg_int(e[8], -200, 200);
 }
 
-// The authority's newest frame (if not seen yet): every valid entry that names one of this game's copies becomes a target.
 function mistrimulti_dg_follow_read(r, d, au) {
     var p = r.peers[au];
     var dm = is_struct(p) ? p[$ "dm"] : undefined;
@@ -1703,7 +1529,6 @@ function mistrimulti_dg_follow_set(r, d, e) {
     if (mon == undefined || !instance_exists(mon)) return;
     var f = d.fol[$ key];
     if (f == undefined) f = { at: r.ticks - MISTRIMULTI_DG_STREAM_TICKS, ss: false };
-    // ease from where the copy is now to the new place over about the time between two samples
     f.fx = mon.x;
     f.fy = mon.y;
     f.dur = clamp(r.ticks - f.at, 3, 12);
@@ -1724,9 +1549,6 @@ function mistrimulti_dg_follow_set(r, d, e) {
     d.fol[$ key] = f;
 }
 
-// monster.step_end on a game that is not the authority: the copy goes where the authority has it, and (unless it is aggro on
-// this game's player, whose own animation tells when it will strike) looks like the authority's copy. A copy not heard of for
-// two seconds (or the sprite of a state its own config lacks) goes back to the game's own rules.
 function mistrimulti_dg_follow(r, d, mon, key) {
     var f = d.fol[$ key];
     if (f == undefined || r.ticks - f.at > MISTRIMULTI_DG_STALE) return;
@@ -1757,15 +1579,8 @@ function mistrimulti_dg_follow(r, d, mon, key) {
     }
 }
 
-// ---- monster projectiles: seen by everybody, hurting only the player they were fired at --------------------------------------------
-//
-// A projectile belongs to the game whose copy fired it: its AI aimed it at that game's player (a spirit's fireball even homes on
-// obj_ari while it flies), and only that player can be hit by it. So every live game puts its own projectiles (position, angle,
-// sprite name) in its peer frame next to dm (p, pn, and q, a counter that moves 10 times a second), and every other game on the
-// floor draws each one as a ghost: a plain obj_sprite_renderer with no tarball and no receiver, moved every frame by dead
-// reckoning from the last two samples. A ghost goes when the owner's newer frame no longer lists it, or after 0.4 s of silence.
+// Monster projectiles
 
-// The sprite names a frame may carry: a monster's or a monster effect's sprite, nothing else.
 function mistrimulti_dg_shot_name_ok(name) {
     if (!is_string(name) || string_length(name) > 64) return false;
     return string_copy(name, 1, 12) == "spr_monster_" || string_copy(name, 1, 15) == "spr_fx_monster_";
@@ -1782,7 +1597,7 @@ function mistrimulti_dg_shots_build(r, d) {
         var s = list[i];
         if (!instance_exists(s)) continue;
         var name = "";
-        try { name = asset_to_string(s.sprite_index); } catch (e) { name = ""; }   // a clod bomb starts with no sprite
+        try { name = asset_to_string(s.sprite_index); } catch (e) { name = ""; }
         if (!mistrimulti_dg_shot_name_ok(name)) continue;
         var ni = index[$ name];
         if (ni == undefined) {
@@ -1807,7 +1622,6 @@ function mistrimulti_dg_shot_ok(e, names) {
         && mistrimulti_dg_int(e[3], 0, 359) && mistrimulti_dg_int(e[4], 0, names - 1);
 }
 
-// The other games' newest frames: each new sample moves or creates a ghost; a ghost its owner no longer lists goes.
 function mistrimulti_dg_shots_read(r, d) {
     for (var i = 0; i < 8; i++) {
         if (i == r.id || (r.mask & (1 << i)) == 0) continue;
@@ -1836,7 +1650,6 @@ function mistrimulti_dg_shots_read(r, d) {
             if (d.pg[$ keys[g]].s == i && !struct_exists(live, keys[g])) mistrimulti_dg_shot_free(d, keys[g]);
         }
     }
-    // the owner went silent or left the floor
     var every = struct_get_names(d.pg);
     for (var a = 0; a < array_length(every); a++) {
         if (r.ticks - d.pg[$ every[a]].at > MISTRIMULTI_DG_SHOT_STALE) mistrimulti_dg_shot_free(d, every[a]);
@@ -1854,7 +1667,6 @@ function mistrimulti_dg_shot_set(r, d, slot, key, e, sprite) {
         mistrimulti_dg_ghost_move(inst, e[1], e[2], e[3]);
         return;
     }
-    // the velocity from the last two samples; where the ghost is shown now is kept as an offset that fades, so it never jumps
     var dt = max(3, r.ticks - g.t0);
     var at = mistrimulti_dg_shot_pos(r, g);
     g.vx = clamp((e[1] - g.x0) / dt, -16, 16);
@@ -1873,7 +1685,6 @@ function mistrimulti_dg_shot_set(r, d, slot, key, e, sprite) {
     if (instance_exists(g.g) && g.g.sprite_index != sprite) g.g.sprite_index = sprite;
 }
 
-// Where a ghost is shown: the last sample, carried on at its speed for at most 12 ticks, plus what is left of the offset.
 function mistrimulti_dg_shot_pos(r, g) {
     var t = r.ticks - g.t0;
     var ahead = min(t, 12);
@@ -1898,23 +1709,16 @@ function mistrimulti_dg_shots_clear(d) {
     d.pnames = [];
 }
 
-// Every game frame. A guest whose host is lost stops taking part in the world (MistriMultiBoot.gml runs the bridge tick of the
-// features, mistrimulti_dg_client_tick included, only while mistrimulti_local_active, which needs the record session that
-// MistriMultiPlayerSync.gml pauses), so the grace before its floor is unshared is counted here as well: otherwise its monsters
-// could not die until it is sent to the title, while they keep hitting it.
 function mistrimulti_dg_lost_step(r, d) {
     if (!r.enabled || r.mode != "join" || d.f < 0 || mistrimulti_dg_online(r)) { d.lost_at = -1; return; }
     var now = get_timer();
     if ((d[$ "lost_at"] ?? -1) < 0) { d.lost_at = now; return; }
-    if (now - d.lost_at <= MISTRIMULTI_DG_OFFLINE * 50000) return;     // MISTRIMULTI_DG_OFFLINE counts bridge ticks (20 a second)
+    if (now - d.lost_at <= MISTRIMULTI_DG_OFFLINE * 50000) return;
     d.lost_at = -1;
     try { mistrimulti_dg_go_offline(d); }
     catch (e) { mistrimulti_dg_fail(d, e); }
 }
 
-// An arena floor for a player who had an arena today before this one (walked back into the run's arena, or the next run's):
-// no second reward. The chest the arena_end scene unlocks and opens (Std.gml __setup_arena "chest_unlocked") is shown open at
-// once, so its opening animation never ends in loot (Breakables.gml pays only at the end of the opening sprite).
 function mistrimulti_dg_arena_step(d) {
     try {
         if (!mistrimulti_dg_in_dungeon()) return;
@@ -1931,7 +1735,6 @@ function mistrimulti_dg_arena_step(d) {
     }
 }
 
-// Every game frame (Boot calls it before the 20 Hz bridge tick): the ghosts move smoothly between samples.
 function mistrimulti_dungeon_step() {
     var r = __mistrimulti_runtime();
     var d = r[$ "dg"];
@@ -1956,21 +1759,18 @@ function mistrimulti_dungeon_step() {
     }
 }
 
-// ---- nodes: claims for rocks, dig sites, chests and forageables; reports for anything else that disappears -------------------------
+// Nodes
 
 function mistrimulti_dg_gate(d) {
     var r = __mistrimulti_runtime();
     return r.enabled && mistrimulti_dg_ok(d) && d.f >= 0 && d.st == "live" && d.bypass == 0;
 }
 
-// This game is on a shared floor whose record has not arrived yet (MISTRIMULTI_DG_HOLD).
 function mistrimulti_dg_holding(r, d) {
     return r.enabled && mistrimulti_dg_ok(d) && d.f >= 0 && d.st != "live" && d.st != "off" && d.bypass == 0
         && r.ticks - d.held_at < MISTRIMULTI_DG_HOLD;
 }
 
-// While holding: whether a pickaxe or shovel use on this cell would take a shared rock or dig site (as mistrimulti_dg_swing
-// finds them, by kind: the record is not known yet).
 function mistrimulti_dg_held_cell(tool, x, y) {
     if (tool == ToolType.PickAxe) {
         for (var xx = 0; xx < 2; xx++) {
@@ -1988,7 +1788,6 @@ function mistrimulti_dg_held_cell(tool, x, y) {
     return false;
 }
 
-// Which request a tool use on this cell becomes, and the node's anchor: [kind, x, y], or undefined.
 function mistrimulti_dg_swing(d, tool, x, y) {
     if (tool == ToolType.PickAxe) {
         for (var xx = 0; xx < 2; xx++) {
@@ -2012,14 +1811,11 @@ function mistrimulti_dg_swing(d, tool, x, y) {
     return undefined;
 }
 
-// tool.targets: a swing at a shared rock or dig site is taken out of the list and asked of the host once it is
-// final; the swing is played out (with the game's own function) when the host agrees.
 function mistrimulti_dg_tool_targets(value, ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
     if (!mistrimulti_dg_gate(d)) {
         if (!mistrimulti_dg_holding(r, d)) return undefined;
-        // the record is on its way: shared rocks and dig sites are left alone (another player may have taken them)
         try {
             var htool = ctx.item.prototype.tool_type;
             if (htool != ToolType.PickAxe && htool != ToolType.Shovel) return undefined;
@@ -2039,7 +1835,6 @@ function mistrimulti_dg_tool_targets(value, ctx) {
     try {
         var tool = ctx.item.prototype.tool_type;
         if (tool != ToolType.PickAxe && tool != ToolType.Shovel) return undefined;
-        // This hook runs every frame of a swing; a gap between calls means a new swing.
         if (r.ticks - d.swing_at > 3) d.swing = {};
         d.swing_at = r.ticks;
         var released = quality_to_range_pattern(ctx.item.prototype.quality) == RangePattern.One || !INPUT.check(InputId.UseToolCharged);
@@ -2066,8 +1861,6 @@ function mistrimulti_dg_tool_targets(value, ctx) {
     }
 }
 
-// object.interact: opening a chest or picking a forageable is asked of the host first. While this game is still waiting for
-// the record of a shared floor it is refused: the record would not know it was opened, and another player could open it again.
 function mistrimulti_dg_interact(node) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
@@ -2099,7 +1892,6 @@ function mistrimulti_dg_interact(node) {
     }
 }
 
-// object.chest_open_guard: a sword or fire opens a chest without object.interact (Slash.gml), so it is claimed the same way.
 function mistrimulti_dg_chest_guard(ctx) {
     if (ctx[$ "source"] != "slash") return undefined;
     if (mistrimulti_dg_interact(ctx.node) == true) return false;
@@ -2110,8 +1902,6 @@ function mistrimulti_dg_new_doppel() {
     return new TangoDoppel();
 }
 
-// The host answered a claim: bring the node to the state it had, run the game's own action (drops, perks, xp,
-// stamina and effects are this player's), then put the host's state over the result.
 function mistrimulti_dg_perform(d, res) {
     d.bypass++;
     try {
@@ -2161,8 +1951,6 @@ function mistrimulti_dg_run(res, n) {
     doppel.resolve();
 }
 
-// Shared nodes that vanished by anything but a claim (a bomb, a sword hit on a breakable, the ladder code) are
-// reported to the host, which tells the other games. The queue also holds what reconcile found taken alone during an outage.
 function mistrimulti_dg_report_gone(r, d) {
     if (r.ticks - d.scan_at >= MISTRIMULTI_DG_SCAN) {
         d.scan_at = r.ticks;
@@ -2184,9 +1972,8 @@ function mistrimulti_dg_report_gone(r, d) {
     }
 }
 
-// ---- hooks that are not about nodes or monsters ------------------------------------------------------------------------------------
+// Hooks that are not about nodes or monsters
 
-// For the MMAPI debug agent (mistrimulti.dungeon).
 function mistrimulti_dungeon_debug() {
     var d = mistrimulti_dg_state();
     var floors = {};

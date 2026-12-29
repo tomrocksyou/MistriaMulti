@@ -1,4 +1,4 @@
-; In-game menu supervisor of the Linux launcher
+; menu
 
 %define ST_IDLE 0
 %define ST_HOSTING 1
@@ -280,7 +280,7 @@ FN sv_status_write
     cmp eax, -1
     je .d
     mov r13d, eax
-    lea rcx, [sv_path]      ; not p1: this also runs inside a world download (wf_tick), which keeps its folder in p1
+    lea rcx, [sv_path]
     lea rdx, [mod_dir]
     lea r8, [n_menustat]
     call path2
@@ -537,13 +537,13 @@ FN sv_join
     lea rdx, [room_default]
 .room:
     call str_copy
-    mov edx, [sv_prev_slot]     ; keep the slot of the last try: the host replaces this install's own old session in it at
-    test edx, edx               ; once, but refuses the same install in a second slot until the old one expires (10 s)
+    mov edx, [sv_prev_slot]
+    test edx, edx
     jz .pick
     cmp dword [sv_slot_busy], 0
     je .slot
 .pick:
-    lea rcx, [sv_tmp]           ; first join, or the last slot belongs to another player (23): another one
+    lea rcx, [sv_tmp]
     call guid_hex
     movzx eax, byte [guid]
     xor edx, edx
@@ -672,7 +672,7 @@ FN sv_join_step
     call sv_json_num
     test eax, eax
     jle .wait
-    cmp eax, 3                  ; busy: another player holds the slot, the next join picks another
+    cmp eax, 3
     jne .rejected
     mov dword [sv_slot_busy], 1
 .rejected:

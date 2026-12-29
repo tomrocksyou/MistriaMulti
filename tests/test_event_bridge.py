@@ -2,13 +2,6 @@
 
     python3 tests/test_event_bridge.py build/mistrimulti-helper-linux [--guests 3]
     python3 tests/test_event_bridge.py build/mistrimulti-helper.exe            # Windows, or Wine on Linux
-
-One host and several guests each run the real assembly helper on loopback. The game side of every player is
-the Python reference model (tests/event_model.py) driven exactly like MistriMultiBoot.gml drives the GML:
-`status.json` once a second (with the 3 s heartbeat rule), `rx_<slot>.json` at 20 Hz, and `tx.frame`
-written atomically with its `0\\n`/`1\\n` prefix. One guest talks to the host through a UDP proxy that drops,
-duplicates and reorders datagrams. The run covers steady traffic with 100 KB blobs, a guest whose helper dies
-long enough to expire and then comes back, and a host restart.
 """
 import argparse
 import heapq
@@ -46,7 +39,6 @@ class Clock:
 
 
 class Proxy(threading.Thread):
-    """A lossy UDP hop between one guest helper and the host helper."""
 
     def __init__(self, host_port, rng, loss=0.1, dup=0.1, delay=60):
         super().__init__(daemon=True)
@@ -79,7 +71,7 @@ class Proxy(threading.Thread):
             for sock in ready:
                 try:
                     data, address = sock.recvfrom(4096)
-                except ConnectionResetError:    # Windows: an earlier send reached a closed port (the host helper restarting)
+                except ConnectionResetError:
                     continue
                 if sock is self.front:
                     self.guest = address
@@ -93,7 +85,6 @@ class Proxy(threading.Thread):
 
 
 class BridgeGame:
-    """The game side of one player: MistriMultiBoot.gml's bridge tick, with the reference model."""
 
     def __init__(self, world, slot, bridge):
         self.world, self.slot, self.bridge = world, slot, bridge
@@ -162,7 +153,7 @@ class BridgeGame:
             temp.write_bytes(framed.encode("utf-8"))
             try:
                 os.replace(temp, self.bridge / "tx.frame")
-            except PermissionError:     # Windows: the helper is reading tx.frame this instant; the next tick writes it again
+            except PermissionError:
                 return
             self.last_frame = framed
 
@@ -213,9 +204,6 @@ class World:
     def kill_helper(self, slot):
         process = self.processes.pop(slot)
         if self.helper.name.endswith(".exe") and not ON_WINDOWS:
-            # Under Wine a SIGKILLed process leaves its UDP port bound inside wineserver (for 30 s and more under load),
-            # so the restarted helper cannot bind it, exits with code 3 and the new game runs on the dead helper's
-            # stale files. Ask for the normal exit, which closes the socket; the game side sees the same silence.
             (self.bridge(slot) / "stop.flag").write_text("stop")
             try:
                 process.wait(timeout=10)
@@ -266,7 +254,6 @@ def everyone_connected(world, count):
 
 
 def settle(world, seconds, what):
-    """Run without new traffic until every queue, blob and request has drained."""
     for game in world.games.values():
         game.feature.plan["until"] = 0
 
@@ -299,12 +286,11 @@ def main():
             world.start_game(slot, dict(traffic, until=1 << 60))
         assert world.run(20, lambda: everyone_connected(world, args.guests)), f"admission: {world.masks()}"
 
-        # Steady traffic, including a 100 KB blob each way between a guest and the host.
         world.run(1)
         assert world.games[1].feature.blob(100000, 0) and world.games[0].feature.blob(100000, -1)
         started = time.monotonic()
         big = list(world.ledger.blobs_sent)[-2:]
-        wanted = 1 + args.guests          # guest 1 -> host, and host -> every guest
+        wanted = 1 + args.guests
         assert world.run(60, lambda: sum(1 for k in world.ledger.blobs_seen if k[1] in big) == wanted), \
             "the 100 KB blobs did not arrive"
         elapsed = time.monotonic() - started
@@ -318,13 +304,11 @@ def main():
                        f"{max(g.max_frame for g in world.games.values())} bytes; proxy {world.proxy.counts}")
         print("PASS:", results[-1], flush=True)
 
-        # A guest's helper dies for longer than the 10 s expiry; its game keeps running, then the helper returns.
         for game in world.games.values():
             game.feature.plan["until"] = 1 << 60
         world.run(2)
         world.kill_helper(3)
         asked = [world.games[3].feature.request(4) for _ in range(3)]
-        # The host expires a silent peer after 10 s; wait until it has (up to 25 s: a slow runner under Wine can take longer).
         world.run(25, lambda: any(r == 0 and p == 3 and not j for r, p, j in world.ledger.peer_events))
         host_left = any(r == 0 and p == 3 and not j for r, p, j in world.ledger.peer_events)
         world.start_helper(3)
@@ -338,7 +322,6 @@ def main():
                        "was away were applied once and answered, nothing was duplicated or reordered")
         print("PASS:", results[-1], flush=True)
 
-        # The host restarts (helper and game). In-flight requests are reported lost, never applied twice.
         for game in world.games.values():
             game.feature.plan["until"] = 1 << 60
         world.run(2)

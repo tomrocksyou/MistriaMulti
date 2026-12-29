@@ -1,4 +1,4 @@
-; Internal ABI
+; abi
 
 %macro FN 1
 %xdefine current_fn %1

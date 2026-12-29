@@ -1,20 +1,3 @@
-"""The shared town request board on the event layer, running its real GML.
-
-    python3 tests/test_request_board.py [test_name ...]
-
-MistriMultiRequests.gml (with the record helpers of MistriMultiProgress.gml) runs unmodified in tests/gml_subset.py on top of
-MistriMultiEvents.gml, over the simulated helpers and lossy network of tests/event_sim.py. Only the engine is stubbed, after the
-game's own scripts: the board list (List.remove asserts on a missing entry), create_request_board (the day's seeded pick from the
-local player's own quest log, with the `request_board.fetch_pool` filter where the MMAPI seam sits, and the crown quest chain),
-the board menu's Accept (QUEST_LOG.start, then REQUEST_BOARD.remove(find_lazy(q)), local first), the quest log, the world facts
-(T2R), quest completion that pays the player, the guests' progress checkpoints into the host's records, and the host's save.
-
-Properties checked: one owner per request ever and one payment; every board shows the host's board minus what that player has;
-nothing on a board that a player holds; the first of two simultaneous accepts wins and the other game takes the quest back with a
-notification; packet loss, duplication, reordering, a guest away beyond the 10 s expiry, a guest that crashes right after taking a
-request, a host restart from its save, a stale open menu, the day rebuild that only the host's board survives, the crown chain,
-and hostile claims. This checks the logic and the wiring; it does not replace the game (docs/SYNC-REQUESTS.md).
-"""
 import json
 import random
 import sys
@@ -23,19 +6,15 @@ from event_sim import World
 import gml_subset as gml
 from test_event_features import FeatureNode
 
-DISK = {}                       # the host's files (players' progress records; they survive a restart)
+DISK = {}
 STORY, CROWN_CAT, FETCH, HEART = 0, 1, 2, 3
 RANDOM = ["fetch_" + c for c in "abcdefghijkl"]
 ALWAYS = ["always_1", "always_2"]
 CROWNS = ["crown_1", "crown_2", "crown_3"]
 STORY_Q = "story_board"
-# request_board.toml: tall_dark_and_mysterious (balor 2 hearts), becoming_junipers_guinea_pig (juniper 2), the_annual_check_up
-# (valen 2) are entries of heart_quests.toml (QuestCategory.Heart), each the start of that villager's two-heart story.
 HEARTS = {"tall_dark_and_mysterious": "balor", "becoming_junipers_guinea_pig": "juniper", "the_annual_check_up": "valen"}
-# request_board.toml: random requests that need another request done first (request_for_uncommon_bait needs
-# request_for_common_bait, request_for_rare_bait the uncommon one, request_for_golden_duck_mayonnaise request_for_duck_mayonnaise).
 FOLLOW_UPS = {"fetch_next": "fetch_a"}
-PER_DAY = 8                     # fiddle misc/fetch_quests_per_day: the game stops when the whole board has this many
+PER_DAY = 8
 QUESTLOG_MENU = 11
 
 
@@ -56,7 +35,7 @@ def make_list(items=()):
 
     def remove(i):
         if i is None or not 0 <= int(i) < len(arr):
-            if len(arr) == 1:                        # List.remove with one element swap-removes index 0, whatever was asked
+            if len(arr) == 1:
                 return arr.pop(0)
             raise AssertionError("List.remove: tried index remove at %r, count %d (the game would crash)" % (i, len(arr)))
         return arr.pop(int(i))
@@ -73,16 +52,16 @@ class RbNode(FeatureNode):
 
     def builtins(self):
         out = super().builtins()
-        self.active = {}                # quest -> stage
+        self.active = {}
         self.completed = set()
         self.facts = {}
-        self.paid = []                  # quests this game paid its player for
+        self.paid = []
         self.notes = []
-        self.hearts = set()             # villagers this player has two hearts with
+        self.hearts = set()
         self.menu_open = False
-        self.menu_items = []            # what an open board menu shows (the list as it was when it opened)
-        self.hooks = {}                 # MMAPI hook -> the mod's handlers (mmapi_on, mmapi_filter)
-        self.pool_front = []            # requests the day's shuffle puts first (a test that needs one picked)
+        self.menu_items = []
+        self.hooks = {}
+        self.pool_front = []
         ari = gml.GStruct(name="test", crown_cooldown=0)
         ari["ready_for_crown_quest"] = lambda: ari["crown_cooldown"] is not None and ari["crown_cooldown"] <= 0
         self.ari_struct = ari
@@ -128,7 +107,6 @@ class RbNode(FeatureNode):
         return out
 
     def entries_map(self):
-        """RequestBoard.gml load_request_board_entries(): quest -> { randomly_selected, requirements } (a Map)."""
         entries = {q: gml.GStruct(randomly_selected=False, requirements=gml.GStruct()) for q in ALWAYS + CROWNS + [STORY_Q]}
         entries.update({q: gml.GStruct(randomly_selected=True, requirements=gml.GStruct()) for q in RANDOM})
         entries.update({q: gml.GStruct(randomly_selected=False, requirements=gml.GStruct(reached_heart_level=npc))
@@ -140,8 +118,6 @@ class RbNode(FeatureNode):
                            contains_key=lambda k: k in entries)
 
     def requirements_pass(self, req):
-        """The game's requirements_pass: reached_heart_level reads THIS player's hearts, completed_quest THIS game's quest log
-        (Requirements.gml, QUEST_LOG.completed)."""
         npc = req.get("reached_heart_level") if isinstance(req, dict) else None
         first = req.get("completed_quest") if isinstance(req, dict) else None
         return (npc is None or npc in self.hearts) and (first is None or first in self.completed)
@@ -150,7 +126,7 @@ class RbNode(FeatureNode):
         super().setup()
         self.rt.update(player_ready=True, character_pending=False, world_path="/w", world_key="world_1", enabled=True)
 
-    # ---- the game -----------------------------------------------------------------------------------------------------
+    # The game
 
     @property
     def board(self):
@@ -163,7 +139,6 @@ class RbNode(FeatureNode):
         return q in self.active or q in self.completed
 
     def create_request_board(self, day, seed=1234):
-        """RequestBoard.gml create_request_board(), seeded by the world and the day, from this player's own quest log."""
         requests = []
         if self.ari_struct["ready_for_crown_quest"]():
             last = None
@@ -192,7 +167,7 @@ class RbNode(FeatureNode):
                     if len(requests) >= ctx["random_slots"]:
                         break
         requests = [q for q in requests if not self.held(q)]
-        for fn in self.hooks.get("request_board.fetch_pool_ready", []):     # emitted by create_request_board before it returns
+        for fn in self.hooks.get("request_board.fetch_pool_ready", []):
             self.interp.invoke(fn, [gml.GStruct(final_pool=make_list(requests))])
         self.interp.builtins["REQUEST_BOARD"] = make_list(requests)
 
@@ -202,7 +177,6 @@ class RbNode(FeatureNode):
         self.facts["quest_%s_complete" % q] = False
 
     def accept(self, q):
-        """The board menu's Accept button (QuestLogMenu.gml), on what the menu shows."""
         shown = self.menu_items if self.menu_open else self.board_names()
         assert q in shown, (self.slot, q, shown)
         self.start(q)
@@ -219,7 +193,6 @@ class RbNode(FeatureNode):
         self.menu_items = []
 
     def complete(self, q):
-        """Turning the request in: QuestLog.complete; the game pays the local player."""
         if q not in self.active:
             return False
         del self.active[q]
@@ -233,8 +206,6 @@ class RbNode(FeatureNode):
 
 
 class TrustedRbNode(RbNode):
-    """RbNode with the host's identity binding (MistriMultiTrust.gml): the helper's verified install of each slot is
-    bridge/auth_<slot>.json, and trust.json binds each identity to one install (made when the player's record is handed out)."""
     extra_files = RbNode.extra_files + ("MistriMultiTrust.gml",)
 
     def builtins(self):
@@ -248,7 +219,6 @@ def record_path(host, uid):
 
 
 def checkpoint(world, game, revision=None):
-    """The guest's progress upload, stored by the host (MistriMultiProgress.gml), here only its quest section."""
     host = world.games[0].node
     uid = game.node.rt["uid"]
     path = record_path(host, uid)
@@ -292,7 +262,7 @@ def make_world(seed, guests=2, node=RbNode, **faults):
     host = world.games[0].node
     host.create_request_board(1)
     names = host.board_names()
-    for game in world.games.values():          # every guest downloaded the host's save: the host's saved board
+    for game in world.games.values():
         if game.slot != 0:
             game.node.interp.builtins["REQUEST_BOARD"] = make_list(names)
             host.rt["progress_members"][game.node.rt["uid"]] = True
@@ -314,7 +284,6 @@ def host_board(world):
 
 
 def new_day(world, day, ms=4000, order=None):
-    """Every game runs its own new day (the guests' own rebuild included); the host's board is the one that counts."""
     for slot in (order or sorted(world.games)):
         world.games[slot].node.create_request_board(day)
         world.run(30)
@@ -322,7 +291,6 @@ def new_day(world, day, ms=4000, order=None):
 
 
 def save_host(world):
-    """The host's save: its board, quest log and world facts, and the players' records committed with it."""
     host = world.games[0].node
     return {"board": host.board_names(), "active": dict(host.active), "completed": set(host.completed),
             "facts": dict(host.facts), "cooldown": host.ari_struct["crown_cooldown"],
@@ -330,7 +298,6 @@ def save_host(world):
 
 
 def restart_host(world, save):
-    """The host's game restarts from that save (the commit restores the players' records of the save)."""
     for k in [k for k in DISK if ".progress" in k]:
         del DISK[k]
     DISK.update(save["disk"])
@@ -349,7 +316,6 @@ def restart_host(world, save):
 
 
 def rejoin_guest(world, slot):
-    """A guest's game restarts (crash) and joins again: it downloads the host's saved board and restores its stored record."""
     host = world.games[0].node
     rec = stored(world, slot)
     game = world.start(slot)
@@ -364,7 +330,7 @@ def rejoin_guest(world, slot):
     return game
 
 
-# ---- invariants ------------------------------------------------------------------------------------------------------
+# Invariants
 
 def owners(world, q):
     return [g.slot for g in world.games.values() if g.node.held(q)]
@@ -374,7 +340,6 @@ def check(world, label, settled=True):
     games = sorted(world.games.values(), key=lambda g: g.slot)
     allq = set(RANDOM + ALWAYS + CROWNS)
     for q in allq:
-        # Between a local accept and the host's answer two games can hold the same request; once settled only one does.
         assert not settled or len(owners(world, q)) <= 1, f"{label}: {q} held by {owners(world, q)}"
         paid = sum(g.node.paid.count(q) for g in games)
         assert paid <= 1, f"{label}: {q} paid {paid} times"
@@ -395,7 +360,6 @@ def check(world, label, settled=True):
 
 
 def expected_board(node, board):
-    """The world's board minus what this player holds, with this player's own heart requests after the crown offer."""
     shared = [q for q in board if not node.held(q) and category(q) != HEART]
     own = [q for q, npc in HEARTS.items() if npc in node.hearts and not node.held(q)]
     at = 0
@@ -414,7 +378,7 @@ def takeable(world):
     return [q for q in host_board(world) if category(q) not in (STORY, HEART)]
 
 
-# ---- scenarios -------------------------------------------------------------------------------------------------------
+# Scenarios
 
 def test_one_board_for_everyone():
     world = start_world(1, jitter=20)
@@ -422,14 +386,13 @@ def test_one_board_for_everyone():
     board = host_board(world)
     assert board == host.board_names() and len(board) >= 5, board
     check(world, "join")
-    # A guest's own new day builds a different board from its own quest log; only the host's survives.
-    g1.start("fetch_l")                                     # g1 holds a request the host does not know about yet
+    g1.start("fetch_l")
     g1.complete("fetch_l")
-    g2.start("always_2")                                  # g2 finished a fixed request outside the board: only its record knows
+    g2.start("always_2")
     g2.complete("always_2")
     checkpoint(world, world.games[1])
     checkpoint(world, world.games[2])
-    g1.accept("always_1")                                 # taken through the board: the host's game alone would offer it again
+    g1.accept("always_1")
     settle(world)
     new_day(world, 2)
     board = host_board(world)
@@ -451,13 +414,11 @@ def test_accept_takes_it_off_every_board_and_pays_once():
     assert host.facts["mm_board_taken"] and json.loads(host.facts["mm_board_taken"])[q] == g1.rt["uid"]
     assert g1.complete(q) and g1.paid == [q]
     settle(world)
-    # The host takes one too: its own claim goes through the same path.
     q2 = takeable(world)[0]
     host.accept(q2)
     settle(world)
     assert owners(world, q2) == [0] and q2 not in host_board(world)
     check(world, "host takes")
-    # Many days later the finished and the taken requests never come back on anyone's board.
     for day in range(2, 12):
         new_day(world, day, ms=2000)
         board = host_board(world)
@@ -468,8 +429,6 @@ def test_accept_takes_it_off_every_board_and_pays_once():
 
 
 def test_open_board_claims_once():
-    """Seen in the real game on 29 Dec: a guest accepted a request and left the board open. Its game claimed the same request again
-    after every answer, about 8 times a second, until the menu was closed."""
     world = start_world(12, jitter=20)
     host, g1 = (world.games[i].node for i in range(2))
     q = takeable(world)[0]
@@ -495,7 +454,7 @@ def test_two_accept_at_once():
         q = takeable(world)[0]
         a, b = (world.games[s].node for s in pair)
         a.accept(q)
-        b.accept(q)                                          # both menus showed it: both games started it locally
+        b.accept(q)
         settle(world, 8000)
         held = owners(world, q)
         assert len(held) == 1, (seed, held)
@@ -521,7 +480,6 @@ def test_random_play_under_faults():
             if names and r < 0.45:
                 g.accept(rng.choice(names))
             elif r < 0.7 and g.active:
-                # Turning a request in takes far longer than a claim's round trip: only settled claims are finished.
                 settled_q = [q for q in sorted(g.active) if q not in g.rt["requests"]["pending"]]
                 if settled_q:
                     g.complete(rng.choice(settled_q))
@@ -540,12 +498,12 @@ def test_random_play_under_faults():
 def test_guest_away_and_back():
     world = start_world(10, jitter=20)
     host, g1, g2 = (world.games[i].node for i in range(3))
-    world.net.partition(0, 1)                              # g1 is cut off for longer than the expiry
+    world.net.partition(0, 1)
     world.games[1].feature.checkpoints = False
     q1, q2 = takeable(world)[:2]
     g1.accept(q1)
     host.accept(q2)
-    g2.accept(q1)                                          # g2 reaches the host first: g1's claim, sent later, loses
+    g2.accept(q1)
     world.run(13000)
     world.net.partition(0, 1, False)
     world.games[1].feature.checkpoints = True
@@ -553,7 +511,6 @@ def test_guest_away_and_back():
     assert owners(world, q1) == [2], owners(world, q1)
     assert g1.notes == ["Another player took this request first."]
     check(world, "away")
-    # Away during the day change: its own rebuild is replaced by the host's board when it is back.
     world.net.partition(0, 2)
     new_day(world, 2, ms=13000)
     world.net.partition(0, 2, False)
@@ -566,16 +523,16 @@ def test_guest_away_and_back():
 def test_guest_drops_with_a_request():
     world = start_world(11, jitter=20)
     host, g1, g2 = (world.games[i].node for i in range(3))
-    world.games[1].feature.checkpoints = False             # it crashes before its next checkpoint
+    world.games[1].feature.checkpoints = False
     q = takeable(world)[0]
     g1.accept(q)
-    fixed = next(x for x in ALWAYS if x != q)              # a fixed request: the host's game builds it again every day
+    fixed = next(x for x in ALWAYS if x != q)
     g1.accept(fixed)
     settle(world, 2000)
     assert q not in host_board(world) and fixed not in host_board(world)
     world.net.helpers[1].alive = False
     del world.games[1]
-    settle(world, 12000)                                    # dropped
+    settle(world, 12000)
     new_day(world, 2)
     assert q not in host_board(world) and fixed not in host_board(world), "a request a dropped player took stays theirs"
     g1 = rejoin_guest(world, 1).node
@@ -596,19 +553,18 @@ def test_host_restart():
     q1, q2, q3 = takeable(world)[:3]
     g1.accept(q1)
     settle(world)
-    saved = save_host(world)                               # the host saves: board, ledger fact and records of this moment
-    world.net.partition(0, 2)                              # g2's claim is still on its way when the host goes down
+    saved = save_host(world)
+    world.net.partition(0, 2)
     g2.accept(q2)
     world.games[1].feature.checkpoints = False
     settle(world, 300)
-    restart_host(world, saved)                             # the claim is answered "lost": g2 still has the quest and claims again
+    restart_host(world, saved)
     world.net.partition(0, 2, False)
     world.games[1].feature.checkpoints = True
     settle(world, 15000)
     assert owners(world, q1) == [1] and owners(world, q2) == [2], (owners(world, q1), owners(world, q2))
     assert q1 not in host_board(world) and q2 not in host_board(world)
     check(world, "restart")
-    # g1 claims q1 again (a replay after the restart): the saved ledger says it is g1's.
     g1node = world.games[1].node
     rb = g1node.rt["requests"]
     rb["pending"][q1] = ""
@@ -627,9 +583,8 @@ def test_stale_menu_never_breaks_the_list():
         g.open_menu()
     g2.accept(q)
     settle(world)
-    # The board changed while the menus were open: their lists are left alone (the Accept button removes by index).
     assert q in g1.board_names() and q in host.board_names()
-    g1.accept(q)                                           # stale: the request is already gone
+    g1.accept(q)
     host.accept(q)
     settle(world, 5000)
     assert owners(world, q) == [2]
@@ -649,14 +604,14 @@ def test_crown_chain_for_the_world():
     assert host_board(world)[0] == "crown_1"
     g1.accept("crown_1")
     settle(world)
-    assert host.ari_struct["crown_cooldown"] == 7          # the world's chain waits as in one game
+    assert host.ari_struct["crown_cooldown"] == 7
     g1.complete("crown_1")
     checkpoint(world, world.games[1])
     new_day(world, 2)
     assert "crown_1" not in host_board(world) and "crown_2" not in host_board(world)
-    host.ari_struct["crown_cooldown"] = 0                  # seven days later
+    host.ari_struct["crown_cooldown"] = 0
     new_day(world, 3)
-    assert host_board(world)[0] == "crown_2", host_board(world)   # the host never did crown_1: the game alone would offer it again
+    assert host_board(world)[0] == "crown_2", host_board(world)
     check(world, "crown")
     clean(world, "crown")
     print("PASS: the crown quest chain follows every player's progress, not only the host's")
@@ -666,10 +621,10 @@ def test_story_quest_on_the_board():
     world = start_world(15, jitter=20)
     host, g1, g2 = (world.games[i].node for i in range(3))
     assert STORY_Q in host_board(world)
-    g1.accept(STORY_Q)                                     # not claimed: the story mirror shares it
+    g1.accept(STORY_Q)
     settle(world)
     assert dict(world.games[1].node.rt["requests"]["pending"]) == {} and STORY_Q in host_board(world)
-    host.start(STORY_Q)                                    # the mirror brings it to the host
+    host.start(STORY_Q)
     settle(world)
     assert STORY_Q not in host_board(world) and STORY_Q not in g2.board_names()
     print("PASS: a story quest on the board is not claimed; it leaves the board when the world has it")
@@ -685,14 +640,13 @@ def test_hostile_claims():
         assert host_board(world) == board
     out = host.interp.call("mistrimulti_requests_take_request", 1, None, gml.GStruct(id="x"))
     assert out["ok"] is False and host_board(world) == board
-    # A forged state from a guest is ignored; a malformed one from the host too.
     g = world.games[1].node
     for frm, data in ((2, {"s": "zz", "v": 99, "b": []}), (0, {"s": "zz", "v": 1.5, "b": []}), (0, {"s": "zz", "v": 99, "b": [1]}),
                       (0, {"s": "zz", "v": 99, "b": ["a"] * 65})):
         g.interp.call("mistrimulti_requests_state_event", frm, g.data(data), gml.GStruct(kind="rb_state"))
         assert list(g.rt["requests"]["board"]) == board, (frm, data)
     rb = g.rt["requests"]
-    stale = {"s": rb["src"], "v": rb["v"] - 1, "b": []}     # an older state of the same host session never replaces a newer one
+    stale = {"s": rb["src"], "v": rb["v"] - 1, "b": []}
     g.interp.call("mistrimulti_requests_state_event", 0, g.data(stale), gml.GStruct(kind="rb_state"))
     assert list(rb["board"]) == board
     settle(world)
@@ -702,23 +656,19 @@ def test_hostile_claims():
 
 
 def test_claim_needs_the_bound_install():
-    """The uid in a snapshot is only a claim (docs/SECURITY.md): a guest whose snapshot names another player must not take a request
-    in that player's name, which would write the quest into that player's stored record and give it the request."""
     world = start_world(18, jitter=20)
     host = world.games[0].node
     g1 = world.games[1].node
-    # What MistriMultiTrust.gml answers: a slot's verified install is bound to that slot's own uid only.
     host.rt["trust_bound"] = lambda slot, uid: uid == f"local:{int(slot):032x}"
     board = host_board(world)
     q = takeable(world)[0]
     before = stored(world, 1)
-    host.rt["peers"][2]["uid"] = g1.rt["uid"]                       # guest 2's snapshot claims to be guest 1
+    host.rt["peers"][2]["uid"] = g1.rt["uid"]
     out = host.interp.call("mistrimulti_requests_take_request", 2, gml.GStruct(q=q), gml.GStruct(id="x"))
     assert out["ok"] is False, out
     assert host_board(world) == board, "the request left the board for an impostor"
     assert stored(world, 1) == before, "an impostor wrote a request into another player's record"
     assert q not in json.loads(host.facts.get("mm_board_taken") or "{}"), host.facts
-    # The real guest 1 can still take it.
     host.rt["peers"][2]["uid"] = world.games[2].node.rt["uid"]
     g1.accept(q)
     settle(world)
@@ -728,24 +678,20 @@ def test_claim_needs_the_bound_install():
 
 
 def test_claim_in_another_players_name():
-    """A guest's frame names its identity (uid), but that is only a claim: the host binds each identity to the install the
-    helper verified (docs/SECURITY.md, "Identity binding"). A guest that names another player's identity in its frames and
-    takes a request must not take it in that player's name: the host wrote the request into the other player's stored quest
-    log (they find a request they never accepted when they next load) and gave it to them in the world's ledger."""
     world = make_world(19, node=TrustedRbNode, jitter=20)
     host, g1, g2 = (world.games[i].node for i in range(3))
     host.rt["bridge"] = "/bridge"
     host.interp.call("mistrimulti_trust_initialize")
-    for slot, fp in ((1, "a" * 32), (2, "b" * 32)):        # each guest's identity is bound to its own verified install
+    for slot, fp in ((1, "a" * 32), (2, "b" * 32)):
         DISK["/bridge/auth_%d.json" % slot] = json.dumps({"fp": fp, "gen": 1, "state": 1, "reject": 0})
         host.rt["trust"]["bound"][f"local:{slot:032x}"] = gml.GStruct(fp=fp, name="")
     world.run(4000)
     checkpoint(world, world.games[1])
     before = stored(world, 1)
     victim = g1.rt["uid"]
-    world.games[1].feature.checkpoints = False             # g1 is away: its stored record is what it comes back to
-    world.games[2].feature.checkpoints = False             # the host stores no records for a claimed identity
-    g2.rt["uid"] = victim                                  # g2's frames now name g1's identity
+    world.games[1].feature.checkpoints = False
+    world.games[2].feature.checkpoints = False
+    g2.rt["uid"] = victim
     world.run(1500)
     q = takeable(world)[0]
     g2.accept(q)
@@ -754,7 +700,6 @@ def test_claim_in_another_players_name():
     ledger = json.loads(host.facts.get("mm_board_taken", "{}"))
     assert ledger.get(q) != victim, ("the ledger gives the request to a player who never took it", ledger)
     assert q in host_board(world) and q not in g2.active, (host_board(world), g2.active)
-    # The same guest under its own identity takes it as usual.
     g2.rt["uid"] = f"local:{2:032x}"
     world.run(1500)
     g2.accept(q)
@@ -779,15 +724,13 @@ def test_alone():
 
 
 def test_heart_requests_are_personal():
-    """Heart quests are each player's own: a player sees the heart requests of their own hearts, taking one takes it from
-    nobody else, and nobody needs the host to have the hearts (docs/SYNC-STORY.md, "Heart-gated world content")."""
     world = make_world(18, jitter=20)
     host, g1, g2 = (world.games[i].node for i in range(3))
     host.hearts = {"juniper"}
     g1.hearts = {"balor", "juniper"}
     g2.hearts = set()
     new_day(world, 2)
-    assert "tall_dark_and_mysterious" in g1.board_names(), g1.board_names()     # the host has no hearts with Balor
+    assert "tall_dark_and_mysterious" in g1.board_names(), g1.board_names()
     assert "tall_dark_and_mysterious" not in host.board_names() and "tall_dark_and_mysterious" not in g2.board_names()
     assert "becoming_junipers_guinea_pig" in host.board_names() and "becoming_junipers_guinea_pig" in g1.board_names()
     assert "becoming_junipers_guinea_pig" not in g2.board_names()
@@ -801,14 +744,14 @@ def test_heart_requests_are_personal():
     assert owners(world, "becoming_junipers_guinea_pig") == [0, 1], owners(world, "becoming_junipers_guinea_pig")
     assert g1.notes == [] and host.notes == [], (g1.notes, host.notes)
     assert "mm_board_taken" not in host.facts or "becoming_junipers_guinea_pig" not in json.loads(host.facts["mm_board_taken"])
-    g2.hearts = {"balor", "valen"}                       # g2 reaches two hearts later: its own heart requests appear
+    g2.hearts = {"balor", "valen"}
     new_day(world, 3)
     assert "tall_dark_and_mysterious" in g2.board_names() and "the_annual_check_up" in g2.board_names(), g2.board_names()
     assert "the_annual_check_up" not in host.board_names()
     g2.accept("tall_dark_and_mysterious")
     settle(world)
     assert sorted(owners(world, "tall_dark_and_mysterious")) == [1, 2] and g2.notes == []
-    for q in HEARTS:                                      # each player hands in their own and is paid for their own
+    for q in HEARTS:
         for g in (host, g1, g2):
             if q in g.active:
                 assert g.complete(q)
@@ -820,16 +763,12 @@ def test_heart_requests_are_personal():
 
 
 def test_follow_up_request_after_another_players_request():
-    """request_board.toml: request_for_uncommon_bait needs request_for_common_bait done (completed_quest), the rare bait the
-    uncommon one, the uncommon and rare pheromones and the golden duck mayonnaise likewise, beet soup Tali's beet soup challenge.
-    The game checks that against the local quest log only. When a guest did the first request, its follow-up must still reach
-    the world's board (nobody can do the first one again: it is held), and the host's own quest log stays the host's."""
     world = start_world(19, jitter=20)
     host, g1, g2 = (world.games[i].node for i in range(3))
-    host.pool_front = list(FOLLOW_UPS)                    # the day's shuffle puts the follow-up first
+    host.pool_front = list(FOLLOW_UPS)
     new_day(world, 2)
-    assert "fetch_next" not in host_board(world), host_board(world)     # nobody did fetch_a yet
-    g1.start("fetch_a")                                   # g1 did the first request (its record says so)
+    assert "fetch_next" not in host_board(world), host_board(world)
+    g1.start("fetch_a")
     g1.complete("fetch_a")
     checkpoint(world, world.games[1])
     settle(world)
@@ -847,7 +786,7 @@ def test_follow_up_request_after_another_players_request():
     new_day(world, 4)
     assert "fetch_next" not in host_board(world) and "fetch_a" not in host.completed and "fetch_next" not in host.completed
     check(world, "follow-up done")
-    host.create_request_board(4)                          # the pick alone, before any tick: its own end gives the quests back
+    host.create_request_board(4)
     assert "fetch_a" not in host.completed and "fetch_next" not in host.completed, host.completed
     settle(world)
     check(world, "follow-up rebuilt")
@@ -856,8 +795,6 @@ def test_follow_up_request_after_another_players_request():
 
 
 def test_solo_game_is_left_alone():
-    """Solo play (the mod loaded, no multiplayer session yet: no event stream): the day's pick is the game's own and the
-    request board hooks neither change it nor log anything."""
     world = make_world(20, guests=0)
     world.run(2000)
     host = world.games[0].node

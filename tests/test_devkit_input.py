@@ -1,12 +1,3 @@
-"""The dev kit's background input (devkit/mistrimulti_devkit/gml/MistriMultiDevKit.gml: mmdev.input and its per-frame tick).
-
-    python3 tests/test_devkit_input.py
-
-The real GML runs in tests/gml_subset.py against a stand-in for the game's Input: a frame is begin_frame() (the real keyboard,
-here nothing pressed, clears the raw states but Muted), then game.clock_tick (the dev kit's tick), then the game reading its
-inputs. The stand-in's raw_status/process_binary follow the game's Input.gml. Checks that an injected input is seen as pressed
-exactly once, held for the frames asked, then released, and that a press taken by a menu (take_press, Muted) is not seen again.
-"""
 import pathlib
 import sys
 
@@ -34,7 +25,7 @@ class FakeGame:
                 INPUT_ID["Interact"]: ord("E"), INPUT_ID["MenuBack"]: 27, INPUT_ID["SecondaryInteract"]: ord("Q"),
                 INPUT_ID["Throw"]: ord("G"), INPUT_ID["ConfirmTextInput"]: 13, INPUT_ID["OpenMapMenu"]: ord("M")}
         self.bindings = GArray([bind(keys.get(i)) for i in range(INPUT_ID["LEN"])])
-        self.bindings[INPUT_ID["Jump"]] = GArray([GStruct(type=1, keycode=1)])      # a mouse-only binding
+        self.bindings[INPUT_ID["Jump"]] = GArray([GStruct(type=1, keycode=1)])
         self.notes = []
 
     def begin_frame(self):
@@ -105,7 +96,7 @@ def test_default_and_names():
 def test_taken_press_is_not_seen_twice():
     game, interp = make()
     interp.call("mmdev_input", "interact", 4)
-    assert frame(game, interp, INPUT_ID["Interact"], take=True) & PRESSED      # a menu takes the press
+    assert frame(game, interp, INPUT_ID["Interact"], take=True) & PRESSED
     later = [frame(game, interp, INPUT_ID["Interact"], take=True) for _ in range(4)]
     assert not any(s & PRESSED for s in later), later
     print("PASS: a press a menu took is not seen again while the input is held")
@@ -125,7 +116,7 @@ def test_registered():
     text = KIT.read_text(encoding="utf-8")
     assert 'mmapi_debug_register_fn("mmdev.input", mmdev_input' in text
     assert 'mmapi_on("game.clock_tick", __mmdev_input_tick);' in text
-    code = "\n".join(line.split("//")[0] for line in text.splitlines())        # comments may name them
+    code = "\n".join(line.split("//")[0] for line in text.splitlines())
     for bad in ("keyboard_key_press", "asset_get_index", "with (all)"):
         assert bad not in code, bad
     print("PASS: mmdev.input is registered and the tick runs on game.clock_tick; no functions the runtime lacks")

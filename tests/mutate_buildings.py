@@ -1,11 +1,3 @@
-"""Mutation check for the sync of building interiors: each mutation must make at least one test fail.
-
-    python3 tests/mutate_buildings.py
-
-Breaks one rule of the GML at a time (naming a grid by its game-local number, skipping the room check, forgetting the
-snapshot when a guest walks in, ...), runs the tests that should notice, and restores the file. Exit status 1 if a mutation
-goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -13,7 +5,6 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml"
 
-# (name, file, old text, new text, test script, tests)
 MUTATIONS = [
     ("grid named by its own number", "MistriMultiBuildings.gml",
      '''    return b == undefined ? undefined : mistrimulti_building_ref(b);''',

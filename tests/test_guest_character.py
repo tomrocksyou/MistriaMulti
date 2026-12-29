@@ -1,9 +1,4 @@
-"""Verify a real, running guest's saved character and remote-player opacity.
-
-Requires MMAPI debug enabled before launching Play.bat, a loaded test world,
-and a connected host. --reopen also exercises the automatic creator/reload
-path; press Continue in the game when the test asks.
-"""
+"""Verify a real, running guest's saved character and remote-player opacity."""
 import argparse
 import json
 import os
@@ -44,7 +39,7 @@ def main():
             game.batch([{'op':'set','path':'global.__mistrimulti.character_owner','value':None}])
             wait(lambda: game.call('character')['open'])
             editing = game.call('character')
-            assert editing['pending'], editing   # a new character: the editor starts from the game's defaults, not from the saved profile
+            assert editing['pending'], editing
             wait(lambda: frame()['active'] is False)
             print('PASS: Creator opens for a new character and withholds presence until completion')
             print('Press Continue in the game to finish this check.', flush=True)

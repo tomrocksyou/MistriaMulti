@@ -1,20 +1,3 @@
-"""The starter kit of a new character (MistriMultiStory.gml mistrimulti_story_kit_*, wired into MistriMultiProgress.gml and
-MistriMultiPlayerData.gml).
-
-    python3 tests/test_starterkit.py            # about 20 seconds; name tests to run only those
-
-The finding: a new guest character in a world that was already started never got the first hoe and seeds, because the game
-hands them out in a first-day scene that the host had run (the scene is in the host's history, which the new character's copy of
-the world inherits), so the scene never played again for the guest and the story sync's "a new character is not owed the past"
-rule paid nothing. The kit gives the guest what those scenes give, read from the game's data, once.
-
-The real MistriMultiStory.gml (kit, pump), MistriMultiProgress.gml, MistriMultiPlayerSync.gml and MistriMultiCharacter.gml run
-on the event layer with tests/test_guestchar.py's faked game and editor; this file adds the game's cutscene table, an inventory
-(`ARI.bag`: item -> count, which the player record stand-in carries), the give function and the popup queue. The real
-`mistrimulti_player_fresh` needs the engine's inventory classes and cannot run here; its stand-in sets the same flag, and a source
-check ties the real one to it. The scene names and the items they give are invented: the real ones are in the game's data files,
-which the scripts do not contain (docs/SYNC-STORY.md, "Starter kit").
-"""
 import json
 import re
 import sys
@@ -31,7 +14,6 @@ GML_DIR = ROOT / "mod/mistrimulti/gml"
 
 PRELUDE = "#macro STORY_ENABLED global.story_enabled\n"
 
-# scene -> (items, baths, spell, mana, tutorial, requires_story_mode)
 SCENES = {
     "prologue": dict(),
     "day_zero": dict(mana=12),
@@ -39,11 +21,11 @@ SCENES = {
     "adeline_quest_board": dict(items=[("board_letter", 1)]),
     "dragon_day2": dict(items=[("dragon_scale", 1)]),
     "story_only": dict(items=[("story_gift", 1)], story_mode=True),
-    "post_water_seal": dict(items=[("seal_shard", 1)], spell=5, mana=16),   # a dragon story scene (post_water_seal: Summon Rain, 8)
+    "post_water_seal": dict(items=[("seal_shard", 1)], spell=5, mana=16),
 }
-SCENES["unusual_tree"] = dict(items=[("worn_axe", 1), ("tree_sap", 2)])     # a later story scene that hands out a tool (the_unusual_tree_pt_1)
-TOOLS = ("hoe", "watering_can", "worn_axe")                      # the items that are tools in the game's data (prototype.tool_type)
-FIRST_DAY = ["prologue", "day_zero", "farm_introduction"]       # what the host's first day left in the history of the world
+SCENES["unusual_tree"] = dict(items=[("worn_axe", 1), ("tree_sap", 2)])
+TOOLS = ("hoe", "watering_can", "worn_axe")
+FIRST_DAY = ["prologue", "day_zero", "farm_introduction"]
 
 FRESH = """
 function mistrimulti_player_fresh() {
@@ -91,15 +73,15 @@ function mistrimulti_player_restore(data) {
 """
 
 
-ITEMS = sorted({name for d in SCENES.values() for name, _n in d.get("items", [])})      # the item ids are numbers, as in the game
+ITEMS = sorted({name for d in SCENES.values() for name, _n in d.get("items", [])})
 
-FIRST_ITEM = 1000                                                # where they start in ITEM_PROTOTYPES
+FIRST_ITEM = 1000
 
 
 class KitNode(G.CharNode):
     extra_files = G.CharNode.extra_files + ("MistriMultiStory.gml",)
     prelude = (PRELUDE,)
-    history = FIRST_DAY            # the scenes the host's world already holds when this game starts
+    history = FIRST_DAY
 
     def builtins(self):
         b = super().builtins()
@@ -172,7 +154,6 @@ def make_world(seed, history=None, guests=1, **faults):
 
 
 def join(seed, entry="new", name="Alice the first", history=None, **faults):
-    """A host and a guest who joins a world it has no character in, and makes one."""
     world = make_world(seed, history, **faults)
     host, alice = world.games[0].node, world.games[1].node
     alice.rt["character_entry"] = entry
@@ -190,10 +171,9 @@ def stored_kit(host):
     return record["data"]["sections"]["story_rewards"].get("kit")
 
 
-# ---- tests --------------------------------------------------------------------------------------------------------------------
+# Tests
 
 def test_new_guest_gets_the_kit():
-    """The finding: the host's first day is over, a new guest walks out and has tools and seeds, once, as the game gives them."""
     world, host, alice = join(1)
     assert alice.bag == {**KIT} and alice.engine.ari["free_baths"] == 1, ("tools, seeds, the scene's bath", alice.bag)
     assert "hoe_of_the_host" not in alice.bag, "the host's own items are not the guest's"
@@ -221,7 +201,6 @@ def test_tutorial_after_the_editor():
     assert [list(p) for p in alice.popups] == [[0]] and list(alice.rt["kit_tutorials"]) == []
     alice.pump()
     assert [list(p) for p in alice.popups] == [[0]], "shown once"
-    # A tutorial the player has seen is not shown again.
     alice.rt["kit_tutorials"] = [0]
     alice.engine.ari["tutorials_seen"][0] = True
     alice.pump()
@@ -230,11 +209,9 @@ def test_tutorial_after_the_editor():
 
 
 def test_later_day_and_other_worlds():
-    # The world is well on: the host's history also holds later story. Only the first-day scenes are the kit.
     world, host, alice = join(3, history=FIRST_DAY + ["adeline_quest_board", "dragon_day2"])
     assert alice.bag == {**KIT, "board_letter": 1} and "dragon_scale" not in alice.bag, alice.bag
     assert alice.ledger == FIRST_DAY + ["adeline_quest_board"]
-    # A host that has not run the first day yet: nothing is owed, the game or the story sync gives it when the scene comes.
     world, host, alice = join(4, history=[])
     assert alice.bag == {"lunch": 1} and alice.ledger == [], (alice.bag, alice.ledger)
     assert stored_kit(host) == [], "the ledger says the kit was settled, with nothing in it"
@@ -242,7 +219,6 @@ def test_later_day_and_other_worlds():
     G.run_until(world, lambda: alice.rt["player_ready"], 30000, "back")
     world.run(2000)
     assert alice.bag == {"lunch": 1} and alice.gives == 0
-    # A scene that needs the story mode is skipped when the story is off.
     world = make_world(5, history=FIRST_DAY + ["adeline_quest_board"])
     alice = world.games[1].node
     alice.scenes["adeline_quest_board"]["requires_story_mode"] = True
@@ -254,12 +230,6 @@ def test_later_day_and_other_worlds():
 
 
 def test_story_spells_of_the_past_are_the_new_characters():
-    """The world's story is past a dragon seal when a new character arrives. The game gives the spell and the mana of a scene to
-    whoever sees it (Mist.clean_up_scene), and the dragon story scenes are the only way to learn a spell (cutscenes.toml:
-    full_restore, post_water_seal, post_earth_seal, break_fire_seal, priestess_quarters_pt_2). Found by reading
-    mistrimulti_progress_new_scenes: the new character starts with the host's history, so those scenes never play for it and the
-    story sync never applies them; it kept the new game's 0 mana and no spell for good, and could not cast anything (Sacred Light
-    is needed on the dark mines floors, which are each player's own). Its items stay the past's (rewards are the claimer's)."""
     world, host, alice = join(9, history=FIRST_DAY + ["dragon_day2", "post_water_seal"])
     calls = alice.engine.calls
     assert ("spell", 5) in calls and alice.engine.ari["mana_max"] == 16, ("the story's spell and mana", calls, alice.engine.ari["mana_max"])
@@ -270,25 +240,20 @@ def test_story_spells_of_the_past_are_the_new_characters():
 
 
 def test_tools_of_the_past_are_the_new_characters():
-    """Found in the real game on 29 Dec: a player who joined for the first time on Spring 16 had no axe. The game hands the worn axe
-    out in one story scene of the second day only (the_unusual_tree_pt_1), no shop sells it, and the scene is in the history the new
-    character starts with. The tools a past scene gives are the new character's; its other items stay the past's."""
     history = FIRST_DAY + ["dragon_day2", "unusual_tree"]
     world, host, alice = join(15, history=history)
     assert alice.bag == {**KIT, "worn_axe": 1}, ("the axe, not the sap or the scale, and no second hoe", alice.bag)
     assert alice.ledger == FIRST_DAY, "the ledger names the first-day scenes only"
     assert host.bag == {"hoe_of_the_host": 1} and host.gives == 0, "the host is not touched"
-    alice.engine.ari["bag"].pop("worn_axe")              # sold: it does not come back
+    alice.engine.ari["bag"].pop("worn_axe")
     world.run(9000)
     alice = restart(world, "load")
     G.run_until(world, lambda: alice.rt["player_ready"], 30000, "back")
     world.run(3000)
     assert "worn_axe" not in alice.bag and alice.gives == 0, alice.bag
     no_errors(world)
-    # A world that has not got that far: the scene gives the axe itself later, so nothing is given now.
     world, host, alice = join(16)
     assert "worn_axe" not in alice.bag, alice.bag
-    # A tool that cannot be given stops neither the start nor the spells of the scenes after it.
     world = make_world(17, history=FIRST_DAY + ["unusual_tree", "post_water_seal"])
     alice = world.games[1].node
     give = alice.give
@@ -306,7 +271,7 @@ def test_tools_of_the_past_are_the_new_characters():
 
 def test_rejoin_gets_nothing():
     world, host, alice = join(6)
-    alice.engine.ari["bag"]["turnip_seeds"] = 9          # the guest planted some
+    alice.engine.ari["bag"]["turnip_seeds"] = 9
     world.run(9000)
     before = G.host_file(host, ".json")
     for entry in ("load", "load", "new"):
@@ -327,7 +292,7 @@ def test_rejoin_gets_nothing():
 
 def test_new_character_gets_the_kit_again():
     world, host, alice = join(7)
-    alice.engine.ari["bag"]["turnip_seeds"] = 0          # all planted, the hoe sold
+    alice.engine.ari["bag"]["turnip_seeds"] = 0
     del alice.engine.ari["bag"]["hoe"]
     world.run(9000)
     alice = restart(world, "new")
@@ -337,9 +302,8 @@ def test_new_character_gets_the_kit_again():
     assert alice.bag == KIT and alice.ledger == FIRST_DAY and alice.engine.ari["free_baths"] == 1, alice.bag
     G.finish(world, alice, "Alice the second")
     assert G.host_file(host, ".json")["data"]["bag"] == KIT and stored_kit(host) == FIRST_DAY
-    old = G.slots(host)[1]["core"]          # the replaced character is now the newest generation of the history (MistriMultiCharPicker.gml)
+    old = G.slots(host)[1]["core"]
     assert old["data"]["bag"] == {"lunch": 1, "watering_can": 1, "turnip_seeds": 0}, "the old character is kept aside"
-    # And the new one is the one that comes back, without a third kit.
     alice = restart(world, "load")
     G.run_until(world, lambda: alice.rt["player_ready"], 30000, "back")
     world.run(2000)
@@ -349,7 +313,6 @@ def test_new_character_gets_the_kit_again():
 
 
 def test_records_without_a_kit_are_left_alone():
-    # A world from before the kit: the character has a progress record without the ledger. It is an old character; no kit.
     world, host, alice = join(8)
     path = "data/worlds/" + P.WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json"
     record = json.loads(host.fs.files[path])
@@ -360,7 +323,6 @@ def test_records_without_a_kit_are_left_alone():
     G.run_until(world, lambda: alice.rt["player_ready"], 30000, "back")
     world.run(3000)
     assert alice.gives == 0 and alice.bag == KIT and alice.ledger is None, alice.ledger
-    # The core record without any progress record (the progress file was lost): an old character's inventory is not topped up.
     world, host, alice = join(9)
     for suffix in ("", ".bak", ".tmp"):
         host.fs.files.pop("data/worlds/" + P.WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json" + suffix, None)
@@ -374,10 +336,9 @@ def test_records_without_a_kit_are_left_alone():
 
 
 def test_failures_are_contained():
-    # A gift that fails is logged and not retried: the ledger moved first.
     world = make_world(10, history=FIRST_DAY + ["adeline_quest_board"])
     alice = world.games[1].node
-    alice.give_fails = 1                     # the first scene's gift fails, the next scene's is still given
+    alice.give_fails = 1
     alice.rt["character_entry"] = "new"
     G.run_until(world, lambda: alice.rt["player_ready"], 30000, "ready")
     assert alice.bag == {"lunch": 1, "board_letter": 1} and alice.ledger == FIRST_DAY + ["adeline_quest_board"] and alice.gives == 2, alice.bag
@@ -385,7 +346,6 @@ def test_failures_are_contained():
     G.finish(world, alice, "Alice")
     world.run(9000)
     assert alice.gives == 2 and alice.bag == {"lunch": 1, "board_letter": 1}, "never retried (it might have been half given)"
-    # A scene whose spell cannot be learned does not stop the scenes after it.
     world = make_world(14, history=FIRST_DAY + ["adeline_quest_board"])
     alice = world.games[1].node
     alice.engine.ari["learn_spell"] = lambda s: (_ for _ in ()).throw(gml.GmlError("no such spell"))
@@ -393,11 +353,9 @@ def test_failures_are_contained():
     G.run_until(world, lambda: alice.rt["player_ready"], 30000, "ready")
     assert alice.bag == {**KIT, "board_letter": 1}, alice.bag
     assert any("starter kit of scene farm_introduction could not be given" in str(w) for w in world.games[1].warnings)
-    # The ledger fact makes the grant idempotent even if the flag were raised twice.
     alice.rt["kit_owed"] = True
     alice.interp.call("mistrimulti_story_kit_grant")
     assert alice.gives == 2
-    # A scene the game does not know any more, or no scene table at all, breaks nothing.
     world = make_world(11)
     alice = world.games[1].node
     alice.scenes.pop("farm_introduction")
@@ -428,7 +386,6 @@ def test_record_validation():
 
 
 def test_wiring():
-    """The real PlayerData and tick files carry the flag and the pump (their engine parts cannot run here)."""
     data = (GML_DIR / "MistriMultiPlayerData.gml").read_text()
     fresh = data[data.index("function mistrimulti_player_fresh()"):]
     fresh = fresh[:fresh.index("\n}\n")]

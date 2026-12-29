@@ -1,11 +1,3 @@
-"""Mutation check for MistriMultiRenown.gml (and the renown capture in MistriMultiProgress.gml): each mutation must make at
-least one renown test fail.
-
-    python3 tests/mutate_renown.py
-
-Breaks one rule of the GML at a time (counting the guests' shipping copy, forgetting the commit, never marking carriers, ...),
-runs the tests that should notice, and restores the files. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys

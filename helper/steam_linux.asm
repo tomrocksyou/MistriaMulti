@@ -1,4 +1,4 @@
-; Linux Steam ID probe
+; steam linux
 
 bits 64
 default rel

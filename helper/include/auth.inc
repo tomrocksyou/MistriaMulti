@@ -1,4 +1,4 @@
-; Join authentication
+; auth
 
 %include "sha256.inc"
 

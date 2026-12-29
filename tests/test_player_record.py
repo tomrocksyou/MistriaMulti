@@ -1,12 +1,3 @@
-"""The player record's validation (MistriMultiPlayerData.gml mistrimulti_player_valid): skills, perks, spells, stats,
-inventory and relations, the parts of a guest's character the host stores and every game restores.
-
-    python3 tests/test_player_record.py
-
-The real function runs in tests/gml_subset.py; only the engine's tables (enums, item prototypes, Inventory) are faked, and
-the character check (MistriMultiCharacter.gml, tested elsewhere) is stubbed to accept. Until now this function was only
-exercised by the opt-in live test tests/test_player_data.py.
-"""
 import copy
 import json
 from pathlib import Path
@@ -19,8 +10,8 @@ GML = Path(__file__).resolve().parent.parent / "mod/mistrimulti/gml/MistriMultiP
 SKILLS, PERKS, SPELLS, NPCS, ARMOR = 3, 4, 2, 2, 2
 MAX_XP = [100, 200, 300]
 UID, WORLD = "local:alice", "w1"
-NAMES = ["hoe", "turnip", "egg", "pearl", "unknown_item", "fortified_ring", "tireless_hat"]     # ItemId order in this game
-ITEMS, UNKNOWN = len(NAMES), 4                                                                # ItemId.LEN, ItemId.UnknownItem
+NAMES = ["hoe", "turnip", "egg", "pearl", "unknown_item", "fortified_ring", "tireless_hat"]
+ITEMS, UNKNOWN = len(NAMES), 4
 A_DAY_WELL_SPENT = 2
 
 
@@ -28,7 +19,6 @@ def interp():
     it = gml.Interpreter({
         "Skill": GStruct(LEN=SKILLS), "Perk": GStruct(LEN=PERKS, ADayWellSpent=A_DAY_WELL_SPENT), "Spell": GStruct(LEN=SPELLS), "NpcId": GStruct(LEN=NPCS),
         "ArmorSlot": GStruct(LEN=ARMOR), "ItemId": GStruct(LEN=ITEMS, UnknownItem=UNKNOWN), "MAX_SKILL_LEVEL_COSTS": GArray(MAX_XP),
-        # The game's prototypes: 999 unless the item is a tool or armor (Items.gml); Unknown Item is a plain item.
         "ITEM_PROTOTYPES": GArray([GStruct(max_stack=999 if i == UNKNOWN else 99) for i in range(ITEMS)]),
         "try_string_to_item_id": lambda s: NAMES.index(s) if s in NAMES else None,
         "Inventory": lambda *a: GStruct(deserialize=lambda slots: None), "is_nullish": lambda v: v is None, "string_pos": lambda sub, s: s.find(sub) + 1, "real": lambda v: float(v),
@@ -101,28 +91,22 @@ def test_refused_records():
 
 
 def test_unknown_item_is_kept_like_the_game_does():
-    """An item this game does not know: a game update renamed or removed it, or it comes from a mod the host does not have. The
-    game's own loader keeps the slot and makes the item ItemId.UnknownItem (LiveItem.gml deserialize_live_item ->
-    string_to_item_id_or_unknown, Items.gml), the 'Unknown Item ... can be thrown away'. Refusing the whole record instead made
-    it unreadable: the returning player got 'The host player record needs recovery.' and every checkpoint of a player already
-    in the world was refused ('The player update was rejected.'), so nothing more was saved."""
     it = interp()
     rec = record()
-    rec["inventory"][2] = slot("sword", 1)              # renamed by an update
-    rec["inventory"][3] = slot("modded_berry", 250)     # another mod's item: checked against Unknown Item's stack (999)
+    rec["inventory"][2] = slot("sword", 1)
+    rec["inventory"][3] = slot("modded_berry", 250)
     rec["armor"][1] = slot("removed_ring", 1)
     assert valid(it, rec) is True
     print("PASS: a record with items this game does not know is accepted; the game's loader makes them Unknown Items")
 
 
-# ---- an item held by a menu is not in ARI.inventory: no record may be taken then ---------------------------------------------
+# An item held by a menu is not in ARI.inventory
 
 SYNC = GML.with_name("MistriMultiPlayerSync.gml")
 PROGRESS = GML.with_name("MistriMultiProgress.gml")
 
 
 class Bag:
-    """An engine Inventory: only what the snapshot and the menus need."""
     def __init__(self, *names, size=10):
         self.names = list(names)
         self.struct = GStruct(serialize=lambda: gml.from_json([slot(n, 1) for n in self.names] + [slot() for _ in range(size - len(self.names))]),
@@ -139,7 +123,6 @@ class Bag:
 
 
 def holding_game():
-    """A guest with a hoe and a stone lantern, running the real checkpoint functions. Returns (interp, state)."""
     st = SimpleNamespace(sent=[], menus=[], ledger=None, tablets=[], bag=Bag("hoe", "lantern"), rewards=Bag("ring"))
     it = interp()
     rt = GStruct(mode="join", player_ready=True, character_pending=False, player_revision=0, player_saved_revision=0,
@@ -176,7 +159,6 @@ def holding_game():
 
 
 def checkpoints(it, st):
-    """Both checkpoints, each with no upload in flight; returns what they sent."""
     before = len(st.sent)
     st.rt["player_saved_revision"] = st.rt["player_revision"]
     st.rt["progress_saved_revision"] = st.rt["progress_revision"]
@@ -191,7 +173,6 @@ def storage_menu(left, hand):
 
 
 def tablet_menu(st, staged, hand):
-    """obj_seal_tablet.interact_callback: a Storage menu over the tablet's own 4-slot staging inventory and the backpack."""
     st.tablets.append(GStruct(inventory=staged.struct))
     return GStruct(left_menu=GStruct(inventory=staged.struct, hand=hand.struct), right_menu=GStruct(inventory=st.bag.struct, hand=Bag().struct))
 
@@ -212,14 +193,12 @@ def test_no_record_while_a_menu_holds_items():
         st.menus.append(menu)
         if is_basket:
             st.ledger = gml.GInstance(menu_inst=menu)
-        # The item leaves the backpack (or the reward inventory) for the menu.
         st.bag.names.remove("lantern")
         st.rewards.names.remove("ring")
         held.names.append("lantern")
         sent = checkpoints(it, st)
         assert sent == [], label + ": a record was taken without the item: " + str(sent)
         assert st.rt["player_revision"] == 1 and st.rt["progress_revision"] == 1, label
-        # Put back: the next checkpoint records as usual.
         held.names.clear()
         st.bag.names.append("turnip")
         st.menus.clear()
@@ -229,18 +208,18 @@ def test_no_record_while_a_menu_holds_items():
 
 def test_menus_holding_nothing_do_not_stop_records():
     it, st = holding_game()
-    chest = storage_menu(Bag("turnip"), Bag())            # a chest with things in it: they are the chest's
-    st.menus.extend([chest, GStruct(inventory=Bag("x").struct)])   # a menu whose `inventory` is no InventoryMenu
-    st.ledger = gml.GInstance(menu_inst=storage_menu(Bag("lantern"), Bag()))   # a basket that is not open any more
-    st.tablets.append(GStruct(inventory=Bag().struct))                  # a seal tablet in the room, not open
-    st.menus.append(GStruct(left_menu=GStruct(inventory=Bag("turnip").struct, hand=Bag().struct)))   # a chest beside it
+    chest = storage_menu(Bag("turnip"), Bag())
+    st.menus.extend([chest, GStruct(inventory=Bag("x").struct)])
+    st.ledger = gml.GInstance(menu_inst=storage_menu(Bag("lantern"), Bag()))
+    st.tablets.append(GStruct(inventory=Bag().struct))
+    st.menus.append(GStruct(left_menu=GStruct(inventory=Bag("turnip").struct, hand=Bag().struct)))
     assert len(checkpoints(it, st)) == 2
     print("PASS: an empty cursor, a chest's contents and a closed donation menu do not stop the records")
 
 
 def test_view_wings_menu_does_not_stop_records():
     it, st = holding_game()
-    wings = GStruct(type=9)                # the ledger's other option: the game's MuseumMenu has no `left`
+    wings = GStruct(type=9)
     st.menus.append(wings)
     st.ledger = gml.GInstance(menu_inst=wings)
     assert len(checkpoints(it, st)) == 2
@@ -250,24 +229,20 @@ def test_view_wings_menu_does_not_stop_records():
 def test_no_record_while_a_donation_is_unanswered():
     it, st = holding_game()
     assert len(checkpoints(it, st)) == 2
-    # Donate was pressed: the items are back in the backpack, and the host may already have taken them out of the stored record.
     st.rt.update(ev=GStruct(stream="s1"), museum=GStruct(stream="s1", pending="7"))
     st.bag.names.append("turnip")
     st.rewards.names.clear()
     assert checkpoints(it, st) == [], "this record would put a donated item back into the host's stored record"
-    st.rt["museum"]["pending"] = ""        # answered
+    st.rt["museum"]["pending"] = ""
     assert len(checkpoints(it, st)) == 2
     st.bag.names.append("ring")
     st.rewards.names.append("ring")
-    st.rt["museum"].update(pending="8", stream="s0")     # left over from an earlier session: it will never be answered
+    st.rt["museum"].update(pending="8", stream="s0")
     assert len(checkpoints(it, st)) == 2
     print("PASS: no character record is taken between a donation and the host's answer")
 
 
 def test_no_record_while_a_seal_offer_is_unanswered():
-    """Offer on a seal tablet puts the staged items back into the backpack and asks the host (MistriMultiSeals.gml); the host
-    takes them out of the stored record when it fills the tablet. A record taken before the answer still has them: arriving
-    after the host's edit it puts them back, and a guest whose game dies then comes back with items the tablet also holds."""
     it, st = holding_game()
     assert len(checkpoints(it, st)) == 2
     offer = lambda **kw: GStruct(s=0, it=GArray([GStruct(it=GStruct(item_id="turnip"), n=1)]), **kw)
@@ -275,21 +250,19 @@ def test_no_record_while_a_seal_offer_is_unanswered():
     st.bag.names.append("turnip")
     st.rewards.names.clear()
     assert checkpoints(it, st) == [], "this record would put an offered item back into the host's stored record"
-    st.rt["seals"]["offers"][0].update(id=None, ask=True)      # its answer expired: asked again with the same key
+    st.rt["seals"]["offers"][0].update(id=None, ask=True)
     assert checkpoints(it, st) == [], "an offer waiting to be asked again is still unanswered"
-    st.rt["seals"]["offers"][0].update(id=None, ask=False, paid=GArray([1]))   # answered and paid (kept for a restarted host)
+    st.rt["seals"]["offers"][0].update(id=None, ask=False, paid=GArray([1]))
     assert len(checkpoints(it, st)) == 2
     st.bag.names.append("ring")
-    st.rt["seals"].update(stream="s0", offers=GArray([offer(k="n-1", paid=GArray([0]), id="8", ask=False)]))   # an earlier session
+    st.rt["seals"].update(stream="s0", offers=GArray([offer(k="n-1", paid=GArray([0]), id="8", ask=False)]))
     assert len(checkpoints(it, st)) == 2
     print("PASS: no character record is taken between a seal offering and the host's answer")
 
 
 def restorable(it, st):
-    """What mistrimulti_player_restore needs of the engine on top of holding_game()."""
     ari = it.builtins["ARI"]
     ari.update(presets=GStruct(set=lambda i, p: None), preset_index_selected=0, deserialize_pronouns=lambda p: None)
-    # Ari.gml: the maxima add the equipment's Fortified/Tireless bonus (none here); a perk counts while owned and switched on.
     ari.update(get_max_health=lambda: ari["base_health"], get_max_stamina=lambda: ari["base_stamina"],
                perks_active=GArray([True] * PERKS), perk_active=lambda p: ari["perks"][int(p)] and ari["perks_active"][int(p)],
                perk_value=lambda p: 10 if ari["perk_active"](p) else 0)
@@ -298,7 +271,6 @@ def restorable(it, st):
     it.builtins["T2R"]["write"] = lambda k, v: None
     it.builtins.update({"player_animation_assets_deserialize": lambda look: GStruct(), "build_obj_ari_par_from": lambda p: None,
                         "local_set_pronouns": lambda p: None, "HashSetFromArray": lambda a: hash_set(a), "int64": lambda v: v})
-    # InfoHudMenu.gml: the gold on screen is the animator's own number; set_gold(value, true) shows it at once.
     st.hud_gold = 0
     animator = GStruct(set_gold=lambda v, instant=False: setattr(st, "hud_gold", v if instant else st.hud_gold))
     it.builtins["Menu"] = GStruct(InfoHud="InfoHud")
@@ -307,7 +279,6 @@ def restorable(it, st):
 
 
 def test_restore_while_a_menu_holds_items():
-    """The connection drops for a moment while the menu is open: the host sends its record again, and that has the item."""
     for label, basket in (("the Donate basket", True), ("the cursor", False), ("a seal tablet's offering slots", "tablet")):
         it, st = holding_game()
         restorable(it, st)
@@ -324,7 +295,6 @@ def test_restore_while_a_menu_holds_items():
         held.names.append("turnip")
         assert checkpoints(it, st) == []
         assert it.call("mistrimulti_player_restore", gml.from_json(json.loads(record_text))) is True, label
-        # The menu closes and gives back what it still holds.
         st.bag.names.extend(held.drain())
         assert sorted(st.bag.names) == ["hoe", "turnip"], label + ": " + str(st.bag.names)
         if not basket:
@@ -333,8 +303,6 @@ def test_restore_while_a_menu_holds_items():
 
 
 def test_restored_gold_is_on_screen():
-    """A guest who rejoins and picks a character gets that character's gold: the number on screen is the HUD's own and has
-    to follow (29 Dec, real game: 13137 in the purse, 10337 on screen, until the next sale)."""
     it, st = holding_game()
     restorable(it, st)
     for field in it.call("mistrimulti_player_stat_fields"):
@@ -344,16 +312,12 @@ def test_restored_gold_is_on_screen():
     it.builtins["ARI"]["gold"] = st.hud_gold = 10337
     assert it.call("mistrimulti_player_restore", gml.from_json(record)) is True
     assert it.builtins["ARI"]["gold"] == 13137 and st.hud_gold == 13137, st.hud_gold
-    st.hud_gold = None   # no HUD at that moment (a menu or a scene without it): nothing to show it on
+    st.hud_gold = None
     assert it.call("mistrimulti_player_restore", gml.from_json(record)) is True
     print("PASS: a restored character's gold is also what the screen shows")
 
 
 def test_seal_tablet_offering_slots_hold_items():
-    """obj_seal_tablet's menu moves what the player is about to offer out of the inventory into the tablet's own four slots
-    (`inventory` of the tablet instance; its on_close drops what they still hold at the player's feet). A record taken then
-    misses the items (a crash with the menu open loses them), and a record restored then (the host restarted: the guest
-    reloads its committed record) gives them back while the slots still hold them (closing the menu doubles them)."""
     it, st = holding_game()
     restorable(it, st)
     for field in it.call("mistrimulti_player_stat_fields"):
@@ -372,7 +336,6 @@ def test_seal_tablet_offering_slots_hold_items():
     sent = checkpoints(it, st)
     assert sent == [], "a record was taken without the item in the tablet's offering slots: " + str(sent)
     assert it.call("mistrimulti_player_restore", gml.from_json(json.loads(record_text))) is True
-    # The menu closes: the tablet drops what its slots still hold at the player's feet, and the player picks it up.
     st.bag.names.extend(staging.drain())
     st.menus.clear()
     assert sorted(st.bag.names) == ["hoe", "turnip"], "the offered item came back twice: " + str(st.bag.names)
@@ -380,8 +343,6 @@ def test_seal_tablet_offering_slots_hold_items():
 
 
 def test_restore_on_a_later_day_is_rested():
-    """A record from an earlier day (the commit of the host's end-of-day save, or a guest who left at night) starts the new day
-    rested, as the game's own night does: health and stamina full. On the same day they are what the player had."""
     it, st = holding_game()
     restorable(it, st)
     ari = it.builtins["ARI"]
@@ -389,22 +350,17 @@ def test_restore_on_a_later_day_is_rested():
         ari[field] = 10
     ari.update(health_current=3, base_health=100, stamina_current=2, base_stamina=120)
     st.bag.names[:] = ["hoe", "turnip"]
-    record_text = checkpoints(it, st)[0]            # taken at night, day 5
+    record_text = checkpoints(it, st)[0]
     ari.update(health_current=50, stamina_current=50)
     assert it.call("mistrimulti_player_restore", gml.from_json(json.loads(record_text))) is True
     assert (ari["health_current"], ari["stamina_current"]) == (3, 2), "the same day: what the player had"
-    it.builtins["CALENDAR"]["time"] = 6             # the host's world is on the next morning
+    it.builtins["CALENDAR"]["time"] = 6
     assert it.call("mistrimulti_player_restore", gml.from_json(json.loads(record_text))) is True
     assert (ari["health_current"], ari["stamina_current"]) == (100, 120), (ari["health_current"], ari["stamina_current"])
     print("PASS: a record from an earlier day starts the new day with full health and stamina")
 
 
 def test_later_day_rest_is_the_games_night():
-    """What the game's night does to the player (NewDay.gml new_day_non_grid): stamina to get_max_stamina() (the base plus the
-    Tireless equipment bonus), plus A Day Well Spent's value when the day ended at 5% of that or less; health to
-    get_max_health() (the base plus the Fortified bonus); one mana point, never past mana_max (set_mana). The equipment and the
-    perks are the record's, so they count only once restored: before, the game holds the host's character (a guest's copy of
-    the world). The restore used the base values, before the equipment was restored, and gave no mana."""
     it, st = holding_game()
     restorable(it, st)
     ari = it.builtins["ARI"]
@@ -416,7 +372,6 @@ def test_later_day_rest_is_the_games_night():
     st.bag.names[:] = ["hoe"]
 
     def left_at_night(stamina, mana, perk):
-        """The player's record, taken on day 5; then the host's character is back in this game, as in a guest's new session."""
         it.builtins["CALENDAR"]["time"] = 5
         gear.names[:] = ["fortified_ring", "tireless_hat"]
         ari["perks"] = GArray([i == A_DAY_WELL_SPENT and perk for i in range(PERKS)])
@@ -447,16 +402,14 @@ def test_later_day_rest_is_the_games_night():
     print("PASS: a record from an earlier day starts the day as the game's night leaves it: equipment maxima, A Day Well Spent, one mana")
 
 
-# ---- the gift history is kept by item name, as the game's own save keeps it -----------------------------------------------------
+# The gift history is kept by item name
 
 def hash_set(keys):
-    """The game's HashSet (HashSet.gml): a struct whose field names are the keys, so an ItemId reads back as a string ("1")."""
     inner = list(dict.fromkeys(k if isinstance(k, str) else gml.gml_string(k) for k in keys))
     return GStruct(keys=lambda: GArray(inner))
 
 
 def gift_game(gifts, preferences):
-    """holding_game() whose villagers have given and known gifts (HashSets of ItemIds), ready for restores."""
     it, st = holding_game()
     it.builtins["NPCS"] = GArray(GStruct(heart_points=0, gift_flag=False, talk_flag=False, times_spoken_today=0,
                                          gifts_given=hash_set(gifts), known_gift_preferences=hash_set(preferences))
@@ -475,15 +428,10 @@ def gift_keys(it, npc):
 
 
 def test_gift_history_is_saved_by_item_name():
-    """The game's own save keeps gifts_given and known_gift_preferences as item names (Npc.gml serialize: item_id_to_string;
-    deserialize: string_to_item_id_or_unknown), because ItemId numbers move when an update adds items. The record kept the
-    numbers, so after such an update a returning player's known likes (the gossip menu) and the 'every loved and liked gift
-    given' check (Requirements.gml AllNpcGiftsDiscovered) pointed at other items."""
     it, st = gift_game(["1", "3"], ["3"])
     rec = json.loads(checkpoints(it, st)[0])
     assert (rec["relations"][0]["gifts"], rec["relations"][0]["preferences"]) == (["turnip", "pearl"], ["pearl"]), rec["relations"][0]
     assert valid(it, rec) is True
-    # A game update adds an item before the turnip: the turnip is now 2 and the pearl 4. Another item was removed.
     moved = ["hoe", "acorn", "turnip", "egg", "pearl", "unknown_item"]
     it.builtins.update({"try_string_to_item_id": lambda s: moved.index(s) if s in moved else None,
                         "ItemId": GStruct(LEN=len(moved), UnknownItem=5)})
@@ -496,8 +444,6 @@ def test_gift_history_is_saved_by_item_name():
 
 
 def test_gift_history_of_older_records_still_loads():
-    """Records written before the names hold the numbers (as strings, as HashSet.keys() gives them, or as numbers): they load as
-    before. A number past ItemId.LEN (an update removed items) is left out instead of making the whole record unreadable."""
     it, st = gift_game([], [])
     rec = json.loads(checkpoints(it, st)[0])
     rec["relations"][0].update(gifts=["1", 3], preferences=["3"])

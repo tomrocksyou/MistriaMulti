@@ -1,11 +1,3 @@
-"""Mutation check for the starter kit: each mutation must make at least one tests/test_starterkit.py test fail.
-
-    python3 tests/mutate_starterkit.py
-
-Breaks one rule of the GML at a time (a kit that is never given, given twice, given to an old character, given before the defaults
-wipe the ledger, a ledger that is not carried, ...), runs the tests that should notice, and restores the files. Exit status 1 if a
-mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -20,7 +12,7 @@ TOOLS = ["test_tools_of_the_past_are_the_new_characters"]
 
 MUTATIONS = [
     ("the kit is never given", P, "        try { mistrimulti_story_kit_grant(); }", "        try { var skipped = 1; }", NEW),
-    ("a new character does not raise the flag", D, "    r.kit_owed = true;    //", "    r.kit_owed = false;    //", NEW + ["test_wiring"]),
+    ("a new character does not raise the flag", D, '    r.kit_owed = true;', '    r.kit_owed = false;', NEW + ["test_wiring"]),
     ("the flag is never cleared (every progress start gives the kit)", P, "        r.kit_owed = false;\n        try { mistrimulti_story_kit_grant(); }",
      "        try { mistrimulti_story_kit_grant(); }", ["test_records_without_a_kit_are_left_alone", "test_wiring"]),
     ("an old character with a core record only gets the kit", P, '    if (r[$ "kit_owed"] == true) {', "    if (true) {",

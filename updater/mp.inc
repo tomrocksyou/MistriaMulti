@@ -1,4 +1,4 @@
-; Multiplayer part of the manager window
+; mp
 
 extern WSAStartup, socket, setsockopt, WSAPoll, recvfrom, sendto, closesocket, inet_addr, bind
 extern GetAdaptersInfo, GetTickCount64, GetWindowTextW, MessageBoxW, DestroyWindow, SetFocus
@@ -399,7 +399,7 @@ FN mp_scan
     mov ecx, 16
     rep stosb
     mov word [mp_sa], 2
-    mov dword [mp_sa+4], 0x0100007F   ; tests on Windows: 127.0.0.1 only, so no firewall prompt
+    mov dword [mp_sa+4], 0x0100007F
     mov rcx, r12
     lea rdx, [mp_sa]
     mov r8d, 16

@@ -2,10 +2,6 @@
 
     python3 tests/test_event_layer.py            # everything (a few minutes; the GML runs are interpreted)
     python3 tests/test_event_layer.py --quick    # the Python model only
-
-Every scenario runs against the reference model (tests/event_model.py). The same scenarios then run with
-mod/mistrimulti/gml/MistriMultiEvents.gml executed by tests/gml_subset.py, and with a mix of both (proving
-that the two speak the same wire format). Python is a developer test tool, not a runtime dependency.
 """
 import argparse
 import hashlib
@@ -19,36 +15,34 @@ from event_sim import EVENTS_GML, GmlNode, ModelNode, World, random_text
 import gml_subset as gml
 
 GAP = "gap"
-JOIN_MS = 3000   # a new stream becomes a participant within the 1 s mask refresh plus a frame round trip
+JOIN_MS = 3000
 
 
 class Ledger:
-    """Everything every feature instance sent, applied and received, for the end-of-run checks."""
 
     def __init__(self):
-        self.pings_sent = {}       # sender stream -> [(n, target slot, target stream)]
-        self.pings_seen = {}       # (receiver stream, sender stream) -> [n | (GAP, sent count)]
-        self.ping_times = {}       # sender stream -> [simulated ms of each ping]
-        self.requests = {}         # request id -> {"stream", "add"}
-        self.applied = {}          # request id -> times applied by any host instance
-        self.replies = {}          # request id -> [reply kinds]
-        self.blobs_sent = {}       # blob key -> {"sha", "target", "stream", "slot"}
-        self.blobs_seen = {}       # (receiver stream, blob key) -> count
-        self.peer_events = []      # (receiver slot, peer slot, joined)
-        self.joined_at = {}        # (sender stream, peer stream) -> clock ms when the sender last saw that peer join
-        self.born = {}             # stream -> simulated ms when its feature first ran
-        self.wrong = []            # misdeliveries
+        self.pings_sent = {}
+        self.pings_seen = {}
+        self.ping_times = {}
+        self.requests = {}
+        self.applied = {}
+        self.replies = {}
+        self.blobs_sent = {}
+        self.blobs_seen = {}
+        self.peer_events = []
+        self.joined_at = {}
+        self.born = {}
+        self.wrong = []
 
 
 class Feature:
-    """A synced test feature exercising every part of the public API, written like a real one would be."""
 
     def __init__(self, game, ledger, rng, plan):
         self.game, self.ledger, self.rng, self.plan = game, ledger, rng, plan
         node = game.node
         self.slot = game.slot
         self.n = 0
-        self.total = 0           # host: authoritative counter; guests: the last broadcast result
+        self.total = 0
         self.defer = plan.get("defer", 0.0)
         self.stall_until = 0
         self.refused = 0
@@ -72,7 +66,6 @@ class Feature:
         ev = cached[1].get("ev") if cached else None
         return ev.get("s", "") if isinstance(ev, dict) else ""
 
-    # -- handlers ----------------------------------------------------------------------------------------
     def on_ping(self, sender, data, ctx):
         if self.game.world.clock.ms < self.stall_until:
             return False
@@ -84,7 +77,6 @@ class Feature:
 
     def on_gap(self, slot, base, expected):
         stream = self.peer_stream(slot) or (self.game.parsed.get(slot) or (0, {}))[1].get("ev", {}).get("s", "")
-        # Everything the sender emits from now on must arrive; older events may have been retired.
         self.ledger.pings_seen.setdefault((self.stream(), stream), []).append((GAP, len(self.ledger.pings_sent.get(stream, []))))
 
     def on_peer(self, slot, joined, stream):
@@ -126,7 +118,6 @@ class Feature:
         self.ledger.blobs_seen[key] = self.ledger.blobs_seen.get(key, 0) + 1
         return True
 
-    # -- traffic -----------------------------------------------------------------------------------------
     def ping(self, target=-1):
         node = self.game.node
         target_stream = self.peer_stream(target) if target >= 0 else ""
@@ -186,14 +177,13 @@ def attach(world, ledger, plans):
             game.feature = Feature(game, ledger, world.rng, plans.get(slot, plans.get("all", {})))
 
 
-# ---- checks ---------------------------------------------------------------------------------------------
+# Checks
 
 def current_streams(world):
     return {game.slot: game.feature.stream() for game in world.games.values()}
 
 
 def check_pings(world, ledger, complete=True):
-    """In order, no duplicates, nothing skipped except across a reported gap or before a late join."""
     live = current_streams(world)
     live_by_stream = {s: slot for slot, s in live.items()}
     checked = 0
@@ -222,10 +212,9 @@ def check_pings(world, ledger, complete=True):
                 got = set(flat)
                 missing = [i for i, n in enumerate(relevant) if n > after_gap and i not in got]
                 assert not missing, f"{receiver} is missing {len(missing)} pings from {sender} sent after its last gap"
-            else:   # first contact: it may start late, but must then be complete
+            else:
                 assert flat and flat[-1] == len(relevant) - 1, f"{receiver} is missing the last pings from {sender}"
         checked += 1
-    # Every pair of live, connected streams exchanged pings (if any were sent after the receiver joined).
     if complete:
         for rslot, rs in live.items():
             for sslot, ss in live.items():
@@ -269,8 +258,6 @@ def check_blobs(world, ledger, complete=True):
             elif complete and info["stream"] in live.values() and info["at"] >= ledger.born.get(stream, 0) + JOIN_MS \
                     and info["at"] >= ledger.joined_at.get((info["stream"], stream), 0) \
                     and not any(isinstance(x, tuple) for x in ledger.pings_seen.get((stream, info["stream"]), [])):
-                # Events sent before the receiver became a participant of the sender are not delivered to it
-                # (docs/EVENT-LAYER.md, Participants): after a host restart a slow reconnect can take longer than JOIN_MS.
                 assert count == 1, f"blob {key} was not delivered to {stream}"
 
 
@@ -296,7 +283,7 @@ def full_checks(world, ledger, allow_lost=False, errors_allowed=0):
     return pairs
 
 
-# ---- scenarios -----------------------------------------------------------------------------------------
+# Scenarios
 
 def impls(kind, count):
     if kind == "model":
@@ -326,13 +313,12 @@ def scenario_lossy(kind, players, seconds, seed=2):
 
 
 def scenario_disconnect(kind, seed=3):
-    """A guest is cut off long enough to expire, with requests, results and a blob in flight, then returns."""
     world = World(seed, impls(kind, 4), loss=0.02, jitter=40)
     ledger = Ledger()
     attach(world, ledger, {"all": {"until": 40000, "requests": 0.3, "blobs": 1, "blob_size": 20000}})
     world.run(6000)
     guest = world.games[2]
-    world.net.block(0, 2)                    # results stop reaching the guest; its requests still arrive
+    world.net.block(0, 2)
     asked = [guest.feature.request(5) for _ in range(5)]
     world.run(1500)
     applied_unanswered = [rid for rid in asked if ledger.applied.get(rid) and rid not in ledger.replies]
@@ -360,7 +346,7 @@ def scenario_host_restart(kind, seed=4):
     attach(world, ledger, {"all": {"until": 30000, "requests": 0.4}})
     world.run(8000)
     for slot in (1, 2):
-        world.net.partition(slot, 0)       # requests are in flight when the host goes away
+        world.net.partition(slot, 0)
         for _ in range(3):
             world.games[slot].feature.request(7)
     world.run(500)
@@ -380,7 +366,6 @@ def scenario_host_restart(kind, seed=4):
 
 
 def scenario_guest_reset(kind, seed=5):
-    """A guest re-enters the world (new stream) in the middle of transfers; old targeted data never reaches it."""
     world = World(seed, impls(kind, 3), jitter=20)
     ledger = Ledger()
     attach(world, ledger, {"all": {"until": 20000, "requests": 0.3}})
@@ -414,7 +399,6 @@ def scenario_backpressure(kind, seed=6):
 
 
 def scenario_stall(kind, seed=7):
-    """A receiver that cannot handle events yet (returns false) holds the stream; nothing is skipped."""
     world = World(seed, impls(kind, 3))
     ledger = Ledger()
     attach(world, ledger, {"all": {"until": 12000, "requests": 0.3}})
@@ -433,7 +417,7 @@ def scenario_big_blob(kind, seed=8):
     world.run(3000)
     started = world.clock.ms
     assert world.games[1].feature.blob(100000, 0)
-    assert world.games[0].feature.blob(model.BLOB_BYTES // 4, 1)    # 4-byte characters: exactly the limit
+    assert world.games[0].feature.blob(model.BLOB_BYTES // 4, 1)
     too_big = "x" * (model.BLOB_BYTES + 1)
     assert not world.games[0].node.call("mistrimulti_event_send_blob", "file", too_big, -1, None)
 
@@ -447,12 +431,10 @@ def scenario_big_blob(kind, seed=8):
 
 
 def scenario_unbound_request(kind, seed=12):
-    """A guest that has not seen the host's stream yet cannot make a request: one without a host session would also
-    be applied by a restarted host (the original failure: requests applied twice across a host restart)."""
     world = World(seed, impls(kind, 3))
     ledger = Ledger()
     attach(world, ledger, {"all": {"traffic": False}})
-    world.net.block(0, 1)                  # the host's frames do not reach guest 1; its own reach the host
+    world.net.block(0, 1)
     world.run(3000)
     guest = world.games[1].feature
     assert guest.request(3) is None, "a request was accepted before the host's stream was known"
@@ -483,8 +465,6 @@ def scenario_slot_reuse(kind, seed=9):
 
 
 def scenario_frozen_guest(kind, seed=13):
-    """A guest whose game hangs while its helper keeps it present never acknowledges again. The host's frame carries its
-    queue from the oldest unacknowledged event, so that guest must not hold the others back for good."""
     world = World(seed, impls(kind, 3))
     ledger = Ledger()
     attach(world, ledger, {"all": {"until": 60000, "requests": 0.2, "pad": 300}})
@@ -508,7 +488,6 @@ def scenario_frozen_guest(kind, seed=13):
 
 
 def test_resend_cursor(impl):
-    """After a gap the outstanding requests are re-queued over several ticks: each once, not from the first one again."""
     bench = Bench(impl, 1)
     bench.register("count")
     host = "0-host0000-1"
@@ -522,27 +501,26 @@ def test_resend_cursor(impl):
     host_frame(1, 0)
     for _ in range(6):
         assert bench.node.call("mistrimulti_event_request", "count", {}) is not None
-    host_frame(1, 6)                                    # all six arrived; their answers are about to be missed
+    host_frame(1, 6)
     for _ in range(model.QUEUE_EVENTS - 2):
         assert bench.node.call("mistrimulti_event_emit", "note", {}, -1)
-    queued = {}                                         # sequence number -> request number
+    queued = {}
     acked = 6
-    host_frame(10, acked)                               # the gap: room for two requests only
+    host_frame(10, acked)
     for _ in range(3):
         queued.update({e["s"]: e["d"]["n"] for e in bench.queued() if e["k"] == "~q"})
         acked = bench.node.ev.next - 1 - (model.QUEUE_EVENTS - 2)
-        host_frame(10, acked)                           # retires the two oldest events: room for two more
+        host_frame(10, acked)
     got = [queued[s] for s in sorted(queued)]
     assert got == [1, 2, 3, 4, 5, 6], got
     print(f"PASS: [{impl.kind}] a resend that does not fit at once continues where it stopped")
 
 
 class Peers:
-    """Several fake senders around one Bench node, one bridge tick at a time (60 game frames a second)."""
 
     def __init__(self, bench, streams):
-        self.bench, self.streams = bench, streams           # slot -> stream id
-        self.acks = {slot: 0 for slot in streams}           # each peer's ACK of the bench node's stream
+        self.bench, self.streams = bench, streams
+        self.acks = {slot: 0 for slot in streams}
         self.base = {slot: 1 for slot in streams}
         self.peer_log = []
         bench.register("note", on_peer=lambda slot, joined, stream: self.peer_log.append((slot, joined)))
@@ -562,7 +540,6 @@ class Peers:
             node.call("mistrimulti_events_tick")
 
     def drop(self, slot):
-        """The helper expired this peer."""
         self.streams.pop(slot)
         node = self.bench.node
         node.mask &= ~(1 << slot)
@@ -573,17 +550,14 @@ class Peers:
 
 
 def test_set_aside_own_uplink(impl):
-    """A guest whose own uplink delivers almost nothing sees every ACK of its events stand still, the host's too. That is
-    not the other guests hanging: they must not be set aside (they would count as gone), neither while everyone waits
-    nor in the moment the host's ACK arrives a relay hop before theirs."""
     bench = Bench(impl, 2)
     peers = Peers(bench, {0: "0-host0000-1", 1: "1-guest001-1", 3: "3-guest003-1"})
     peers.tick(1)
-    for i in range(model.QUEUE_EVENTS * 7 // 8):        # a queue nearly full: nothing of it got through for a while
+    for i in range(model.QUEUE_EVENTS * 7 // 8):
         assert bench.node.call("mistrimulti_event_emit", "note", {"i": i}, -1)
     peers.tick(20)
     assert peers.left() == [], f"guests set aside while the host's ACK stood still as well: {peers.left()}"
-    peers.acks[0] = 100                                 # a frame finally got through: the host hears it first
+    peers.acks[0] = 100
     peers.tick(0.15)
     for slot in (1, 3):
         peers.acks[slot] = 100
@@ -594,23 +568,20 @@ def test_set_aside_own_uplink(impl):
 
 
 def test_set_aside_behind_another(impl):
-    """A guest stuck behind another one (the frame window starts at the slowest guest's events) acknowledges nothing
-    new while it waits. Its own 15 s count starts only when it is the one holding the queue back."""
     bench = Bench(impl, 0)
     peers = Peers(bench, {1: "1-guest001-1", 2: "2-guest002-1", 3: "3-guest003-1"})
     peers.tick(1)
     for i in range(200):
         assert bench.node.call("mistrimulti_event_emit", "note", {"i": i, "pad": "x" * 250}, -1)
-    peers.acks.update({1: 0, 2: 40, 3: 40})             # guest 1 is cut off; the others got the first window
+    peers.acks.update({1: 0, 2: 40, 3: 40})
     peers.tick(12)
-    peers.drop(1)                                       # the helper expires guest 1
+    peers.drop(1)
     peers.tick(4)
-    peers.acks[2] = 80                                  # guest 2's ACK arrives a moment before guest 3's
+    peers.acks[2] = 80
     peers.tick(0.2)
     peers.acks[3] = 80
     peers.tick(1)
     assert peers.left() == [1], f"set aside although it held nobody back for long: {peers.left()}"
-    # A guest that does hold the others back for good is still set aside.
     peers.acks[2] = 120
     peers.tick(16)
     assert peers.left() == [1, 3], peers.left()
@@ -618,7 +589,6 @@ def test_set_aside_behind_another(impl):
 
 
 def test_lockstep():
-    """The GML and the model publish byte-identical frames, tick by tick, through the same faulty scenarios."""
     digests = {}
     for kind in ("model", "gml"):
         world = World(11, impls(kind, 4), loss=0.05, dup=0.1, jitter=80)
@@ -659,7 +629,7 @@ def run_scenarios(kind, quick):
     return results
 
 
-# ---- unit tests ----------------------------------------------------------------------------------------
+# Unit tests
 
 def fnv_reference(data):
     h = 2166136261
@@ -700,12 +670,10 @@ def test_parity():
 
 
 def test_instance_helper():
-    """mistrimulti_is_instance_of: a live instance is an engine reference (not a struct, not a number), as in the real game."""
     node = GmlNode(1, "abcdef0123", __import__("event_sim").Clock(), lambda *a: None)
     gmlfn = lambda subject, asset: node.interp.call("mistrimulti_is_instance_of", subject, asset)
 
     class Destroyed(gml.GInstance):
-        """An instance that is gone: reading any of its variables is a runtime error."""
 
         def _gone(self, *_):
             raise gml.GmlError("instance does not exist")
@@ -749,7 +717,6 @@ def test_syntax():
 
 
 class Bench:
-    """One node fed hand-made frames from fake senders, for precise protocol checks."""
 
     def __init__(self, impl, slot):
         self.clock = __import__("event_sim").Clock()
@@ -780,7 +747,6 @@ class Bench:
         return json.loads(self.node.call("mistrimulti_events_encode", f))["ev"]
 
     def queued(self):
-        """Every unacknowledged event, including those beyond this frame's window."""
         return json.loads(gml.to_json(self.node.ev.out))
 
 
@@ -796,13 +762,12 @@ def test_requests_exactly_once(impl):
 
     bench.feed(1, bench.frame(1, stream, 1, [request(1, 1), request(2, 2)]))
     assert applied == [f"{stream}:1", f"{stream}:2"]
-    bench.feed(1, bench.frame(1, stream, 1, [request(1, 1), request(2, 2), request(3, 1)]))   # resent after a gap
+    bench.feed(1, bench.frame(1, stream, 1, [request(1, 1), request(2, 2), request(3, 1)]))
     assert len(applied) == 2, "a resent request was applied twice"
     results = [e for e in bench.queued() if e["k"] == "~r"]
     assert results[-1]["t"] == 1 and results[-1]["d"]["d"]["n"] == 1, "the cached result was not re-sent to the requester"
     bench.feed(1, bench.frame(1, stream, 1, [request(1, 1), request(2, 2), request(3, 1), request(4, 9, "1-other-1:9")]))
     assert len(applied) == 2, "a request with a forged id was applied"
-    # Another player's traffic never evicts this requester's results.
     other = "2-guest000-7"
     events = [{"s": i + 1, "k": "~q", "d": {"k": "count", "n": i + 1, "i": f"{other}:{i + 1}", "d": {}}, "t": 0}
               for i in range(300)]
@@ -812,7 +777,6 @@ def test_requests_exactly_once(impl):
     bench.feed(1, bench.frame(1, stream, 1, sent))
     resent = [e for e in bench.queued() if e["k"] == "~r" and e.get("t") == 1]
     assert resent[-1]["d"]["i"] == f"{stream}:2" and resent[-1]["d"]["d"]["n"] == 2, resent[-1]
-    # Its own newer results do: the watermark still prevents re-application and the requester learns it expired.
     sent += [request(6 + i, 3 + i) for i in range(model.DONE_LIMIT)]
     sent.append(request(len(sent) + 1, 2))
     bench.feed(1, bench.frame(1, stream, 1, sent))
@@ -823,11 +787,6 @@ def test_requests_exactly_once(impl):
 
 
 def test_request_records_survive_stream_churn(impl):
-    """The host remembers, per requester stream, which requests it applied (the watermark) for the 16 most recently active
-    streams. Each new stream a guest announces is a new record, so a guest announcing many (the host's limit lets one guest open
-    six at once and one more every ten seconds, several guests more) pushed out the record of another player who is away: that
-    player's re-sent request, already applied, was applied again (a chest take or a sale twice). The current stream of every
-    player stays remembered; only streams nobody uses any more are forgotten."""
     bench = Bench(impl, 0)
     applied = []
     bench.register("count", on_request=lambda s, d, c: applied.append(c["id"]) or {"ok": True})
@@ -838,11 +797,11 @@ def test_request_records_survive_stream_churn(impl):
 
     bench.feed(1, bench.frame(1, victim, 1, [request(victim, 1, 1)]))
     assert applied == [f"{victim}:1"]
-    for k in range(model.REQ_STREAMS):                   # another guest announces stream after stream, one request each
+    for k in range(model.REQ_STREAMS):
         churn = f"2-churn{k:03d}-{k}"
         bench.feed(2, bench.frame(2, churn, 1, [request(churn, 1, 1)]))
     assert len(applied) == 1 + model.REQ_STREAMS
-    bench.feed(1, bench.frame(1, victim, 1, [request(victim, 1, 1), request(victim, 2, 1)]))   # its re-send after a gap
+    bench.feed(1, bench.frame(1, victim, 1, [request(victim, 1, 1), request(victim, 2, 1)]))
     assert applied.count(f"{victim}:1") == 1, f"a re-sent request was applied {applied.count(victim + ':1')} times"
     resent = [e for e in bench.queued() if e["k"] == "~r" and e.get("t") == 1]
     assert resent and resent[-1]["d"]["i"] == f"{victim}:1" and resent[-1]["d"]["d"] == {"ok": True}, resent[-1:]
@@ -859,10 +818,10 @@ def test_blob_integrity(impl):
     size = len(text.encode())
     chunk = lambda seq, blob, d: {"s": seq, "k": "~b", "d": dict({"k": "file", "i": blob}, **d)}
     events = [
-        chunk(1, 1, {"n": 0, "x": text, "l": size, "e": True, "h": h ^ 1}),             # wrong hash
-        chunk(2, 2, {"n": 0, "x": text, "l": size - 1, "e": True, "h": h}),             # longer than announced
-        chunk(3, 3, {"n": 0, "x": text, "l": model.BLOB_BYTES + 1}),                    # announced too large
-        chunk(4, 4, {"n": 1, "x": text, "e": True, "h": h}),                            # no start seen
+        chunk(1, 1, {"n": 0, "x": text, "l": size, "e": True, "h": h ^ 1}),
+        chunk(2, 2, {"n": 0, "x": text, "l": size - 1, "e": True, "h": h}),
+        chunk(3, 3, {"n": 0, "x": text, "l": model.BLOB_BYTES + 1}),
+        chunk(4, 4, {"n": 1, "x": text, "e": True, "h": h}),
         chunk(5, 5, {"n": 0, "x": text[:3], "l": size}), chunk(6, 5, {"n": 1, "x": text[3:], "e": True, "h": h}),
         {"s": 7, "k": "~b", "d": "garbage"}, {"s": 8, "k": "unknown_kind", "d": 1},
     ]
@@ -874,7 +833,6 @@ def test_blob_integrity(impl):
 
 
 def test_ack_streams(impl):
-    """An ACK counts only for the stream it names: a stale ACK from a peer's previous session retires nothing."""
     bench = Bench(impl, 0)
     for i in range(3):
         bench.node.call("mistrimulti_event_emit", "ping", {"i": i}, -1)
@@ -892,16 +850,11 @@ def test_ack_streams(impl):
 
 
 def test_ack_that_moves_without_catching_up(impl):
-    """A participant that acknowledges nothing for 15 s is set aside once it is in the way (docs/EVENT-LAYER.md, "Hung
-    peers"). Any change of its ACK counted as progress, so a guest whose ACK went back and forth (0, 1, 0, ...) or crept up by
-    one event every ten seconds was never set aside: every queued event waited for it, the host's queue filled and nothing
-    the host sent reached anyone (chests, items, the clock, every feature). Progress now means having caught up with what
-    was queued when it last made progress."""
     for name, ack_of in (("back and forth", lambda n: n % 2), ("creeping", lambda n: n // 100)):
         bench = Bench(impl, 0)
         mine = bench.node.call("mistrimulti_events_debug")["stream"]
         refused = 0
-        for n in range(500):                                 # 3000 frames: 50 s
+        for n in range(500):
             for _ in range(2):
                 refused += not bench.node.call("mistrimulti_event_emit", "ping", {"pad": "x" * 200, "i": n}, -1)
             honest = bench.node.ev.next - 1

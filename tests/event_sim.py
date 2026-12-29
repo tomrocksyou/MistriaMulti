@@ -1,14 +1,3 @@
-"""Deterministic simulation of games, helpers and a faulty network for the event-layer tests.
-
-`SimHelper` reproduces the native helper's observable behaviour (helper/include/core.inc): latest-wins
-snapshots, a sequence per change, a 100 ms resend while the frame is marked reliable and 1 s otherwise,
-replay rejection per original sender, host relay of every accepted guest snapshot (and of heartbeats),
-source pinning, 10 s expiry and `{"active":false}` publication on expiry. `SimGame` reproduces the parts
-of MistriMultiBoot.gml that drive the event layer: the mask read once a second, `rx_<slot>.json` reads,
-receive -> tick -> features -> encode at 20 Hz.
-
-A node is either the Python reference model or MistriMultiEvents.gml run by tests/gml_subset.py.
-"""
 import hashlib
 import json
 import math
@@ -25,7 +14,7 @@ FRAGMENT = 1152
 EXPIRE_MS = 10000
 
 
-# ---- node implementations ------------------------------------------------------------------------------
+# Node implementations
 
 class ModelNode:
     kind = "model"
@@ -73,15 +62,14 @@ _PROGRAM = None
 
 class GmlNode:
     kind = "gml"
-    extra_files = ()            # further mod files to load (feature tests)
-    prelude = ()                # GML source loaded first (macros the engine would define, for example)
+    extra_files = ()
+    prelude = ()
 
     def builtins(self):
-        """Engine functions and globals a subclass provides to the loaded files."""
         return {}
 
     def setup(self):
-        """Runs after loading, before the event layer is initialised."""
+        pass
 
     def __init__(self, slot, epoch, clock, log):
         global _PROGRAM
@@ -145,7 +133,7 @@ class GmlNode:
         return Struct(**self.rt["ev"])
 
 
-# ---- clock and network -----------------------------------------------------------------------------------
+# Clock and network
 
 class Clock:
     def __init__(self):
@@ -153,15 +141,11 @@ class Clock:
         self.offset = 1000003
 
     def micros(self):
-        self.offset += 1  # get_timer() never returns the same value twice in practice
+        self.offset += 1
         return self.ms * 1000 + self.offset
 
 
 class Net:
-    """By default a datagram set is delivered whole or lost whole. With `fragments = True` every 1152-byte fragment is lost
-    on its own, as on the wire, and the receiving helper does what helper/include/core.inc does: any fragment refreshes the
-    sender's presence, fragments of one sequence number add up across resends, and the frame is published (and relayed
-    by the host) once all have arrived. `links[(src, dst)]` overrides loss, dup, latency and jitter for one direction."""
 
     def __init__(self, rng, loss=0.0, dup=0.0, jitter=0, latency=5):
         self.rng = rng
@@ -172,7 +156,7 @@ class Net:
         self.sent = 0
         self.fragments = False
         self.links = {}
-        self.assembly = {}          # (receiving slot, original sender) -> [epoch, seq, fragment bits, complete]
+        self.assembly = {}
 
     def send(self, src, dst, packet, now):
         self.sent += 1
@@ -224,7 +208,7 @@ class Net:
             return
         if state[3]:
             if index == count - 1:
-                helper.receive(packet, src, now)      # a resend of a complete frame: the host relays it again
+                helper.receive(packet, src, now)
             return
         state[2] |= 1 << index
         if state[2] == (1 << count) - 1:
@@ -255,7 +239,7 @@ class SimHelper:
         self.alive = True
         net.helpers[slot] = self
         for key in [k for k in net.assembly if k[0] == slot]:
-            del net.assembly[key]           # a new helper has assembled nothing yet
+            del net.assembly[key]
 
     def mask(self):
         bits = 0
@@ -323,7 +307,7 @@ class SimHelper:
                 self.net.send(0, slot, self.records[orig], now)
 
 
-# ---- the game side (MistriMultiBoot.gml's tick) -----------------------------------------------------------
+# The game side
 
 class SimGame:
     def __init__(self, world, slot, impl, epoch):
@@ -334,7 +318,7 @@ class SimGame:
         self.warnings = []
         self.phase = world.rng.randint(0, 49)
         self.feature = None
-        self.frozen = False        # the game thread hangs; its helper keeps sending the last frame
+        self.frozen = False
         self.trace = hashlib.sha256()
 
     def log(self, key, text):

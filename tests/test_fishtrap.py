@@ -1,22 +1,3 @@
-"""The shared fish trap (MistriMultiFishTrap.gml) on the event layer, running its real GML.
-
-    python3 tests/test_fishtrap.py [test_name ...]
-
-MistriMultiFishTrap.gml runs unmodified in tests/gml_subset.py on top of MistriMultiEvents.gml, over the simulated helpers and
-lossy network of tests/event_sim.py, with one host and two guests. Only the engine is stubbed: the two globals the game keeps
-the trap in (FISH_TRAP_TIMESTAMP, FISH_TRAP_RARITY), the calendar, the player (held item, inventory, give_item), the game data
-the yield is rolled from (fish, items with tags, the museum's fish trap collections, fiddle), and the host's stored player
-records (mistrimulti_ct_record_apply, which MistriMultiContainers.gml provides in the game). A press goes through the mod's
-`input.take_press` guard first, exactly where the MMAPI seam sits; when the guard lets it through, `GameTrap` below does what
-obj_fish_trap's own interaction does (bait: pop the held bait, set the globals; open: roll, give, clear).
-
-Properties checked: a guest's bait is applied once by the host and paid once, only on the host's yes; a refusal costs nothing;
-an open by a guest or by the host empties the trap once and gives one yield to the player who opened it; two or three players
-racing to bait or to open; packet loss, duplication and jitter; a guest away beyond the 10 s expiry or restarting its game in the
-middle of a request; a host restart from its save; an answer that expired from the host's cache; hostile requests and states;
-the host and single player left to the game. Throughout, every game's trap equals the host's and the host's record of each guest
-equals that guest's inventory. This checks the logic and the wiring; it does not replace the game (docs/SYNC-FISHTRAP.md).
-"""
 import random
 import sys
 
@@ -43,7 +24,6 @@ ITEM_ID = GStruct(LEN=ITEM_LEN, FishBaitCommon=BAIT_C, FishBaitUncommon=BAIT_U, 
                   WaterChestnut=CHESTNUT, TreasureBoxCopper=BOX["common"], TreasureBoxSilver=BOX["uncommon"],
                   TreasureBoxGold=BOX["rare"], EssenceStoneTiny=STONE["common"], EssenceStoneSmall=STONE["uncommon"],
                   EssenceStoneMedium=STONE["rare"])
-# fish index -> (item, rarity, water)
 FISHES = [(FISH_ITEMS["common"], "common", "ocean"), (FISH_ITEMS["uncommon"], "uncommon", "ocean"),
           (FISH_ITEMS["rare"], "rare", "ocean"), (RIVER_FISH, "common", "river")]
 FIDDLE = {f"fish/{i}": GStruct(water_type=w, seasons=GArray(["spring", "summer", "fall", "winter"]), legendary=False)
@@ -52,7 +32,7 @@ FIDDLE[f"artifacts/loot/{ARTIFACT}"] = "common"
 YIELD_ITEMS = set(FISH_ITEMS.values()) | {SEAWEED, CHESTNUT, ARTIFACT} | set(BOX.values()) | set(STONE.values()) | set(PIRATE)
 
 
-Int64 = gml.Int64      # the game keeps CALENDAR.time as an int64 (`CALENDAR.time = int64(...)` in LoadGame)
+Int64 = gml.Int64
 
 
 def tags_list(tags):
@@ -74,8 +54,8 @@ class FishNode(GmlNode):
         self.held = BAIT_C
         self.notes = []
         self.sounds = []
-        self.yields = []              # yields this player received (lists of (item, n))
-        self.records = {}             # host: uid -> {item: count}, the stored player records
+        self.yields = []
+        self.records = {}
         self.record_calls = 0
         self.rng = random.Random(1000 + self.slot)
         self.calendar = GStruct(time=5000, season=lambda: 0)
@@ -129,7 +109,6 @@ class FishNode(GmlNode):
     def setup(self):
         self.rt.update(uid=f"local:{self.slot:032x}", enabled=True, player_last_checkpoint=99)
 
-    # the game's globals
     def trap(self):
         return (self.interp.builtins["FISH_TRAP_TIMESTAMP"], self.interp.builtins["FISH_TRAP_RARITY"])
 
@@ -150,7 +129,7 @@ class Driver:
         self.node.interp.call("mistrimulti_fishtrap_tick")
 
 
-# ---- the game's own interactions (obj_fish_trap) -----------------------------------------------------------------------
+# The game's own interactions
 
 def can_add_bait(node):
     t, _r = node.trap()
@@ -163,7 +142,6 @@ def can_open(node):
 
 
 def game_roll(node, rarity):
-    """obj_fish_trap's open, in Python (the host's and single player's own game)."""
     out = [FISH_ITEMS[rarity]]
     count = node.rng.randint(0, 10)
     out += [SEAWEED if node.rng.randint(0, 1) == 0 else CHESTNUT] * node.rng.randint(2, 4)
@@ -175,7 +153,6 @@ def game_roll(node, rarity):
 
 
 def press(game, key):
-    """A press on the trap: the mod's guard first, then (if allowed) the game's own interaction. Returns the guard's answer."""
     node = game.node
     if key == "misc_local/add_bait" and not can_add_bait(node):
         return "unavailable"
@@ -200,7 +177,7 @@ def press(game, key):
     return allowed
 
 
-# ---- worlds --------------------------------------------------------------------------------------------------------------
+# Worlds
 
 def make_world(seed, guests=2, **faults):
     world = World(seed, {i: FishNode for i in range(guests + 1)}, **faults)
@@ -245,7 +222,6 @@ def check_same(world, label):
 
 
 def check_records(world, label):
-    """The host's stored record of each guest says what that guest's game holds (crash safety)."""
     host = world.games[0].node
     for g in games(world)[1:]:
         rec = host.records.get(g.node.rt["uid"], dict(START))
@@ -272,16 +248,16 @@ def yield_ok(y, rarity):
     assert sum(items.values()) <= 7, y
 
 
-# ---- scenarios -----------------------------------------------------------------------------------------------------------
+# Scenarios
 
 def test_guest_baits_host_applies_once():
     world = start_world(1, loss=0.1, dup=0.1, jitter=20)
     host, g1, g2 = games(world)
     before = bait_total(world)
     g1.node.held = BAIT_U
-    assert press(g1, "misc_local/add_bait") is False                     # vetoed: the game does nothing yet
+    assert press(g1, "misc_local/add_bait") is False
     assert g1.node.inv[BAIT_U] == START[BAIT_U] and g1.node.trap() == (None, None)
-    for _ in range(5):                                                   # held down / pressed again while waiting
+    for _ in range(5):
         world.run(30)
         if can_add_bait(g1.node):
             assert press(g1, "misc_local/add_bait") is False
@@ -291,8 +267,7 @@ def test_guest_baits_host_applies_once():
     assert host.node.rt["fishtrap"]["baited"] == 1
     check_same(world, "bait")
     check_records(world, "bait")
-    assert g1.node.rt["player_last_checkpoint"] == 0                      # an immediate checkpoint follows the payment
-    # Baited: no player is offered bait any more.
+    assert g1.node.rt["player_last_checkpoint"] == 0
     for g in (host, g1, g2):
         assert press(g, "misc_local/add_bait") == "unavailable"
     clean(world, "bait")
@@ -304,9 +279,8 @@ def test_refusal_costs_nothing():
     host, g1, g2 = games(world)
     host.node.held = BAIT_R
     g1.node.held = BAIT_C
-    # The guest presses on its copy while the host's own bait is still on its way: the host refuses, nothing is taken.
     assert press(g1, "misc_local/add_bait") is False
-    assert press(host, "misc_local/add_bait") is None                     # the host's own press is the game's
+    assert press(host, "misc_local/add_bait") is None
     settle(world)
     assert host.node.trap() == (5000, "rare") and host.node.inv[BAIT_R] == START[BAIT_R] - 1
     assert g1.node.inv[BAIT_C] == START[BAIT_C], "the refused bait was taken"
@@ -323,11 +297,11 @@ def test_open_by_guest_and_by_host():
     g2.node.held = BAIT_C
     press(g2, "misc_local/add_bait")
     settle(world)
-    assert press(g1, "misc_local/open") == "unavailable"                  # not ready before a day
+    assert press(g1, "misc_local/open") == "unavailable"
     advance(world, DAY - 1)
     assert press(g1, "misc_local/open") == "unavailable"
     advance(world, 1)
-    assert press(g1, "misc_local/open") is False                         # vetoed, asked of the host
+    assert press(g1, "misc_local/open") is False
     settle(world)
     assert host.node.trap() == (None, None) and len(g1.node.yields) == 0 and g1.node.sounds.count("SoundEffects/Tools/FishingRodRetract") == 1
     got = {i: n for i, n in g1.node.inv.items() if i in YIELD_ITEMS}
@@ -335,7 +309,6 @@ def test_open_by_guest_and_by_host():
     assert not any(i in YIELD_ITEMS for g in (host, g2) for i in g.node.inv), "someone else got the yield"
     check_same(world, "guest open")
     check_records(world, "guest open")
-    # The host baits and opens with the game's own interactions; the guests see each change.
     host.node.held = BAIT_U
     assert press(host, "misc_local/add_bait") is None
     settle(world, 1500)
@@ -347,7 +320,7 @@ def test_open_by_guest_and_by_host():
     assert len(host.node.yields) == 1 and host.node.trap() == (None, None)
     yield_ok(host.node.yields[0], "uncommon")
     check_same(world, "host open")
-    assert host.node.rt["fishtrap"]["opened"] == 1                       # the host's own open is not a request
+    assert host.node.rt["fishtrap"]["opened"] == 1
     clean(world, "open")
     print("PASS: an open by a guest or by the host empties the trap once; the yield goes to whoever opened it")
 
@@ -357,7 +330,6 @@ def test_two_players_race():
         world = start_world(40 + seed, loss=0.1, dup=0.1, jitter=40)
         host, g1, g2 = games(world)
         before = bait_total(world)
-        # Two guests bait at the same moment.
         g1.node.held, g2.node.held = BAIT_C, BAIT_R
         press(g1, "misc_local/add_bait")
         press(g2, "misc_local/add_bait")
@@ -366,7 +338,6 @@ def test_two_players_race():
         winner = host.node.trap()[1]
         assert winner in ("common", "rare")
         check_same(world, f"race bait {seed}")
-        # Everybody opens at once, the host included on odd seeds (its press is the game's, at once).
         advance(world, DAY)
         players = [g1, g2] + ([host] if seed % 2 else [])
         random.Random(seed).shuffle(players)
@@ -386,7 +357,6 @@ def test_two_players_race():
 
 
 def test_lossy_rounds():
-    """Many random rounds by random players on a bad network; the bait and yield accounting always balances."""
     for seed in range(4):
         world = start_world(70 + seed, loss=0.2, dup=0.2, jitter=60)
         rng = random.Random(seed)
@@ -420,10 +390,10 @@ def test_guest_drop_mid_request():
     world = start_world(5, jitter=10)
     host, g1, g2 = games(world)
     g1.node.held = BAIT_C
-    world.net.block(0, 1)                                                # the answer is cut off ...
+    world.net.block(0, 1)
     press(g1, "misc_local/add_bait")
-    world.run(300)                                                       # ... the request reaches the host ...
-    world.net.partition(0, 1)                                            # ... then the guest is gone for 14 s
+    world.run(300)
+    world.net.partition(0, 1)
     world.run(14000)
     assert host.node.trap()[1] == "common" and g1.node.inv[BAIT_C] == START[BAIT_C]
     world.net.partition(0, 1, False)
@@ -431,7 +401,6 @@ def test_guest_drop_mid_request():
     assert g1.node.inv[BAIT_C] == START[BAIT_C] - 1, "the answer re-sent after the outage was not paid once"
     check_same(world, "drop bait")
     advance(world, DAY)
-    # Cut off before the request reaches the host: it is sent when the guest is back, and applied once.
     world.net.partition(0, 1)
     press(g1, "misc_local/open")
     world.run(12000)
@@ -442,7 +411,6 @@ def test_guest_drop_mid_request():
     check_same(world, "drop open")
     check_records(world, "drop open")
     clean(world, "drop")
-    # The guest's game restarts while its open is answered: the yield is in its record, which the new game loads.
     host.node.held = BAIT_U
     press(host, "misc_local/add_bait")
     settle(world, 1500)
@@ -452,10 +420,10 @@ def test_guest_drop_mid_request():
     assert host.node.trap() == (None, None), "the request had not reached the host"
     uid = g2.node.rt["uid"]
     calendar = g2.node.calendar["time"]
-    g2 = world.start(2)                                                   # same install, new game session
+    g2 = world.start(2)
     g2.node.rt["uid"] = uid
     g2.node.inv.clear()
-    g2.node.inv.update(host.node.records[uid])                            # the restarted game loads the host's record
+    g2.node.inv.update(host.node.records[uid])
     g2.node.calendar["time"] = calendar
     g2.feature = Driver(g2)
     settle(world, 4000)
@@ -467,21 +435,19 @@ def test_guest_drop_mid_request():
 
 
 def test_old_answer_after_outage():
-    """A guest's answer that the host gives again after an outage describes the trap as it was then. Found by reading: the
-    re-sent answer carried the old state, which overwrote the host's newer trap on that guest (an empty trap it could not open)."""
     world = start_world(12, jitter=10)
     host, g1, g2 = games(world)
     host.node.held = BAIT_C
     press(host, "misc_local/add_bait")
     settle(world, 1500)
     advance(world, DAY)
-    world.net.block(0, 1)                                                # the answer is cut off ...
+    world.net.block(0, 1)
     assert press(g1, "misc_local/open") is False
-    world.run(300)                                                       # ... the host empties the trap for g1 ...
+    world.run(300)
     assert host.node.trap() == (None, None)
-    world.net.partition(0, 1)                                            # ... and g1 is gone for 14 s
+    world.net.partition(0, 1)
     world.run(14000)
-    g2.node.held = BAIT_R                                                # meanwhile the trap is baited again
+    g2.node.held = BAIT_R
     assert press(g2, "misc_local/add_bait") is False
     world.run(2000)
     assert host.node.trap() == (5000 + DAY, "rare"), host.node.trap()
@@ -491,7 +457,6 @@ def test_old_answer_after_outage():
     yield_ok(sorted((i, n) for i, n in g1.node.inv.items() if i in YIELD_ITEMS), "common")
     check_same(world, "old answer")
     check_records(world, "old answer")
-    # The trap works for g1: when it is ready, g1 can open it.
     advance(world, DAY)
     assert press(g1, "misc_local/open") is False, "g1 is not offered the trap it sees baited on the host"
     settle(world)
@@ -508,9 +473,8 @@ def test_host_restart():
     press(g1, "misc_local/add_bait")
     settle(world)
     assert host.node.trap() == (5000, "uncommon")
-    saved = host.node.trap()                                              # the host sleeps: its save holds the trap
+    saved = host.node.trap()
     advance(world, DAY)
-    # An open in flight when the host dies: nothing is given, nothing is charged.
     world.net.block(1, 0)
     press(g1, "misc_local/open")
     world.run(200)
@@ -527,7 +491,6 @@ def test_host_restart():
     assert not any(i in YIELD_ITEMS for i in g1.node.inv)
     check_same(world, "restart")
     assert g1.node.rt["fishtrap"]["synced"] and g1.node.rt["fishtrap"]["busy"] == ""
-    # The trap works with the new host: the guest opens it now.
     assert press(g1, "misc_local/open") is False
     settle(world)
     assert new.node.trap() == (None, None) and g1.node.sounds.count("SoundEffects/Tools/FishingRodRetract") == 1
@@ -543,20 +506,18 @@ def test_expired_answer_is_claimed():
     press(host, "misc_local/add_bait")
     settle(world, 1500)
     advance(world, DAY)
-    world.net.block(0, 1)                                                 # the answer does not come back for now
+    world.net.block(0, 1)
     press(g1, "misc_local/open")
     world.run(500)
     assert host.node.trap() == (None, None)
     ft = g1.node.rt["fishtrap"]
     rid = [k for k in ft["pending"].keys()][0]
-    # The event layer says the answer expired from the host's cache: the guest claims the parcel the host kept.
     g1.node.interp.call("mistrimulti_fishtrap_reply", 0, None, GStruct(id=rid, kind="fishtrap_act", lost=False, expired=True))
     world.net.block(0, 1, False)
-    settle(world, 4000)                                                   # (the real answer arriving late is ignored)
+    settle(world, 4000)
     assert g1.node.sounds.count("SoundEffects/Tools/FishingRodRetract") == 1
     yield_ok(sorted((i, n) for i, n in g1.node.inv.items() if i in YIELD_ITEMS), "common")
     assert len(host.node.rt["fishtrap"]["parcels"]) == 0
-    # A second claim for the same open gets nothing.
     g1.node.call("mistrimulti_event_request", "fishtrap_act", {"a": "claim", "w": rid})
     settle(world)
     assert g1.node.sounds.count("SoundEffects/Tools/FishingRodRetract") == 1
@@ -566,22 +527,18 @@ def test_expired_answer_is_claimed():
 
 
 def test_parcel_needs_the_bound_install():
-    """The uid in a snapshot is only a claim (docs/SECURITY.md): a guest that puts another player's uid in its snapshot must not
-    claim that player's parcel (the yield of an open whose answer expired), which would leave the opener with nothing."""
     world = start_world(17, jitter=10)
     host, g1, g2 = games(world)
-    # What MistriMultiTrust.gml answers: a slot's verified install is bound to that slot's own uid only.
     host.node.rt["trust_bound"] = lambda slot, uid: uid == f"local:{int(slot):032x}"
     host.node.held = BAIT_C
     press(host, "misc_local/add_bait")
     settle(world, 1500)
     advance(world, DAY)
-    world.net.block(0, 1)                                                 # the opener's answer does not come back for now
+    world.net.block(0, 1)
     press(g1, "misc_local/open")
     world.run(500)
     assert host.node.trap() == (None, None)
     rid = [k for k in g1.node.rt["fishtrap"]["pending"].keys()][0]
-    # Guest 2 claims to be guest 1 (request ids are the stream, which every frame shows, and a counter) and asks for its parcel.
     g2.node.rt["uid"] = g1.node.rt["uid"]
     world.run(1000)
     cid = g2.node.call("mistrimulti_event_request", "fishtrap_act", {"a": "claim", "w": rid})
@@ -598,23 +555,19 @@ def test_parcel_needs_the_bound_install():
 
 
 def test_parcel_is_not_claimed_under_another_identity():
-    """The host keeps the yield of an open whose answer may be lost as a parcel for the opener's identity (uid), claimed with
-    the open's request id (every guest sees that id in the host's result). A guest's frame names its identity, but that is only a
-    claim: on the host it counts while bound to the install the helper verified for that slot (docs/SECURITY.md, "Identity
-    binding"). A guest naming the opener's identity took the parcel, and the opener, whose answer had expired, got nothing."""
     world = start_world(17, jitter=10)
     host, g1, g2 = games(world)
-    host.node.rt["trust_bound"] = lambda slot, uid: uid == "local:%032x" % slot   # each slot's own identity is bound to it
+    host.node.rt["trust_bound"] = lambda slot, uid: uid == "local:%032x" % slot
     host.node.held = BAIT_C
     press(host, "misc_local/add_bait")
     settle(world, 1500)
     advance(world, DAY)
-    world.net.block(0, 1)                                                 # the answer does not come back for now
+    world.net.block(0, 1)
     press(g1, "misc_local/open")
     world.run(500)
     assert host.node.trap() == (None, None)
     rid = [k for k in g1.node.rt["fishtrap"]["pending"].keys()][0]
-    g2.node.rt["uid"] = g1.node.rt["uid"]                                 # g2's frames name g1's identity
+    g2.node.rt["uid"] = g1.node.rt["uid"]
     world.run(1000)
     g2.node.call("mistrimulti_event_request", "fishtrap_act", {"a": "claim", "w": rid})
     world.run(1500)
@@ -632,22 +585,16 @@ def test_parcel_is_not_claimed_under_another_identity():
 
 
 def expire_answer(game):
-    """What __mistrimulti_ev_result_in does when the host's answer to this guest's request in flight expired from its cache."""
     rid = list(game.node.rt["fishtrap"]["pending"].keys())[0]
     game.node.interp.call("__mistrimulti_ev_result_in", 0, GStruct(k="fishtrap_act", i=rid, f=game.slot, x=True), True)
     return rid
 
 
 def test_expired_bait_answer_pays_only_a_yes():
-    """Found in the code review (27 Dec 2026, #32): a bait press whose answer expired from the host's cache was settled as a yes
-    and the guest gave up a bait. `expired` only says the host handled the request: it may have refused it (another player
-    baited the trap first), and then neither the trap nor the guest's stored record changed, so the guest lost a bait for
-    nothing. The host keeps the bait it took from each player; a guest whose answer expired asks whether that press was it."""
     world = start_world(19, jitter=10)
     host, g1, g2 = games(world)
-    # A yes whose answer expired: the bait is paid, once.
     g1.node.held = BAIT_U
-    world.net.block(0, 1)                                                 # the host's answers do not reach g1 for now
+    world.net.block(0, 1)
     assert press(g1, "misc_local/add_bait") is False
     world.run(500)
     assert host.node.trap() == (5000, "uncommon"), host.node.trap()
@@ -655,14 +602,12 @@ def test_expired_bait_answer_pays_only_a_yes():
     world.net.block(0, 1, False)
     settle(world, 4000)
     assert g1.node.inv[BAIT_U] == START[BAIT_U] - 1, ("an accepted bait was not paid", g1.node.inv)
-    # Asking about the same press again pays nothing more.
     cid = g1.node.call("mistrimulti_event_request", "fishtrap_act", {"a": "paid", "w": rid})
     g1.node.rt["fishtrap"]["pending"][cid] = GStruct(a="paid", it=BAIT_U)
     settle(world, 2000)
     assert g1.node.inv[BAIT_U] == START[BAIT_U] - 1, ("a bait was paid twice", g1.node.inv)
     check_same(world, "expired yes")
     check_records(world, "expired yes")
-    # An ordinary yes (its answer arrives) after the trap was emptied.
     advance(world, DAY)
     press(host, "misc_local/open")
     settle(world, 2000)
@@ -673,7 +618,6 @@ def test_expired_bait_answer_pays_only_a_yes():
     advance(world, DAY)
     press(host, "misc_local/open")
     settle(world, 2000)
-    # A refusal whose answer expired: the host baits first, g1 (which has not seen that yet) is refused. Nothing is paid.
     host.node.held = BAIT_R
     world.net.block(0, 1)
     press(host, "misc_local/add_bait")
@@ -694,7 +638,7 @@ def test_expired_bait_answer_pays_only_a_yes():
 def test_hostile_requests_and_state():
     world = start_world(8, jitter=10)
     host, g1, g2 = games(world)
-    for it in (50, 0, ITEM_LEN - 1):                                     # not a bait, on an empty trap
+    for it in (50, 0, ITEM_LEN - 1):
         g1.node.call("mistrimulti_event_request", "fishtrap_act", {"a": "bait", "it": it})
         world.run(300)
         assert host.node.trap() == (None, None), it
@@ -710,10 +654,9 @@ def test_hostile_requests_and_state():
         world.run(200)
         assert host.node.trap() == state, data
     advance(world, DAY)
-    g1.node.call("mistrimulti_event_request", "fishtrap_act", {"a": "open", "t": state[0] + 1})   # another bait than this one
+    g1.node.call("mistrimulti_event_request", "fishtrap_act", {"a": "open", "t": state[0] + 1})
     settle(world, 1500)
     assert host.node.trap() == state
-    # States from a guest, or malformed ones from the host, are ignored.
     g2.node.call("mistrimulti_event_emit", "fishtrap_state", {"t": -1, "r": ""})
     for s in ({"t": 5, "r": "golden"}, {"t": -1, "r": "rare"}, {"t": 1.5, "r": "rare"}, {"t": "5", "r": "rare"}, {"r": "rare"}, 7):
         host.node.call("mistrimulti_event_emit", "fishtrap_state", s)
@@ -740,7 +683,6 @@ def test_host_and_single_player_untouched():
     assert press(host, "misc_local/open") is None and len(host.node.yields) == 1
     world.run(1000)
     assert host.node.call("mistrimulti_events_debug")["backlog"] == 0
-    # Single player (multiplayer off) and a guest's other presses are left to the game.
     world2 = start_world(10)
     g1 = world2.games[1]
     call = lambda k, o: g1.node.interp.call("mistrimulti_fishtrap_take_press", GStruct(local_key=k, subject=GInstance(object_index=o)))
@@ -756,12 +698,11 @@ def test_waiting_for_host():
     world.net.block(0, 1)
     world.run(1500)
     g1.node.held = BAIT_C
-    assert press(g1, "misc_local/add_bait") is False                     # nothing from the host yet: no request
+    assert press(g1, "misc_local/add_bait") is False
     assert any("Waiting for the host" in n for n in g1.node.notes) and len(g1.node.rt["fishtrap"]["pending"]) == 0
     world.net.block(0, 1, False)
     settle(world)
     assert g1.node.rt["fishtrap"]["synced"]
-    # A guest that joins after the trap changed (the change was already acknowledged by everyone) gets it too.
     host = world.games[0]
     host.node.held = BAIT_R
     press(host, "misc_local/add_bait")
@@ -774,8 +715,6 @@ def test_waiting_for_host():
 
 
 def test_joining_mid_day():
-    """The joiner's world is the host's morning save (docs/SYNC-GUESTSAVE.md, Joining mid-day): a trap the host baited while it
-    played alone (nobody connected, mask 0) reaches the guest when it joins."""
     world = make_world(13, guests=1)
     host, g1 = games(world)
     world.net.partition(0, 1)
@@ -803,7 +742,7 @@ def test_int64_clock():
     for g in (host, g1, g2):
         g.node.calendar["time"] = Int64(5000)
     host.node.held = BAIT_R
-    assert press(host, "misc_local/add_bait") is None                     # the host's own bait: the trap holds an int64 time
+    assert press(host, "misc_local/add_bait") is None
     settle(world)
     assert g1.node.trap() == (5000, "rare"), ("the guest never saw the host's bait", g1.node.trap())
     check_same(world, "int64 clock")
@@ -814,7 +753,7 @@ def test_int64_clock():
     assert len(g1.node.yields) == 0 and host.node.trap() == (None, None)
     assert any(i in YIELD_ITEMS for i in g1.node.inv), g1.node.inv
     g1.node.held = BAIT_C
-    assert press(g1, "misc_local/add_bait") is False                      # a guest's bait: the host stamps its own int64 clock
+    assert press(g1, "misc_local/add_bait") is False
     settle(world)
     for g in (host, g1, g2):
         assert g.node.trap() == (5000 + DAY, "common"), (g.slot, g.node.trap())
@@ -823,8 +762,6 @@ def test_int64_clock():
 
 
 def test_int64_item_ids():
-    """ItemId is a game enum: its values are int64 (the game's requirements_pass tells them apart with is_int64). The host's
-    yield is rolled from such literals (every roll has seaweed or water chestnuts)."""
     keys = ("Seaweed", "WaterChestnut", "TreasureBoxCopper", "TreasureBoxSilver", "TreasureBoxGold", "EssenceStoneTiny",
             "EssenceStoneSmall", "EssenceStoneMedium")
     saved = {k: ITEM_ID[k] for k in keys}
@@ -833,7 +770,7 @@ def test_int64_item_ids():
             ITEM_ID[k] = Int64(saved[k])
         world = start_world(21)
         host, g1, g2 = games(world)
-        g1.node.held = Int64(BAIT_C)            # the inventory's ids come from the native try_string_to_item_id
+        g1.node.held = Int64(BAIT_C)
         assert press(g1, "misc_local/add_bait") is False
         settle(world)
         assert host.node.trap() == (5000, "common"), host.node.trap()

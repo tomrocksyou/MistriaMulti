@@ -1,4 +1,4 @@
-; Update support of the launchers
+; updatecore
 
 UP_ST_NONE equ 0
 UP_ST_CHECKING equ 1

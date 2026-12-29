@@ -1,12 +1,3 @@
-"""Mutation check for MistriMultiDevTools.gml (and the two small edits it needs in MistriMultiStory.gml and MistriMultiBoot.gml):
-each mutation must make at least one test fail.
-
-    python3 tests/mutate_devtools.py
-
-Breaks one rule at a time (a guest may run it, items are handed out, a refusal is ignored, the story sync does not know the
-mines' scenes, the hotkey or debug function is not registered, ...), runs tests/test_devtools.py, and restores the file.
-Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -15,7 +6,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml"
 DEV, STORY, BOOT = (GML / n for n in ("MistriMultiDevTools.gml", "MistriMultiStory.gml", "MistriMultiBoot.gml"))
 
-# file, name, [(old, new), ...], tests that must fail
 MUTATIONS = [
     (DEV, "a guest may run it (mode check gone)",
      [('if (!r.enabled || r.mode != "host" || r.id != 0)', 'if (!r.enabled)')], ["test_guest_cannot"]),

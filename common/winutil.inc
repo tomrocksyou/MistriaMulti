@@ -1,4 +1,4 @@
-; Shared Windows helpers
+; winutil
 
 extern GetFileAttributesW, CreateDirectoryW, CreateFileW, WriteFile, CloseHandle, ReadFile
 extern CreateProcessW, lstrlenW, GlobalAlloc, GlobalLock, GlobalUnlock

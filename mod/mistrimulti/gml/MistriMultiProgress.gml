@@ -1,11 +1,4 @@
-// Per-player progress: the personal parts of the game's save (recipes, almanac, seen flags, cosmetics, romance and family, mail,
-// personal quests, counters, daily flags) that the core character record (MistriMultiPlayerData.gml) does not carry, plus the
-// host's save commit and the romance registry (who is with whom; romance is per player). Every field is classified in docs/SYNC-PROGRESS.md.
-//
-// A player's progress is a record of named SECTIONS. A guest uploads only the sections that changed (a blob, like the core record),
-// and the host merges them into its stored copy, so a rarely changing section is not resent with every gold coin. Capture, validate,
-// restore and defaults of a section sit side by side below; the game's own (de)serialize helpers and *_to_string functions do the
-// conversions, and a name this game version does not know is dropped on restore, so a record can outlive a game update.
+// Player progress
 
 #macro MISTRIMULTI_PROGRESS_VERSION 1
 #macro MISTRIMULTI_PROGRESS_SECTION_BYTES 98304
@@ -37,7 +30,6 @@ function mistrimulti_progress_initialize() {
     mistrimulti_progress_reset_session();
 }
 
-// A new world session: nothing of the previous one survives.
 function mistrimulti_progress_reset_session() {
     var r = __mistrimulti_runtime();
     r.progress_core_loaded = false;
@@ -57,7 +49,6 @@ function mistrimulti_progress_reset_session() {
     r.kit_tutorials = [];
 }
 
-// The core record was applied (PlayerData restore or fresh start). A guest is ready once its progress is applied as well.
 function mistrimulti_progress_core_ready() {
     var r = __mistrimulti_runtime();
     r.progress_core_loaded = true;
@@ -70,7 +61,7 @@ function mistrimulti_progress_applied() {
     r.player_ready = r.progress_core_loaded;
 }
 
-// ---- names and counters -------------------------------------------------------------------------------------------------------
+// Names and counters
 
 function mistrimulti_progress_index_map(count, to_string) {
     var map = {};
@@ -88,7 +79,6 @@ function mistrimulti_progress_flags(names, count, to_string) {
     return flags;
 }
 
-// Non-zero entries of a counter array, by name.
 function mistrimulti_progress_counted(values, to_string) {
     var out = {};
     for (var i = 0; i < array_length(values); i++) {
@@ -108,7 +98,7 @@ function mistrimulti_progress_counts(saved, count, to_string) {
     return values;
 }
 
-// ---- validation helpers (network and disk data is untrusted) -------------------------------------------------------------------
+// Validation helpers
 
 function mistrimulti_progress_real_valid(value) {
     return is_real(value) && value >= -1000000000000 && value <= 1000000000000;
@@ -132,7 +122,6 @@ function mistrimulti_progress_names_valid(values, limit) {
     return true;
 }
 
-// A struct of name -> non-negative number.
 function mistrimulti_progress_counts_valid(values, limit) {
     if (!is_struct(values)) return false;
     var keys = struct_get_names(values);
@@ -143,7 +132,6 @@ function mistrimulti_progress_counts_valid(values, limit) {
     return true;
 }
 
-// A struct of name -> short text.
 function mistrimulti_progress_text_map_valid(values, limit) {
     if (!is_struct(values)) return false;
     var keys = struct_get_names(values);
@@ -154,7 +142,6 @@ function mistrimulti_progress_text_map_valid(values, limit) {
     return true;
 }
 
-// A struct of name -> list of names.
 function mistrimulti_progress_name_lists_valid(values, limit, list_limit) {
     if (!is_struct(values)) return false;
     var keys = struct_get_names(values);
@@ -165,7 +152,6 @@ function mistrimulti_progress_name_lists_valid(values, limit, list_limit) {
     return true;
 }
 
-// Plain JSON (nesting, sizes and number ranges bounded) for the few fields whose inner format belongs to the game.
 function mistrimulti_progress_plain_valid(value, depth) {
     if (is_nullish(value)) return true;
     if (is_string(value)) return string_length(value) <= 256;
@@ -188,7 +174,7 @@ function mistrimulti_progress_plain_valid(value, depth) {
     return false;
 }
 
-// ---- section dispatch ---------------------------------------------------------------------------------------------------------
+// Section dispatch
 
 function mistrimulti_progress_capture_section(name) {
     switch (name) {
@@ -244,7 +230,6 @@ function mistrimulti_progress_restore_section(name, value) {
     }
 }
 
-// What a new character has (the same values the game's own new-game code produces).
 function mistrimulti_progress_defaults_section(name) {
     switch (name) {
         case "recipes": return mistrimulti_progress_defaults_recipes();
@@ -265,10 +250,6 @@ function mistrimulti_progress_defaults_section(name) {
     return undefined;
 }
 
-// A cutscene the host saw before this player arrived has had its effects on the world: a new player does not replay it. The
-// exception are the host's own romance scenes (heart events, dates, the wedding) that nothing in the world depends on: they are the
-// host's, and the new player watches their own, so that everybody can romance the same villager. The story sync knows the game's
-// cutscene data and lends its filter (MistriMultiStory.gml); without it the host's whole history is kept.
 function mistrimulti_progress_new_scenes() {
     var scenes = MIST.scene_history.keys();
     var r = __mistrimulti_runtime();
@@ -283,7 +264,7 @@ function mistrimulti_progress_new_scenes() {
     return scenes;
 }
 
-// ---- recipes ------------------------------------------------------------------------------------------------------------------
+// Recipes
 
 function mistrimulti_progress_capture_recipes() {
     return { unlocks: serialize_array_bool(ARI.recipe_unlocks, item_id_to_string),
@@ -297,7 +278,6 @@ function mistrimulti_progress_valid_recipes(v) {
 function mistrimulti_progress_restore_recipes(v) {
     ARI.recipe_unlocks = mistrimulti_progress_flags(v.unlocks, ItemId.LEN, item_id_to_string);
     ARI.recipes_created = mistrimulti_progress_flags(v.created, ItemId.LEN, item_id_to_string);
-    // Derived: the game recomputes it at the start of every day.
     ARI.morning_recipe_unlocks = array_create_ext(ItemId.LEN, ari_has_recipe_anywhere);
 }
 
@@ -310,7 +290,7 @@ function mistrimulti_progress_defaults_recipes() {
     return { unlocks: unlocks, created: [] };
 }
 
-// ---- almanac, sales and kills -------------------------------------------------------------------------------------------------
+// Almanac, sales and kills
 
 function mistrimulti_progress_capture_almanac() {
     return { acquired: serialize_array_bool(ARI.items_acquired, item_id_to_string),
@@ -335,10 +315,8 @@ function mistrimulti_progress_restore_almanac(v) {
     ARI.annual_item_purchase_bans = mistrimulti_progress_flags(v.bans, ItemId.LEN, item_id_to_string);
 }
 
-// ---- tutorials and cutscenes seen (romance scene history included) -------------------------------------------------------------
+// Tutorials and cutscenes seen
 
-// steps_checked: the record went through the check of the romance steps below (a new character's is born with it). The game
-// knows nothing of it: the restore keeps it in the runtime, so every later capture carries it on.
 function mistrimulti_progress_capture_seen() {
     var r = __mistrimulti_runtime();
     var out = { tutorials: serialize_array_bool(ARI.tutorials_seen, tutorial_to_string), scenes: MIST.scene_history.keys() };
@@ -358,20 +336,12 @@ function mistrimulti_progress_restore_seen(v) {
     ARI.tutorials_seen = mistrimulti_progress_flags(v.tutorials, Tutorial.LEN, tutorial_to_string);
     var old = MIST.scene_history.keys();
     MIST.scene_history = HashSetFromArray(v.scenes);
-    // The game derives these world facts from the history once a day and never clears them: drop the ones that no longer hold.
     for (var i = 0; i < array_length(old); i++) {
         if (!MIST.scene_history.contains(old[i])) T2R.write("cutscene_seen_" + old[i], undefined);
     }
     for (var i = 0; i < array_length(v.scenes); i++) T2R.write("cutscene_seen_" + v.scenes[i], 1.0);
 }
 
-// The romance steps a guest may have inherited from the host. A guest made before the new-character filter knew them
-// (MistriMultiStory.gml, __mistrimulti_story_asks_romance) started with the host's viewing of the engagement tutorial, Elsie's
-// dating tutorial and the family planning dream: one-time scenes that ask about the player's own romance, and the only source of
-// the engagement ring recipe scroll, the first date items and the Mystical Feather (cutscenes.toml). The seen record replaces
-// the game's history on every rejoin, so such a guest could never propose nor have a child. For each: the items the scene
-// gives (and the ring the scroll leads to), the recipe and dates they unlock, and whether an engagement or marriage (proposing
-// takes the ring) or a child or a stork visit asked for (the feather was given) shows the player had the scene.
 function mistrimulti_progress_romance_steps() {
     return [{ scene: "engagement_tutorial", items: ["engagement_ring_recipe_scroll", "engagement_ring"], recipes: ["engagement_ring"],
             dates: [], engaged: true, family: false },
@@ -380,7 +350,6 @@ function mistrimulti_progress_romance_steps() {
         { scene: "great_bird_0", items: ["mystical_feather"], recipes: [], dates: [], engaged: false, family: true }];
 }
 
-// Does a player's record (progress sections, core record) show anything a romance step gives? In doubt the scene stays.
 function mistrimulti_progress_step_watched(step, sections, core) {
     var romance = sections.romance;
     var bags = [core[$ "inventory"], core[$ "armor"]];
@@ -417,10 +386,6 @@ function mistrimulti_progress_step_watched(step, sections, core) {
     return false;
 }
 
-// Host, before a guest's stored record is sent: takes the romance steps the guest inherited out of its seen record, once (the
-// record is then marked steps_checked; a new character's is born with the mark), and only a step the record shows nothing of.
-// The record as it was is first added to players/<id>.progress.json.steps (every copy this ever made). Never the host's own
-// character; a record without the evidence (no core record, a section missing) is left as it is and looked at next time.
 function mistrimulti_progress_repair_steps(uid, saved) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host" || uid == r.uid || !is_struct(saved)) return saved;
@@ -450,7 +415,7 @@ function mistrimulti_progress_repair_steps(uid, saved) {
     try {
         var old = file_exists(path) ? try_read_json_file(path) : undefined;
         var copies = is_struct(old) && is_array(old[$ "copies"]) ? old.copies : [];
-        if (array_length(copies) >= 8) array_delete(copies, 1, 1);     // the first copy (the oldest record) always stays
+        if (array_length(copies) >= 8) array_delete(copies, 1, 1);
         array_push(copies, { dropped: dropped, record: saved });
         save_text_file(path + ".tmp", json_stringify({ v: 1, copies: copies }));
         file_rename(path + ".tmp", path);
@@ -465,7 +430,7 @@ function mistrimulti_progress_repair_steps(uid, saved) {
     return { v: saved.v, revision: saved.revision, data: data };
 }
 
-// ---- cosmetics and music ------------------------------------------------------------------------------------------------------
+// Cosmetics and music
 
 function mistrimulti_progress_capture_cosmetics() {
     var variants = {};
@@ -502,7 +467,6 @@ function mistrimulti_progress_restore_cosmetics(v) {
     ARI.seen_cosmetics = HashSetFromArray(v.seen);
     for (var i = 0; i < AnimalKind.LEN; i++) {
         var kind = animal_kind_to_string(i);
-        // A kind this record does not know (a newer game) starts with its defaults.
         ARI.animal_variant_unlocks[i] = is_array(v.animal_variants[$ kind])
             ? HashSetFromArray(v.animal_variants[$ kind]) : mistrimulti_progress_default_variants(i);
         ARI.animal_cosmetic_unlocks[i] = HashSetFromArray(v.animal_cosmetics[$ kind] ?? []);
@@ -541,15 +505,8 @@ function mistrimulti_progress_defaults_cosmetics() {
         animal_cosmetics: extras, pet_sets: [], pet_skins: [], songs: [], song_overrides: {}, dyn_song_overrides: {}, bell_sound: "default" };
 }
 
-// ---- romance: dates, engagement, marriage, children ---------------------------------------------------------------------------
-// The relationship status itself is part of the core record (hearts and status per NPC); this section holds the rest of the story.
+// Romance
 
-// World facts the game's data writes about this player's own wedding and family (t2 wedding_planning.c.toml,
-// family_planning.c.toml): the flowers, cake and dinner the wedding scene shows (setup_room.gml), the step the wedding planning
-// talks have reached, and the stork visit asked for (great_bird_1, which starts the child, plays at a night only while it is
-// true; the talk has already taken the Mystical Feather). Also the break-up choice the proposal writes (AriUtils.gml
-// process_proposal: disabled_break_up_content, which the exes' break-up letters and talks need false). A guest's world copy
-// holds the host's. Kept as the game wrote them. [name, the value a new game starts with (t2.meta.toml)].
 function mistrimulti_progress_romance_facts() {
     return [["wedding_flower_color", undefined], ["wedding_cake_flavor", undefined], ["wedding_dinner_dish", undefined],
         ["post_10h_progression", false], ["pending_stork_visit", false], ["disabled_break_up_content", false]];
@@ -583,7 +540,7 @@ function mistrimulti_progress_capture_romance() {
     var known = mistrimulti_progress_romance_facts();
     for (var i = 0; i < array_length(known); i++) {
         var value = T2R.read(known[i][0]);
-        if (value != undefined && value != known[i][1]) facts[$ known[i][0]] = value;    // a new game's value is left out
+        if (value != undefined && value != known[i][1]) facts[$ known[i][0]] = value;
     }
     return { dates: serialize_array_bool(ARI.date_unlocks, date_to_string), history: history,
         wedding_date: ARI.wedding_date, proposal_date: ARI.proposal_date,
@@ -597,7 +554,6 @@ function mistrimulti_progress_valid_romance(v) {
     if (!mistrimulti_progress_names_valid(v[$ "dates"], 64) || !mistrimulti_progress_names_valid(v[$ "met"], 256)
         || !mistrimulti_progress_names_valid(v[$ "ex"], 256)) return false;
     if (!mistrimulti_progress_bool_valid(v[$ "no_break_ups"]) || !mistrimulti_progress_bool_valid(v[$ "no_break_up_letters"])) return false;
-    // Optional fields may be null or absent.
     var optional = ["wedding_date", "proposal_date", "festival_day"];
     for (var i = 0; i < array_length(optional); i++) {
         if (!is_nullish(v[$ optional[i]]) && !mistrimulti_progress_real_valid(v[$ optional[i]])) return false;
@@ -622,7 +578,6 @@ function mistrimulti_progress_valid_romance(v) {
             || !mistrimulti_progress_text_valid(c[$ "skin_tone"], 96) || !mistrimulti_progress_text_valid(c[$ "location"], 96)
             || !mistrimulti_progress_text_valid(c[$ "stage"], 96) || !mistrimulti_progress_real_valid(c[$ "birthday"])) return false;
     }
-    // Optional (a record from before it has none): fact name -> a flag, a number or a short text.
     var facts = v[$ "facts"];
     if (is_nullish(facts)) return true;
     if (!is_struct(facts)) return false;
@@ -652,16 +607,12 @@ function mistrimulti_progress_restore_romance(v) {
     mistrimulti_progress_missed_wedding();
     ARI.disable_break_ups = v.no_break_ups;
     ARI.disable_break_up_letters = v.no_break_up_letters;
-    // The festival date is for that festival's day: Festival.end_day clears it that night, and while it is set the game offers no
-    // other invitation and the shooting-star festival plays the date with that villager. A record left before that night (the
-    // player quit or dropped) must not bring it back on a later day.
     var partner_today = !is_nullish(v[$ "festival_day"]) && v.festival_day == CALENDAR.time;
     ARI.festival_date_partner = is_nullish(v[$ "festival_partner"]) || !partner_today ? undefined : npcs[$ v.festival_partner];
     var pending = v[$ "pending_child"];
     var utero = undefined;
     if (!is_nullish(pending)) utero = mistrimulti_progress_index_map(Utero.LEN, utero_to_string)[$ pending.utero];
     ARI.pending_child = utero == undefined ? undefined : { utero: utero, due_date: pending.due_date };
-    // Children are rebuilt the way the game's loader does it. Their location needs a spouse (restored with the core record).
     var ids = mistrimulti_progress_index_map(ChildId.LEN, child_id_to_string);
     var tones = mistrimulti_progress_index_map(ChildSkinTone.LEN, child_skin_tone_to_string);
     var stages = mistrimulti_progress_index_map(ChildStage.LEN, child_stage_to_string);
@@ -678,25 +629,17 @@ function mistrimulti_progress_restore_romance(v) {
         else child.location = places[$ c.location];
         array_push(ARI.children, child);
     }
-    // "Met" and "ex" are world facts the game writes only when they become true.
     for (var i = 0; i < NpcId.LEN; i++) {
         var name = npc_id_to_string(i);
         T2R.write(name + "_has_met", mistrimulti_progress_listed(v.met, name) ? true : undefined);
         T2R.write(name + "_is_ex", mistrimulti_progress_listed(v.ex, name) ? true : undefined);
     }
-    // The player's own wedding and family plans replace the host's (a new game's values when the record has none: a new
-    // character, or a record from before them).
     var facts = is_struct(v[$ "facts"]) ? v.facts : {};
     var known = mistrimulti_progress_romance_facts();
     for (var i = 0; i < array_length(known); i++) T2R.write(known[i][0], facts[$ known[i][0]] ?? known[i][1]);
     report_children_facts();
 }
 
-// The game holds the wedding only on waking on the wedding day (wake_up_sequence, AriUtils.gml: CALENDAR.time ==
-// ARI.wedding_date). A guest who did not play that morning, or who joined on it (the game's wake-up ran at the load, before this
-// restore), would stay engaged forever. Such a wedding is moved to the next morning the game itself would allow a wedding on
-// (date_eligible_for_wedding: no festival, banned day or birthday; its 5-14 days after the proposal window is left out, since
-// that window is over). The fiance status was restored with the core record, before this section.
 function mistrimulti_progress_missed_wedding() {
     if (is_nullish(ARI.wedding_date) || ARI.wedding_date > CALENDAR.time || !ARI.has_fiance()) return;
     var proposed = ARI.proposal_date;
@@ -720,7 +663,7 @@ function mistrimulti_progress_listed(names, name) {
     return false;
 }
 
-// ---- mail ---------------------------------------------------------------------------------------------------------------------
+// Mail
 
 function mistrimulti_progress_capture_inbox() {
     return { letters: ARI.inbox.serialize() };
@@ -740,17 +683,13 @@ function mistrimulti_progress_valid_inbox(v) {
 function mistrimulti_progress_restore_inbox(v) {
     var letters = [];
     for (var i = 0; i < array_length(v.letters); i++) {
-        // The game's deserializer rejects a letter it does not know; keep only the known ones.
         if (LETTERS.contains_key(v.letters[i].path)) array_push(letters, v.letters[i]);
     }
     ARI.inbox.contents.clear();
     ARI.inbox.deserialize(letters);
 }
 
-// ---- personal quests ----------------------------------------------------------------------------------------------------------
-// Story quests are the world's story and stay with the host. Every other category (crown, challenges, heart, fetch) is personal,
-// and so is the quest a festival starts and ends by itself in every game (whatever its category): the story sync does not mirror
-// it, so without the record a guest that rejoins during the festival would get the host's copy of it.
+// Personal quests
 
 function mistrimulti_progress_quest_personal(name) {
     var quest = QUESTS.get(name);
@@ -774,7 +713,7 @@ function mistrimulti_progress_capture_quests() {
         if (!festival && !mistrimulti_progress_quest_personal(keys[i])) continue;
         var quest = QUEST_LOG.active.get(keys[i]);
         var entry = { name: keys[i], task: quest.current_stage, board: clone_value(quest.blackboard.inner) };
-        if (festival) entry.day = CALENDAR.time;    // only the same day's state of it is ever restored
+        if (festival) entry.day = CALENDAR.time;
         array_push(active, entry);
     }
     var done = [];
@@ -803,7 +742,7 @@ function mistrimulti_progress_valid_quests(v) {
 
 function mistrimulti_progress_restore_quests(v) {
     var touched = [];
-    var before = {};          // the stage each personal quest had in this game (its task objects are in this world copy)
+    var before = {};
     var keys = QUEST_LOG.active.keys();
     for (var i = 0; i < array_length(keys); i++) {
         if (!mistrimulti_progress_quest_personal(keys[i]) || mistrimulti_progress_festival_quest(keys[i])) continue;
@@ -830,9 +769,6 @@ function mistrimulti_progress_restore_quests(v) {
             || QUEST_LOG.completed.contains(entry.name)) continue;
         var quest = QUESTS.get(entry.name);
         if (entry.task >= quest.tasks.count()) continue;
-        // Not QUEST_LOG.start (it would start the quest over). This world copy has none of the quest's task objects unless it
-        // already had the quest at this task, so the current task is set up as the game does on a stage change (the turn-in box):
-        // otherwise the quest could never be handed in.
         var active = new ActiveQuest(quest, entry.name, entry.task);
         active.blackboard.inner = clone_value(entry.board);
         QUEST_LOG.active.insert(entry.name, active);
@@ -847,16 +783,12 @@ function mistrimulti_progress_restore_quests(v) {
     for (var i = 0; i < array_length(v.manual); i++) MANUAL_QUEST_UNLOCKS.insert(v.manual[i]);
     REQUEST_BOARD_READ_ENTRIES.clear();
     for (var i = 0; i < array_length(v.board_read); i++) REQUEST_BOARD_READ_ENTRIES.insert(v.board_read[i]);
-    // The game keeps a world fact per quest; bring the ones this section owns in line (the daily update only ever sets them).
     for (var i = 0; i < array_length(touched); i++) {
         T2R.write("quest_" + touched[i] + "_complete", QUEST_LOG.completed.contains(touched[i]));
         T2R.write("quest_" + touched[i] + "_in_progress", QUEST_LOG.active.contains_key(touched[i]));
     }
 }
 
-// A festival's own quest. The record's state counts only if it is today's: finished today, or active and captured today.
-// Otherwise, while the world's copy says the festival is running (the quest active, or finished today), the player starts it at
-// the first task, as the calendar does. Any other time the world's copy is left alone: an old record must not bring it back.
 function mistrimulti_progress_restore_festival_quests(v, touched) {
     var names = [];
     try {
@@ -893,8 +825,7 @@ function mistrimulti_progress_restore_festival_quests(v, touched) {
     }
 }
 
-// ---- counters the achievements read -------------------------------------------------------------------------------------------
-// The game's other statistics are unbounded logs (every dish cooked, every purchase); they stay with the local game.
+// Counters the achievements read
 
 function mistrimulti_progress_counter_names() {
     return ["enemies_killed", "gross_essence", "deaths", "faints", "bathhouse_uses", "bugs_missed", "fish_missed", "cutscenes_skipped"];
@@ -926,8 +857,6 @@ function mistrimulti_progress_restore_counters(v) {
     for (var i = 0; i < array_length(names); i++) GAME_STATS[$ names[i]] = v.stats[$ names[i]] ?? 0;
     GAME_STATS.npcs_spoken_to = {};
     for (var i = 0; i < NpcId.LEN; i++) GAME_STATS.npcs_spoken_to[$ npc_id_to_string(i)] = v.spoken[$ npc_id_to_string(i)] ?? 0;
-    // Since 1.0.9 the achievement and quest checks read these two from TALLIES (`#macro TALLIES global.__tallies`, saved apart
-    // and loaded with the world, so a guest's game has the host's), which the game counts along with GAME_STATS. 1.0.8 has none.
     var tallies = global[$ "__tallies"];
     if (is_struct(tallies)) {
         tallies.gross_essence = GAME_STATS.gross_essence;
@@ -935,14 +864,13 @@ function mistrimulti_progress_restore_counters(v) {
     }
 }
 
-// ---- everything else that is personal -----------------------------------------------------------------------------------------
+// Everything else that is personal
 
 function mistrimulti_progress_capture_misc() {
     var off = [];
     for (var i = 0; i < Perk.LEN; i++) if (ARI.perks_active[i] == false) array_push(off, perk_to_string(i));
     var mount = undefined;
     if (ARI.mount != undefined) {
-        // The same fields the game's own save writes (the mirroring flag is saved from the player, loaded onto the mount).
         mount = { kind: animal_kind_to_string(ARI.mount.kind), variant: ARI.mount.variant, sex: sex_to_string(ARI.mount.sex),
             name: ARI.mount.name, cosmetic: ARI.mount.cosmetic, mirroring: ARI.mount_mirroring_animal };
     }
@@ -952,8 +880,6 @@ function mistrimulti_progress_capture_misc() {
         renown_rewards: RENOWN_REWARD_INVENTORY.serialize(), mount: mount, mines_level: MAXIMUM_REACHED_DUNGEON_LEVEL };
 }
 
-// The town rank is shared (docs/SYNC-RENOWN.md): the total is the host's and each game is brought up to it by "carrier" entries
-// in the pending list. Those are derived from the host's total, so the record keeps only this player's own queued gains.
 function mistrimulti_progress_capture_renown() {
     var list = ARI.pending_renown_entries;
     var out = [];
@@ -995,7 +921,6 @@ function mistrimulti_progress_restore_misc(v) {
     for (var i = 0; i < Perk.LEN; i++) ARI.perks_active[i] = !ARI.perks_active[i];
     var entries = List();
     for (var i = 0; i < array_length(v.renown); i++) {
-        // The game's deserializer assumes the item still exists; an entry that no longer loads is dropped.
         try { entries.push(deserialize_renown_entry(clone_value(v.renown[i]))); }
         catch (e) { mmapi_log_warn("mistrimulti", "A pending renown entry was dropped: " + string(e)); }
     }
@@ -1023,7 +948,7 @@ function mistrimulti_progress_restore_misc(v) {
     }
 }
 
-// ---- daily flags (valid for the day they were saved on) ------------------------------------------------------------------------
+// Daily flags
 
 function mistrimulti_progress_capture_daily() {
     return { day: string(CALENDAR.time), treasure: ARI.has_seen_treasure_level_today == true, ritual: ARI.has_seen_ritual_level_today == true,
@@ -1045,7 +970,6 @@ function mistrimulti_progress_valid_daily(v) {
 }
 
 function mistrimulti_progress_restore_daily(v) {
-    // Yesterday's flags are not today's: a record from another day restores the new-day state.
     if (v.day != string(CALENDAR.time)) v = mistrimulti_progress_defaults_daily();
     ARI.has_seen_treasure_level_today = v.treasure;
     ARI.has_seen_ritual_level_today = v.ritual;
@@ -1057,11 +981,7 @@ function mistrimulti_progress_restore_daily(v) {
     MIST.scenes_played_today = HashSetFromArray(v.scenes);
 }
 
-// ---- story rewards already received (MistriMultiStory.gml pays the rewards of story steps the player did not do) ----------------
-// Per story quest, the level whose rewards this player has been given: by doing the step, or by the story sync. The ledger is kept
-// as world facts ("mm_paid_<quest>", "mm_paid_init"), so on the host it is saved with the host's world, next to its inventory, and
-// on a guest it travels in this section, next to the guest's record. `init` is false until the story sync has seeded the ledger
-// (a new character, or a record from before this section): nothing is paid for steps that were already over by then.
+// Story rewards already received
 
 function mistrimulti_progress_story_quests() {
     var out = [];
@@ -1088,8 +1008,6 @@ function mistrimulti_progress_capture_story_rewards() {
     return out;
 }
 
-// The world cutscenes this player has been given the effects of but not watched yet ("mm_view": scene -> game day, text in
-// the world facts; MistriMultiStory.gml). Missing in older records: nothing is held.
 function mistrimulti_progress_story_view() {
     var text = T2R.read("mm_view");
     var data = undefined;
@@ -1100,8 +1018,6 @@ function mistrimulti_progress_story_view() {
     return is_struct(data) ? data : {};
 }
 
-// The scenes whose starter kit this player was given ("mm_kit", the JSON list in the world facts), or undefined when the kit was
-// never given (a record from before the kit: nothing is owed to it).
 function mistrimulti_progress_story_kit() {
     var text = T2R.read("mm_kit");
     var data = undefined;
@@ -1138,7 +1054,6 @@ function mistrimulti_progress_valid_story_rewards(v) {
     return true;
 }
 
-// Replaces the ledger of the game it is restored into: a guest starts from a copy of the host's world, which holds the host's ledger.
 function mistrimulti_progress_restore_story_rewards(v) {
     var quests = mistrimulti_progress_story_quests();
     for (var i = 0; i < array_length(quests); i++) T2R.write("mm_paid_" + quests[i], v.paid[$ quests[i]]);
@@ -1148,11 +1063,7 @@ function mistrimulti_progress_restore_story_rewards(v) {
     T2R.write("mm_view", is_struct(view) && array_length(struct_get_names(view)) > 0 ? json_stringify(view) : undefined);
 }
 
-// ---- gifts to villagers that only world facts remember ---------------------------------------------------------------------------
-// The game counts this player's good gifts (good_gifts_given), notes whether a hated gift was ever given (has_given_any_hated_gift)
-// and a good birthday gift per villager (gave_<npc>_good_birthday_gift) as world facts that dialogue reads. They are the player's:
-// a guest's game starts with the host's from the world copy. The values are kept as the game wrote them (a number or a flag); a
-// fact that is not set is left out. A record from before this section restores a new character's (none set).
+// Gifts to villagers that only world facts
 
 function mistrimulti_progress_gift_fact(name) {
     return "gave_" + name + "_good_birthday_gift";
@@ -1197,7 +1108,7 @@ function mistrimulti_progress_restore_gifts(v) {
     }
 }
 
-// ---- records ------------------------------------------------------------------------------------------------------------------
+// Records
 
 function mistrimulti_progress_size(sections) {
     var total = 0;
@@ -1222,7 +1133,6 @@ function mistrimulti_progress_valid(data, uid, world) {
     return mistrimulti_progress_sections_valid(data[$ "sections"], false);
 }
 
-// A full record from the sections a game reports (used by tests and the debug call).
 function mistrimulti_progress_capture() {
     var r = __mistrimulti_runtime();
     var sections = {};
@@ -1231,14 +1141,11 @@ function mistrimulti_progress_capture() {
     return { v: MISTRIMULTI_PROGRESS_VERSION, uid: r.uid, world: r.world_key, sections: sections };
 }
 
-// Brings a stored envelope up to the current schema, or returns undefined (damaged, or written by a newer MistriaMulti).
-// Sections this version does not know are dropped; a missing section restores as a new character's.
 function mistrimulti_progress_migrate(saved) {
     if (!is_struct(saved) || !is_real(saved[$ "v"]) || saved.v < 1 || saved.v > MISTRIMULTI_PROGRESS_VERSION) return undefined;
     var data = saved[$ "data"];
     if (!is_real(saved[$ "revision"]) || saved.revision < 0 || saved.revision != floor(saved.revision)) return undefined;
     if (!is_struct(data) || !is_struct(data[$ "sections"])) return undefined;
-    // Version 1 is the first: a later one converts the older sections here, one version at a time.
     var kept = {};
     var names = struct_get_names(data.sections);
     for (var i = 0; i < array_length(names); i++) {
@@ -1248,7 +1155,6 @@ function mistrimulti_progress_migrate(saved) {
         data: { v: data[$ "v"], uid: data[$ "uid"], world: data[$ "world"], sections: kept } };
 }
 
-// Applies a validated record to this game. A section that fails halfway is left out of later uploads, so the host keeps its copy.
 function mistrimulti_progress_restore(data) {
     var r = __mistrimulti_runtime();
     var names = mistrimulti_progress_sections();
@@ -1268,7 +1174,6 @@ function mistrimulti_progress_restore(data) {
     mistrimulti_progress_baseline();
 }
 
-// Remember what the host holds, so only later changes are sent.
 function mistrimulti_progress_baseline() {
     var r = __mistrimulti_runtime();
     r.progress_sigs = {};
@@ -1279,19 +1184,15 @@ function mistrimulti_progress_baseline() {
     }
 }
 
-// A new character's progress.
 function mistrimulti_progress_fresh() {
     var r = __mistrimulti_runtime();
     var sections = {};
     var names = mistrimulti_progress_sections();
     for (var i = 0; i < array_length(names); i++) sections[$ names[i]] = mistrimulti_progress_defaults_section(names[i]);
     mistrimulti_progress_restore({ sections: sections });
-    // Like a new game, deliver the first letters. The host has none of this player's sections yet: nothing is baselined.
     try { ARI.inbox.on_new_day(); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_progress_mail", "mistrimulti", "First letters could not be delivered: " + string(e)); }
     r.progress_sigs = {};
-    // The starter kit: only for a character that is new in this session as a whole (a core record restored without a progress
-    // record is an old character, whose inventory already holds what it had).
     if (r[$ "kit_owed"] == true) {
         r.kit_owed = false;
         try { mistrimulti_story_kit_grant(); }
@@ -1299,7 +1200,7 @@ function mistrimulti_progress_fresh() {
     }
 }
 
-// ---- host storage -------------------------------------------------------------------------------------------------------------
+// Host storage
 
 function mistrimulti_progress_path(uid) {
     var path = mistrimulti_player_path(uid);
@@ -1338,7 +1239,6 @@ function mistrimulti_progress_store(uid, revision, data) {
     }
 }
 
-// The players this world has records for (the host cannot list a folder, so it keeps the list itself).
 function mistrimulti_progress_member(uid) {
     var r = __mistrimulti_runtime();
     if (r.progress_members[$ uid] == true || array_length(struct_get_names(r.progress_members)) >= 256) return;
@@ -1378,7 +1278,7 @@ function mistrimulti_progress_merge(uid, sections, ignore_saved) {
     return { v: MISTRIMULTI_PROGRESS_VERSION, uid: uid, world: r.world_key, sections: merged };
 }
 
-// ---- events -------------------------------------------------------------------------------------------------------------------
+// Events
 
 function mistrimulti_progress_register_events() {
     var plain = { on_event: mistrimulti_progress_event };
@@ -1401,23 +1301,18 @@ function mistrimulti_progress_send(kind, target, peer_epoch, revision, data) {
         { world: r.world_key, uid: data.uid, peer_epoch: peer_epoch, revision: revision });
 }
 
-// Host: a guest whose core record is in asks for its progress. Answered with a record, or with "none yet".
 function mistrimulti_progress_request(player, data) {
     var r = __mistrimulti_runtime();
     var peer = r.peers[player];
     var core = r.player_sessions[player];
     if (r.mode != "host" || !r.player_ready || player == 0 || !is_struct(peer)) return true;
     if (data[$ "world"] != r.world_key || data[$ "uid"] != peer[$ "uid"] || !mistrimulti_valid_uid(data[$ "uid"])) return true;
-    // Only the player the core handshake admitted (it refuses duplicate identities and the host's own).
     if (!is_struct(core) || core.uid != data.uid || core.epoch != peer.epoch) return true;
-    // ...and only while the slot still belongs to the install that identity is bound to (MistriMultiTrust.gml), as for the core record.
     var bound = r[$ "trust_bound"];
     if (bound != undefined && !bound(player, data.uid)) return true;
     var session = r.progress_sessions[player];
-    // Answered already; asked again after a drop that may have lost the answer (again: true, or the host had dropped it), it is answered again.
     var prior = is_struct(session) && session.epoch == peer.epoch && session.uid == data.uid ? session : undefined;
     if (prior != undefined && session[$ "dropped"] == undefined && (data[$ "again"] != true || prior.revision > 0 && prior.replaced)) return true;
-    // A player who started a new character in this world (profile_choice) gets no progress of the old one; it stays on disk.
     var replaced = core[$ "replaced"] == true;
     var saved = replaced ? undefined : mistrimulti_progress_load(data.uid);
     var path = mistrimulti_progress_path(data.uid);
@@ -1446,7 +1341,6 @@ function mistrimulti_progress_event(player, data, ctx) {
         var kind = ctx.kind;
         if (kind == "progress_request") return mistrimulti_progress_request(player, data);
         if (r.mode != "join" || player != 0) return true;
-        // The host asks everyone to send their latest state now (it is about to save, or a new day began).
         if (kind == "progress_flush") {
             r.player_last_checkpoint = 0;
             r.progress_checkpointed = 0;
@@ -1462,8 +1356,6 @@ function mistrimulti_progress_event(player, data, ctx) {
             r.player_error = "";
         } else if (kind == "progress_error") {
             r.player_error = string(data[$ "message"]);
-            // The host refused an update: stop sending the section it names (it would be refused again), or everything in
-            // the update when it names none. The other sections keep being sent.
             if (r.progress_revision != r.progress_saved_revision) {
                 var refused = data[$ "section"];
                 var blocked = mistrimulti_progress_known(refused) ? [refused] : struct_get_names(r.progress_pending);
@@ -1486,7 +1378,6 @@ function mistrimulti_progress_event(player, data, ctx) {
     }
 }
 
-// Host: the guest's changed sections arrive as one blob.
 function mistrimulti_progress_upload(player, text, meta) {
     var r = __mistrimulti_runtime();
     try {
@@ -1495,7 +1386,6 @@ function mistrimulti_progress_upload(player, text, meta) {
         var session = r.progress_sessions[player];
         if (!is_struct(peer) || !is_struct(session) || session.epoch != peer[$ "epoch"] || session.uid != peer[$ "uid"]) return true;
         if (meta[$ "peer_epoch"] != session.epoch || meta[$ "uid"] != session.uid || meta[$ "world"] != r.world_key) return true;
-        // Stored only while the slot still belongs to the install the record is bound to (as mistrimulti_player_receive_record).
         var bound = r[$ "trust_bound"];
         if (bound != undefined && !bound(player, session.uid)) return true;
         var revision = meta[$ "revision"];
@@ -1503,7 +1393,6 @@ function mistrimulti_progress_upload(player, text, meta) {
         var ack = { peer_epoch: session.epoch, world: r.world_key, revision: revision };
         if (revision == session.revision) return mistrimulti_event_emit("progress_saved", ack, player);
         if (revision != session.revision + 1) return true;
-        // At most one write a second per player (and a pause after a failed one): a record is large, a disk can be slow.
         if (get_timer() < session.not_before) return false;
         var update;
         try { update = json_parse(text); }
@@ -1530,7 +1419,6 @@ function mistrimulti_progress_upload(player, text, meta) {
     }
 }
 
-// undefined when the update is acceptable, else the name of the first bad section ("" when the update itself is malformed).
 function mistrimulti_progress_refusal(update, uid) {
     var r = __mistrimulti_runtime();
     if (!is_struct(update) || !is_real(update[$ "v"]) || update.v != MISTRIMULTI_PROGRESS_VERSION) return "";
@@ -1544,7 +1432,6 @@ function mistrimulti_progress_refusal(update, uid) {
     return undefined;
 }
 
-// Guest: the host's saved progress arrives as one blob.
 function mistrimulti_progress_download(player, text, meta) {
     var r = __mistrimulti_runtime();
     try {
@@ -1573,8 +1460,6 @@ function mistrimulti_progress_download(player, text, meta) {
     }
 }
 
-// Guest: the host had dropped this game (MistriMultiPlayerSync.gml). Ask for the record again, or send the upload that still
-// waits for its confirmation again: the host answers a revision it already stored without writing it twice.
 function mistrimulti_progress_resync() {
     var r = __mistrimulti_runtime();
     if (r.progress_request != "" && !r.progress_loaded) {
@@ -1588,13 +1473,12 @@ function mistrimulti_progress_resync() {
         { v: MISTRIMULTI_PROGRESS_VERSION, uid: r.uid, world: r.world_key, sections: sections });
 }
 
-// ---- guest checkpoint ---------------------------------------------------------------------------------------------------------
+// Guest checkpoint
 
 function mistrimulti_progress_checkpoint() {
     var r = __mistrimulti_runtime();
     if (r.mode != "join" || !r.player_ready || !r.progress_loaded || ARI == undefined || r.character_pending) return false;
-    if (mistrimulti_player_items_unsettled()) return false;   // MistriMultiPlayerData.gml: a renown reward on the cursor
-    // One upload at a time, so the host always applies them in order.
+    if (mistrimulti_player_items_unsettled()) return false;
     if (r.progress_revision != r.progress_saved_revision) return false;
     var changed = {};
     var pending = {};
@@ -1628,7 +1512,6 @@ function mistrimulti_progress_checkpoint() {
     return true;
 }
 
-// Guest, after a drop (mistrimulti_player_resume): fetch the lost answer or send the unacknowledged sections again, unchanged.
 function mistrimulti_progress_resume() {
     var r = __mistrimulti_runtime();
     if (!r.progress_loaded) {
@@ -1646,7 +1529,6 @@ function mistrimulti_progress_resume() {
         { v: MISTRIMULTI_PROGRESS_VERSION, uid: r.uid, world: r.world_key, sections: sections });
 }
 
-// Called every frame from the player-data tick.
 function mistrimulti_progress_tick() {
     var r = __mistrimulti_runtime();
     try {
@@ -1672,16 +1554,12 @@ function mistrimulti_progress_tick() {
     }
 }
 
-// Host: ask every guest to send its latest state now (the host is about to save, or a day just ended).
 function mistrimulti_progress_flush_request() {
     var r = __mistrimulti_runtime();
     if (r.enabled && r.mode == "host" && r.mask != 0 && mistrimulti_event_can_emit(1)) mistrimulti_event_emit("progress_flush", {});
 }
 
-// ---- host save commit ---------------------------------------------------------------------------------------------------------
-// The host's world is saved only when the game saves, but player records are written every few seconds. If a record could be newer
-// than the save that is later reloaded, a player would keep items the reloaded world never gave out. So each host save also commits a
-// copy of every player's record (commits/<save name>.json, two generations), and loading that save restores that copy first.
+// Host save commit
 
 function mistrimulti_commit_key(save_path) {
     if (!is_string(save_path)) return "";
@@ -1712,7 +1590,6 @@ function mistrimulti_commit_snapshot(key) {
     for (var i = 0; i < array_length(uids); i++) {
         var core = mistrimulti_player_load(uids[i]);
         var progress = mistrimulti_progress_load(uids[i]);
-        // hist: the history's newest generation, which changes when another character of this player becomes the current one.
         if (core != undefined || progress != undefined) players[$ uids[i]] = { core: core, progress: progress, hist: mistrimulti_history_top(uids[i]) };
     }
     return { v: 1, key: key, world: r.world_key, day: string(CALENDAR.time), players: players };
@@ -1731,7 +1608,6 @@ function mistrimulti_commit_valid(commit) {
         && is_string(commit[$ "day"]) && is_struct(commit[$ "players"]);
 }
 
-// save.game_saving (the host's world is about to be written): commit the players' records that belong to it.
 function mistrimulti_progress_game_saving(ctx) {
     var r = __mistrimulti_runtime();
     if (!r.enabled || r.mode != "host" || !r.player_ready || r.world_path == "") return;
@@ -1744,7 +1620,6 @@ function mistrimulti_progress_game_saving(ctx) {
     }
 }
 
-// save.game_loaded: remember which save is being loaded; the host's world session restores its commit.
 function mistrimulti_progress_game_loaded(ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode == "join") {
@@ -1754,15 +1629,6 @@ function mistrimulti_progress_game_loaded(ctx) {
     r.progress_load_key = mistrimulti_commit_key(ctx[$ "save_path"]);
 }
 
-// A guest enters the host's world from the host's newest save, normally its end-of-day autosave. Game.gml runs load_game
-// (ARI.wedding_date and ARI.pending_child come from the save's player file: the HOST's) and, in the same call, the room
-// start's TAXI.arrive(), whose arrival callback runs wake_up_sequence for a non-manual save (Taxi.gml enter_world). On the
-// host's wedding morning that would play the host's wedding in the guest's game (ending the guest's day), on the host's due
-// date a birth, and on the morning after the host's wedding hand the guest the host's wedding photo (ARI.quest_artifacts
-// "wedding_photo_index", stored by the wedding scene, Mist.gml, and taken at the next waking: the host's wedding-night autosave still holds it), and after a day the host was knocked out the guest
-// would read the host's "I overslept" and pay for it. This event comes at the top of load_game, before the files are
-// read, so the loader's player file is given without those; the guest's own values come with its romance record
-// (mistrimulti_progress_restore_romance) and its misc record (the quest artifacts).
 function mistrimulti_progress_guest_load(ctx) {
     try {
         var loader = Game.load_state.loader;
@@ -1772,7 +1638,7 @@ function mistrimulti_progress_guest_load(ctx) {
             if (name == "player" && is_struct(data)) {
                 data.wedding_date = undefined;
                 data.pending_child = undefined;
-                if (is_struct(data[$ "stats"])) data.stats.end_of_day_status = undefined;     // the host was knocked out: its "I overslept"
+                if (is_struct(data[$ "stats"])) data.stats.end_of_day_status = undefined;
                 var artifacts = data[$ "quest_artifacts"];
                 if (is_struct(artifacts)) struct_remove(artifacts, "wedding_photo_index");
             }
@@ -1783,8 +1649,6 @@ function mistrimulti_progress_guest_load(ctx) {
     }
 }
 
-// The newest commit of this save whose in-game day matches the loaded world (the previous generation covers a save that
-// was interrupted after its commit was written).
 function mistrimulti_commit_pick(key) {
     var path = mistrimulti_commit_path(key);
     for (var i = 0; i < 2; i++) {
@@ -1799,8 +1663,6 @@ function mistrimulti_commit_pick(key) {
     return undefined;
 }
 
-// Replaces the players' working records with the ones committed with the save that was just loaded. What it replaces is kept in
-// commits/discarded.json. Players who joined after that save have nothing to restore and keep their records.
 function mistrimulti_commit_restore(key) {
     var r = __mistrimulti_runtime();
     var commit = mistrimulti_commit_pick(key);
@@ -1817,10 +1679,6 @@ function mistrimulti_commit_restore(key) {
     for (var i = 0; i < array_length(uids); i++) {
         var entry = commit.players[$ uids[i]];
         if (!mistrimulti_valid_uid(uids[i]) || !is_struct(entry)) continue;
-        // Another character became this player's current one after the save ("New character", or an earlier character chosen):
-        // the committed records are of a different character, so the current one goes into the history first instead of being
-        // overwritten (its only other copies were .bak and discarded.json). The commit then notes the new generation, so loading
-        // the same save again does not park the same character a second time.
         var hist = entry[$ "hist"];
         if (is_real(hist) && mistrimulti_history_top(uids[i]) != hist) {
             var current = mistrimulti_player_load(uids[i]);
@@ -1852,7 +1710,6 @@ function mistrimulti_commit_restore(key) {
     return true;
 }
 
-// The host's world session starts: restore the loaded save's commit, then rebuild the romance registry from the records.
 function mistrimulti_progress_host_session() {
     var r = __mistrimulti_runtime();
     directory_create(r.world_path + "/commits");
@@ -1877,9 +1734,7 @@ function mistrimulti_progress_host_session() {
     }
 }
 
-// ---- players who joined after a save -----------------------------------------------------------------------------------------
-// Such a player is in no commit of that save, but the reloaded chests hold again whatever they took since. What they carried
-// when the host first saw them is noted, and they get that back instead.
+// Players who joined after a save
 
 function mistrimulti_progress_joined_path(uid) {
     return __mistrimulti_runtime().world_path + "/players/" + string_replace_all(uid, ":", "_") + ".joined.json";
@@ -1913,12 +1768,7 @@ function mistrimulti_commit_restore_newcomers(commit) {
     }
 }
 
-// ---- romance registry -----------------------------------------------------------------------------------------------------------
-// Romance is each player's own: several players may date, be engaged to and marry the same villager (docs/SYNC-PROGRESS.md). Every
-// game reads only its own player's relationship status, so the villager is that player's partner in that player's game and an
-// ordinary villager in the others. The host keeps, derived from the records, who is with whom (villager -> players) and who is
-// married to whom (villager -> players, one spouse a player): the story sync houses the spouses of the other players at the farm in
-// every game (MistriMultiStory.gml). Nothing here ever changes a record or a game's own relationship status.
+// Romance registry
 
 #macro MISTRIMULTI_ROMANCE_MAX_PLAYERS 64
 
@@ -1933,7 +1783,6 @@ function mistrimulti_romance_has(map, name, uid) {
     return false;
 }
 
-// Adds (on) or removes a player from a villager's list. True when the list changed.
 function mistrimulti_romance_set(map, name, uid, on) {
     var list = map[$ name];
     if (!is_array(list)) list = [];
@@ -1952,7 +1801,6 @@ function mistrimulti_romance_set(map, name, uid, on) {
     return false;
 }
 
-// A player has one spouse (the game's ARI.spouse() is one villager): the first one a record names keeps it.
 function mistrimulti_romance_spouse_free(uid, name) {
     var r = __mistrimulti_runtime();
     var names = struct_get_names(r.romance_spouse);
@@ -1960,7 +1808,6 @@ function mistrimulti_romance_spouse_free(uid, name) {
     return true;
 }
 
-// Registers a player's relations: the villagers they are romantically with and their spouse. Other players are never affected.
 function mistrimulti_romance_apply(uid, relations) {
     var r = __mistrimulti_runtime();
     if (!is_array(relations)) return;
@@ -1968,21 +1815,16 @@ function mistrimulti_romance_apply(uid, relations) {
         var name = npc_id_to_string(i);
         var status = relations[i].status;
         if (mistrimulti_romance_set(r.romance, name, uid, mistrimulti_romance_romantic(status))) r.romance_dirty = true;
-        // A married player's spouse lives at the farm in every game (MistriMultiStory.gml), even while that player is away.
         var married = status == "spouse" && mistrimulti_romance_spouse_free(uid, name);
         if (mistrimulti_romance_set(r.romance_spouse, name, uid, married)) r.romance_dirty = true;
     }
 }
 
-// Called for every core record the host stores (an upload, a character brought back). It registers the record and changes nothing
-// in it: a villager another player is with stays open to this player. Returns the villagers to set back in the player's game:
-// always none (the callers still accept a list).
 function mistrimulti_romance_arbitrate(uid, profile) {
     mistrimulti_romance_apply(uid, profile[$ "relations"]);
     return [];
 }
 
-// The host's own relationships are registered too.
 function mistrimulti_romance_scan_host() {
     var r = __mistrimulti_runtime();
     var relations = [];
@@ -1996,16 +1838,12 @@ function mistrimulti_romance_publish() {
     if (mistrimulti_event_emit("romance_claims", { claims: r.romance, spouses: r.romance_spouse })) r.romance_dirty = false;
 }
 
-// Host: a game just joined; it missed the earlier claim events.
 function mistrimulti_romance_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     if (!joined || r.mode != "host" || !r.player_ready) return;
-    // A full queue: the next publish (mistrimulti_romance_publish) sends them to everybody instead.
     if (!mistrimulti_event_emit("romance_claims", { claims: r.romance, spouses: r.romance_spouse }, slot)) r.romance_dirty = true;
 }
 
-// romance_claims: the host's registry. romance_revoke (sent by versions with the old one-partner rule) is ignored: no message
-// may change this player's relationship status.
 function mistrimulti_romance_event(player, data, ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode != "join" || player != 0 || !is_struct(data) || ctx.kind != "romance_claims") return true;
@@ -2021,9 +1859,6 @@ function mistrimulti_romance_event(player, data, ctx) {
     }
 }
 
-// A villager -> players list as a guest accepts it from the host: at most 256 villagers with valid names, valid identities only,
-// each player once, at most MISTRIMULTI_ROMANCE_MAX_PLAYERS a villager; with `within`, only players that list also names for the
-// villager (a spouse must also be in the claims). Undefined when the whole value is unusable.
 function mistrimulti_romance_view(map, within) {
     if (!is_struct(map)) return undefined;
     var names = struct_get_names(map);
@@ -2041,7 +1876,6 @@ function mistrimulti_romance_view(map, within) {
     return view;
 }
 
-// dialogue.romance_prompt_guard: romance is per player, so no prompt is ever greyed out because of another player.
 function mistrimulti_romance_prompt_guard(ctx) {
     return undefined;
 }

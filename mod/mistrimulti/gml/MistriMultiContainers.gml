@@ -1,18 +1,4 @@
-// MistriaMulti containers: host-owned chests, fridges and shipping bins (the host sells the bins at the end of its day and the
-// proceeds go to the shared wallet, MistriMultiWallet.gml). Protocol, assumptions and the in-game
-// checklist: docs/SYNC-CONTAINERS.md. The world items that leave or enter containers are in MistriMultiDrops.gml.
-//
-// A container is a furniture node with an inventory. It has a key (room tree + position) and a revision number that
-// only the host increases. The host's inventory is the truth. On a guest the same inventory is a replica that the
-// game's own menus edit freely; every bridge tick this file compares each slot with the last authoritative state and
-// sends the difference as ONE atomic request (per slot: remove N of item A, add M of item B). The host applies it
-// exactly once, or refuses it when the slots no longer hold what the guest assumed. The result carries the
-// authoritative slots; every game overwrites them (the menus refresh by themselves, they watch `slot.updates`), and a
-// refused guest gives back whatever its menu moved.
-//
-// Kinds: chest_tx (request), chest_open (request), chest_state (host event), chest_snap (host event to one guest).
-// A slot state is { it: item as LiveItem.serialize() or undefined, n: count }; the wire form is a "pack":
-// t = the distinct items, s = [[slot, index into t or -1, count], ...].
+// Chests and shipping bins
 
 #macro MISTRIMULTI_CT_CHESTS 256
 #macro MISTRIMULTI_CT_SLOTS 128
@@ -38,9 +24,8 @@ function mistrimulti_containers_register_events() {
     mistrimulti_event_register("chest_snap", { on_event: mistrimulti_chest_snap_event });
 }
 
-// ---- registry ------------------------------------------------------------------------------------------
+// Registry
 
-// Per world session (the event stream changes when the game enters a world): the chests of this game.
 function __mistrimulti_ct() {
     var r = __mistrimulti_runtime();
     var ct = r[$ "ct"];
@@ -52,7 +37,6 @@ function __mistrimulti_ct() {
     return ct;
 }
 
-// The same chest has the same key in every game: the root location, then the position (nested grids add a level).
 function __mistrimulti_ct_locate(node) {
     var grid = node[$ "parent_grid"];
     if (grid == undefined) return undefined;
@@ -64,7 +48,6 @@ function __mistrimulti_ct_locate(node) {
         grid = parent[$ "parent_grid"];
         if (grid == undefined) return undefined;
     }
-    // The inside of a building is named by the building's place, which is the same in every game (MistriMultiBuildings.gml).
     if (grid[$ "dyn_index"] != undefined) {
         var inside = mistrimulti_grid_ref(grid);
         return inside == undefined ? undefined : { key: string(grid.location_id) + ":" + inside + "/" + key, loc: grid.location_id };
@@ -73,7 +56,6 @@ function __mistrimulti_ct_locate(node) {
 }
 
 function __mistrimulti_ct_chest(key, loc, node, size, host) {
-    // eod: the game's own end of day changes it (the sale empties a shipping bin, Monday fills the Lost and Found).
     var c = { k: key, loc: loc, node: node, size: size, rev: host ? 0 : -1, synced: host, hot: 0, open_at: -100000,
         eod: (node.prototype[$ "interaction_chest"] != undefined && node.prototype.interaction_chest[$ "shipping_bin"] == true)
             || node[$ "lost_and_found"] == true,
@@ -97,8 +79,6 @@ function __mistrimulti_ct_index(ct) {
     var keys = [];
     for (var i = 0; i < nodes.count() && array_length(keys) < MISTRIMULTI_CT_CHESTS; i++) {
         var node = nodes.get(i);
-        // Chests, fridges and bins, and the machines (apiary, terrarium) whose bees and bugs the host's copy produces from and
-        // saves (a `factory` keeps them in the same inventory).
         if (node[$ "inventory"] == undefined || (node.prototype[$ "interaction_chest"] == undefined && node.prototype[$ "factory"] == undefined)) continue;
         var where = __mistrimulti_ct_locate(node);
         var size = node.inventory.size();
@@ -108,9 +88,6 @@ function __mistrimulti_ct_index(ct) {
             : __mistrimulti_ct_chest(where.key, where.loc, node, size, r.mode == "host");
         array_push(keys, where.key);
     }
-    // The Lost and Found in town is one box for everybody too, but no furniture node: a storage menu on LOST_AND_FOUND, which
-    // the game fills on Mondays with the items left on the ground. Found in the tests: a guest's box was its copy of the host's
-    // save, and the host's items in it could be taken a second time.
     if (LOST_AND_FOUND != undefined && array_length(keys) < MISTRIMULTI_CT_CHESTS) {
         if (!is_struct(ct[$ "lf"]) || ct.lf.inventory != LOST_AND_FOUND) {
             ct.lf = { inventory: LOST_AND_FOUND, prototype: { interaction_chest: {} }, lost_and_found: true };
@@ -128,7 +105,6 @@ function __mistrimulti_ct_index(ct) {
     ct.keys = keys;
 }
 
-// Which chests to compare this tick: a rolling window over all of them, plus the ones touched recently.
 function __mistrimulti_ct_scan_set(ct) {
     var r = __mistrimulti_runtime();
     var out = [];
@@ -146,15 +122,13 @@ function __mistrimulti_ct_scan_set(ct) {
     return out;
 }
 
-// ---- items and slot states ---------------------------------------------------------------------------------
+// Items and slot states
 
 function __mistrimulti_ct_field(it, name) {
     var v = it[$ name];
     return is_nullish(v) ? undefined : v;
 }
 
-// The nine LiveItem.serialize() fields in the game's order, with missing or null values as undefined: equal items
-// give equal JSON text.
 function __mistrimulti_ct_norm(it) {
     var ac = __mistrimulti_ct_field(it, "animal_cosmetic");
     if (is_struct(ac)) ac = { animal: ac[$ "animal"], cosmetic: ac[$ "cosmetic"] };
@@ -164,7 +138,6 @@ function __mistrimulti_ct_norm(it) {
         pet_cosmetic_set_name: __mistrimulti_ct_field(it, "pet_cosmetic_set_name"), date_photo: __mistrimulti_ct_field(it, "date_photo") };
 }
 
-// An item received from the network: known item id, plain value types, small. Returns the normalised item or undefined.
 function __mistrimulti_ct_clean(it) {
     if (!is_struct(it)) return undefined;
     var n = __mistrimulti_ct_norm(it);
@@ -184,7 +157,6 @@ function __mistrimulti_ct_clean(it) {
     return n;
 }
 
-// Only the fields that are set travel; the receiver's __mistrimulti_ct_norm restores the rest.
 function __mistrimulti_ct_wire(it) {
     var out = { item_id: it.item_id };
     var names = struct_get_names(it);
@@ -221,7 +193,7 @@ function __mistrimulti_ct_cap(it) {
     return live == undefined ? 1 : live.prototype.max_stack;
 }
 
-// ---- packs: slot states on the wire ------------------------------------------------------------------------
+// Packs
 
 function __mistrimulti_ct_pack_new() {
     return { t: [], s: [], keys: {}, bytes: 0 };
@@ -243,7 +215,6 @@ function __mistrimulti_ct_pack_add(p, i, st) {
     p.bytes += 14;
 }
 
-// A pack from the network -> [{ i, st }], or undefined when anything is out of range.
 function __mistrimulti_ct_unpack(p, size) {
     if (!is_struct(p) || !is_array(p[$ "t"]) || !is_array(p[$ "s"])) return undefined;
     if (array_length(p.t) > MISTRIMULTI_CT_TABLE || array_length(p.s) > MISTRIMULTI_CT_SLOTS) return undefined;
@@ -264,9 +235,8 @@ function __mistrimulti_ct_unpack(p, size) {
     return out;
 }
 
-// ---- the player's side of a movement ----------------------------------------------------------------------
+// The player's side of a movement
 
-// Take n of an item out of a place that holds the player's things (the storage menu's hand, the inventory).
 function __mistrimulti_ct_take_from(inv, live, n) {
     var taken = 0;
     for (var pass = 0; pass < 2 && taken < n; pass++) {
@@ -293,7 +263,6 @@ function __mistrimulti_ct_player_remove(it, n) {
     return n - left;
 }
 
-// Items the player returns. A debt (see __mistrimulti_ct_take_back) is paid first: items the player never really had.
 function __mistrimulti_ct_player_give(it, n) {
     var live = __mistrimulti_ct_live(it);
     if (live == undefined || n <= 0) return;
@@ -308,9 +277,6 @@ function __mistrimulti_ct_player_give(it, n) {
     if (n > 0) ARI.give_item(live, n, false, false, false);
 }
 
-// The player must lose n of an item that a refused move had given them. If they already moved it on inside the menus, pull
-// it out of the puts that are not sent yet, so it cannot reach the host. (Requests are sent one at a time, so a put that
-// depends on a refused take has never left this game.)
 function __mistrimulti_ct_take_back(it, n) {
     var left = n - __mistrimulti_ct_player_remove(it, n);
     var ct = __mistrimulti_ct();
@@ -331,15 +297,11 @@ function __mistrimulti_ct_take_back(it, n) {
         }
     }
     if (left > 0) {
-        // The items are in a request that is still on its way (the player put them away before the refusal came). Note the
-        // debt: if that request is refused too, what comes back is cancelled against it.
         array_push(ct.owed, { it: it, n: left });
         mmapi_warn_rate_limited("mistrimulti_containers", "mistrimulti", "A refused chest move could not take back " + string(left) + " items.");
     }
 }
 
-// A movement to or from the player: n > 0 the player gets n of the item, n < 0 the player loses -n. With an accumulator
-// it is only noted (see __mistrimulti_ct_settle), without one it happens now.
 function __mistrimulti_ct_flow(acc, it, n) {
     if (n == 0) return;
     if (acc != undefined) array_push(acc, { it: it, n: n });
@@ -347,7 +309,6 @@ function __mistrimulti_ct_flow(acc, it, n) {
     else __mistrimulti_ct_take_back(it, -n);
 }
 
-// Several movements at once: net per item, and gives before takes, so that nothing is taken that is still on its way back.
 function __mistrimulti_ct_settle(acc) {
     var net = [];
     for (var i = 0; i < array_length(acc); i++) {
@@ -360,8 +321,6 @@ function __mistrimulti_ct_settle(acc) {
     for (var t = 0; t < array_length(net); t++) if (net[t].n < 0) __mistrimulti_ct_take_back(net[t].it, -net[t].n);
 }
 
-// The slot is forced from state `from` (what the menu left there) to state `to`: whatever that moves goes to the
-// player or comes from the player.
 function __mistrimulti_ct_unflow(from, to, acc) {
     if (from.n > 0 && to.n > 0 && __mistrimulti_ct_item_eq(from.it, to.it)) {
         __mistrimulti_ct_flow(acc, to.it, from.n - to.n);
@@ -371,7 +330,7 @@ function __mistrimulti_ct_unflow(from, to, acc) {
     __mistrimulti_ct_flow(acc, to.it, -to.n);
 }
 
-// ---- the replica: overwrite a slot without losing the menu's unsent edits -----------------------------------
+// The replica
 
 function __mistrimulti_ct_write(c, i, st) {
     var slot = c.node.inventory.slot(i);
@@ -391,9 +350,6 @@ function __mistrimulti_ct_compatible(st, it) {
     return st.n == 0 || __mistrimulti_ct_item_eq(st.it, it);
 }
 
-// `auth` is the host's state of slot i, `ref` the state our unsent edits are measured against. With no unsent edits the
-// slot simply becomes `auth`. With edits of the same item the counts are merged (and the player is corrected if the
-// merge is impossible). Edits of another item are undone.
 function __mistrimulti_ct_reconcile(c, i, auth, ref) {
     var slot = c.node.inventory.slot(i);
     var local = __mistrimulti_ct_state(slot);
@@ -416,7 +372,7 @@ function __mistrimulti_ct_reconcile(c, i, auth, ref) {
         }
         __mistrimulti_ct_write(c, i, n > 0 ? { it: it, n: n } : { it: undefined, n: 0 });
         c.base[i] = auth;
-        c.seen[i] = -1; // the merged slot still differs from the host's: the next scan sends the difference
+        c.seen[i] = -1;
         return;
     }
     __mistrimulti_ct_unflow(local, ref);
@@ -425,12 +381,11 @@ function __mistrimulti_ct_reconcile(c, i, auth, ref) {
     c.seen[i] = slot.updates;
 }
 
-// ---- host: applying a transaction ---------------------------------------------------------------------------
+// Host
 
 function __mistrimulti_ct_here(peer, c) {
     var room = peer[$ "room"];
     if (!is_string(room)) return false;
-    // A chest inside a building: only a player in that very building (two barns share the location).
     var grid = c.node[$ "parent_grid"];
     if (grid != undefined && grid[$ "dyn_index"] != undefined) return room == mistrimulti_room_of_grid(grid);
     var prefix = location_id_to_string(c.loc) + ":";
@@ -444,7 +399,6 @@ function __mistrimulti_ct_parse_tx(c, data) {
     var items = [];
     for (var i = 0; i < array_length(t); i++) {
         var it = __mistrimulti_ct_clean(t[i]);
-        // Items that use themselves on pickup cannot be stored.
         if (it == undefined || it.auto_use == true) return undefined;
         array_push(items, it);
     }
@@ -472,9 +426,6 @@ function __mistrimulti_ct_only_takes(tx) {
     return true;
 }
 
-// A machine (apiary, terrarium) asks for an item only while it is full (NewDay.gml); when the menu of the player who emptied it
-// closes, the game drops the request (Factories.gml, factory_node_set_full). A guest's menu closes in the guest's game, so the
-// host's machine drops it when a guest's move leaves it not full.
 function __mistrimulti_ct_machine_settle(node) {
     var f = node.prototype[$ "factory"];
     if (f == undefined || node[$ "production_request"] == undefined || node.inventory.total_items() == f.inventory_size) return;
@@ -482,7 +433,6 @@ function __mistrimulti_ct_machine_settle(node) {
     node.production_tier = undefined;
 }
 
-// Applies one chest's operations; every touched slot is saved in `saved` first so that the caller can undo everything.
 function __mistrimulti_ct_apply(c, tx, saved) {
     for (var j = 0; j < array_length(tx.ops); j++) {
         var op = tx.ops[j];
@@ -502,8 +452,6 @@ function __mistrimulti_ct_apply(c, tx, saved) {
     return true;
 }
 
-// A machine (apiary, terrarium) takes only what its menu takes (StorageMenu with_tags: every legal tag, no illegal one): the
-// host's day reads each item of a full machine as a bee or bug (factory_rewards_index). Any other container takes anything.
 function __mistrimulti_ct_machine_takes(node, item) {
     var f = node.prototype[$ "factory"];
     if (f == undefined) return true;
@@ -513,9 +461,6 @@ function __mistrimulti_ct_machine_takes(node, item) {
     return true;
 }
 
-// Host only, once per request id. The request lists the changes of one or more chests (everything the guest's menus
-// changed since its last request, so that moves between chests stay together). All of it is applied, or none. The result
-// has, per chest, the new revision and the authoritative state of every slot the request named.
 function mistrimulti_chest_tx_request(player, data, ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host" || player == r.id || !is_struct(data) || !is_array(data[$ "x"])) return { ok: false, why: "bad" };
@@ -534,8 +479,6 @@ function mistrimulti_chest_tx_request(player, data, ctx) {
         var c = ct.chests[$ part.k];
         if (!is_struct(c)) return { ok: false, why: "unknown" };
         var tx = __mistrimulti_ct_parse_tx(c, part);
-        // The game's crafting takes from every chest that allows it, wherever it is (Recipe.gml, pay_component_costs): a guest
-        // that was crafting may take from a chest in another place, never put into one.
         if (!__mistrimulti_ct_here(peer, c) && !(data[$ "cr"] == true && tx != undefined && __mistrimulti_ct_only_takes(tx))) return { ok: false, why: "away" };
         if (tx == undefined) return { ok: false, why: "bad" };
         array_push(plan, { c: c, tx: tx });
@@ -585,17 +528,12 @@ function mistrimulti_chest_tx_request(player, data, ctx) {
     return { ok: true, x: out };
 }
 
-// The guest's menu moved items between its own inventory and the chest. If the guest's game dies before its next
-// checkpoint, its stored record must already say so, or the items would be lost (taken) or duplicated (stored).
-// `flows`: { it, n } with n > 0 added to the player, n < 0 removed from the player. Host only. Fails soft.
 function mistrimulti_ct_record_apply(player, flows) {
     var r = __mistrimulti_runtime();
     try {
         var session = r.player_sessions[player];
         var peer = r.peers[player];
         if (r.mode != "host" || !is_struct(session) || !is_struct(peer) || session.uid != peer[$ "uid"]) return false;
-        // The session outlives a guest that dropped without a goodbye: not for another install that took the slot and names
-        // the same player (MistriMultiTrust.gml).
         var bound = r[$ "trust_bound"];
         if (bound != undefined && !bound(player, session.uid)) return false;
         var saved = mistrimulti_player_load(session.uid);
@@ -656,9 +594,8 @@ function __mistrimulti_ct_json_remove(slots, it, n) {
     return n - left;
 }
 
-// ---- host: watching its own inventories, snapshots ------------------------------------------------------------
+// Host
 
-// A change the host (or the game's own code) made to a chest: announce the new slot states to every guest.
 function __mistrimulti_ct_scan_host(ct) {
     var set = __mistrimulti_ct_scan_set(ct);
     for (var x = 0; x < array_length(set); x++) {
@@ -673,7 +610,6 @@ function __mistrimulti_ct_scan_host(ct) {
             if (__mistrimulti_ct_same(st, c.base[i])) {
                 c.seen[i] = slot.updates;
                 if (c.wait[i]) {
-                    // The player undid the edit that was waiting to be sent; the snapshot that skipped the slot is asked for again.
                     c.wait[i] = false;
                     c.open_at = -100000;
                     __mistrimulti_ct_resync(c);
@@ -707,7 +643,6 @@ function __mistrimulti_ct_flush(c, pack, pending) {
     return true;
 }
 
-// Slots from..: states as of now, up to the size budget. `e` marks the slice that reaches the end of the chest.
 function __mistrimulti_ct_slice(c, from) {
     var pack = __mistrimulti_ct_pack_new();
     var i = from;
@@ -718,7 +653,6 @@ function __mistrimulti_ct_slice(c, from) {
     return { next: i, data: { k: c.k, v: c.rev, n: c.size, t: pack.t, s: pack.s, e: i >= c.size } };
 }
 
-// A guest asks for a chest (opening it, or after missing something): the whole chest, then the result.
 function mistrimulti_chest_open_request(player, data, ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host" || player == r.id || !is_struct(data) || !is_string(data[$ "k"]) || string_length(data.k) > 64) return { ok: false };
@@ -733,14 +667,12 @@ function mistrimulti_chest_open_request(player, data, ctx) {
         array_push(parts, part.data);
         next = part.next;
     }
-    // Not now: the queue is busy. The request stays at the head and is retried on a later tick.
     if (!mistrimulti_event_can_emit(array_length(parts) + 2)) return false;
     for (var i = 0; i < array_length(parts); i++) mistrimulti_event_emit("chest_snap", parts[i], player);
     c.hot = r.ticks + MISTRIMULTI_CT_HOT_TICKS;
     return { ok: true, k: c.k, v: c.rev };
 }
 
-// Joining guests receive every chest in slices, the chests of their own location first.
 function __mistrimulti_ct_stream(ct) {
     var r = __mistrimulti_runtime();
     var budget = MISTRIMULTI_CT_STREAM_EVENTS;
@@ -773,7 +705,7 @@ function __mistrimulti_ct_stream(ct) {
             }
             var part = __mistrimulti_ct_slice(c, s.from);
             if (!mistrimulti_event_emit("chest_snap", part.data, slot)) {
-                ct.snaps[slot] = undefined; // the guest left; a new session asks again through on_peer
+                ct.snaps[slot] = undefined;
                 break;
             }
             budget--;
@@ -787,7 +719,7 @@ function __mistrimulti_ct_stream(ct) {
     }
 }
 
-// ---- guest: sending what the menus changed --------------------------------------------------------------------
+// Guest
 
 function __mistrimulti_ct_build_tx(c, dirty) {
     var t = [];
@@ -832,7 +764,6 @@ function __mistrimulti_ct_table(t, index, it) {
     return known;
 }
 
-// The changes cannot be sent as one transaction: put everything back as the host has it.
 function __mistrimulti_ct_revert(groups) {
     var acc = [];
     for (var g = 0; g < array_length(groups); g++) {
@@ -848,12 +779,10 @@ function __mistrimulti_ct_revert(groups) {
     mmapi_warn_rate_limited("mistrimulti_containers", "mistrimulti", "A chest change was too large and was undone.");
 }
 
-// The end-of-day sequence is running in this game: it empties the copy of every shipping bin without the player moving anything.
 function __mistrimulti_ct_sleeping() {
     return ARI != undefined && (ARI[$ "end_of_day_status"] != undefined || ARI[$ "end_of_day_sequence"] == true);
 }
 
-// Everything the menus changed in the scanned chests: [{ c, dirty: [{ i, pre, now, u }] }].
 function __mistrimulti_ct_collect(ct) {
     var set = __mistrimulti_ct_scan_set(ct);
     var sleeping = __mistrimulti_ct_sleeping();
@@ -868,24 +797,17 @@ function __mistrimulti_ct_collect(ct) {
             if (slot.updates == c.seen[i]) continue;
             var st = __mistrimulti_ct_state(slot);
             if (sleeping && c.eod && c.wait[i] && c.want[i] != undefined && !__mistrimulti_ct_same(st, c.want[i])) {
-                // The end-of-day sale emptied (or Monday's Lost and Found filled) a slot whose edit is still waiting for the host.
-                // That edit stands (this copy's sale is not the world's, its payout is dropped): the slot shows it again and it is
-                // sent once the host can be asked.
                 __mistrimulti_ct_write(c, i, c.want[i]);
                 st = c.want[i];
             }
             if (__mistrimulti_ct_same(st, c.base[i])) {
                 c.seen[i] = slot.updates;
                 if (c.wait[i]) {
-                    // The player undid the edit that was waiting to be sent; the snapshot that skipped the slot is asked for again.
                     c.wait[i] = false;
                     c.open_at = -100000;
                     __mistrimulti_ct_resync(c);
                 }
             } else if (sleeping && !c.wait[i]) {
-                // The end-of-day sequence empties this game's copy of every shipping bin on its own (and fills the Lost and
-                // Found on Mondays); that is not the player's move. The host sells the bins (once, into the shared wallet),
-                // fills its box and decides what they hold.
                 c.base[i] = st;
                 c.seen[i] = slot.updates;
                 if (c.eod) emptied = true;
@@ -894,21 +816,18 @@ function __mistrimulti_ct_collect(ct) {
             }
         }
         if (array_length(dirty) > 0) array_push(groups, { c: c, dirty: dirty });
-        if (emptied) __mistrimulti_ct_resync(c); // show what the host's bin holds again
+        if (emptied) __mistrimulti_ct_resync(c);
     }
     return groups;
 }
 
 function __mistrimulti_ct_scan_guest(ct) {
-    // The crafting menu is open: what leaves the chests until the next request is the game's crafting (see the host's check).
     if (ANCHOR.get_menu(Menu.Crafting) != undefined) ct.crafted = true;
-    // One request at a time: what the menus do next may depend on how this one ends.
     if (array_length(struct_get_names(ct.txs)) > 0) return;
     var groups = __mistrimulti_ct_collect(ct);
     if (array_length(groups) > 0) __mistrimulti_ct_send(ct, groups);
 }
 
-// All changed chests go in ONE request, so that a move from one chest to another is applied or refused as a whole.
 function __mistrimulti_ct_send(ct, groups) {
     var r = __mistrimulti_runtime();
     var parts = [];
@@ -927,10 +846,8 @@ function __mistrimulti_ct_send(ct, groups) {
     var rid = mistrimulti_event_request("chest_tx", data);
     if (rid == undefined) {
         for (var a = 0; a < array_length(groups); a++) {
-            // The edit stays and is sent when the host's session is known. Until then snapshots leave these slots alone, so the
-            // request is made against what the guest assumed and the host decides (a snapshot would rewrite the base).
             for (var j = 0; j < array_length(groups[a].dirty); j++) {
-                groups[a].c.seen[groups[a].dirty[j].i] = -1; // compare again next tick
+                groups[a].c.seen[groups[a].dirty[j].i] = -1;
                 groups[a].c.wait[groups[a].dirty[j].i] = true;
                 groups[a].c.want[groups[a].dirty[j].i] = groups[a].dirty[j].now;
             }
@@ -949,7 +866,7 @@ function __mistrimulti_ct_send(ct, groups) {
             array_push(sub.exp, d.now);
             c.hold[d.i] = true;
             c.wait[d.i] = false;
-            c.base[d.i] = d.now; // expected result; later edits are measured against it
+            c.base[d.i] = d.now;
             c.seen[d.i] = d.u;
         }
         c.hot = r.ticks + MISTRIMULTI_CT_HOT_TICKS;
@@ -958,9 +875,8 @@ function __mistrimulti_ct_send(ct, groups) {
     ct.txs[$ rid] = rec;
 }
 
-// ---- guest: results and host events ---------------------------------------------------------------------------
+// Guest
 
-// The host's revision `v` of chest c: is it the next one? A jump means events were missed, so ask for the chest again.
 function __mistrimulti_ct_follow(ct, c, v) {
     if (!is_real(v) || v != floor(v)) return false;
     if (!c.synced) return true;
@@ -985,8 +901,6 @@ function __mistrimulti_ct_apply_pack(c, data) {
     if (states == undefined) return false;
     for (var j = 0; j < array_length(states); j++) {
         var s = states[j];
-        // A slot with a request in flight takes the host's answer from that request's result. A bin that this game's end of
-        // day just emptied is not an edit of the player: the host's state replaces it as it is.
         var ref = c.eod && __mistrimulti_ct_sleeping() ? __mistrimulti_ct_state(c.node.inventory.slot(s.i)) : c.base[s.i];
         if (!c.hold[s.i] && !c.wait[s.i]) __mistrimulti_ct_reconcile(c, s.i, s.st, ref);
     }
@@ -998,7 +912,6 @@ function __mistrimulti_ct_chest_of(data) {
     return __mistrimulti_ct().chests[$ data.k];
 }
 
-// Every guest: a change somebody made (including this guest's own request, handled first).
 function mistrimulti_chest_tx_result(player, result, ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode != "join" || player != 0 || !is_struct(result)) return true;
@@ -1020,7 +933,6 @@ function mistrimulti_chest_tx_result(player, result, ctx) {
     return true;
 }
 
-// The requester only: the host restarted (lost) or the answer was dropped from its cache (expired).
 function mistrimulti_chest_tx_reply(player, result, ctx) {
     if (is_struct(result) || __mistrimulti_runtime().mode != "join") return true;
     try {
@@ -1031,12 +943,11 @@ function mistrimulti_chest_tx_reply(player, result, ctx) {
     return true;
 }
 
-// How a transaction of this guest ended: 0 applied, 1 refused, 2 lost with the old host, 3 applied but unknown.
 function __mistrimulti_ct_finish(ct, rid, result, how) {
     var tx = ct.txs[$ rid];
     if (tx == undefined) return;
     struct_remove(ct.txs, rid);
-    if (how == 0 || how == 3) mistrimulti_player_record_edited();   // applied: the host edited the stored record too
+    if (how == 0 || how == 3) mistrimulti_player_record_edited();
     var acc = [];
     var subs = {};
     if (is_struct(result) && is_array(result[$ "x"])) {
@@ -1066,7 +977,6 @@ function __mistrimulti_ct_finish(ct, rid, result, how) {
             } else if (mode == 3) {
                 __mistrimulti_ct_reconcile(c, i, part.exp[n], part.exp[n]);
             } else {
-                // Refused or lost: give back what the menu moved, then take the host's word for the slot.
                 var local = __mistrimulti_ct_state(c.node.inventory.slot(i));
                 __mistrimulti_ct_unflow(local, part.pre[n], acc);
                 var target = st == undefined ? part.pre[n] : st;
@@ -1114,8 +1024,6 @@ function mistrimulti_chest_snap_event(player, data, ctx) {
     return true;
 }
 
-// A participant appeared (a new session) or left. Host: send the new guest the chests. Guest: the host (re)appeared,
-// so what we know about its chests is out of date until its snapshot arrives.
 function mistrimulti_chest_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     var ct = __mistrimulti_ct();
@@ -1134,16 +1042,14 @@ function __mistrimulti_ct_unsync(ct) {
     for (var i = 0; i < array_length(ct.keys); i++) ct.chests[$ ct.keys[i]].synced = false;
 }
 
-// ---- tick, hooks, diagnostics ----------------------------------------------------------------------------------
+// Tick, hooks, diagnostics
 
-// Bridge tick (20 Hz) while a world is loaded.
 function mistrimulti_containers_tick() {
     var r = __mistrimulti_runtime();
     if (!r.enabled) return;
     try {
         var ct = __mistrimulti_ct();
         if (r.mode == "host" && r.mask == 0) {
-            // Alone: nothing to tell anyone, and the next guest gets a full snapshot anyway.
             ct.chests = {};
             ct.keys = [];
             ct.count = -1;
@@ -1161,8 +1067,6 @@ function mistrimulti_containers_tick() {
     }
 }
 
-// object.interact (override, always defers): a guest opening a chest asks the host for its current contents. The menu
-// opens at once; the contents refresh when they arrive, and anything done on stale contents is checked by the host.
 function mistrimulti_containers_interact(node) {
     var r = __mistrimulti_runtime();
     try {

@@ -1,4 +1,4 @@
-; Test stand-in for MistriMulti.exe
+; fakeupdate
 
 bits 64
 default rel

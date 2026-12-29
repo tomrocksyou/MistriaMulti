@@ -1,11 +1,3 @@
-"""Mutation check for the title-screen version label and Update button (MistriMultiUpdateUI.gml and its three small edits).
-
-    python3 tests/mutate_updateui.py
-
-Breaks one rule at a time (a comparison turned round, a button for every release, a click during a run, unclean messages, nodes
-on the wrong parent, a label outside the title screen, the wiring left out, ...), runs tests/test_updateui.py and restores the
-files. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys

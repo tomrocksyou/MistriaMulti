@@ -1,14 +1,3 @@
-"""The daycare (Hayden's shop) shared through the ranch sync: the host owns it, a guest's move in or out is a host request.
-
-    python3 tests/test_daycare.py
-    python3 tests/test_daycare.py test_race_for_one_animal
-
-MistriMultiRanch.gml runs unmodified in tests/gml_subset.py over the simulated helpers and lossy network of tests/event_sim.py
-(the same set-up as tests/test_ranch.py). The game's daycare menu moves an animal at once, inside its own closures: the tests do
-what those closures do (deregister + DAYCARE.push, register + DAYCARE.remove) on a guest's fake game and check that the host
-moves its own animal once, that every game ends with each animal in exactly one place, the host's, and that a refused move
-leaves the guest's game as it was. Only the engine is faked; see docs/SYNC-RANCH.md for what the real game must confirm.
-"""
 import json
 import sys
 
@@ -26,12 +15,10 @@ PLAN = {
     "factories": [(20, 20)],
     "gold": 1000,
 }
-# One free stall in barn 11 for two animals coming out of the daycare.
 TIGHT = dict(PLAN, buildings=[(72, 52, 11, LARGE, 3), (100, 52, 12, SMALL, 4), (130, 52, 13, LARGE, 4)])
 
 
 def places(fake):
-    """idx -> place ("x:y" of the barn, or "dc"), and every idx seen more than once."""
     out, twice = {}, []
     for b in fake.buildings:
         for a in b.stable.stalls.data:
@@ -62,7 +49,6 @@ def assert_same(world, what):
 
 
 def deposit(fake, idx):
-    """What the daycare menu's "yes" does: out of the barn, into DAYCARE."""
     a = fake.find_animal(idx)
     a.stable.deregister(a)
     fake.daycare.append(a)
@@ -70,7 +56,6 @@ def deposit(fake, idx):
 
 
 def withdraw(fake, idx, dyn):
-    """What the daycare menu does after the barn was chosen: into the barn, out of DAYCARE."""
     a = next(x for x in fake.daycare if x.idx == idx)
     building = next(b for b in fake.buildings if b.dyn_index == dyn + fake.shift)
     building.stable.register(a)
@@ -79,8 +64,6 @@ def withdraw(fake, idx, dyn):
 
 
 def game_remove(fake, idx):
-    """DAYCARE.remove(idx) as the game has it (List.gml): with one animal in the list it removes that one, whatever idx is; with
-    more, an index outside the list stops the game with an error."""
     if len(fake.daycare) == 1:
         return fake.daycare.pop(0)
     assert idx is not None and 0 <= idx < len(fake.daycare), f"the game stops with an error: DAYCARE.remove({idx}) of {len(fake.daycare)}"
@@ -88,23 +71,19 @@ def game_remove(fake, idx):
 
 
 def menu_take_out(fake, a, dyn):
-    """The daycare menu's take-out for the animal its button was drawn with (DaycareMenu.gml), in the list or not: the chosen
-    barn's stable.register(animal), then DAYCARE.remove(DAYCARE.find_lazy(animal))."""
     building = next(b for b in fake.buildings if b.dyn_index == dyn + fake.shift)
     building.stable.register(a)
     game_remove(fake, next((i for i, x in enumerate(fake.daycare) if x is a), None))
 
 
 def menu_put_in(fake, a):
-    """The daycare menu's put-in for the animal its button was drawn with: animal.stable.deregister(animal), DAYCARE.push(animal)."""
     assert a.stable is not None, f"the game stops with an error: animal {a.idx} has left its barn (animal.stable is undefined)"
     a.stable.deregister(a)
     fake.daycare.append(a)
 
 
 def open_menu(fake):
-    """The player opens Hayden's daycare menu (ANCHOR.open_menus): its pages list the animals as they are now."""
-    menu = G(type=8)                  # Menu.Daycare
+    menu = G(type=8)
     fake.menus.push(menu)
     return menu
 
@@ -124,8 +103,6 @@ def test_deposit_and_withdraw():
         settle(world, 4000)
         assert_same(world, "start")
         assert places(host)[3001] == DC
-        # A guest puts a cow in the daycare: the host moves its own cow once, the other guest moves its copy (the same object).
-        # The cow was paired for breeding: the pair is called off on both sides, so no barn points at an animal it does not have.
         for f in fakes(world):
             f.find_animal(1001).update(ate_breeding_treat=True, breeding_with=1002)
             f.find_animal(1002).update(ate_breeding_treat=True, breeding_with=1001)
@@ -138,12 +115,10 @@ def test_deposit_and_withdraw():
             assert f.find_animal(1001, True).ate_breeding_treat is False
         assert_same(world, "deposit")
         assert g2.find_animal(1001, True) is mine, "the other guest's animal was replaced instead of moved"
-        # Another guest takes a cow out into the second barn.
         withdraw(g2, 3001, 13)
         settle(world, 5000)
         assert places(host)[3001] == B13, places(host)
         assert_same(world, "withdraw")
-        # And back in, then out into the first barn, by different players.
         deposit(g1, 3001)
         settle(world, 4000)
         withdraw(g2, 1001, 11)
@@ -160,13 +135,11 @@ def test_refusals_leave_the_guest_as_it_was():
     host, g1, g2 = fakes(world)
     settle(world, 4000)
     before = places(host)
-    # A cow into the coop: the game's menu would not offer it, the host refuses it, the guest's cow goes back to the daycare.
     cow = withdraw(g1, 3001, 12)
     settle(world, 5000)
     assert places(host) == before and places(g1) == before, places(g1)
     assert g1.find_animal(3001, True) is cow, "the refused animal was replaced, not put back"
     assert any("room" in n for n in g1.notes), g1.notes
-    # An expecting cow cannot go in (the game's menu refuses too); a forced attempt is put back.
     for f in fakes(world):
         f.find_animal(1002).is_incubating = True
     cow = deposit(g2, 1002)
@@ -183,7 +156,6 @@ def _race_for_room(seed):
     world = make_world(seed, plan=TIGHT, loss=0.2, dup=0.2, jitter=60)
     host, g1, g2 = fakes(world)
     settle(world, 4000)
-    # One free stall, two guests each take a different cow out into it in the same moment: one wins, one is put back.
     withdraw(g1, 3001, 11)
     withdraw(g2, 3002, 11)
     settle(world, 8000)
@@ -199,13 +171,11 @@ def _race_for_one_animal(seed):
     world = make_world(seed, plan=PLAN, loss=0.2, dup=0.2, jitter=60)
     host, g1, g2 = fakes(world)
     settle(world, 4000)
-    # Both take the same cow out, into different barns: it comes out once, into the first asker's barn.
     withdraw(g1, 3001, 11)
     withdraw(g2, 3001, 13)
     settle(world, 8000)
     assert places(host)[3001] in (B11, B13), places(host)
     assert_same(world, "both took one cow out")
-    # One puts a cow in while the other moves it to another barn: the first to reach the host wins, the other is told and put back.
     g1.notes.clear()
     g2.notes.clear()
     deposit(g1, 1001)
@@ -217,7 +187,6 @@ def _race_for_one_animal(seed):
     assert_same(world, "deposit against a move")
     told = [any("not there" in n for n in g.notes) for g in (g1, g2)]
     assert told.count(True) == 1, (told, g1.notes, g2.notes)
-    # Both put the same cow in: it is in the daycare once.
     deposit(g1, 1002)
     deposit(g2, 1002)
     settle(world, 8000)
@@ -240,7 +209,6 @@ def test_race_for_one_animal():
 
 
 def test_guest_drops_mid_request():
-    # The guest's session starts over while its request waits in a cut connection: the move is asked again, applied once.
     for seed in (61, 62):
         world = make_world(seed, plan=PLAN, loss=0.05, jitter=30)
         host, g1, g2 = fakes(world)
@@ -256,7 +224,6 @@ def test_guest_drops_mid_request():
         assert places(host)[1001] == DC, (seed, places(host))
         assert_same(world, "a deposit through a new guest session")
         assert_clean(world)
-    # The guest goes away for good mid-request and comes back from its old copy of the world: it is given the host's daycare.
     world = make_world(63, plan=PLAN, loss=0.05, jitter=30)
     host, g1, g2 = fakes(world)
     settle(world, 4000)
@@ -276,7 +243,6 @@ def test_guest_drops_mid_request():
 
 
 def test_host_restart():
-    # The host restarts from its save before it saw the request: the guest's animal goes back where the save has it.
     world = make_world(64, plan=PLAN, loss=0.0)
     host, g1, g2 = fakes(world)
     settle(world, 4000)
@@ -292,7 +258,6 @@ def test_host_restart():
     assert places(new_host)[1001] == B11 and places(new_host)[3001] == DC
     assert_same(world, "after a host restart")
     assert not any("sale" in n for n in g1.notes), ("a daycare animal was taken for a sale", g1.notes)
-    # The restarted host applied a deposit and restarts again before saving: everybody goes back to the save.
     deposit(world.games[2].node.fake, 1002)
     settle(world, 5000)
     assert places(world.games[0].node.fake)[1002] == DC
@@ -309,21 +274,18 @@ def test_join_and_host_changes():
     world = make_world(65, plan=PLAN, loss=0.05, jitter=30)
     host, g1, g2 = fakes(world)
     settle(world, 4000)
-    # The host uses the daycare itself (its game's menu): guests follow, the host asks nothing.
     deposit(host, 2001)
     withdraw(host, 3002, 13)
     host.daycare[0].heart_points = 77
     settle(world, 5000)
     assert_same(world, "the host's own moves")
     assert ranch_debug(world, 0)["pending"] == 0
-    # A guest whose copy of the daycare is wrong (an extra animal, a missing one) is repaired when its session starts over.
     g2.add_daycare(4001, COW, "red", 0, "Ghost")
     g2.daycare.remove(next(a for a in g2.daycare if a.idx == 3001))
     world.games[2].node.interp.call("mistrimulti_events_reset")
     settle(world, 10000)
     assert_same(world, "a re-entering guest")
     assert 4001 not in places(g2)
-    # A third player joining late gets the daycare in its snapshot.
     world.start(2)
     world.games[2].feature = Driver(world.games[2])
     settle(world, 12000)
@@ -337,7 +299,6 @@ def test_host_and_single_player_unchanged():
     host, g1 = fakes(world)
     settle(world, 3000)
     host_node, guest_node = world.games[0].node, world.games[1].node
-    # The daycare menu is closed on a guest only before the host's state has arrived; never on the host or in single player.
     for node, mode_on in ((guest_node, True), (host_node, True), (guest_node, False)):
         node.rt["enabled"] = mode_on
         menu = G(close_requested=False, closed=0)
@@ -346,7 +307,6 @@ def test_host_and_single_player_unchanged():
         node.interp.call("mistrimulti_guest_world_tick")
         assert menu["closed"] == 0, (node.slot, mode_on)
         node.rt["enabled"] = True
-    # The host's own game is never asked anything, and a guest's world record never reaches the host's daycare.
     before = places(host)
     forged = gml.from_json(json.loads(gml.to_json(host_node.interp.call("__mistrimulti_ranch_world_record"))))
     forged["dy"] = A()
@@ -354,8 +314,6 @@ def test_host_and_single_player_unchanged():
     host_node.hook("mistrimulti_ranch_world_event", 0, forged, G(kind="x", seq=1, to=-1))
     settle(world, 2000)
     assert places(host) == before
-    # Single player (no multiplayer mode: the boot tick then calls nothing, the ranch tick is called here anyway): the game's own
-    # daycare moves stand and nothing is asked.
     for node in (host_node, guest_node):
         node.rt["enabled"], node.rt["mode"] = False, ""
     deposit(g1, 1001)
@@ -412,7 +370,7 @@ def test_hostile_daycare():
         guest.hook("mistrimulti_ranch_world_event", 0, forged, ctx)
     forged = gml.from_json(json.loads(gml.to_json(good)))
     forged["dy"] = A()
-    guest.hook("mistrimulti_ranch_world_event", 1, forged, ctx)      # from another guest
+    guest.hook("mistrimulti_ranch_world_event", 1, forged, ctx)
     assert places(g2) == before, places(g2)
     assert any("rejected" in w for w in world.games[2].warnings)
     for game in world.games.values():
@@ -422,18 +380,10 @@ def test_hostile_daycare():
 
 
 def test_list_changed_under_an_open_menu():
-    """The game's daycare menu draws its lists once and its buttons then move the very animals they were drawn with, without
-    looking again (DaycareMenu.gml). While a guest has it open the host's records (and the answer that puts a refused animal
-    back) wait until it is closed: otherwise a take-out removes another animal from DAYCARE (List.remove with one element) or
-    stops the game, a put-in stops the game on an animal that has left its barn, and the animal removed by mistake is then
-    reported as sold, whose refusal takes its price from the guest's gold. A host with the menu open refuses daycare moves and
-    sales for that moment instead."""
     for seed in (73, 74):
         world = make_world(seed, plan=PLAN, loss=0.05, jitter=30)
         host, g1, g2 = fakes(world)
         settle(world, 4000)
-        # 1. g1's menu lists Daisy (3001) and Bruno (3002) at Hayden's; g2 takes Daisy out meanwhile, then g1 presses its
-        #    button for her. She ends where g2 put her; Bruno stays (the same animal) and nobody pays anything.
         menu = open_menu(g1)
         daisy, bruno = g1.find_animal(3001, True), g1.find_animal(3002, True)
         withdraw(g2, 3001, 13)
@@ -446,7 +396,6 @@ def test_list_changed_under_an_open_menu():
         assert places(host)[3001] == B13 and places(host)[3002] == DC, places(host)
         assert_same(world, "a take-out from a list that changed meanwhile")
         assert g1.find_animal(3002, True) is bruno, "Bruno was taken out of the daycare and made again"
-        # 2. g1's menu lists Bessie (1001) in barn 11; g2 puts her in the daycare meanwhile, then g1 presses its button for her.
         menu = open_menu(g1)
         bessie = g1.find_animal(1001)
         deposit(g2, 1001)
@@ -458,8 +407,6 @@ def test_list_changed_under_an_open_menu():
         settle(world, 10000)
         assert places(host)[1001] == DC, places(host)
         assert_same(world, "a put-in from a list that changed meanwhile")
-        # 3. g1's own move is refused while its menu is open (Ferdinand is expecting), and g1 presses the take-out its menu then
-        #    shows for him: the refusal's put-back waits, so the later move stands.
         for f in fakes(world):
             f.find_animal(1002).is_incubating = True
         menu = open_menu(g1)
@@ -475,8 +422,6 @@ def test_list_changed_under_an_open_menu():
         assert_same(world, "a refusal while the menu is open")
         for f in fakes(world):
             f.find_animal(1002).is_incubating = False
-        # 4. The host has the menu open: a guest's daycare move and a sale are refused for that moment (the host's own menu
-        #    would otherwise act on a list that changed under it); once it is closed they go through.
         menu = open_menu(host)
         g1.notes.clear()
         withdraw(g1, 3002, 11)
@@ -498,9 +443,6 @@ def test_list_changed_under_an_open_menu():
 
 
 def test_both_menus_open_refused_once():
-    """Seen in the real game on 29 Dec: the host stood in its daycare menu (choosing a barn) when the guest, whose menu was open too,
-    put a cow in. The move was refused, the put-back waited for the guest's menu, and the guest's game asked again after every
-    answer: about eight requests and eight messages a second, for as long as both menus were open."""
     world = make_world(75, guests=1, plan=PLAN, jitter=20)
     host, g1 = fakes(world)
     settle(world, 4000)
@@ -518,7 +460,7 @@ def test_both_menus_open_refused_once():
     assert_same(world, "the cow is back in its barn")
     close_menu(host, theirs)
     settle(world, 4000)
-    deposit(g1, 1001)                                    # and now it goes through
+    deposit(g1, 1001)
     settle(world, 4000)
     assert places(host)[1001] == DC, places(host)
     assert_same(world, "after both menus were closed")
@@ -527,8 +469,6 @@ def test_both_menus_open_refused_once():
 
 
 def test_records_while_undecided():
-    # The host's records keep coming while a guest's move waits (here: in a cut connection). They must not undo the move on the
-    # guest, which would then be reported back the other way once the host has said yes.
     for seed in (70, 71, 72):
         world = make_world(seed, plan=PLAN, loss=0.05, jitter=30)
         host, g1, g2 = fakes(world)
@@ -537,8 +477,8 @@ def test_records_while_undecided():
         out = withdraw(g1, 3001, 13)
         into = deposit(g1, 1002)
         settle(world, 1500)
-        host.pet_state.name = "Biscuit"                  # the world record (with the daycare) changes meanwhile
-        host.find_animal(1001).heart_points = 123        # and so does a barn record
+        host.pet_state.name = "Biscuit"
+        host.find_animal(1001).heart_points = 123
         settle(world, 4000)
         world.net.partition(0, 1, False)
         settle(world, 12000)

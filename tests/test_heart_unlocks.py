@@ -1,14 +1,3 @@
-"""Heart-gated world content is unlocked for everybody once one player has it (MistriMultiHeartUnlocks.gml), running the real GML.
-
-    python3 tests/test_heart_unlocks.py [test_name ...]
-
-MistriMultiStory.gml and MistriMultiHeartUnlocks.gml run unmodified in tests/gml_subset.py on the event layer, over the
-simulated helpers and lossy network of tests/event_sim.py, on the story stand-in of tests/story_fake.py extended with the
-parts the heart unlocks touch: requirement aliases like the game's (a flower pot that grows with one villager's heart events,
-a tree that needs 5 hearts, a glade behind an eight-heart event, a romantic last stage), a world mod that reads an eight-heart
-event, a store item, a story quest step that needs two eight-heart events, and every villager's hearts. Requirements are
-evaluated here the way the game's `requirements_pass` does it (Requirements.gml), on the very arrays the GML rewrote.
-"""
 import copy
 import sys
 
@@ -18,17 +7,17 @@ from story_fake import A, G, Fake, PRELUDE, default_save, STORY, HEART, T_GENERA
 from test_story import StoryNode, Driver, nodes, settle, wait_ready, restart, play, SECOND
 from event_sim import World
 
-# ---- the game's requirement kinds that matter here (the stand-in's first 15 are story_fake's) --------------------------------
+# The game's requirement kinds that matter here
 
 (R_HEARTS, R_PARTNER, R_BESTF, R_DATING, R_DATING_SOMEONE, R_SPOUSE, R_HAS_SPOUSE, R_HAS_FIANCE, R_HAS_BF, R_HAS_ITEM,
  R_HAS_GOLD, R_SHIPPED_TAG, R_SHIPPED_ITEM, R_DEFEATED, R_CUSTOM) = range(15, 30)
 (A_PLANT0, A_PLANT2, A_PLANT3R, A_TREE_PLANTED, A_TREE_MID, A_GLADE) = range(30, 36)
 R_SCENE_PLAYING = 36
 R_LEN = 37
-sf.R_LEN = R_LEN                       # the stand-in sizes every requirement array from this
+sf.R_LEN = R_LEN
 
 ADELINE, EILAND, JUNIPER, HAYDEN = 0, 1, 2, 4
-WM_GLADE, WM_ROOM, WM_ROOM_SCENE = 4, 5, 6       # after story_fake's four world mods
+WM_GLADE, WM_ROOM, WM_ROOM_SCENE = 4, 5, 6
 
 REQUIREMENT = G(LEN=R_LEN, Or=sf.R_OR, SeenCutscene=sf.R_SEEN, WorldFactIs=sf.R_FACT, BrokeFireSeal=sf.R_FIRE,
                 SeridiaTransformed=sf.R_SERIDIA, SaturdayMarketUnlocked=sf.R_MARKET, SuppliedItems=sf.R_SUPPLY,
@@ -38,8 +27,6 @@ REQUIREMENT = G(LEN=R_LEN, Or=sf.R_OR, SeenCutscene=sf.R_SEEN, WorldFactIs=sf.R_
                 HasBestFriend=R_HAS_BF, HasItem=R_HAS_ITEM, HasGold=R_HAS_GOLD, ShippedTag=R_SHIPPED_TAG,
                 ShippedItem=R_SHIPPED_ITEM, DefeatedMonster=R_DEFEATED, Custom=R_CUSTOM, SceneIsPlaying=R_SCENE_PLAYING)
 
-# Heart events, as the game's data has them: test_target "none", no heart_level_changes field in the data; the eight-heart
-# events of Eiland and Balor carry a romantic_choice_warning, Juniper's (here) does not, so only the name tells it is one.
 HEART_SCENES = {
     "adeline_two_hearts": dict(target=T_GENERAL, items=[("peat", 5)]),
     "adeline_six_hearts": dict(target=T_GENERAL),
@@ -48,12 +35,11 @@ HEART_SCENES = {
     "juniper_eight_hearts": dict(target=T_GENERAL),
 }
 sf.SCENES.update(HEART_SCENES)
-sf.QUEST_DEFS["tablet"] = dict(cat=STORY, tasks=3)          # "The Dragonsworn Tablet"
-sf.QUEST_DEFS["heart_q"] = dict(cat=HEART, tasks=1)         # a heart quest: never touched
+sf.QUEST_DEFS["tablet"] = dict(cat=STORY, tasks=3)
+sf.QUEST_DEFS["heart_q"] = dict(cat=HEART, tasks=1)
 
 
 def r(**kw):
-    """req(seen=[...], hearts=[[npc, n]], ...) with names for the fields used here."""
     names = {"seen": sf.R_SEEN, "fact": sf.R_FACT, "hearts": R_HEARTS, "partner": R_PARTNER, "dating_someone": R_DATING_SOMEONE,
              "item": R_HAS_ITEM, "tree_planted": A_TREE_PLANTED, "glade": A_GLADE, "or_": sf.R_OR, "playing": R_SCENE_PLAYING,
              "active": sf.R_QACTIVE}
@@ -72,11 +58,10 @@ class HeartFake(Fake):
             npc["heart_level"] = lambda i=i: self.hearts.get(i, 0)
 
     def quest_struct(self, name):
-        # The game parses its quests once; the GML rewrites the parsed task requirements in place.
         if name not in self.qcache:
             q = super().quest_struct(name)
             if name == "tablet":
-                q.tasks["get"](0).requirements[R_HEARTS] = A([A([JUNIPER, 2])])     # with an item: the quest code takes it
+                q.tasks["get"](0).requirements[R_HEARTS] = A([A([JUNIPER, 2])])
                 q.tasks["get"](0).requirements[R_HAS_ITEM] = A([A(["tablet_rubbing", 1])])
                 q.tasks["get"](1).requirements[sf.R_SEEN] = A(["eiland_eight_hearts", "juniper_eight_hearts"])
             if name == "heart_q":
@@ -100,9 +85,8 @@ class HeartFake(Fake):
         aliases[A_GLADE] = r(seen=["eiland_eight_hearts"])
         self.aliases = aliases
         mods = out["WORLD_MODS"]
-        mods.append(G(requirements=r(glade=True)))                            # the Dragonsworn Glade
-        mods.append(G(requirements=r(seen=["juniper_eight_hearts"])))         # a room that changes after an eight-heart event
-        # ... and its look while the event plays or the heart quest that leads to it is active (Balor's room, world_mod.toml:258)
+        mods.append(G(requirements=r(glade=True)))
+        mods.append(G(requirements=r(seen=["juniper_eight_hearts"])))
         mods.append(G(requirements=r(or_=[r(playing="juniper_eight_hearts"), r(active=["heart_q"])])))
         self.mods = mods
         self.stores = A([G(categories=A([G(
@@ -118,7 +102,6 @@ class HeartFake(Fake):
         })
         return out
 
-    # -- the game's requirements_pass (Requirements.gml), on the arrays the GML rewrote --------------------------------
     def status(self, npc):
         return self.facts.get(sf.NAMES[npc] + "_status")
 
@@ -164,7 +147,6 @@ class HeartFake(Fake):
         return sorted(e.item for e in entries if self.passes(e.requirements))
 
     def unlocks(self):
-        """What a player sees of the shared world: the pot, the tree, the glade, the room, the shop, the quest step."""
         return {"pot": [a for a in (A_PLANT0, A_PLANT2, A_PLANT3R) if self.passes(a)],
                 "tree": [a for a in (A_TREE_PLANTED, A_TREE_MID) if self.passes(a)],
                 "glade": self.passes(self.mods[WM_GLADE].requirements), "room": self.passes(self.mods[WM_ROOM].requirements),
@@ -200,7 +182,6 @@ def restart_node(world, slot):
 
 
 def watch(world, slot, scene, hearts=None):
-    """A player reaches the hearts and watches the heart event (the game's own scene clean-up, in that player's game only)."""
     f = world.games[slot].node.fake
     if hearts:
         f.hearts[hearts[0]] = max(f.hearts.get(hearts[0], 0), hearts[1])
@@ -208,7 +189,6 @@ def watch(world, slot, scene, hearts=None):
 
 
 def plain(v):
-    """GML arrays compare by identity: a plain copy for comparisons."""
     return [plain(x) for x in v] if isinstance(v, list) else v
 
 
@@ -229,7 +209,7 @@ def assert_clean(world):
         assert hu["error"] == "", (game.slot, hu)
 
 
-# ---- tests ---------------------------------------------------------------------------------------------------------------------
+# Tests
 
 def test_guest_unlocks_for_everyone():
     world = make_world(301, loss=0.05, jitter=30)
@@ -245,26 +225,22 @@ def test_guest_unlocks_for_everyone():
             "shop": ["hayden_cheese", "wildberry_pie"], "tablet": False}
     for n in (host, g1, g2):
         assert n.fake.unlocks() == want, (n.slot, n.fake.unlocks())
-    # Nobody else watched anything and nobody else's friendship moved.
     assert own_history(g1) == ["adeline_two_hearts", "hayden_four_hearts"]
     assert own_history(host) == [] and own_history(g2) == []
     assert host.fake.hearts == {} and g2.fake.hearts == {} and g1.fake.hearts == {ADELINE: 2, HAYDEN: 5}
     assert "cutscene_seen_adeline_two_hearts" not in host.fake.facts and "cutscene_seen_adeline_two_hearts" not in g2.fake.facts
     assert host.fake.items == {} and g2.fake.items == {}, "the heart event's items stay with the player who watched it"
     assert host.fake.views == {} and g2.fake.views == {}
-    # The season's stock still needs its other, non-heart scene; the world scene it reads is shared as before.
     play(world, 2, "narrows_secret", 1)
     settle(world, 5000)
     for n in (host, g1, g2):
         assert "summer_tea" in n.fake.stock(), n.slot
-    # Hearts the guest reaches later (no new event) open the tree's middle stage for a host that had not the hearts either.
     assert host.fake.passes(A_TREE_MID) and not host.fake.passes(r(hearts=[A([HAYDEN, 5])]))
     assert_clean(world)
     print("PASS: a guest's heart events and hearts unlock the pot, the tree, the shop item for everybody; nobody else's hearts or history change")
 
 
 def test_nested_or_groups():
-    """A heart requirement inside an "or" group (also a nested one) is shared like a plain one."""
     world = make_world(63, guests=1)
     host = nodes(world)[0]
     fake = host.fake
@@ -280,14 +256,12 @@ def test_nested_or_groups():
     assert fake.passes(req), "another player's hearts unlock the nested branch"
     once = gml.to_json(req)
     assert rewrite(req) is False and gml.to_json(req) == once, "a second session rewrites nothing"
-    # A top-level heart part beside an "or" group: both are rewritten, once.
     both = r(hearts=[A([HAYDEN, 6])], or_=[r(seen=["adeline_two_hearts"]), r(seen=["narrows_secret"])])
     assert rewrite(both) is True
     fake.facts.update({"mm_hl_hayden_6": True, "mm_hs_adeline_two_hearts": True})
     assert fake.passes(both)
     once = gml.to_json(both)
     assert rewrite(both) is False and gml.to_json(both) == once
-    # A requirement that also asks about romance stays as the game wrote it, its groups included.
     personal = r(dating_someone=True, or_=[r(hearts=[A([HAYDEN, 7])])])
     once = gml.to_json(personal)
     assert rewrite(personal) is False and gml.to_json(personal) == once
@@ -308,11 +282,9 @@ def test_romance_stays_personal():
         assert n.fake.unlocks()["pot"] == [A_PLANT0, A_PLANT2], "the others see the stages a heart event opens, not the romantic one"
         assert "bath_soap" not in n.fake.stock(), "an item that also needs a romance stays with that player's own state"
     assert "bath_soap" in g1.fake.stock()
-    # The romance gate itself was not rewritten.
     assert plain(g1.fake.aliases[A_PLANT3R][R_PARTNER]) == [ADELINE] and g1.fake.aliases[A_PLANT3R][sf.R_OR] is None
     soap = host.fake.stores[0].categories[0].constant_stock[1].requirements
     assert soap[sf.R_OR] is None and plain(soap[sf.R_SEEN]) == ["adeline_two_hearts"]
-    # A quest step whose requirement the quest code consumes (an item) is left alone; heart quests are never touched.
     t0 = host.fake.quest_struct("tablet").tasks["get"](0).requirements
     assert t0[sf.R_OR] is None and plain(t0[R_HEARTS]) == [[JUNIPER, 2]]
     hq = host.fake.quest_struct("heart_q").tasks["get"](0).requirements
@@ -327,13 +299,11 @@ def test_eight_hearts_world_but_never_history():
     wait_ready(world)
     settle(world, 2000)
     host, g1, g2 = nodes(world)
-    # Both eight-heart events are read by world gates (the glade, a room). Juniper's has no romance warning: only its name says
-    # it is a heart event, and it must not become a world scene that other players are made to have seen.
     for n in (host, g1, g2):
         assert n.call("mistrimulti_story_heart_scene", "juniper_eight_hearts") is True
         assert n.call("__mistrimulti_story_scene_world", n.rt["story"], "juniper_eight_hearts") is False
         assert n.call("__mistrimulti_story_scene_world", n.rt["story"], "eiland_eight_hearts") is False
-    host.fake.quest_start("heart_q")             # the host is on the heart quest that leads to Juniper's event
+    host.fake.quest_start("heart_q")
     assert host.fake.unlocks()["room_scene"] and not g1.fake.unlocks()["room_scene"]
     watch(world, 1, "eiland_eight_hearts", (EILAND, 8))
     settle(world, 3000)
@@ -343,11 +313,9 @@ def test_eight_hearts_world_but_never_history():
     for n in (host, g1, g2):
         u = n.fake.unlocks()
         assert u["glade"] and u["tablet"], "the story step needs two eight-heart events: one player saw one, another the other"
-    # The room's "after the event" look is shared, except for a player whose own quest towards the event is still on: that player
-    # keeps the "before" look, never both at once (the two replace the same layers).
     assert g1.fake.unlocks()["room"] and g2.fake.unlocks()["room"] and not g1.fake.unlocks()["room_scene"]
     assert host.fake.unlocks()["room_scene"] and not host.fake.unlocks()["room"], host.fake.unlocks()
-    host.fake.hand_in("heart_q")                 # the host's quest is over (the game ends it with the event)
+    host.fake.hand_in("heart_q")
     assert host.fake.unlocks()["room"] and not host.fake.unlocks()["room_scene"]
     assert own_history(host) == [] and own_history(g1) == ["eiland_eight_hearts"] and own_history(g2) == ["juniper_eight_hearts"]
     for n in (host, g1, g2):
@@ -364,7 +332,7 @@ def test_late_joiner():
     host, g1, g2, g3 = nodes(world)
     watch(world, 1, "adeline_two_hearts", (ADELINE, 2))
     watch(world, 0, "eiland_eight_hearts", (EILAND, 8))
-    g2.fake.hearts[HAYDEN] = 5                  # hearts alone, no event
+    g2.fake.hearts[HAYDEN] = 5
     settle(world, 6000)
     assert g3.fake.unlocks() == NOTHING
     world.net.partition(0, 3, False)
@@ -401,16 +369,14 @@ def test_host_restart():
     world = make_world(320, saves=saves, loss=0.05, jitter=30)
     wait_ready(world)
     host, g1, g2 = nodes(world)
-    saves[0] = host.fake.export(host.counters())                # the host saves before anything happened
+    saves[0] = host.fake.export(host.counters())
     watch(world, 1, "adeline_two_hearts", (ADELINE, 2))
     settle(world, 5000)
     assert host.fake.unlocks()["pot"] == [A_PLANT0]
-    # The host restarts from the older save: the guest who has the heart event tells the new host again.
     restart_node(world, 0)
     settle(world, 15000)
     host = nodes(world)[0]
     assert host.fake.unlocks()["pot"] == [A_PLANT0] and own_history(host) == []
-    # The host saves now and restarts with every guest away: its own save keeps the unlock.
     saves[0] = host.fake.export(host.counters())
     assert "mm_hs_adeline_two_hearts" in saves[0]["facts"]
     world.net.partition(0, 1)
@@ -427,7 +393,6 @@ def test_host_restart():
 def test_offline_and_idempotent():
     world = make_world(330, guests=1)
     host, g1 = nodes(world)
-    # Before any pass (and in a game where nobody else plays) the game's own test is untouched.
     assert not host.fake.passes(A_PLANT0)
     host.fake.history.append("adeline_two_hearts")
     assert host.fake.passes(A_PLANT0)
@@ -443,7 +408,6 @@ def test_offline_and_idempotent():
     assert after["rewritten"] == before["rewritten"] and sorted(after["facts"]) == facts, "a second pass changes nothing"
     assert facts == sorted(["mm_hs_adeline_two_hearts", "mm_hs_adeline_six_hearts", "mm_hs_hayden_four_hearts",
                             "mm_hl_hayden_5", "mm_hs_eiland_eight_hearts", "mm_hs_juniper_eight_hearts"]), facts
-    # Leaving the world and coming back (a new story session) rebuilds the story's data; the facts are still world facts.
     host.call("__mistrimulti_story_reset", host.rt["story"])
     host.rt["story"]["data_ok"] = False
     host.call("__mistrimulti_story_data", host.rt["story"])
@@ -462,7 +426,6 @@ def test_hostile_claims():
            "f": ["mm_hs_nobody_hearts", "mm_hl_adeline_99", "adeline_status", "mm_hs_adeline_two_hearts"], "k": {}}
     out = host.call("mistrimulti_story_merge", gml.GStruct(copy.deepcopy(dict(st))), bad, True, 20)
     assert list(out["sc"]) == [] and list(out["f"]) == ["mm_hs_adeline_two_hearts"], out
-    # The same claim from a guest's game, over the network: the host takes the one known fact and tells everybody.
     assert g1.call("mistrimulti_event_request", "story_claim", bad) is not None
     settle(world, 4000)
     assert sorted(st["f"]) == ["mm_hs_adeline_two_hearts"], dict(st["f"])

@@ -1,11 +1,3 @@
-"""Mutation check for MistriMultiMuseum.gml: each mutation must make at least one museum test fail.
-
-    python3 tests/mutate_museum.py
-
-Breaks one rule of the GML at a time (a guest donating locally, taking the item twice or before the host agrees, paying a
-reward to the wrong player or twice, accepting what the museum already has, not sending the collection, ...), runs the tests
-that should notice, and restores the file. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys

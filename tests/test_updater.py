@@ -1,14 +1,3 @@
-"""Runs the assembly manager/updater (under Wine on Linux) against a local HTTP server.
-
-  python3 tests/test_updater.py build/MistriMulti.exe [build/fakegame.exe]
-
-Covers: update check, verified download + install of the mod AND of the tool programs (launcher, helper, probe, the
-manager itself), self-update with the running exe, rollback when a replacement fails, version comparison (a newer
-installed version is not an update), hostile lists and downloads, the production URLs, "Open MOMI", Save Solo.
-Needs wine64 and xvfb-run on Linux. On Windows it runs the exe directly. The exe under test is always run from a COPY
-in a temporary folder, because the manager installs tools next to itself; on Windows that folder is always the fixed
-C:\\mmtest\\lchtest\\bin, with the programs binding 127.0.0.1 only (tests/native_sandbox.py).
-"""
 import hashlib
 import http.server
 import os
@@ -30,7 +19,6 @@ fake = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else exe.parent / "fakeg
 on_windows = os.name == "nt"
 WINE = "/usr/lib/wine/wine64"
 PREFIX = os.environ.get("WINEPREFIX", "/tmp/wp")
-# Wine refuses to create a prefix directly in a /tmp it does not own (GitHub runners): create the folder first.
 if not on_windows:
     os.makedirs(PREFIX, exist_ok=True)
 EXE_BYTES = exe.read_bytes()
@@ -42,7 +30,6 @@ def wpath(p):
 
 
 def run_checked(cmd, **kw):
-    """subprocess.run that shows the program's own output when it fails (a bare exit status says nothing on CI)."""
     res = subprocess.run(cmd, capture_output=True, **kw)
     if res.returncode != 0:
         raise AssertionError(f"{cmd} exited with {res.returncode}\nstdout: {res.stdout.decode(errors='replace')[-2000:]}"
@@ -55,7 +42,6 @@ def sha(data):
 
 
 class Env:
-    """One sandbox: a web site, a game folder, a folder holding the manager and the tools."""
 
     def __init__(self, installed="0.1.0"):
         self.tmp = native_sandbox.fresh() if on_windows else Path(tempfile.mkdtemp(prefix="updtest-"))
@@ -98,7 +84,7 @@ class Env:
                         self.wfile.write(b"A" * special[1])
                     except OSError:
                         pass
-                elif kind == "trunc":       # promises `declared` bytes, sends fewer, closes
+                elif kind == "trunc":
                     self.send_response(200)
                     self.send_header("Content-Length", str(special[1]))
                     self.end_headers()
@@ -117,11 +103,9 @@ class Env:
         self.bins = {}
 
     def set_installed(self, version):
-        # bytes, not text: on Windows write_text would store CRLF, and the copy would no longer match the published file
         (self.game / "mods" / "mistrimulti" / "manifest.toml").write_bytes(f'name = "MistriaMulti"\nversion = "{version}"\n'.encode())
 
     def publish(self, version="0.2.0", mod=None, bins=None, footer=True, extra=(), raw=None):
-        """Writes the site files and latest.txt. `raw` replaces the whole list text."""
         mod = self.mod if mod is None else mod
         bins = self.bins if bins is None else bins
         lines = [f"version {version}"]
@@ -193,7 +177,6 @@ def test_basic_flow():
         text = e.run("cu")
         check("update: nothing to do when current", "already up to date" in text, text)
 
-        # tamper with one hosted file: nothing may be installed
         e.put("mod/mistrimulti/gml/B.gml", b"evil")
         (e.game / "mods/mistrimulti/gml/B.gml").write_bytes(b"old B")
         e.set_installed("0.1.0")
@@ -208,7 +191,7 @@ def test_basic_flow():
         check("save solo: backup written to Documents", "Saved 1 file" in out and len(backups) == 1
               and (backups[0] / "game-1-autosave.sav").read_bytes() == b"solo world", out)
 
-        la = local_appdata()          # Wine sets LOCALAPPDATA itself, so use the prefix's own folder
+        la = local_appdata()
         rels = ("mod_data/mistrimulti/logs/mistrimulti.log", "multiplayer/mod_data/mistrimulti/logs/mistrimulti.log",
                 "mod_data/mistrimulti/launcher.log")
         for rel, data in (("mod_data/mistrimulti/logs/mistrimulti.log", b"solo log"),
@@ -266,14 +249,13 @@ def test_versions():
 
 def tools_env(installed="0.2.0"):
     e = Env(installed=installed)
-    # an installed copy of the current mod (so only the tools differ)
     for rel, data in e.mod.items():
         p = e.game / rel.replace("mod/", "mods/", 1)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
     e.set_installed(installed)
     e.bins = {
-        "MistriMulti.exe": EXE_BYTES + b"\0" * 2048,        # a valid, different build of the manager
+        "MistriMulti.exe": EXE_BYTES + b"\0" * 2048,
         "MistriMultiLauncher.exe": b"MZ new launcher " * 100,
         "mistrimulti-helper.exe": b"MZ new helper " * 100,
         "mistrimulti-steam-id.exe": b"MZ new probe " * 100,
@@ -298,14 +280,12 @@ def test_tools_and_self_update():
         check("tools: previous launcher not left behind", not (e.tools / "MistriMultiLauncher.exe.old").exists())
         check("tools: nothing staged", not e.leftovers(), e.leftovers())
         check("self-update: running exe kept as .old", (e.tools / "MistriMulti.exe.old").read_bytes() == EXE_BYTES)
-        text = e.run("c")          # the old process is gone; this is the NEW exe
+        text = e.run("c")
         check("self-update: new exe runs and sees everything current", "up to date" in text and "Tools:           up to date" in text, text)
         check("self-update: .old removed at next start", not (e.tools / "MistriMulti.exe.old").exists())
-        # a second update changes nothing
         before = e.snapshot()
         text = e.run("cu")
         check("tools: second update is a no-op", "already up to date" in text and e.snapshot() == before, text)
-        # one tool changes upstream; only that one is downloaded
         e.bins["mistrimulti-helper.exe"] = b"MZ newer helper " * 100
         e.publish()
         e.requests.clear()
@@ -343,7 +323,7 @@ def test_startup_cleanup():
 
 
 def test_failure_paths():
-    # --- stage failure: the .new path is blocked (a folder) -> nothing changes
+    # Stage failure
     e = tools_env()
     try:
         e.publish()
@@ -354,7 +334,7 @@ def test_failure_paths():
         check("failure: stage failure leaves everything as it was", e.snapshot() == before)
     finally:
         e.close()
-    # --- swap failure after the manager itself and the launcher were replaced: everything is put back
+    # Swap failure after the manager itself and the
     e = tools_env()
     try:
         e.publish()
@@ -371,7 +351,7 @@ def test_failure_paths():
         check("rollback: the manager still works afterwards", "update available" in text or "newer version" in text, text)
     finally:
         e.close()
-    # --- swap failure on a mod file: manifest.toml (installed last) must still show the old version
+    # Swap failure on a mod file
     e = tools_env(installed="0.1.0")
     try:
         e.mod["mod/mistrimulti/gml/A.gml"] = b"function a() { return 3; }\n"
@@ -393,7 +373,7 @@ def test_hostile_downloads():
     e = tools_env()
     try:
         good = dict(e.bins)
-        (e.game / "mods/mistrimulti/gml/A.gml").write_bytes(b"old A")      # the mod file differs, so it is downloaded too
+        (e.game / "mods/mistrimulti/gml/A.gml").write_bytes(b"old A")
         e.publish()
         base = e.snapshot()
 
@@ -408,13 +388,11 @@ def test_hostile_downloads():
         attempt("wrong content for a tool", lambda: e.put("bin/mistrimulti-helper.exe", b"evil"), "checksum")
         attempt("wrong content for the manager itself", lambda: e.put("bin/MistriMulti.exe", EXE_BYTES + b"1"), "checksum")
         attempt("wrong content for a mod file (after tools were staged)", lambda: e.put("mod/mistrimulti/gml/A.gml", b"evil"), "checksum")
-        # a file whose hash is right but that is served truncated
         data = good["MistriMultiLauncher.exe"]
         attempt("truncated download", lambda: e.specials.update({"/p/bin/MistriMultiLauncher.exe": ("trunc", len(data), data[: len(data) // 2])}), "Nothing was changed")
         attempt("huge download (2 MB)", lambda: e.specials.update({"/p/bin/mistrimulti-steam-id.exe": ("big", 2 * 1024 * 1024)}), "Nothing was changed")
         attempt("huge download of exactly the limit + 1", lambda: e.specials.update({"/p/bin/mistrimulti-steam-id.exe": ("big", 1048577)}), "Nothing was changed")
         attempt("missing file (404)", lambda: e.specials.update({"/p/bin/mistrimulti-helper.exe": ("status", 404)}), "Nothing was changed")
-        # empty file whose hash is that of an empty file would be legal; an empty body for another hash is not
         attempt("empty body", lambda: e.put("bin/mistrimulti-helper.exe", b""), "checksum")
     finally:
         e.close()
@@ -423,7 +401,6 @@ def test_hostile_downloads():
 def hostile_list_cases():
     h = "a" * 64
     mf = f"{'b' * 64} mod/mistrimulti/manifest.toml"
-    # each entry: a complete list text that must be rejected as a whole
     def lst(*lines, version="0.2.0", footer=True, with_manifest=True):
         body = ([f"version {version}"] if version is not None else []) + ([mf] if with_manifest else []) + list(lines)
         n = len(lines) + (1 if with_manifest else 0)
@@ -506,11 +483,9 @@ def test_hostile_lists():
             check(f"list: {label} is rejected", "not valid" in out, out)
             if e.snapshot() != before or e.leftovers() or e.requests != ["/p/release/latest.txt"]:
                 raise AssertionError(f"list: {label}: changed something or downloaded files: {e.requests}")
-        # a list far bigger than the limit is not read at all
         e.publish(raw="version 0.2.0\n" + "#" + "x" * 40000 + "\nend 0\n")
         out = e.run("c")
         check("list: oversized list rejected", "not valid" in out, out)
-        # a good list with comments, blank lines and CRLF is accepted
         e.bins = {}
         e.publish(raw="# comment\r\n\r\nversion 0.2.0\r\n" + "".join(f"{sha(d)} {r}\r\n" for r, d in e.mod.items()) + "end 3\r\n")
         for rel, data in e.mod.items():
@@ -570,7 +545,6 @@ def test_momi():
         check("momi: MOMI is opened with instructions", "MOMI was opened" in text and "click Install" in text, text)
         ran = (momi / "ran.txt").read_bytes().decode("utf-16-le") if (momi / "ran.txt").exists() else None
         check("momi: MOMI is started without any arguments", ran is not None and ran.strip().strip('"').endswith("ModsOfMistriaInstaller.exe"), ran)
-        # the remembered choice
         (momi / "ran.txt").unlink()
         cfg_dir.mkdir(parents=True, exist_ok=True)
         cfg.write_bytes(wpath(momi / "ModsOfMistriaInstaller.exe").encode("utf-16-le") + "\r\n".encode("utf-16-le"))
@@ -615,7 +589,6 @@ def wait_for(path, seconds=10):
 
 
 def test_one_button():
-    """'Update MistriMulti': check + update + the MOMI step (command-line installer only with consent)."""
     if not fake.exists():
         print("skip: one button (build/fakegame.exe not built)")
         return
@@ -630,50 +603,40 @@ def test_one_button():
             shutil.copy(fake, f)
         ran = e.game / "ran.txt"
         e.publish()
-        # 1. nothing chosen: updated, and the plain instruction is shown
         text = e.run("a")
         check("one button: updated without MOMI chosen", "Updated to 0.2.0" in text and "press Open MOMI" in text
               and 'version = "0.2.0"' in installed_version(e) and not ran.exists(), text)
-        # 2. already current: nothing to do and MOMI is not run
         text = e.run("a", {"MISTRIMULTI_MOMI_CLI_EXE": wpath(cli), "MISTRIMULTI_MOMI_CONSENT": "yes"})
         check("one button: up to date runs nothing", "up to date" in text and not ran.exists(), text)
-        # 3. CLI chosen but no consent: not run, and the instruction says what to do
         e.set_installed("0.1.0")
         text = e.run("a", {"MISTRIMULTI_MOMI_CLI_EXE": wpath(cli)})
         check("one button: no consent, the installer is not run", "was not run" in text and "click Install" in text and not ran.exists(), text)
         check("one button: files were still updated", 'version = "0.2.0"' in installed_version(e))
-        # 4. consent given: run in the game folder with EXIT_ON_COMPLETE=true (the fake exits 0 only then), no arguments
         e.set_installed("0.1.0")
         text = e.run("a", {"MISTRIMULTI_MOMI_CLI_EXE": wpath(cli), "MISTRIMULTI_MOMI_CONSENT": "yes"})
         check("one button: consent runs the installer, exit code 0", "installer finished (exit code 0)" in text and ran.exists(), text)
         line = ran.read_bytes().decode("utf-16-le").strip()
         check("one button: started with no arguments", line.strip('"').endswith("ModsOfMistriaInstaller-cli.exe"), line)
         ran.unlink()
-        # 5. the installer fails: plain words with the exit code, MOMI window is the fallback text
         e.set_installed("0.1.0")
         text = e.run("a", {"MISTRIMULTI_MOMI_CLI_EXE": wpath(momi / "ModsOfMistriaInstaller-cli-fail.exe"), "MISTRIMULTI_MOMI_CONSENT": "yes"})
         check("one button: failing installer reported with its exit code", "exit code 5" in text and "click Install" in text, text)
         ran.unlink(missing_ok=True)
-        # 6. a program without '-cli' in its name is never run as the installer
         e.set_installed("0.1.0")
         text = e.run("a", {"MISTRIMULTI_MOMI_CLI_EXE": wpath(momi / "NotACommandLine.exe"), "MISTRIMULTI_MOMI_CONSENT": "yes"})
         check("one button: a program that is not a -cli build is not run", not ran.exists(), text)
-        # 7. CLI declined, MOMI window chosen: the window is opened
         e.set_installed("0.1.0")
         text = e.run("a", {"MISTRIMULTI_MOMI_CLI_EXE": wpath(cli), "MISTRIMULTI_MOMI_EXE": wpath(gui)})
         check("one button: declined CLI falls back to opening MOMI", "MOMI was opened" in text and "Updated to 0.2.0" in text, text)
         wait_for(momi / "ran.txt")
         check("one button: the fallback ran the window program, not the CLI", (momi / "ran.txt").exists() and not ran.exists())
         (momi / "ran.txt").unlink(missing_ok=True)
-        # 8. only programs changed: MOMI has nothing to do
         e.bins = {"mistrimulti-helper.exe": b"MZ new helper " * 50}
         e.publish()
         text = e.run("a", {"MISTRIMULTI_MOMI_CLI_EXE": wpath(cli), "MISTRIMULTI_MOMI_CONSENT": "yes"})
         check("one button: program-only update does not run MOMI", "Updated to 0.2.0" in text and not ran.exists(), text)
-        # 9. the Open MOMI button never runs a -cli program
         text = e.run("m", {"MISTRIMULTI_MOMI_EXE": wpath(cli)})
         check("one button: Open MOMI never runs the -cli program", not ran.exists() and "command-line" in text, text)
-        # 10. the saved -cli choice (momi-cli.cfg) is found
         e.set_installed("0.1.0")
         e.bins = {}
         e.publish()
@@ -682,7 +645,6 @@ def test_one_button():
         text = e.run("a", {"MISTRIMULTI_MOMI_CONSENT": "yes"})
         check("one button: the remembered CLI path is used", "installer finished" in text and ran.exists(), text)
         ran.unlink(missing_ok=True)
-        # 11. offline: said plainly, nothing run
         e.set_installed("0.1.0")
         e.server.shutdown()
         e.server.server_close()
@@ -721,7 +683,6 @@ def test_daily_check():
         (moddir / "update.json").write_text(json.dumps({"v": 1, "latest": "0.1.0", "checked": int(time.time()) + 5 * 86400}))
         daily_run(e, moddir)
         check("daily: a 'checked' time in the future is ignored", json.loads((moddir / "update.json").read_text())["latest"] == "0.5.0")
-        # opt-out
         (moddir / "update.json").unlink()
         (moddir / "update.cfg").write_text("# no checks please\ncheck=off\n")
         n = len(e.requests)
@@ -730,7 +691,6 @@ def test_daily_check():
         (moddir / "update.cfg").write_text("check=on\n")
         daily_run(e, moddir)
         check("daily: any other line keeps the check on", (moddir / "update.json").exists())
-        # failures are silent and write nothing
         (moddir / "update.json").unlink()
         for label, tweak in (("404", lambda: e.specials.update({"/p/release/latest.txt": ("status", 404)})),
                              ("invalid list", lambda: e.publish(raw="version 0.5.0\n")),
@@ -740,12 +700,10 @@ def test_daily_check():
             tweak()
             daily_run(e, moddir)
             check(f"daily: {label} writes nothing", not (moddir / "update.json").exists())
-        # nothing listens: quick and silent
         e.specials.clear()
         e.publish(version="0.5.0")
         took = daily_run(e, moddir, port=1)
         check("daily: a refused connection ends quickly without a file", took < 30 and not (moddir / "update.json").exists(), took)
-        # a damaged update.json is replaced
         (moddir / "update.json").write_bytes(b"\x00\x01garbage")
         daily_run(e, moddir)
         check("daily: a damaged file is replaced", json.loads((moddir / "update.json").read_text())["latest"] == "0.5.0")
@@ -754,7 +712,6 @@ def test_daily_check():
 
 
 def update_run(e, port=None, game=None, extra_env=None, name="result.txt"):
-    """MistriMulti.exe --update <file>: returns (exit code, the result file as a dict)."""
     out = e.tmp / name
     out.unlink(missing_ok=True)
     cmd = [str(e.exe)] if on_windows else ["xvfb-run", "-a", WINE, str(e.exe)]
@@ -771,7 +728,6 @@ def update_run(e, port=None, game=None, extra_env=None, name="result.txt"):
 
 
 def test_result_update():
-    """MistriMulti.exe --update <file>: the non-interactive update the in-game button calls (format: docs/RELEASES.md)."""
     if not fake.exists():
         print("skip: --update result file (build/fakegame.exe not built)")
         return
@@ -785,47 +741,38 @@ def test_result_update():
         ran = e.game / "ran.txt"
         e.mod["mod/mistrimulti/gml/A.gml"] = b"function a() { return 5; }\n"
         e.publish()
-        # 1. nothing allowed: files updated, MOMI not run, the marker is left
         code, r = update_run(e)
         check("result: mod and programs updated, MOMI needed", code == 0 and r.get("state") == "needs_momi" and r.get("version") == "0.2.0"
               and r.get("error") == "0" and "Install in MOMI" in r.get("message", "") and 'version = "0.2.0"' in installed_version(e), (code, r))
         check("result: the marker is left", (cfg_dir / "momi-pending").exists())
         check("result: nothing staged, programs installed", not e.leftovers() and (e.tools / "mistrimulti-helper.exe").read_bytes() == e.bins["mistrimulti-helper.exe"])
-        # 2. a second run: nothing new, but the MOMI step is still pending
         code, r = update_run(e)
         check("result: still pending is reported again", code == 0 and r.get("state") == "needs_momi", (code, r))
-        # 3. the CLI is configured but there is no standing permission: not run, whatever the environment says
         env = {"MISTRIMULTI_MOMI_CLI_EXE": wpath(cli), "MISTRIMULTI_MOMI_CONSENT": "yes"}
         code, r = update_run(e, extra_env=env)
         check("result: a configured CLI without standing permission is not run", r.get("state") == "needs_momi" and not ran.exists(), (code, r))
-        # 4. standing permission (momi-cli.auto): run, exit 0 -> done, marker cleared
         cfg_dir.mkdir(parents=True, exist_ok=True)
         (cfg_dir / "momi-cli.auto").write_bytes(b"y\0")
         code, r = update_run(e, extra_env=env)
         check("result: with standing permission MOMI's installer runs and the state is done", code == 0 and r.get("state") == "done"
               and "MOMI installed" in r.get("message", "") and ran.exists() and not (cfg_dir / "momi-pending").exists(), (code, r))
         ran.unlink()
-        # 5. MISTRIMULTI_NO_MOMI keeps it from running (the game is open)
         e.set_installed("0.1.0")
         code, r = update_run(e, extra_env=dict(env, MISTRIMULTI_NO_MOMI="1"))
         check("result: MISTRIMULTI_NO_MOMI never runs MOMI", r.get("state") == "needs_momi" and not ran.exists(), (code, r))
-        # 6. the installer fails: needs_momi with error 30
         e.set_installed("0.1.0")
         bad = momi / "ModsOfMistriaInstaller-cli-fail.exe"
         shutil.copy(fake, bad)
         code, r = update_run(e, extra_env={"MISTRIMULTI_MOMI_CLI_EXE": wpath(bad)})
         check("result: a failing installer is needs_momi / error 30", code == 0 and r.get("state") == "needs_momi" and r.get("error") == "30", (code, r))
         ran.unlink(missing_ok=True)
-        # 7. up to date, nothing pending
         (cfg_dir / "momi-pending").unlink(missing_ok=True)
         code, r = update_run(e)
         check("result: up to date is done", code == 0 and r.get("state") == "done" and "up to date" in r.get("message", ""), (code, r))
-        # 8. only a program changed: done, no marker
         e.bins["mistrimulti-helper.exe"] = b"MZ another helper " * 50
         e.publish()
         code, r = update_run(e)
         check("result: programs only is done", code == 0 and r.get("state") == "done" and not (cfg_dir / "momi-pending").exists(), (code, r))
-        # 9. failures
         code, r = update_run(e, port=1)
         check("result: no network is failed / 20", code == 20 and r.get("state") == "failed" and r.get("error") == "20", (code, r))
         e.publish(raw="version 0.2.0\n")

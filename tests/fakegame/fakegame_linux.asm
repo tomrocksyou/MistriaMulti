@@ -1,4 +1,4 @@
-; Test stand-in for the Linux game
+; fakegame linux
 
 bits 64
 default rel

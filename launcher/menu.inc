@@ -1,4 +1,4 @@
-; In-game menu supervisor of the Windows launcher
+; menu
 
 ST_IDLE equ 0
 ST_HOSTING equ 1
@@ -253,7 +253,7 @@ FN sv_status_write
     add r12, rax
     lea rax, [sv_json]
     sub r12, rax
-    lea rcx, [sv_path1]     ; not p1 / p2: this also runs inside a world download (wf_tick), which keeps its folder in p1
+    lea rcx, [sv_path1]
     lea rdx, [f_cat]
     lea r8, [mod_dir]
     lea r9, [n_menutmp]
@@ -637,13 +637,13 @@ FN sv_join
     lea rdx, [a_room]
     mov r8d, 8
     call ascii_to_wide
-    mov edx, [sv_prev_slot]     ; keep the slot of the last try: the host replaces this install's own old session in it at
-    test edx, edx               ; once, but refuses the same install in a second slot until the old one expires (10 s)
+    mov edx, [sv_prev_slot]
+    test edx, edx
     jz .pick
     cmp dword [sv_slot_busy], 0
     je .slot
 .pick:
-    lea rcx, [sv_tmp]           ; first join, or the last slot belongs to another player (23): another one
+    lea rcx, [sv_tmp]
     call guid_hex
     movzx eax, byte [guid]
     xor edx, edx
@@ -772,7 +772,7 @@ FN sv_join_step
     call sv_json_num
     test eax, eax
     jle .wait
-    cmp eax, 3                  ; busy: another player holds the slot, the next join picks another
+    cmp eax, 3
     jne .rejected
     mov dword [sv_slot_busy], 1
 .rejected:

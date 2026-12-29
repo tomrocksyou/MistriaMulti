@@ -1,13 +1,3 @@
-"""Mutation check for per-player romance (MistriMultiProgress.gml registry, MistriMultiStory.gml housing and scene filter):
-each mutation must make at least one test of tests/test_romance.py fail.
-
-    python3 tests/mutate_romance.py
-
-Breaks one rule at a time (the old one-partner rule coming back, a record downgraded, a guard that locks prompts, a spouse
-housed twice or sent away, the host's romance scenes inherited, an existing guest's inherited romance steps kept or a
-watched one taken, the host's own character touched, ...), runs the tests that should notice, and restores the file.
-Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys

@@ -1,12 +1,3 @@
-"""Mutation check for the daycare part of MistriMultiRanch.gml: each mutation must make at least one daycare test fail.
-
-    python3 tests/mutate_daycare.py
-
-Breaks one rule of the daycare sharing at a time (no size check, no undo on a refusal, the undecided move overwritten, records
-applied under an open daycare menu, ...),
-runs the tests of tests/test_daycare.py that should notice, and restores the file. Exit status 1 if a mutation goes unnoticed
-or its pattern is missing. Do not run tests at the same time: the GML file is rewritten in place while this runs.
-"""
 import pathlib
 import subprocess
 import sys
@@ -73,7 +64,7 @@ text = original.decode("utf-8")
 bad = 0
 try:
     for name, old, new, tests in MUTATIONS:
-        if "\r\n" in text:      # a Windows checkout
+        if "\r\n" in text:
             old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
         if text.count(old) != 1:
             print("MISSING PATTERN:" if old not in text else "PATTERN NOT UNIQUE:", name)

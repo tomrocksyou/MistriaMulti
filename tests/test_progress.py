@@ -1,15 +1,3 @@
-"""Per-player progress (MistriMultiProgress.gml): records, sync, host save commit, the romance registry.
-
-    python3 tests/test_progress.py
-
-MistriMultiProgress.gml, MistriMultiPlayerSync.gml, MistriMultiPlayerData.gml (its file storage and path functions) and
-MistriMultiIdentity.gml run unmodified in tests/gml_subset.py on top of MistriMultiEvents.gml, over the simulated helpers and
-network of tests/event_sim.py. Only the game is faked: a small engine (items, NPCs, quests, mail, ... with the data structures
-the game's own save code uses), a file system that can fail, and a stand-in for the engine-bound core record (gold and
-relationships) in place of MistriMultiPlayerData's capture/restore/validate. This checks the logic and the wiring. It does not
-prove that GameMaker runs the GML like the interpreter does, or that the game accepts the restored state: see
-docs/SYNC-PROGRESS.md for the in-game checklist.
-"""
 import json
 import sys
 
@@ -26,7 +14,7 @@ HOST = "local:" + "0" * 32
 WORLD = HOST.replace(":", "_") + "_777"
 
 ITEMS = ["apple", "bread", "carrot", "dagger", "egg", "flour"]
-ENUMS = {                          # snake name -> (CamelName, members)
+ENUMS = {
     "item_id": ("ItemId", ITEMS), "monster_id": ("MonsterId", ["slime", "bat", "golem"]),
     "season": ("Season", ["spring", "summer", "fall", "winter"]),
     "tutorial": ("Tutorial", ["tools", "fishing", "cooking", "combat", "mail"]),
@@ -41,7 +29,7 @@ ENUMS = {                          # snake name -> (CamelName, members)
 NPCS = ENUMS["npc_id"][1]
 
 
-# ---- the fake game ------------------------------------------------------------------------------------------------------------
+# The fake game
 
 def make_set(keys=()):
     inner = GStruct({k: 0 for k in keys})
@@ -92,7 +80,6 @@ def slot_struct():
 
 
 class Engine:
-    """Everything of the game that MistriMultiProgress.gml reads and writes, shaped like the game's own save code uses it."""
 
     def __init__(self, host_values=True):
         self.facts = {}
@@ -101,10 +88,9 @@ class Engine:
         self.spouse_index = None
         self.mines_level = 0
         self.letters = ["welcome", "bills", "wedding"]
-        self.banned_days = set()           # days date_eligible_for_wedding refuses (festivals, the player's birthday, ...)
+        self.banned_days = set()
         self.build(host_values)
 
-    # -- construction -------------------------------------------------------------------------------------------------------
     def build(self, host_values):
         e = self
         e.calendar = GStruct(time=100)
@@ -120,7 +106,6 @@ class Engine:
             "story_intro": GStruct(category=0, tasks=make_list([1, 2])), "crown_a": GStruct(category=1, tasks=make_list([1, 2, 3])),
             "heart_a": GStruct(category=4, tasks=make_list([1, 2])), "fetch_a": GStruct(category=5, tasks=make_list([1])),
             "fetch_b": GStruct(category=5, tasks=make_list([1, 2])),
-            # A festival's own quest: the calendar starts and ends it in every game (FESTIVALS below), filed under "story".
             "fest_q": GStruct(category=0, tasks=make_list([1, 2]))})
         e.quest_log = GStruct(active=make_map(), completed=make_set(), completion_timestamps=make_map(), blackboard=make_map())
         e.renown_rewards = GStruct(serialize=lambda: GArray(slot_struct() for _ in range(8)), deserialize=lambda a: e.calls.append("rewards"))
@@ -157,7 +142,6 @@ class Engine:
             self.host_progress()
 
     def host_progress(self):
-        """What the host's own save contains: a guest's game starts with it, so a restore must replace all of it."""
         e = self
         e.ari["recipe_unlocks"] = bools(6, (0, 1, 2, 3))
         e.ari["items_acquired"] = bools(6, (0, 1, 2, 3, 4))
@@ -177,7 +161,7 @@ class Engine:
         e.facts["cutscene_seen_host_scene"] = 1.0
         e.facts["quest_fetch_a_complete"] = True
         e.facts["alice_has_met"] = True
-        e.facts.update({"mm_paid_init": True, "mm_paid_story_intro": 1})      # the host's ledger of story rewards: not the guest's
+        e.facts.update({"mm_paid_init": True, "mm_paid_story_intro": 1})
         e.stats["enemies_killed"] = 99
         e.ari["has_gossiped_today"] = True
 
@@ -187,7 +171,6 @@ class Engine:
         else:
             self.facts[key] = value
 
-    # -- builtins -----------------------------------------------------------------------------------------------------------
     def builtins(self):
         e = self
         b = {"ARI": e.ari, "CALENDAR": e.calendar, "T2R": e.t2r, "MIST": e.mist, "NPCS": e.npcs, "GAME_STATS": e.stats,
@@ -215,7 +198,7 @@ class Engine:
              "ActiveQuest": self.active_quest,
              "Child": self.child,
              "string_pos": lambda needle, text: text.find(needle) + 1,
-             "days": lambda n: n,                     # the calendar here counts in days
+             "days": lambda n: n,
              "date_eligible_for_wedding": self.wedding_day_ok,
              }
         for snake, (camel, members) in ENUMS.items():
@@ -225,20 +208,15 @@ class Engine:
         return b
 
     def active_quest(self, quest, name, stage):
-        """ActiveQuest: initialize_requirements_on_task is the game's setup of a task (it places the task's turn-in box)."""
         e = self
         return GStruct(quest=quest, quest_name=name, current_stage=stage, blackboard=make_map(),
                        initialize_requirements_on_task=lambda t: e.calls.append(("task_setup", name, int(t))))
 
     def wedding_day_ok(self, t):
-        """AriUtils.gml date_eligible_for_wedding: no festival, no banned day, not the birthday, 5 to 14 days after the proposal."""
         p = self.ari["proposal_date"]
         return t not in self.banned_days and p is not None and p + 5 <= t <= p + 14
 
     def wake_up(self):
-        """AriUtils.gml wake_up_sequence: the wedding is requested only when today IS the wedding day (and the morning ends
-        there); otherwise the waking chain ends by handing over a wedding photo the wedding scene noted (try_take of
-        "wedding_photo_index" in ARI.quest_artifacts: a photo item and the photo popup, spawn_date_photo)."""
         if self.calendar["time"] == self.ari["wedding_date"]:
             self.calls.append("wedding")
             return
@@ -262,9 +240,7 @@ class Engine:
         c["set_location"] = set_location
         return c
 
-    # -- helpers for tests ---------------------------------------------------------------------------------------------------
     def play(self):
-        """Gives this game's player a lot of personal progress (what a guest earns while playing)."""
         e, a = self, self.ari
         a["gold"] = 120
         a["recipe_unlocks"] = bools(6, (0, 4))
@@ -315,7 +291,7 @@ class Engine:
         e.quest_log["active"]["inner"].clear()
         e.quest_log["completed"]["clear"]()
         e.quest_log["completion_timestamps"]["inner"].clear()
-        e.quest_log["completed"]["insert"]("story_intro")          # the world's story: not part of this player's progress
+        e.quest_log["completed"]["insert"]("story_intro")
         e.quest_log["completed"]["insert"]("crown_a")
         e.quest_log["completion_timestamps"]["insert"]("crown_a", 150)
         board = make_map({"apple_needed": 12})
@@ -326,7 +302,7 @@ class Engine:
         e.interp.builtins["MAXIMUM_REACHED_DUNGEON_LEVEL"] = 12
         e.facts.update({"alice_has_met": True, "cara_is_ex": True, "cutscene_seen_first_kiss": 1.0})
         e.facts.update({"mm_paid_init": True, "mm_paid_story_intro": 1000000})
-        e.facts["mm_view"] = '{"dragon_day2": 4}'         # a world cutscene given to this player but not yet watched
+        e.facts["mm_view"] = '{"dragon_day2": 4}'
         for name in ("alice", "bob"):
             e.facts[name + "_status"] = "best_friend"
         e.facts["bob_status"] = "dating"
@@ -334,7 +310,6 @@ class Engine:
 
 
 def engine_state(node):
-    """Everything restore() sets, in a form that compares: the progress sections plus the derived world facts."""
     record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
     return normalise(record["sections"])
 
@@ -348,12 +323,12 @@ def normalise(value):
     return value
 
 
-# ---- a fake file system -------------------------------------------------------------------------------------------------------
+# A fake file system
 
 class FileSystem:
     def __init__(self):
         self.files = {}
-        self.fail_rename = 0          # the next N renames fail (a crash between the temporary file and the final name)
+        self.fail_rename = 0
         self.fail_write = 0
 
     def exists(self, path):
@@ -469,7 +444,6 @@ class ProgressNode(GmlNode):
 
 
 class Driver:
-    """What MistriMultiBoot.gml's tick does for the player-record features."""
 
     def __init__(self, game):
         self.game, self.node = game, game.node
@@ -498,8 +472,7 @@ def make_world(seed, guests=2, **faults):
 
 
 def restart(world, slot):
-    """The game process of one player is closed and started again (its files stay)."""
-    ENGINES.pop(slot, None)               # a new process starts from the host's world copy
+    ENGINES.pop(slot, None)
     game = world.start(slot)
     game.feature = Driver(game)
     return game.node
@@ -510,7 +483,6 @@ def nodes(world):
 
 
 def wait_ready(world, node, ms=15000):
-    """Runs until the guest is playable. Returns whether the character creator would open (a new character), and then finishes it."""
     for _ in range(ms // 250):
         world.run(250)
         if node.rt["player_ready"]:
@@ -521,7 +493,6 @@ def wait_ready(world, node, ms=15000):
 
 
 def stored(host, uid):
-    """The host's progress file for a player, or None."""
     return plain(host, "players/" + uid.replace(":", "_") + ".progress.json")
 
 
@@ -540,10 +511,9 @@ def no_errors(world):
         assert debug["errors"] == 0, (game.slot, debug, game.warnings[:3], game.node.warnings[:3])
 
 
-# ---- tests --------------------------------------------------------------------------------------------------------------------
+# Tests
 
 def test_sections_round_trip():
-    """Every section captured from a played game, validated, restored into another game and captured again is identical."""
     FILESYSTEMS.clear(); ENGINES.clear()
     world = make_world(1, guests=1)
     node = world.games[1].node
@@ -555,10 +525,8 @@ def test_sections_round_trip():
                                        "daily", "story_rewards", "gifts"}
     assert record["sections"]["story_rewards"] == {"init": True, "paid": {"story_intro": 1000000}, "view": {"dragon_day2": 4}}
     assert node.call("mistrimulti_progress_valid", node.data(record), ALICE, WORLD) is True
-    # The story quest stays with the world: only the personal quests are in the record.
     assert record["sections"]["quests"]["done"] == ["crown_a"] and [q["name"] for q in record["sections"]["quests"]["active"]] == ["fetch_b"]
     before = normalise(record["sections"])
-    # A different game (it starts with the host's progress) restores the record.
     other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)
     other.rt["uid"], other.rt["world_key"] = ALICE, WORLD
     assert other.state != before
@@ -568,7 +536,6 @@ def test_sections_round_trip():
     expected = json.loads(json.dumps(before))
     expected["daily"].pop("day", None)
     assert other_after == expected, {k: (other_after[k], expected[k]) for k in expected if other_after[k] != expected[k]}
-    # What the host's save contained is gone (not merged with the player's data), also the world facts derived from it.
     f = other.engine.facts
     assert "cutscene_seen_host_scene" not in f and f["cutscene_seen_first_kiss"] == 1.0
     assert not other.engine.quest_log["active"]["contains_key"]("heart_a") and f["quest_heart_a_in_progress"] is False
@@ -585,7 +552,6 @@ def test_sections_round_trip():
     assert "mm_paid_story_intro" not in f and "mm_paid_init" not in f, "a new character's ledger is empty (the story sync seeds it)"
     assert "mm_view" not in f, "a new character is waiting for no scene"
     other.interp.call("mistrimulti_progress_restore", other.data(record))
-    # Daily flags from another day are not restored.
     stale = json.loads(json.dumps(record))
     stale["sections"]["daily"].update(day="99", treasure=True, gossiped=True, objects=["well"])
     other.interp.call("mistrimulti_progress_restore", other.data(stale))
@@ -596,22 +562,18 @@ def test_sections_round_trip():
 
 
 def test_restored_quest_task_is_set_up():
-    """A returning guest's personal quest (a request it took from the board, a heart quest) is restored into a fresh copy of the
-    host's world, which has none of that quest's task objects: a turn-in box exists only where QUEST_LOG.start or a stage change
-    set the task up. Without the setup the quest can never be handed in, and nobody else can take the request."""
     FILESYSTEMS.clear(); ENGINES.clear()
     world = make_world(1, guests=1)
     node = world.games[1].node
-    node.engine.play()                                           # fetch_b active at its first task
+    node.engine.play()
     node.engine.quest_log["active"]["inner"]["fetch_b"]["current_stage"] = 1
     node.rt["uid"], node.rt["world_key"] = ALICE, WORLD
     record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
-    other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)   # the host's world: heart_a at task 1, no fetch_b
+    other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)
     other.rt["uid"], other.rt["world_key"] = ALICE, WORLD
     other.interp.call("mistrimulti_progress_restore", other.data(record))
     setups = [c for c in other.engine.calls if isinstance(c, tuple) and c[0] == "task_setup"]
     assert setups == [("task_setup", "fetch_b", 1)], setups
-    # Restoring the same record again in the same game sets nothing up twice (the task is already there).
     other.interp.call("mistrimulti_progress_restore", other.data(record))
     setups = [c for c in other.engine.calls if isinstance(c, tuple) and c[0] == "task_setup"]
     assert setups == [("task_setup", "fetch_b", 1)], setups
@@ -626,7 +588,7 @@ def test_fresh_and_defaults():
         assert node.call("mistrimulti_progress_section_valid", name, node.call("mistrimulti_progress_defaults_section", name)), name
     node.interp.call("mistrimulti_progress_fresh")
     state = node.state
-    assert state["recipes"] == {"created": [], "unlocks": ["apple"]}            # only the default recipes
+    assert state["recipes"] == {"created": [], "unlocks": ["apple"]}
     assert state["almanac"]["sold"] == {} and state["quests"]["done"] == [] and state["seen"] == {"scenes": ["host_scene"], "tutorials": [], "steps_checked": 1}
     assert state["cosmetics"]["outfits"] == ["hat_default"] and state["cosmetics"]["animal_variants"]["chicken"] == ["white"]
     assert state["romance"]["wedding_date"] is None and state["romance"]["children"] == []
@@ -639,15 +601,10 @@ def test_fresh_and_defaults():
 
 
 def test_counters_are_the_achievement_tallies():
-    """Since game 1.0.9 the checks of achievements and quests read TALLIES, a separate saved global (`#macro TALLIES
-    global.__tallies`, LoadGame.gml), not GAME_STATS: Requirements.gml ReachedEssence (`TALLIES.gross_essence`, the 10000-essence
-    achievement) and ReachedEnemiesDefeated (`TALLIES.enemies_killed`). The game counts both in both places (Ari.gml set_essence,
-    par_monster.gml). A guest's game loads the host's TALLIES with the world: the guest's own counters must replace them there
-    too, or the host's essence and kills count for the guest and the guest's own are lost at every join."""
     FILESYSTEMS.clear(); ENGINES.clear()
     world = make_world(1, guests=1)
     node = world.games[1].node
-    node.engine.play()                                    # this player killed 7
+    node.engine.play()
     node.engine.stats["gross_essence"] = 40
     node.rt["uid"], node.rt["world_key"] = ALICE, WORLD
     record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
@@ -662,7 +619,6 @@ def test_counters_are_the_achievement_tallies():
     assert tallies["gold_earned"] == 5000 and tallies["fish_caught"] == 8, "the tallies of the logs the record does not carry stay"
     other.interp.call("mistrimulti_progress_fresh")
     assert (tallies["gross_essence"], tallies["enemies_killed"]) == (0, 0), "a new character has none: " + str(dict(tallies))
-    # Game 1.0.8 has no TALLIES: the counters are restored as before.
     plain_game = ProgressNode(6, "epoch0006", world.clock, lambda *a: None)
     plain_game.rt["uid"], plain_game.rt["world_key"] = ALICE, WORLD
     plain_game.interp.call("mistrimulti_progress_restore", plain_game.data(record))
@@ -672,7 +628,6 @@ def test_counters_are_the_achievement_tallies():
 
 
 def test_festival_quest_is_the_players_own():
-    """A guest that rejoins during a festival gets its own state of the festival's quest, not the host's copy."""
     world = make_world(96, guests=1)
     node = nodes(world)[1]
     e = node.engine
@@ -698,11 +653,11 @@ def test_festival_quest_is_the_players_own():
         return (None if active is None else active["current_stage"]), log["completed"]["contains"]("fest_q")
 
     host_copy(stage=1)
-    mine_active = capture()                       # the guest is at the second step
+    mine_active = capture()
     host_copy(done_at=today)
-    mine_done = capture()                         # ... or has finished it today
+    mine_done = capture()
     host_copy()
-    nothing = capture()                           # ... or was not there when it started
+    nothing = capture()
 
     host_copy(stage=0)
     assert rejoin_with(mine_active) == (1, False), "the guest's own step"
@@ -714,7 +669,6 @@ def test_festival_quest_is_the_players_own():
     assert rejoin_with(nothing) == (0, False), "a guest that never saw it starts at the first step"
     host_copy(stage=1)
     assert rejoin_with(nothing) == (0, False)
-    # No festival running in the world: a record of another day must not bring the quest back.
     e.calendar["time"] = today + 3
     host_copy(done_at=today)
     assert rejoin_with(mine_active) == (None, True), "a stale active entry revived a finished festival"
@@ -781,7 +735,6 @@ def test_validation():
         for variant in variants:
             assert not valid(node, name, variant), (name, variant)
             count += 1
-    # Whole records: wrong identity, world, version, unknown sections, oversized sections and records.
     def record(**changes):
         r = json.loads(json.dumps(good))
         r.update(changes)
@@ -823,28 +776,23 @@ def test_new_guest_and_deltas():
     assert alice.rt["progress_loaded"] and alice.rt["progress_core_loaded"] and alice.rt["player_ready"]
     assert alice.state["recipes"]["unlocks"] == ["apple"], "the new player has the new-game recipes, not the host's"
     assert alice.state["almanac"]["sold"] == {} and alice.state["seen"]["scenes"] == ["host_scene"], "scenes the host saw are not replayed"
-    # A guest does not become active (visible) before both of its records are in.
     world.run(9000)
     first = stored(host, ALICE)
     assert first is not None and first["revision"] == 1 and sorted(first["data"]["sections"]) == sorted(
         alice.call("mistrimulti_progress_sections")), first
     assert alice.rt["progress_saved_revision"] == 1 and alice.rt["player_error"] == ""
-    # Progress: only the changed section is uploaded; the host merges it into its copy.
     alice.engine.ari["items_sold"] = GArray([0, 3, 0, 0, 0, 0])
     world.run(9000)
     second = stored(host, ALICE)
     assert second["revision"] == 2 and uploads[-1] == (2, ["almanac"]), uploads
     assert second["data"]["sections"]["almanac"]["sold"] == {"bread": 3}
     assert second["data"]["sections"]["recipes"] == first["data"]["sections"]["recipes"]
-    # Nothing changed: nothing is sent.
     count = len(uploads)
     world.run(12000)
     assert len(uploads) == count
-    # Gold changes (core record) do not touch the progress file.
     alice.engine.ari["gold"] = 55
     world.run(9000)
     assert core_file(host, ALICE)["data"]["gold"] == 55 and stored(host, ALICE)["revision"] == 2
-    # The bob guest has its own, separate records.
     wait_ready(world, bob)
     world.run(9000)
     assert stored(host, BOB)["data"]["uid"] == BOB and stored(host, ALICE)["data"]["uid"] == ALICE
@@ -855,7 +803,6 @@ def test_new_guest_and_deltas():
 
 
 def test_gating_and_order():
-    """A guest is playable only when its core record AND its progress are applied, whichever arrives first."""
     FILESYSTEMS.clear(); ENGINES.clear()
     node = ProgressNode(1, "epoch0001", World(1, {}).clock, lambda *a: None)
     rt = node.rt
@@ -879,8 +826,6 @@ def test_gating_and_order():
 
 
 def drop_guest(world, slot=1):
-    """Only the guest's side of the link dies for 13 s: the host drops the guest (and retires what it had queued for it)
-    while the guest still hears the host, so its game never starts a new session."""
     host, helper = world.games[0].node, world.net.helpers[slot]
 
     def heard():
@@ -903,7 +848,6 @@ def run_until(world, condition, what, check=None):
 
 
 def test_progress_answers_survive_a_drop():
-    """The confirmation of a progress upload, or the progress record itself, was queued for a guest the host then dropped."""
     world = make_world(31, guests=1)
     host, alice = nodes(world)
     world.run(4000)
@@ -917,7 +861,6 @@ def test_progress_answers_survive_a_drop():
         if 0 in helper.seen:
             helper.seen[0] = world.clock.ms
 
-    # progress_saved is lost: the host stores the upload, its confirmation never arrives.
     alice.engine.ari["items_sold"] = GArray([0, 3, 0, 0, 0, 0])
     run_until(world, lambda: alice.rt["progress_revision"] > revision, "no upload")
     world.net.block(0, 1)
@@ -928,7 +871,6 @@ def test_progress_answers_survive_a_drop():
     world.run(12000)
     assert stored(host, ALICE)["data"]["sections"]["almanac"]["sold"] == {"bread": 4}
     saved = alice.state
-    # progress_record (a returning player) and progress_start (a new one) are lost.
     for returning in (True, False):
         if not returning:
             host.fs.files.pop("data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json")
@@ -949,7 +891,6 @@ def test_progress_answers_survive_a_drop():
 
 
 def rejoin(world, slot, uid=None):
-    """The player's game is closed and started again, possibly with another account; returns (node, new_character)."""
     if uid is not None:
         UIDS[slot] = uid
     node = restart(world, slot)
@@ -967,12 +908,10 @@ def test_returning_guest_identities_and_slots():
     saved, gold = alice.state, alice.engine.ari["gold"]
     assert stored(host, ALICE)["data"]["sections"]["almanac"]["sold"] == {"bread": 7, "egg": 3}
     alice_files = (stored(host, ALICE), core_file(host, ALICE))
-    # The game is closed and opened again: the world copy has the host's progress, the host sends this player's back.
     alice2, creating = rejoin(world, 1)
     assert creating is False, "a returning guest does not create a character again"
     assert alice2.state == saved and alice2.engine.ari["gold"] == gold == 120
     assert alice2.engine.facts["bob_status"] == "dating" and alice2.rt["progress_revision"] == stored(host, ALICE)["revision"]
-    # Another account on the same slot: a new character, and nothing of the first player.
     steam2, creating = rejoin(world, 1, STEAM)
     assert creating is True and steam2.state["almanac"]["sold"] == {} and steam2.engine.ari["gold"] == 0
     assert steam2.state["recipes"]["unlocks"] == ["apple"] and steam2.engine.facts.get("cutscene_seen_first_kiss") is None
@@ -980,10 +919,8 @@ def test_returning_guest_identities_and_slots():
     world.run(10000)
     assert stored(host, STEAM)["data"]["sections"]["almanac"]["sold"] == {"carrot": 2}
     assert (stored(host, ALICE), core_file(host, ALICE)) == alice_files, "another account never touches alice's files"
-    # Alice comes back from another computer (slot 3): same records, exactly as before.
     alice3, creating = rejoin(world, 3, ALICE)
     assert creating is False and alice3.state == saved and alice3.engine.ari["gold"] == 120
-    # Slot 1 goes back to the Steam player; its earlier record is intact.
     steam3, creating = rejoin(world, 1, STEAM)
     assert creating is False and steam3.state["almanac"]["sold"] == {"carrot": 2}
     no_errors(world)
@@ -994,8 +931,6 @@ GIFT_FACTS_HOST = {"good_gifts_given": 10, "has_given_any_hated_gift": True, "ga
 
 
 def test_gift_facts_are_the_players():
-    """The world facts the game keeps about a player's gifts (how many good gifts, whether a hated one was ever given, a good
-    birthday gift to each villager) are the player's: a returning guest gets its own, never the host's from the world copy."""
     original = Engine.host_progress
 
     def with_gift_facts(self):
@@ -1011,7 +946,7 @@ def test_gift_facts_are_the_players():
         for key in GIFT_FACTS_HOST:
             assert key not in f, "a new character has given no gifts: " + key
         f.update({"good_gifts_given": 2, "gave_bob_good_birthday_gift": True})
-        alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])       # something else changes too (a checkpoint is sent)
+        alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])
         world.run(12000)
         alice2, creating = rejoin(world, 1)
         assert creating is False
@@ -1019,7 +954,6 @@ def test_gift_facts_are_the_players():
         got = {k: f2.get(k) for k in ("good_gifts_given", "has_given_any_hated_gift", "gave_alice_good_birthday_gift", "gave_bob_good_birthday_gift")}
         assert got == {"good_gifts_given": 2, "has_given_any_hated_gift": None, "gave_alice_good_birthday_gift": None,
                        "gave_bob_good_birthday_gift": True}, "the guest has the host's gift facts: " + str(got)
-        # A record written before these facts were carried still loads (the facts are then a new character's).
         path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json"
         old = json.loads(host.fs.files[path])
         old["data"]["sections"].pop("gifts", None)
@@ -1037,13 +971,6 @@ ROMANCE_FACTS_HOST = {"wedding_flower_color": "red", "wedding_cake_flavor": "lem
 
 
 def test_wedding_and_family_plans_are_the_players():
-    """t2 wedding_planning.c.toml: once engaged, three talks with the fiance a day apart (post_10h_progression 0 -> 3; the first
-    needs 0) write the flowers, cake and dinner the wedding scene shows (setup_room.gml reads wedding_flower_color,
-    wedding_cake_flavor, wedding_dinner_dish). family_planning.c.toml writes pending_stork_visit; that talk takes the Mystical
-    Feather (par_NPC.gml) and the stork dream great_bird_1, which starts the child, plays at a night only while the fact is true.
-    These are world facts: a guest's world copy holds the host's. A new character must not start with the host's plans (the
-    talks would never come and the wedding would show the host's choices); a returning guest gets its own back (the wedding is 5
-    to 14 days after the proposal, and a guest who left before the night of the family planning talk lost the feather for nothing)."""
     original = Engine.host_progress
 
     def with_romance_facts(self):
@@ -1052,7 +979,7 @@ def test_wedding_and_family_plans_are_the_players():
     Engine.host_progress = with_romance_facts
     names = list(ROMANCE_FACTS_HOST) + ["pending_stork_visit"]
     new_game = {"wedding_flower_color": None, "wedding_cake_flavor": None, "wedding_dinner_dish": None,
-                "post_10h_progression": False, "pending_stork_visit": False}       # t2.meta.toml
+                "post_10h_progression": False, "pending_stork_visit": False}
     try:
         world = make_world(32, guests=1)
         host, alice = nodes(world)
@@ -1071,7 +998,6 @@ def test_wedding_and_family_plans_are_the_players():
         got = {k: f2.get(k) for k in names}
         assert got == {"wedding_flower_color": "pink", "wedding_cake_flavor": "chocolate", "wedding_dinner_dish": None,
                        "post_10h_progression": 2, "pending_stork_visit": True}, "the guest has the host's plans: " + str(got)
-        # A record written before these facts were carried still loads (no plans).
         path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json"
         old = json.loads(host.fs.files[path])
         old["data"]["sections"]["romance"].pop("facts", None)
@@ -1087,11 +1013,6 @@ def test_wedding_and_family_plans_are_the_players():
 
 
 def test_break_up_choice_is_the_players():
-    """AriUtils.gml process_proposal writes the world fact disabled_break_up_content (disable_break_ups or
-    disable_break_up_letters, which the settings offer only before an engagement); the break-up letters of every ex
-    (letters.toml <npc>_break_up) and the exes' follow-up talks (break_up.c.toml) need it false. A guest's world copy holds
-    the host's: a guest who proposed with break-up letters turned off would get them after a rejoin, and a guest whose host
-    turned them off would not get its own."""
     original = Engine.host_progress
 
     def host_turned_them_off(self):
@@ -1104,7 +1025,7 @@ def test_break_up_choice_is_the_players():
         world.run(4000)
         assert wait_ready(world, alice) is True
         assert alice.engine.facts.get("disabled_break_up_content") is False, "a new character has the host's break-up choice"
-        alice.engine.facts["cara_is_ex"] = True                # its own proposal, break-up letters on
+        alice.engine.facts["cara_is_ex"] = True
         alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])
         world.run(12000)
         alice2, creating = rejoin(world, 1)
@@ -1115,7 +1036,7 @@ def test_break_up_choice_is_the_players():
         host, alice = nodes(world)
         world.run(4000)
         assert wait_ready(world, alice) is True
-        alice.engine.facts["disabled_break_up_content"] = True  # its own proposal, break-up letters off
+        alice.engine.facts["disabled_break_up_content"] = True
         alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])
         world.run(12000)
         alice2, creating = rejoin(world, 1)
@@ -1128,7 +1049,6 @@ def test_break_up_choice_is_the_players():
 
 
 def test_migration_from_core_only_record():
-    """A world from before this feature: the player has a core record and no progress record."""
     world = make_world(13)
     host, alice, bob = nodes(world)
     world.run(4000)
@@ -1158,7 +1078,6 @@ def test_crash_between_checkpoints():
     alice.engine.play()
     world.run(12000)
     synced = alice.state
-    # The guest plays on, but its next checkpoint never reaches the host (network gone, then the game crashes).
     world.net.partition(0, 1)
     alice.engine.ari["items_sold"] = GArray([9, 9, 9, 9, 9, 9])
     alice.engine.ari["gold"] = 999
@@ -1181,16 +1100,13 @@ def test_damaged_host_files():
     world.run(10000)
     path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json"
     assert stored(host, ALICE)["revision"] == 2 and json.loads(host.fs.files[path + ".bak"])["revision"] == 1
-    # The primary file is damaged: the previous valid copy is used.
     host.fs.files[path] = '{"v":1,"revision":2,"data":'
     alice2, creating = rejoin(world, 1)
     assert creating is False and alice2.state["almanac"]["sold"] == {"bread": 7, "egg": 3}, alice2.state["almanac"]
     assert alice2.rt["progress_revision"] == 1
-    # The next upload carries revision 2 again and repairs the file.
     alice2.engine.ari["items_sold"] = GArray([0, 0, 0, 0, 0, 5])
     world.run(10000)
     assert stored(host, ALICE)["revision"] == 2 and stored(host, ALICE)["data"]["sections"]["almanac"]["sold"] == {"flour": 5}
-    # A record for another player is not accepted either, nor is a newer format: the guest waits, nothing is overwritten.
     host.fs.files[path] = json.dumps({"v": 1, "revision": 9, "data": dict(stored(host, ALICE)["data"], uid=BOB)})
     host.fs.files[path + ".bak"] = host.fs.files[path]
     alice3 = restart(world, 1)
@@ -1215,7 +1131,6 @@ def test_interrupted_host_write():
     world.run(10000)
     path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json"
     before = host.fs.files[path]
-    # The host's disk fails between the temporary file and the final name: the record stays whole and the upload is retried.
     host.fs.fail_rename = 2
     alice.engine.ari["items_sold"] = GArray([0, 0, 0, 6, 0, 0])
     world.run(2500)
@@ -1232,7 +1147,6 @@ def test_refused_and_oversized_sections():
     world.run(4000)
     wait_ready(world, alice)
     world.run(10000)
-    # A section the host cannot accept (an empty bell sound): that section is dropped from later uploads; the rest continue.
     alice.engine.ari["bell_sound"] = ""
     alice.engine.ari["items_sold"] = GArray([0, 2, 0, 0, 0, 0])
     world.run(15000)
@@ -1242,7 +1156,6 @@ def test_refused_and_oversized_sections():
     alice.engine.ari["items_sold"] = GArray([0, 3, 0, 0, 0, 0])
     world.run(10000)
     assert stored(host, ALICE)["data"]["sections"]["almanac"]["sold"] == {"bread": 3}
-    # A section over the size limit is never sent.
     alice.engine.ari["tutorials_seen"] = bools(5, (1,))
     alice.engine.mist["scene_history"]["clear"]()
     for i in range(1200):
@@ -1255,7 +1168,6 @@ def test_refused_and_oversized_sections():
 
 
 def test_protocol_abuse():
-    """The host ignores updates that skip a revision, claim another identity or another session, or are malformed."""
     world = make_world(18, guests=2)
     host, alice, bob = nodes(world)
     world.run(4000)
@@ -1269,33 +1181,30 @@ def test_protocol_abuse():
     def send(node, revision, data):
         return node.call("mistrimulti_progress_send", "progress_update", 0, node.rt["epoch"], revision, node.data(data))
 
-    assert send(alice, revision + 2, ok)                      # skips ahead
-    assert send(alice, revision + 1, dict(ok, uid=BOB))       # data of another identity
+    assert send(alice, revision + 2, ok)
+    assert send(alice, revision + 1, dict(ok, uid=BOB))
     assert send(alice, revision + 1, dict(ok, world="x"))
     assert send(alice, revision + 1, dict(ok, v=2))
     assert send(alice, revision + 1, dict(ok, sections={}))
     assert send(alice, revision + 1, dict(ok, sections={"nothing": {}}))
     assert send(alice, revision + 1, dict(ok, sections=[]))
-    assert send(bob, revision + 1, ok)                        # bob's session, alice's identity in the data
-    world.run(4000)                                           # (a game queues at most 8 blobs)
-    assert alice.call("mistrimulti_event_send_blob", "progress_update", json.dumps(ok), 0,       # a header naming bob
+    assert send(bob, revision + 1, ok)
+    world.run(4000)
+    assert alice.call("mistrimulti_event_send_blob", "progress_update", json.dumps(ok), 0,
                       alice.data({"world": WORLD, "uid": BOB, "peer_epoch": alice.rt["epoch"], "revision": revision + 1}))
-    assert alice.call("mistrimulti_event_send_blob", "progress_update", json.dumps(ok), 0,       # a header naming another session
+    assert alice.call("mistrimulti_event_send_blob", "progress_update", json.dumps(ok), 0,
                       alice.data({"world": WORLD, "uid": ALICE, "peer_epoch": "an-older-session", "revision": revision + 1}))
     world.run(8000)
     assert stored(host, ALICE)["revision"] == revision and stored(host, BOB)["data"]["uid"] == BOB
     assert stored(host, ALICE)["data"]["sections"]["almanac"]["acquired"] == []
-    # A valid update with the next revision is applied, a replay of it is only acknowledged again.
     assert send(alice, revision + 1, ok)
     world.run(5000)
     assert stored(host, ALICE)["revision"] == revision + 1
     assert send(alice, revision + 1, ok)
     world.run(5000)
     assert stored(host, ALICE)["revision"] == revision + 1
-    # Garbage that is not JSON is dropped.
     assert alice.call("mistrimulti_event_send_blob", "progress_update", "{not json", 0,
                       alice.data({"world": WORLD, "uid": ALICE, "peer_epoch": alice.rt["epoch"], "revision": revision + 2}))
-    # A guest cannot push a "host record" to another guest.
     assert alice.call("mistrimulti_event_send_blob", "progress_record", json.dumps(ok), 2,
                       alice.data({"world": WORLD, "uid": BOB, "peer_epoch": bob.rt["epoch"], "revision": 99}))
     world.run(6000)
@@ -1305,9 +1214,6 @@ def test_protocol_abuse():
 
 
 def test_progress_needs_the_bound_install():
-    """r.trust_bound (MistriMultiTrust.gml) says whether a slot still belongs to the install its records are bound to. As for
-    the core record (PlayerSync), the host stores a progress update and hands out a progress record only while it does: a slot
-    that changed hands under the same session (another install replaying the epoch) neither writes nor reads the record."""
     world = make_world(19, guests=1)
     host, alice = nodes(world)
     world.run(4000)
@@ -1322,7 +1228,7 @@ def test_progress_needs_the_bound_install():
         answers.append((kind, int(target))), original(kind, target, epoch, revision, data))[1]
     ok = {"v": 1, "uid": ALICE, "world": WORLD,
           "sections": {"almanac": {"acquired": ["egg"], "sold": {}, "killed": {}, "legendary": [], "bans": []}}}
-    moved["slot"] = 1                                          # the helper now reports another install in slot 1
+    moved["slot"] = 1
     assert alice.call("mistrimulti_progress_send", "progress_update", 0, alice.rt["epoch"], revision + 1, alice.data(ok))
     world.run(8000)
     assert stored(host, ALICE)["revision"] == revision, "an update from a slot that changed hands was stored"
@@ -1330,7 +1236,6 @@ def test_progress_needs_the_bound_install():
     assert alice.call("mistrimulti_event_emit", "progress_request", {"world": WORLD, "uid": ALICE, "again": True}, 0)
     world.run(6000)
     assert ("progress_record", 1) not in answers, "the record was handed to a slot that changed hands"
-    # The bound install again: the same update is stored, the same request answered.
     moved["slot"] = None
     assert alice.call("mistrimulti_progress_send", "progress_update", 0, alice.rt["epoch"], revision + 1, alice.data(ok))
     world.run(8000)
@@ -1350,7 +1255,7 @@ def test_flush_on_save():
     world.run(10000)
     revision = stored(host, ALICE)["revision"]
     alice.engine.ari["items_sold"] = GArray([0, 0, 8, 0, 0, 0])
-    alice.rt["progress_checkpointed"] = world.clock.micros()     # it has just checkpointed: the next one is 5 s away
+    alice.rt["progress_checkpointed"] = world.clock.micros()
     world.run(1800)
     assert stored(host, ALICE)["revision"] == revision, "without a flush the guest waits for its next checkpoint"
     host.call("mistrimulti_progress_flush_request")
@@ -1378,14 +1283,12 @@ def test_commit_and_rollback():
     alice.engine.play()
     world.run(12000)
     assert host.call("mistrimulti_commit_key", SAVE) == "game-777-autosave_sav"
-    # The host saves: the committed records are exactly what the players' files hold now.
     state_a = alice.state
     working_a = stored(host, ALICE)
     save_host(host)
     commit = plain(host, "commits/game-777-autosave_sav.json")
     assert commit["day"] == "100" and commit["world"] == WORLD
     assert commit["players"][ALICE]["progress"] == working_a and commit["players"][ALICE]["core"]["data"]["gold"] == 120
-    # Alice plays on (records move ahead of the save); bob joins only now.
     alice.engine.ari["items_sold"] = GArray([0, 0, 0, 0, 0, 77])
     alice.engine.ari["gold"] = 500
     world.run(2000)
@@ -1394,7 +1297,6 @@ def test_commit_and_rollback():
     world.run(10000)
     assert stored(host, ALICE)["data"]["sections"]["almanac"]["sold"] == {"flour": 77}
     bob_record = stored(host, BOB)
-    # The host crashes and reloads that save: the world is back at the save, so are the players' records.
     host2 = restart(world, 0)
     load_host(host2)
     world.run(15000)
@@ -1405,16 +1307,14 @@ def test_commit_and_rollback():
     assert discarded["players"][ALICE]["progress"]["data"]["sections"]["almanac"]["sold"] == {"flour": 77}, "the newer state is kept aside"
     assert alice.rt["player_ready"] is True
     assert alice.state == state_a and alice.engine.ari["gold"] == 120, "the guest reloaded the committed state, not the newer one"
-    # Starting a new world (no save loaded) restores nothing.
     alice.engine.ari["items_sold"] = GArray([0, 0, 1, 0, 0, 0])
     world.run(12000)
     newer = stored(host2, ALICE)
     host3 = restart(world, 0)
     world.run(9000)
     assert stored(host3, ALICE) == newer
-    # A save whose day does not match the newest commit uses the previous generation; if none matches, nothing is restored.
     host3.engine.calendar["time"] = 101
-    save_host(host3)                 # second generation: day 101
+    save_host(host3)
     host3.engine.calendar["time"] = 100
     alice.engine.ari["items_sold"] = GArray([0, 0, 0, 5, 0, 0])
     world.run(12000)
@@ -1437,7 +1337,6 @@ def test_commit_and_rollback():
 
 
 def test_newcomer_bag_goes_back_with_the_chests():
-    """A player who joined after the save is in no commit. The reloaded chests hold again what they took since."""
     world = make_world(22, guests=2)
     host, alice, bob = nodes(world)
     world.run(4000)
@@ -1474,17 +1373,14 @@ def test_commit_robustness():
                       ("/a/b/../..//c.d.sav", "c_d_sav"), ("", ""), ("dir/", "")):
         assert host.call("mistrimulti_commit_key", path) == key, (path, host.call("mistrimulti_commit_key", path))
     assert host.call("mistrimulti_commit_key", None) == ""
-    # Saving on a guest commits nothing.
     save_host(alice)
     assert not any("commits" in name for name in alice.fs.files)
-    # A failing disk is reported, the game goes on.
     host.fs.fail_write = 1
     save_host(host)
     assert "committed" in host.rt["player_error"]
     save_host(host)
     name = "data/worlds/" + WORLD + "/commits/game-777-autosave_sav.json"
     commit_text = host.fs.files[name]
-    # A damaged commit is ignored.
     host.fs.files[name] = "{broken"
     host.fs.files[name + ".bak"] = "[]"
     working = stored(host, ALICE)
@@ -1492,7 +1388,6 @@ def test_commit_robustness():
     load_host(host2)
     world.run(6000)
     assert stored(host2, ALICE) == working
-    # The commit belongs to its world: a commit written for another world is not applied.
     other = json.loads(commit_text)
     other["world"] = "somewhere_else"
     host.fs.files[name] = json.dumps(other)
@@ -1504,7 +1399,6 @@ def test_commit_robustness():
 
 
 def registry(value):
-    """A villager -> players map as a comparable dict of sorted lists."""
     return {k: sorted(v) for k, v in json.loads(gml.to_json(value)).items()}
 
 
@@ -1517,8 +1411,6 @@ def spouses(node):
 
 
 def test_spouse_registry():
-    """Who is married to whom is derived from the stored records, kept by the host and told to every game (the story sync moves
-    those spouses into the farm house in every game, MistriMultiStory.gml). Several players may marry the same villager."""
     world = make_world(24, guests=2)
     host, alice, bob = nodes(world)
     world.run(4000)
@@ -1526,7 +1418,6 @@ def test_spouse_registry():
     wait_ready(world, bob)
     world.run(6000)
     assert spouses(host) == {} and spouses(alice) == {}
-    # Dating or engaged is not married.
     alice.engine.facts["cara_status"] = "dating"
     world.run(9000)
     assert claims(host) == {"cara": [ALICE]} and spouses(host) == {}
@@ -1537,41 +1428,34 @@ def test_spouse_registry():
     world.run(9000)
     assert spouses(host) == {"cara": [ALICE]}, spouses(host)
     assert spouses(alice) == {"cara": [ALICE]} and spouses(bob) == {"cara": [ALICE]}, "every game is told, the player's own too"
-    # Bob marries cara too: both are her spouses, nobody is downgraded.
     bob.engine.facts["cara_status"] = "spouse"
     world.run(9000)
     assert spouses(host) == {"cara": sorted([ALICE, BOB])} and spouses(bob) == spouses(host)
     assert core_file(host, BOB)["data"]["relations"][2]["status"] == "spouse"
     assert core_file(host, ALICE)["data"]["relations"][2]["status"] == "spouse"
-    # One spouse per player: a second "spouse" in a record is not registered (the game has only one spouse).
     alice.engine.facts["dan_status"] = "spouse"
     world.run(9000)
     assert spouses(host) == {"cara": sorted([ALICE, BOB])} and claims(host)["dan"] == [ALICE]
-    # The host's own spouse is registered too (its game moves her in by itself; the guests' games need to know).
     host.engine.facts["bob_status"] = "spouse"
     world.run(4000)
     assert spouses(host) == {"cara": sorted([ALICE, BOB]), "bob": [HOST]}, spouses(host)
     assert spouses(alice) == spouses(host) and spouses(bob) == spouses(host)
-    # A marriage that ends: alice leaves cara (her other claim becomes her spouse); bob is still married to cara.
     alice.engine.facts["cara_status"] = "best_friend"
     world.run(9000)
     assert spouses(host) == {"bob": [HOST], "dan": [ALICE], "cara": [BOB]}, spouses(host)
     assert spouses(bob) == spouses(host)
-    # The registry survives a host restart, from the stored records, also for a player who is not connected.
     host2 = restart(world, 0)
     host2.engine.facts["bob_status"] = "spouse"
     world.run(9000)
     assert spouses(host2) == {"bob": [HOST], "dan": [ALICE], "cara": [BOB]}, spouses(host2)
-    world.games.pop(1)                          # alice's game is closed; her records stay on the host
+    world.games.pop(1)
     host3 = restart(world, 0)
     host3.engine.facts["bob_status"] = "spouse"
     world.run(9000)
     assert spouses(host3) == {"bob": [HOST], "dan": [ALICE], "cara": [BOB]}, "a player's marriage counts while they are away"
-    # A late joiner learns it from the host's first message.
     carol, _ = rejoin(world, 2)
     world.run(6000)
     assert spouses(carol) == spouses(host3), (spouses(carol), spouses(host3))
-    # What a guest accepts from the host: lists of valid identities, a spouse only if the claims name the same player.
     view = lambda spouses_, claims_: registry(carol.call("mistrimulti_romance_view", carol.data(spouses_), carol.data(claims_)))
     assert view({"cara": [ALICE, BOB], "dan": [BOB], "eve": [ALICE]}, {"cara": [ALICE], "dan": [ALICE]}) == {"cara": [ALICE]}
     assert carol.call("mistrimulti_romance_view", "x", None) is None
@@ -1586,7 +1470,6 @@ def test_spouse_registry():
 
 
 def test_big_record():
-    """A record near the size limit crosses the network in blobs and comes back exactly."""
     world = make_world(23, guests=1)
     host, alice = nodes(world)
     world.run(4000)
@@ -1607,7 +1490,6 @@ def test_big_record():
 
 
 def test_restore_failure_is_contained():
-    """If the game rejects part of a record, that section is not uploaded later (the host's copy survives)."""
     world = make_world(24, guests=1)
     host, alice = nodes(world)
     world.run(4000)
@@ -1632,9 +1514,6 @@ def test_restore_failure_is_contained():
 
 
 def test_missed_wedding_is_held_the_next_day():
-    """AriUtils.gml wake_up_sequence requests the wedding only when CALENDAR.time == ARI.wedding_date, on waking. A guest who
-    does not play on the wedding morning (or joins that morning: the game's wake-up runs at the load, before the record is
-    restored) would never marry and stay engaged forever. The restore moves a missed wedding to the next wedding-eligible day."""
     FILESYSTEMS.clear(); ENGINES.clear()
     world = make_world(1, guests=1)
     node = world.games[1].node
@@ -1644,39 +1523,33 @@ def test_missed_wedding_is_held_the_next_day():
     def restore(wedding, today, status="fiance", banned=()):
         node.engine.ari["proposal_date"], node.engine.ari["wedding_date"] = wedding - 7, wedding
         record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
-        other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)      # the guest's game on the host's world copy
+        other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)
         other.rt["uid"], other.rt["world_key"] = ALICE, WORLD
         other.engine.calendar["time"] = today
-        other.engine.facts["cara_status"] = status                              # restored with the core record
+        other.engine.facts["cara_status"] = status
         other.engine.banned_days = set(banned)
         other.interp.call("mistrimulti_progress_restore", other.data(record))
         assert other.warnings == [], other.warnings[:3]
         return other.engine
 
-    e = restore(110, 130)                                  # away on the wedding day
+    e = restore(110, 130)
     assert e.ari["wedding_date"] == 131, e.ari["wedding_date"]
     assert e.ari["proposal_date"] == 103, "the proposal date stays the player's"
     e.calendar["time"] = 131
     e.wake_up()
     assert e.calls.count("wedding") == 1, "the wedding is held the next morning"
-    e = restore(110, 130, banned=(131, 132))               # not on a festival day (the game's own eligibility rules)
+    e = restore(110, 130, banned=(131, 132))
     assert e.ari["wedding_date"] == 133, e.ari["wedding_date"]
-    e = restore(130, 130)                                  # joined on the wedding morning: the wake-up already ran
+    e = restore(130, 130)
     assert e.ari["wedding_date"] == 131, e.ari["wedding_date"]
-    e = restore(140, 130)                                  # still to come: unchanged
+    e = restore(140, 130)
     assert e.ari["wedding_date"] == 140
-    e = restore(110, 130, status="spouse")                 # married already: unchanged
+    e = restore(110, 130, status="spouse")
     assert e.ari["wedding_date"] == 110
     print("PASS: a wedding a guest missed (away, or joined on the morning) is held on the next eligible morning")
 
 
 def test_guest_load_skips_the_hosts_wedding():
-    """A guest enters the host's world from the host's newest save, normally the end-of-day autosave (not manual). Game.gml
-    runs load_game (ARI.wedding_date and ARI.pending_child from the save's player file, i.e. the HOST's) and then, in the
-    same call, the room start's TAXI.arrive(), whose arrival callback runs wake_up_sequence for a non-manual save
-    (Taxi.gml enter_world). On the host's wedding morning that requests the host's wedding in the guest's game, and on the
-    host's due date a birth scene; the guest's own romance record is restored only later. save.game_loaded is emitted at the
-    top of load_game, before the files are read: on a guest the loader's player file comes without those two fields."""
     FILESYSTEMS.clear(); ENGINES.clear()
     for mode, kept in (("join", False), ("host", True)):
         node = ProgressNode(5, "epoch0005", World(1, {}).clock, lambda *a: None)
@@ -1687,11 +1560,11 @@ def test_guest_load_skips_the_hosts_wedding():
         loader["load_file"] = lambda name: gml.from_json(json.loads(json.dumps(player if name == "player" else {"date": 130})))
         node.interp.builtins["Game"] = GStruct(unique_identifier=777, load_state=GStruct(loader=loader))
         node.call("mistrimulti_progress_game_loaded", node.data({"save_path": path}))
-        got = loader["load_file"]("player")                    # what load_game then reads (LoadGame.gml: files.player)
+        got = loader["load_file"]("player")
         e = node.engine
         e.calendar["time"] = 130
         e.ari["wedding_date"], e.ari["pending_child"] = got.get("wedding_date"), got.get("pending_child")
-        e.wake_up()                                            # Taxi.gml arrival callback: wake_up_sequence
+        e.wake_up()
         assert (e.calls.count("wedding") == 1) is kept, (mode, got)
         assert (got.get("pending_child") is not None) is kept, (mode, got)
         assert got["name"] == "Host" and got["gold"] == 9, "nothing else of the save changes"
@@ -1701,13 +1574,6 @@ def test_guest_load_skips_the_hosts_wedding():
 
 
 def test_guest_load_skips_the_hosts_wedding_photo():
-    """Mist.gml: the end of the wedding scene stores ARI.quest_artifacts "wedding_photo_index", and the scene ends the day, so
-    the host's end-of-day autosave (what a guest loads) holds it. The next wake_up_sequence takes it at the end of its chain
-    (AriUtils.gml:181-188: a wedding photo card of the last DATE_PHOTOS entry into the bag, and its picture popup). A guest who
-    joins on the morning after the host's wedding runs that wake-up on the host's player file (LoadGame.gml:249 builds
-    ARI.quest_artifacts from it), a second after the load and before its own record arrives: it would get the host's wedding
-    photo. On a guest the loader's player file comes without that entry (the guest's own comes with its misc section); the
-    host's own load keeps it."""
     FILESYSTEMS.clear(); ENGINES.clear()
     for mode, kept in (("join", False), ("host", True)):
         node = ProgressNode(5, "epoch0005", World(1, {}).clock, lambda *a: None)
@@ -1718,9 +1584,9 @@ def test_guest_load_skips_the_hosts_wedding_photo():
         loader["load_file"] = lambda name: gml.from_json(json.loads(json.dumps(player if name == "player" else {"date": 131})))
         node.interp.builtins["Game"] = GStruct(unique_identifier=777, load_state=GStruct(loader=loader))
         node.call("mistrimulti_progress_game_loaded", node.data({"save_path": path}))
-        got = loader["load_file"]("player")                    # what load_game then reads (LoadGame.gml: files.player)
-        artifacts = make_map(got["quest_artifacts"])           # ARI.quest_artifacts = MapWrap(files.player.quest_artifacts)
-        photo = artifacts["get"]("wedding_photo_index")        # the wake-up's try_take
+        got = loader["load_file"]("player")
+        artifacts = make_map(got["quest_artifacts"])
+        photo = artifacts["get"]("wedding_photo_index")
         assert (photo is not None) is kept, (mode, dict(artifacts["inner"]))
         assert dict(artifacts["get"]("festival")) == {"last_tier": 2} and got["name"] == "Host" and got["gold"] == 9, \
             "nothing else of the save changes"
@@ -1729,10 +1595,6 @@ def test_guest_load_skips_the_hosts_wedding_photo():
 
 
 def test_guest_load_skips_the_hosts_knock_out():
-    """Seen in the real game on 0.4.25: after a day the host ended knocked out in the mines, everybody who joined read "After
-    returning home from the Clinic, I overslept...". The player file of the end-of-day autosave holds the host's
-    end_of_day_status in its stats (Ari.gml serialize_stats), and wake_up_sequence (AriUtils.gml) shows its text, takes a quarter of the health and stamina
-    and jumps the clock to 10:00. How the host's day ended is the host's own: a guest loads without it."""
     FILESYSTEMS.clear(); ENGINES.clear()
     for mode, status in (("join", None), ("host", "died")):
         node = ProgressNode(5, "epoch0005", World(1, {}).clock, lambda *a: None)
@@ -1744,18 +1606,13 @@ def test_guest_load_skips_the_hosts_knock_out():
         node.interp.builtins["Game"] = GStruct(unique_identifier=777, load_state=GStruct(loader=loader))
         node.call("mistrimulti_progress_game_loaded", node.data({"save_path": path}))
         got = loader["load_file"]("player")
-        got_status = got["stats"].get("end_of_day_status")     # ARI.deserialize_stats(files.player.stats), LoadGame.gml
+        got_status = got["stats"].get("end_of_day_status")
         assert (got_status == "died") is (status == "died"), (mode, got_status)
         assert got["name"] == "Host" and got["gold"] == 9 and node.warnings == [], node.warnings[:3]
     print("PASS: a guest loading the save after the host was knocked out does not wake up as the one who overslept")
 
 
 def test_guest_load_skips_the_hosts_wedding_photo_at_the_next_wake_up():
-    """The wedding scene notes the photo in ARI.quest_artifacts (Mist.gml, scene "wedding": wedding_photo_index) and the game
-    hands it over at the NEXT wake_up_sequence (AriUtils.gml: try_take, the photo item and its popup). The host's day ends after
-    the wedding; that night's autosave (EodMenu.end_sequence: new_day, save_game, only then wake_up_sequence) still holds the
-    note. A guest who joins the next morning loads that save and wakes up with the host's artifacts (its own come with its
-    record, later): the host's wedding photo pops up on the guest's screen and the photo goes into the guest's bag."""
     FILESYSTEMS.clear(); ENGINES.clear()
     for mode, kept in (("join", False), ("host", True)):
         node = ProgressNode(5, "epoch0005", World(1, {}).clock, lambda *a: None)
@@ -1767,9 +1624,9 @@ def test_guest_load_skips_the_hosts_wedding_photo_at_the_next_wake_up():
         loader["load_file"] = lambda name: gml.from_json(json.loads(json.dumps(player if name == "player" else {"date": 130})))
         node.interp.builtins["Game"] = GStruct(unique_identifier=777, load_state=GStruct(loader=loader))
         node.call("mistrimulti_progress_game_loaded", node.data({"save_path": path}))
-        got = loader["load_file"]("player")                    # LoadGame.gml: ARI.quest_artifacts = MapWrap(files.player.quest_artifacts)
+        got = loader["load_file"]("player")
         e = node.engine
-        e.calendar["time"] = 130                               # the morning after the wedding
+        e.calendar["time"] = 130
         e.ari["wedding_date"] = got.get("wedding_date")
         e.ari["quest_artifacts"] = make_map(dict(got["quest_artifacts"]))
         e.wake_up()
@@ -1780,21 +1637,17 @@ def test_guest_load_skips_the_hosts_wedding_photo_at_the_next_wake_up():
 
 
 def test_festival_date_partner_is_for_its_day():
-    """par_NPC.gml: inviting a villager to a festival sets ARI.festival_date_partner, and Festival.end_day clears it that night.
-    While it is set the game offers no other invitation (`if ARI.festival_date_partner != undefined return false`), and the
-    shooting-star festival plays the date with that villager (Festival.room_start). A guest who leaves before that night has it
-    in its record: back on a later day it could never invite anybody again and would be taken on a date it never asked for."""
     FILESYSTEMS.clear(); ENGINES.clear()
     world = make_world(1, guests=1)
     node = world.games[1].node
-    node.engine.play()                                     # invited bob (festival_date_partner = 1) today
+    node.engine.play()
     node.rt["uid"], node.rt["world_key"] = ALICE, WORLD
     today = node.engine.calendar["time"]
     record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
 
     def restore(day):
         ENGINES.pop(5, None)
-        other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)      # the guest's game on the host's world copy
+        other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)
         other.rt["uid"], other.rt["world_key"] = ALICE, WORLD
         other.engine.calendar["time"] = day
         other.interp.call("mistrimulti_progress_restore", other.data(record))

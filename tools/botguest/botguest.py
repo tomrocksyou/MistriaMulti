@@ -2,12 +2,6 @@
 
     python tools/botguest/botguest.py --host 192.168.68.114 --count 3 --seconds 120
     python tools/botguest/botguest.py --host 127.0.0.1 --count 1 --seconds 60 --name Bot
-
-Each bot is one guest: its own copy of the real helper (dist/windows/mistrimulti-helper.exe) in `join` mode, with its own
-temporary bridge folder, local UDP port, player slot (1..7) and install key, and the game side of a guest played by the
-reference model of the event layer (tests/event_model.py), driven the way MistriMultiBoot.gml drives the GML: status.json
-once a second, rx_<slot>.json and tx.frame at 20 Hz. A bot walks a small loop next to the host, asks the host a few
-read-only questions (wallet balance, renown, a chest's contents) and leaves like a guest that quits. See README.md.
 """
 import argparse
 import atexit
@@ -28,19 +22,18 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from event_model import EventLayer, Runtime, Struct  # noqa: E402  (the reference model, not a copy)
-import mmauth  # noqa: E402
+from event_model import EventLayer, Runtime, Struct
+import mmauth
 
 ON_WINDOWS = os.name == "nt"
 DEFAULT_HELPER = ROOT / "dist" / "windows" / ("mistrimulti-helper.exe" if ON_WINDOWS else "mistrimulti-helper-linux")
 DEFAULT_KEYS = ROOT / "build" / "botguest" / "keys"
-DEFAULT_ROOM = "4d495354"          # the launcher's default room code (docs/SYNC-MENU.md)
-MAX_GUESTS = 7                     # player slots 1..7; slot 0 is the host (helper MAX_PLAYERS = 8, event_model.MAX_PLAYERS)
+DEFAULT_ROOM = "4d495354"
+MAX_GUESTS = 7
 REJECTS = {1: "wrong or missing password / authentication failed", 2: "this install is banned by the host",
            3: "slot busy: another install holds it, or this bot's key is still live on another slot (wait 10 s)", 4: "the host cannot store another identity (key store full)",
            5: "rate limited", 6: "the host needs a password and none was sent"}
-WALK_BA, IDLE_BA = 2, 0            # AnimationName values tests/test_live_game.py uses for walking and idle
-# Cardinal values by direction of travel (the host only checks 0 <= c < Cardinal.LEN; the exact mapping is cosmetic).
+WALK_BA, IDLE_BA = 2, 0
 FACING = {"east": 0, "north": 1, "west": 2, "south": 3}
 
 PRINT_LOCK = threading.Lock()
@@ -64,11 +57,9 @@ def free_udp_port():
         return sock.getsockname()[1]
 
 
-# ---- process hygiene: every helper this program starts dies with it ------------------------------------------------
+# Process hygiene
 
 class KillOnClose:
-    """A Windows job object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: if this Python process dies for any reason, Windows
-    ends the helpers it started (an orphaned helper would keep the bot's slot alive on the host forever)."""
 
     def __init__(self):
         self.job = None
@@ -94,7 +85,7 @@ class KillOnClose:
             k.CreateJobObjectW.restype = wintypes.HANDLE
             job = k.CreateJobObjectW(None, None)
             info = Extended()
-            info.Basic.LimitFlags = 0x2000          # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            info.Basic.LimitFlags = 0x2000
             if job and k.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info)):
                 self.job = job
                 self.k = k
@@ -113,10 +104,9 @@ class KillOnClose:
 JOB = KillOnClose()
 
 
-# ---- the event layer with counters ------------------------------------------------------------------------------------
+# The event layer with counters
 
 class CountingLayer(EventLayer):
-    """The reference event layer; every delivered event (including the internal ~q/~r/~b kinds) is counted by kind."""
 
     def __init__(self, runtime, timer, log, on_item):
         super().__init__(runtime, timer, log)
@@ -130,8 +120,6 @@ class CountingLayer(EventLayer):
 
 
 class SlotPool:
-    """Hands out player slots 1..7 to the bots of this process, highest first (real players' launchers tend to start low).
-    A slot the host called busy is not handed out again."""
 
     def __init__(self, preferred=None):
         self.lock = threading.Lock()
@@ -154,7 +142,7 @@ class SlotPool:
                 self.busy.add(slot)
 
 
-# ---- one bot ----------------------------------------------------------------------------------------------------------
+# One bot
 
 class Bot(threading.Thread):
     def __init__(self, index, options, pool):
@@ -166,20 +154,20 @@ class Bot(threading.Thread):
         self.slot = None
         self.process = None
         self.bridge = None
-        self.state = "starting"          # starting, joining, connected, leaving, left, failed
+        self.state = "starting"
         self.last_error = "-"
         self.reject = 0
         self.started_at = time.monotonic()
         self.connected_at = None
-        self.counts = collections.Counter()      # events received, by kind
-        self.replies = collections.Counter()     # request replies, by kind ("lost"/"expired" counted separately)
-        self.sent = collections.Counter()        # requests sent, by kind
-        self.pending = {}                        # request id -> (kind, sent at)
+        self.counts = collections.Counter()
+        self.replies = collections.Counter()
+        self.sent = collections.Counter()
+        self.pending = {}
         self.latencies = []
-        self.chests = []                         # chest keys seen in chest_snap / chest_state
+        self.chests = []
         self.day = None
         self.vote = None
-        self.sleep_state = None                  # what this bot told the host ("awake" / "bed") and for which day
+        self.sleep_state = None
         self.world = None
         self.positions = 0
         self.log_file = None
@@ -187,16 +175,12 @@ class Bot(threading.Thread):
         key_dir = Path(options.keys_dir)
         key_dir.mkdir(parents=True, exist_ok=True)
         self.key_path = key_dir / f"{self.label}.key"
-        # A stable identity per bot name: the host's helper stores every new install fingerprint (trust_keys.txt, at
-        # most 256), so re-runs must not mint new ones. The helper creates the key file itself on first use.
         uid_path = key_dir / f"{self.label}.uid"
         if uid_path.exists():
             self.uid = uid_path.read_text().strip()
         else:
             self.uid = "local:" + uuid.uuid4().hex
             uid_path.write_text(self.uid)
-
-    # -- helpers ----------------------------------------------------------------------------------------------------
 
     def log(self, text):
         line = f"{time.strftime('%H:%M:%S')} [{self.label} s{self.slot}] {text}"
@@ -240,10 +224,8 @@ class Bot(threading.Thread):
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            process.kill()       # our own Popen handle only, never by image name (the host helper has the same name)
+            process.kill()
             process.wait(timeout=5)
-
-    # -- the game side (MistriMultiBoot.gml's bridge tick) ----------------------------------------------------------
 
     def reset_game(self):
         self.epoch = uuid.uuid4().hex
@@ -268,7 +250,6 @@ class Bot(threading.Thread):
         self.walk_t0 = time.monotonic()
 
     def on_item(self, sender, q):
-        # Only what reached this game: the host relays everyone's events, and the layer skips those meant for others.
         t, ts = q.get("t"), q.get("ts")
         if (isinstance(t, (int, float)) and t != self.slot) or (isinstance(ts, str) and ts != self.runtime.ev.stream):
             return
@@ -357,8 +338,6 @@ class Bot(threading.Thread):
             self.layer.mistrimulti_events_receive(i, frame)
 
     def where(self):
-        """The room, position, facing and animation of this bot now: a loop next to where the host stood when it entered
-        its current room (or the fixed --room-key / --anchor)."""
         host = self.host or {}
         room = self.o.room_key or (host.get("room") if host.get("active") and isinstance(host.get("room"), str) else None) \
             or "farm:undefined"
@@ -369,7 +348,6 @@ class Bot(threading.Thread):
                 ax, ay = host["x"], host["y"]
             else:
                 ax, ay = 800.0, 600.0
-            # Bots stand in a row to the east of the anchor, a little apart.
             self.anchor = (room, ax + 24 + 28 * (self.index - 1), ay + 8)
             self.walk_t0 = time.monotonic()
         _, ax, ay = self.anchor
@@ -390,7 +368,6 @@ class Bot(threading.Thread):
     def frame(self, leaving):
         host_world = self.host.get("world") if isinstance(self.host, dict) else None
         if leaving or not isinstance(host_world, str) or host_world == "":
-            # Not in a world (yet, or any more): what the GML sends from the title screen. No event window.
             return {"v": 2, "epoch": self.epoch, "id": self.slot, "uid": self.uid, "active": False,
                     "world": "" if leaving else (host_world or "")}, False
         room, x, y, c, ba = self.where()
@@ -416,7 +393,7 @@ class Bot(threading.Thread):
             if in_world:
                 self.positions += 1
         except OSError:
-            pass   # retried on the next tick, like the GML
+            pass
 
     def tick(self, leaving=False):
         r = self.runtime
@@ -432,8 +409,6 @@ class Bot(threading.Thread):
             self.layer.mistrimulti_events_tick()
         self.write_frame(frame, in_world)
 
-    # -- behaviour ----------------------------------------------------------------------------------------------------
-
     def host_ready(self):
         return bool(self.runtime.mask & 1) and self.layer._ev_stream_of(0) != "" \
             and self.runtime.ev.host_stream == self.layer._ev_stream_of(0)
@@ -441,8 +416,6 @@ class Bot(threading.Thread):
     def make_requests(self, now):
         if not self.host_ready():
             return
-        # The sleep vote, as the GML guest does: tell the host this bot's state for the day. A bot never holds up the
-        # day: as soon as anyone is in bed, it goes to bed too.
         if self.o.sleep and self.day is not None:
             vote = self.vote if isinstance(self.vote, dict) and self.vote.get("d") == self.day else None
             want = "bed" if vote is not None and isinstance(vote.get("n"), int) and vote["n"] >= 1 else "awake"
@@ -460,7 +433,6 @@ class Bot(threading.Thread):
             self.last_error = f"{kind}: the event layer refused the request (queue full or host stream unknown)"
 
     def download_world(self):
-        """The world download a real guest does after the WELCOME (TCP, docs/PROTOCOL.md). The save is discarded."""
         try:
             deadline = time.monotonic() + 10
             key = b""
@@ -496,7 +468,6 @@ class Bot(threading.Thread):
             self.error(f"world download: {error}")
 
     def join_host(self):
-        """Starts the helper on a free slot and waits for the host's authenticated WELCOME. True when connected."""
         while not self.stop_event.is_set():
             self.slot = self.pool.take()
             if self.slot is None:
@@ -584,14 +555,12 @@ class Bot(threading.Thread):
                 elif started - lost_host_at > 2 and self.last_error != "the host is not connected":
                     self.last_error = "the host is not connected"
                 time.sleep(max(0.0, 0.05 - (time.monotonic() - started)))
-        except Exception as error:      # a bot must never leave a helper behind
+        except Exception as error:
             self.error(f"crashed: {error!r}")
         finally:
             self.leave()
 
     def leave(self):
-        """Like a guest that quits: its game leaves the world (an inactive frame without events), then the launcher stops the
-        helper. The host hides the character at once and frees the slot when the helper falls silent (10 s)."""
         if self.process is not None and self.process.poll() is None and hasattr(self, "runtime"):
             self.state = "leaving"
             end = time.monotonic() + 1.0
@@ -682,7 +651,6 @@ def main(argv=None):
         bot.start()
         time.sleep(0.3)
     try:
-        # The run time counts from when the last bot finished joining.
         while any(bot.is_alive() and bot.state in ("starting", "joining") for bot in bots):
             time.sleep(0.2)
         end = time.monotonic() + o.seconds

@@ -1,11 +1,3 @@
-"""Mutation check for MistriMultiHeartUnlocks.gml (and its three small hooks in MistriMultiStory.gml): each mutation must make at
-least one test of tests/test_heart_unlocks.py fail.
-
-    python3 tests/mutate_heart_unlocks.py
-
-Breaks one rule at a time (a romance gate shared, a heart event made a world scene, the player's own share never written, ...),
-runs the tests that should notice, and restores the files. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys

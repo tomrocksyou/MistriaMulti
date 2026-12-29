@@ -1,14 +1,3 @@
-"""Guest saving, leaving and returning (MistriMultiGuestSave.gml).
-
-    python3 tests/test_guestsave.py            # about 1 minute; name tests to run only those
-
-MistriMultiGuestSave.gml runs unmodified in tests/gml_subset.py together with the real player-sync, player-data (storage),
-progress and identity files, on the event layer, over the simulated helpers and network of tests/event_sim.py. The game is
-faked exactly as in tests/test_progress.py (its engine, file system and record stand-ins are reused); on top of that this file
-fakes the pieces the guest-save code touches: the save-space state, notifications, popups, the screen fader and
-Game.exit_to_menu. MistriMultiBoot.gml is loaded in a separate interpreter to check how the save guard and the hooks are wired.
-It checks logic and wiring; it does not prove how the real game behaves: docs/SYNC-GUESTSAVE.md has the in-game checklist.
-"""
 import json
 import re
 import sys
@@ -30,7 +19,7 @@ SETTINGS, OTHER_MENU = 7, 3
 BUSY = "This player identity is already connected."
 
 
-# ---- the fake game around the guest-save code ---------------------------------------------------------------------------------
+# The fake game around the guest-save code
 
 class GuestNode(P.ProgressNode):
     extra_files = P.ProgressNode.extra_files + ("MistriMultiGuestSave.gml",)
@@ -64,7 +53,6 @@ class GuestNode(P.ProgressNode):
 
 
 class GDriver(P.Driver):
-    """P.Driver plus what MistriMultiBoot.gml's tick does for this file."""
 
     def tick(self, now):
         super().tick(now)
@@ -86,7 +74,6 @@ def make_world(seed, guests=1, host_uid=None, **faults):
 
 
 def restart(world, slot, uid=None):
-    """The game of one player is closed and started again (its files stay, the process does not)."""
     if uid is not None:
         P.UIDS[slot] = uid
     P.ENGINES.pop(slot, None)
@@ -96,7 +83,6 @@ def restart(world, slot, uid=None):
 
 
 def quit_game(world, slot):
-    """'Return to main menu': the game goes to its title screen (the helper process keeps running)."""
     game = world.games.pop(slot)
     game.node.call("mistrimulti_guestsave_title_entered", {"from_game": True})
     text = game.node.fs.files.get("bridge/tx.frame")
@@ -106,7 +92,6 @@ def quit_game(world, slot):
 
 
 def crash_game(world, slot):
-    """The game and its helper vanish without a word (alt-F4 with the helper killed, power cut)."""
     world.games.pop(slot)
     world.net.helpers[slot].alive = False
     del world.net.helpers[slot]
@@ -136,7 +121,7 @@ def guard_ctx(node, path):
     return node.data({"save_path": path})
 
 
-# ---- saving -------------------------------------------------------------------------------------------------------------------
+# Saving
 
 def test_guest_save_is_vetoed():
     world, host, alice = ready_pair(1)
@@ -145,7 +130,6 @@ def test_guest_save_is_vetoed():
     assert alice.call("mistrimulti_guestsave_blocks", guard_ctx(alice, SOLO_SAVE)) is True, "a guest's save in the solo folder"
     assert alice.call("mistrimulti_guestsave_blocks", None) is True and alice.call("mistrimulti_guestsave_blocks", gml.GStruct()) is True
     assert set(alice.fs.files) == files, "a vetoed save writes nothing"
-    # The game's own "Save complete" notice is reworded into the one guest line; the mod adds no second notice of its own.
     TEXT = "Guests do not save: the host keeps your progress."
     assert alice.call("mistrimulti_guestsave_local_get", "x", "misc_local/save_complete") == TEXT
     assert alice.call("mistrimulti_guestsave_local_get", "x", "misc_local/saving") is None, "other texts are the game's"
@@ -154,7 +138,6 @@ def test_guest_save_is_vetoed():
     world.run(6000)
     assert alice.notes == [], "no second line while the game's (reworded) notice is the one shown"
     assert "saved on the host" not in TEXT and "host's computer" not in TEXT
-    # The reworded notice did not appear (the filter never ran): the mod says the same line itself, once.
     world.run(6000)
     alice.call("mistrimulti_guestsave_blocks", guard_ctx(alice, MP_SAVE))
     alice.call("mistrimulti_guestsave_blocks", guard_ctx(alice, MP_SAVE))
@@ -173,12 +156,10 @@ def test_guest_save_is_vetoed():
     assert alice.call("mistrimulti_guestsave_local_get", "x", "misc_local/save_complete") == TEXT
     world.run(3000)
     assert alice.notes == [], "the game showed its notice: no fallback"
-    # The host saves its own world, but never into the solo folder.
     assert host.call("mistrimulti_guestsave_blocks", guard_ctx(host, MP_SAVE)) is False
     assert host.call("mistrimulti_guestsave_blocks", guard_ctx(host, SOLO_SAVE.replace("/", "\\"))) is True, "also with backslashes"
     assert host.call("mistrimulti_guestsave_blocks", guard_ctx(host, SOLO_SAVE.upper())) is True, "also with other letter case"
     assert host.call("mistrimulti_guestsave_blocks", None) is False and host.notes == []
-    # A guest whose runtime failed to start is still in the host's world copy: still no save. Singleplayer is never touched.
     alice.rt["enabled"] = False
     assert alice.call("mistrimulti_guestsave_blocks", guard_ctx(alice, MP_SAVE)) is True
     alice.space["active"] = False
@@ -202,14 +183,12 @@ def test_save_attempt_sends_character():
     world.run(1800)
     assert core_file(host, ALICE)["data"]["gold"] == base + 55, "the save attempt sent the character at once"
     assert stored(host, ALICE)["revision"] == revision + 1 and alice.rt["player_saved_revision"] == alice.rt["player_revision"]
-    # An upload already in flight is not doubled: the flush waits for the acknowledgement, then sends the rest.
     alice.engine.ari["gold"] = base + 60
     alice.call("mistrimulti_guestsave_blocks", guard_ctx(alice, MP_SAVE))
     alice.engine.ari["gold"] = base + 61
     alice.call("mistrimulti_guestsave_blocks", guard_ctx(alice, MP_SAVE))
     world.run(4000)
     assert core_file(host, ALICE)["data"]["gold"] == base + 61
-    # Before the character is loaded there is nothing to flush.
     alice.rt["player_ready"] = False
     assert alice.call("mistrimulti_guestsave_flush") is False
     no_errors(world)
@@ -226,7 +205,6 @@ def test_save_attempt_with_an_item_on_the_cursor():
     alice.call("mistrimulti_guestsave_blocks", guard_ctx(alice, MP_SAVE))
     world.run(8000)
     assert core_file(host, ALICE)["data"]["gold"] == base, "no record while the cursor holds an item"
-    # Put back just after a checkpoint would have run: the wanted flush follows at once, not at the next 5 s tick.
     held.clear()
     alice.rt["player_last_checkpoint"] = alice.rt["progress_checkpointed"] = world.clock.micros()
     world.run(1800)
@@ -235,7 +213,7 @@ def test_save_attempt_with_an_item_on_the_cursor():
     print("PASS: a save attempt while a menu holds an item sends the character as soon as the item is back")
 
 
-# ---- leaving ------------------------------------------------------------------------------------------------------------------
+# Leaving
 
 def test_final_flush_on_quit_and_return():
     world, host, alice = ready_pair(3)
@@ -243,19 +221,16 @@ def test_final_flush_on_quit_and_return():
     alice.engine.ari["gold"] = base + 99
     alice.engine.ari["items_sold"] = gml.GArray([0, 0, 4, 0, 0, 0])
     alice.rt["player_last_checkpoint"] = alice.rt["progress_checkpointed"] = world.clock.micros()
-    # Other menus do nothing; the title screen's settings menu (no world) and the host's neither.
     alice.call("mistrimulti_guestsave_menu_opened", {"menu": None, "kind": OTHER_MENU})
     world.run(1800)
     assert core_file(host, ALICE)["data"]["gold"] == base, "an inventory or map menu is not a flush"
     host.call("mistrimulti_guestsave_menu_opened", {"menu": None, "kind": SETTINGS})
     alice.call("mistrimulti_guestsave_menu_opened", None)
     world.run(500)
-    # Opening the settings menu (the way to every quit option) pushes the character to the host.
     alice.call("mistrimulti_guestsave_menu_opened", {"menu": None, "kind": SETTINGS})
     world.run(1800)
     assert core_file(host, ALICE)["data"]["gold"] == base + 99
     assert stored(host, ALICE)["data"]["sections"]["almanac"]["sold"]["carrot"] == 4, "the progress record too"
-    # ... and quits. The host keeps exactly that; the same player returns later and resumes without a new character.
     quit_game(world, 1)
     world.run(3000)
     again = restart(world, 1)
@@ -275,7 +250,6 @@ def test_goodbye_frame():
     frame = json.loads(frame_text[2:])
     assert frame == {"v": 2, "epoch": alice.rt["epoch"], "id": 1, "uid": ALICE, "active": False, "world": ""}, frame
     assert alice.rt["last_frame"] == "" and alice.rt["guestsave"] is None, "the session state is dropped"
-    # A game that never entered a world (the title screen at boot) writes nothing.
     fresh = restart(world, 2)
     assert "bridge/tx.frame" not in fresh.fs.files
     fresh.call("mistrimulti_guestsave_title_entered", {"from_game": False})
@@ -284,8 +258,6 @@ def test_goodbye_frame():
 
 
 def test_host_forgets_a_departed_guest():
-    """A guest quits to its title (helper stays alive, still sending its last frame). The same player joins through another
-    slot at once: not refused as 'already connected'."""
     world, host, alice = ready_pair(5)
     quit_game(world, 1)
     world.run(2000)
@@ -300,8 +272,6 @@ def test_host_forgets_a_departed_guest():
 
 
 def test_returning_through_another_slot_retries():
-    """The game vanished (crash, alt-F4, network drop): the host counts the old slot for ~10 s. The returning player is refused
-    at first, asks again every few seconds and is let in as soon as the old slot expires."""
     world, host, alice = ready_pair(6)
     crash_game(world, 1)
     other = restart(world, 2, ALICE)
@@ -354,7 +324,6 @@ def test_host_crash_returns_guest_to_title():
     world.run(30000)
     assert len(alice.popups) == 1 and len(alice.notes) == 1, "one message and one notice, not one per frame"
     tap_return(world, alice)
-    # Nothing was written by the guest while all this happened; the host's last acknowledged record is intact.
     assert all(f.startswith("data/exports/") for f in set(alice.fs.files) - files), set(alice.fs.files) - files
     assert record["data"]["gold"] == 120
     print("PASS: host crash: after the helper expiry and a 20 s grace the guest sees a message and returns to the title; nothing is written")
@@ -362,12 +331,11 @@ def test_host_crash_returns_guest_to_title():
 
 def test_host_closes_or_restarts_the_world():
     world, host, alice, _ = host_gone_fixture(8)
-    quit_game(world, 0)                                   # the host goes back to its title screen; its helper keeps running
+    quit_game(world, 0)
     took = run_until(world, lambda: alice.popups, 15000, "the host closed the world")
     assert took <= 5000, f"an announced close is noticed within seconds, took {took} ms"
     assert popup_of(alice).body == "mistrimulti/guest_closed_body" and alice.notes == []
     tap_return(world, alice)
-    # The host loads a world again (a restart): a guest still in the old copy is sent back as well.
     world, host, alice, _ = host_gone_fixture(9)
     restart(world, 0)
     took = run_until(world, lambda: alice.popups, 15000, "the host restarted the world")
@@ -377,8 +345,6 @@ def test_host_closes_or_restarts_the_world():
 
 
 def test_wrong_world_is_left():
-    """MistriMultiMenu.gml sets r.world_mismatch when the host plays another world than the one this guest loaded (a new world the host
-    never saved: the guest got its older save). The guest is told in plain words and returned to the title, like for a closed world."""
     world, host, alice, _ = host_gone_fixture(12)
     alice.rt["world_mismatch"] = True
     took = run_until(world, lambda: alice.popups, 15000, "the wrong world")
@@ -392,7 +358,6 @@ def test_wrong_world_is_left():
 
 
 def test_wrong_world_gets_no_character():
-    """Before the guest leaves, its character is not handed to a host that plays another world (it would become that world's record)."""
     world = make_world(13, guests=1)
     host, alice = world.games[0].node, world.games[1].node
     alice.rt["world_mismatch"] = True
@@ -406,7 +371,6 @@ def test_wrong_world_gets_no_character():
 
 def test_short_outage_and_waiting_guest_stay():
     world, host, alice, _ = host_gone_fixture(10)
-    # A cut shorter than expiry + grace (host and guest keep their worlds): nothing happens afterwards.
     world.net.partition(0, 1)
     world.run(18000)
     assert alice.rt["mask"] & 1 == 0, "the helper expired the host"
@@ -414,7 +378,6 @@ def test_short_outage_and_waiting_guest_stay():
     world.run(40000)
     assert alice.popups == [] and alice.rt["guestsave"]["state"] == "ok" and alice.exits == []
     assert alice.rt["mask"] & 1 == 1
-    # A guest that has never seen the host (it started first) waits; it is not sent away.
     P.FILESYSTEMS.clear()
     P.ENGINES.clear()
     P.UIDS.clear()
@@ -428,8 +391,6 @@ def test_short_outage_and_waiting_guest_stay():
 
 
 def test_host_comes_back_under_the_message():
-    """Seen in the real game on 29 Dec: the PC stood still for about a minute. The guest was told the host was gone; the connection
-    was back seconds later, but the message only offered the way to the title screen. Now the message goes and the game goes on."""
     world, host, alice, record = host_gone_fixture(21)
     world.net.partition(0, 1)
     run_until(world, lambda: alice.popups, 45000, "the disconnect message")
@@ -441,7 +402,6 @@ def test_host_comes_back_under_the_message():
     g = alice.rt["guestsave"]
     assert g["leaving"] is False and g["state"] == "ok" and alice.exits == [] and alice.fades == []
     assert alice.notes[-1] == "The host is back." and alice.notes.count("The host is back.") == 1, alice.notes
-    # Everything goes on: the character still reaches the host, and a second, real loss is told again.
     alice.engine.ari["gold"] = 777
     world.run(40000)
     assert core_file(host, ALICE)["data"]["gold"] == 777, core_file(host, ALICE)["data"]["gold"]
@@ -450,7 +410,6 @@ def test_host_comes_back_under_the_message():
     tap_return(world, alice)
     world.run(5000)
     assert alice.exits == [1]
-    # The player pressed the button, or the host closed its world: coming back changes nothing any more.
     world, host, alice, _ = host_gone_fixture(22)
     world.net.partition(0, 1)
     run_until(world, lambda: alice.popups, 45000, "the message")
@@ -470,19 +429,16 @@ def test_host_comes_back_under_the_message():
 
 
 def test_own_stall_is_not_the_hosts_silence():
-    """The guest's own computer stands still for a minute (sleep, a busy disk): when it goes on it waits for the host as if the
-    silence had just begun."""
     world, host, alice, _ = host_gone_fixture(24)
     world.net.partition(0, 1)
-    world.run(16000)                                      # expired by the helper; the 20 s of grace have begun
-    game = world.games.pop(1)                             # the guest's game does not run
+    world.run(16000)
+    game = world.games.pop(1)
     world.run(60000)
     world.games[1] = game
-    world.net.partition(0, 1, False)                      # and the host is reachable again
+    world.net.partition(0, 1, False)
     world.run(15000)
     assert alice.popups == [] and alice.rt["guestsave"]["state"] == "ok" and alice.exits == [], alice.notes
     assert "The host is back." not in alice.notes, "the message was never shown, not shown and taken away again"
-    # Without the host the message still comes, after the full grace.
     world.net.partition(0, 1)
     run_until(world, lambda: alice.popups, 45000, "the message")
     print("PASS: a standstill of the guest's own computer does not count as the host's silence")
@@ -493,7 +449,6 @@ def test_leave_is_safe():
     alice.call("mistrimulti_guestsave_leave", "lost")
     alice.call("mistrimulti_guestsave_leave", "closed")
     assert len(alice.popups) == 1, "leaving twice shows one message"
-    # If the popup cannot be built the guest still leaves.
     world2, host2, bob, _ = host_gone_fixture(13)
     bob.interp.builtins["popup_creator"] = lambda t, b: (_ for _ in ()).throw(gml.GmlError("no popup menu"))
     bob.call("mistrimulti_guestsave_leave", "lost")
@@ -501,7 +456,7 @@ def test_leave_is_safe():
     print("PASS: the disconnect message is shown once, and a failing popup still returns the guest to the title")
 
 
-# ---- character export and import ----------------------------------------------------------------------------------------------
+# Character export and import
 
 def export_files(node):
     return {k: v for k, v in node.fs.files.items() if k.startswith("data/exports/")}
@@ -511,7 +466,6 @@ def test_export_and_import():
     world, host, alice = ready_pair(14)
     saved = alice.state
     assert len(export_files(alice)) == 1, "the first acknowledged state was exported"
-    # More play, flushed by opening the settings menu: the export follows at once (otherwise at most once a minute).
     alice.engine.ari["gold"] = 321
     alice.engine.ari["items_sold"] = gml.GArray([0, 5, 0, 0, 3, 0])
     alice.call("mistrimulti_guestsave_menu_opened", {"menu": None, "kind": SETTINGS})
@@ -524,14 +478,12 @@ def test_export_and_import():
     host_progress = stored(host, ALICE)
     assert export["progress"]["revision"] == host_progress["revision"]
     assert export["progress"]["data"]["sections"] == host_progress["data"]["sections"], "the progress envelope the host stored"
-    # An unacknowledged state is never exported: freeze the host, change something, nothing new is written.
     world.net.partition(0, 1)
     alice.engine.ari["gold"] = 400
     alice.call("mistrimulti_guestsave_menu_opened", {"menu": None, "kind": SETTINGS})
     world.run(3000)
     assert export_files(alice) == {path: text}, "only what the host acknowledged"
     world.net.partition(0, 1, False)
-    # Alice becomes the host of her own world: the export goes into it.
     saved = alice.state
     world2 = make_world(15, guests=0, host_uid=ALICE)
     mine = world2.games[0].node
@@ -547,7 +499,6 @@ def test_export_and_import():
     assert mine.engine.ari["gold"] == 321
     own = json.loads(mine.fs.files["data/worlds/" + mine.rt["world_key"] + "/players/" + ALICE.replace(":", "_") + ".json"])
     assert own["data"]["world"] == mine.rt["world_key"] and own["data"]["gold"] == 321, "stored under this world's key"
-    # Not for somebody else's world, a guest, or a damaged or foreign export.
     world3 = make_world(16, guests=0, host_uid=BOB)
     other = world3.games[0].node
     world3.run(3000)
@@ -582,7 +533,7 @@ def test_import_restores_the_whole_character():
     print("PASS: import restores the same progress sections and relationships the guest had")
 
 
-# ---- wiring in MistriMultiBoot.gml ------------------------------------------------------------------------------------------------
+# Wiring in MistriMultiBoot.gml
 
 def test_wiring():
     boot_text = (GML_DIR / "MistriMultiBoot.gml").read_text(encoding="utf-8")
@@ -595,7 +546,6 @@ def test_wiring():
         assert debug in boot_text
     assert boot_text.count("mistrimulti_guestsave_tick();") == 1 and "mistrimulti_guestsave_register_hooks();" in boot_text
     assert boot_text.index("mistrimulti_character_tick();") < boot_text.index("mistrimulti_guestsave_tick();")
-    # The real registrations and the real guard of MistriMultiBoot.gml.
     regs, calls = [], []
     rec = lambda kind: (lambda hook, fn, *a: regs.append((kind, hook, fn.name)))
     notes = []
@@ -613,8 +563,8 @@ def test_wiring():
         interp.load(path.read_text(encoding="utf-8"), path.name)
     for name, tag in (("mistrimulti_drops_before_save", "drops"), ("mistrimulti_player_checkpoint", "core"),
                       ("mistrimulti_progress_checkpoint", "progress"), ("mistrimulti_progress_flush_request", "flush_request")):
-        interp.functions[name] = (lambda tag: lambda *a: calls.append(tag))(tag)       # record, instead of running the features
-    interp.functions["mistrimulti_savespace_mode"] = lambda: state["mode"]              # instead of reading control.json
+        interp.functions[name] = (lambda tag: lambda *a: calls.append(tag))(tag)
+    interp.functions["mistrimulti_savespace_mode"] = lambda: state["mode"]
     space = interp.call("__mistrimulti_savespace")
     space.update(active=True, solo_dir=SOLO_DIR)
     interp.call("mistrimulti_register")
@@ -643,7 +593,6 @@ def test_wiring():
     rt.update(enabled=False)
     space["active"] = False
     assert interp.call("mistrimulti_save_guard", GStruct(save_path=SOLO_SAVE)) is None and calls == [], "solo play is untouched"
-    # Every user-visible key the file uses has text.
     for key in ("mistrimulti/guest_gone_title", "mistrimulti/guest_lost_body", "mistrimulti/guest_closed_body"):
         assert re.search(r"[a-z]{5}", interp.call("mistrimulti_guestsave_local_missing", None, GStruct(key=key)) or ""), key
         assert key in guest_text
@@ -652,10 +601,7 @@ def test_wiring():
 
 
 def test_refused_guest_is_told():
-    """The host refuses the guest's character (the same identity as the host, an install that needs the host's approval, a
-    record that needs recovery, ...). The guest's game gets no character and nobody sees it: it must say why on screen, once,
-    not only in the F8 status. A transient 'already connected' that the guest retries by itself is not shown."""
-    world = make_world(14, guests=1, host_uid=ALICE)          # the same identity (e.g. Steam account) on both computers
+    world = make_world(14, guests=1, host_uid=ALICE)
     alice = world.games[1].node
     world.run(10000)
     assert alice.rt["player_ready"] is False and alice.rt["player_error"] == "The host is already using this player identity."
@@ -663,7 +609,6 @@ def test_refused_guest_is_told():
     assert len(told) == 1, f"the refused guest was not told on screen (once): {alice.notes}"
     world.run(10000)
     assert len([n for n in alice.notes if "already using this player identity" in n]) == 1, "told once, not every answer"
-    # Coming back through another slot while the old one is still counted is retried silently.
     world, host, alice = ready_pair(15)
     crash_game(world, 1)
     other = restart(world, 2, ALICE)

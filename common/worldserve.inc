@@ -1,4 +1,4 @@
-; Host half of the authenticated world transfer
+; worldserve
 
 section .data
 wa_msg_old db 'Update MistriaMulti: the world download now needs a login',0

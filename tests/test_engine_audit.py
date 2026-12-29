@@ -1,10 +1,3 @@
-"""Tests scripts/audit-gml-ids.py, the check of every game identifier the mod uses against the game's own scripts.
-
-    python3 tests/test_engine_audit.py
-    MISTRIA_GML=<scripts dir>[:<second dir>] python3 tests/test_engine_audit.py     # also audits the real game scripts
-
-The fixture is a tiny made-up game (the real scripts are never copied into the repo). Each mutation below must be reported.
-"""
 import importlib.util
 import os
 import shutil

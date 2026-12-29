@@ -1,12 +1,3 @@
-"""Game 1.0.9 compatibility of the player-sync tool attachment (MistriMultiPeers.gml) and the shared item stack limit
-(MistriMultiDrops.gml).
-
-    python3 tests/test_compat109.py
-
-1.0.8 keeps the held tool as `par.attachment = { name, sprites }` and a table `PLAYER_ANIMATION_DATABASE.player_attachments`;
-1.0.9 keeps the name itself and has no table (it looks tools up natively when it draws). 1.0.9 also asserts that an obj_item
-holds no more than one stack. The real GML runs in tests/gml_subset.py with both shapes.
-"""
 import sys
 from pathlib import Path
 
@@ -31,14 +22,14 @@ def interp(database):
 def test_attachment_name():
     it = interp(S())
     assert it.call("mistrimulti_attachment_name", None) == -1
-    assert it.call("mistrimulti_attachment_name", "hoe") == "hoe"                      # 1.0.9
-    assert it.call("mistrimulti_attachment_name", S(name="axe", sprites=None)) == "axe"  # 1.0.8
+    assert it.call("mistrimulti_attachment_name", "hoe") == "hoe"
+    assert it.call("mistrimulti_attachment_name", S(name="axe", sprites=None)) == "axe"
     assert it.call("mistrimulti_attachment_name", S(sprites=None)) == -1
     assert it.call("mistrimulti_attachment_name", 5) == -1
 
 
 def test_attachment_known_109():
-    it = interp(S())                                    # no player_attachments: 1.0.9
+    it = interp(S())
     assert it.call("mistrimulti_attachment_known", "hoe") is True
     assert it.call("mistrimulti_attachment_known", "anything_the_game_skips") is True
     for bad in (-1, None, "", "x" * 65, 3, S()):

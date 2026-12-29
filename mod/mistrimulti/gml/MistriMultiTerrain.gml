@@ -1,13 +1,12 @@
-// Soil and water are shared on the farm and inside buildings (the greenhouse). A tile always travels with the ref of
-// its grid, "l" (MistriMultiBuildings.gml); a message without one means the farm, as it always did.
+// Soil and water
+
 function mistrimulti_terrain_grid(ref) {
     if (GRIDS == undefined) return undefined;
     if (ref == undefined) ref = LocationId.Farm;
     if (is_string(ref)) return mistrimulti_grid_by_ref(ref);
-    return (is_real(ref) || is_int64(ref)) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;   // an enum literal may be an int64
+    return (is_real(ref) || is_int64(ref)) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;
 }
 
-// The grid the player is in, if soil and water are shared there, and its ref.
 function mistrimulti_terrain_here() {
     if (GRID == undefined) return undefined;
     var ref = GRID.dyn_index == undefined ? (CURRENT_LOCATION_ID == LocationId.Farm ? LocationId.Farm : undefined) : mistrimulti_grid_ref(GRID);
@@ -57,13 +56,11 @@ function mistrimulti_watch_changes() {
     var r = __mistrimulti_runtime();
     var here = mistrimulti_terrain_here();
     mistrimulti_terrain_rain_watch(r, here);
-    // A watch belongs to the grid it was made in: leaving the room (or entering another) drops it.
     if (here == undefined || r[$ "watch_grid"] != GRID) { r.watches = []; r.watch_grid = GRID; return; }
     for (var i = array_length(r.watches)-1; i >= 0; i--) {
         var watch = r.watches[i];
         var after = mistrimulti_terrain_tile(GRID, watch.x, watch.y);
         if (after != undefined && (after.g != watch.before.g || after.w != watch.before.w)) {
-            // The host's own change is authoritative; a guest's is a request the host validates.
             var data = { tiles: [after], before: watch.before };
             if (is_string(here.ref)) data.l = here.ref;
             var sent = r.mode == "host" ? mistrimulti_event_emit("terrain_commit", data)
@@ -92,11 +89,10 @@ function mistrimulti_valid_tile(tile, grid) {
 function mistrimulti_apply_terrain(tile, ref = undefined) {
     var r = __mistrimulti_runtime();
     if (GRIDS == undefined) return false;
-    var farm = mistrimulti_terrain_grid(ref);     // the farm, or the inside of a building
+    var farm = mistrimulti_terrain_grid(ref);
     if (farm == undefined || !mistrimulti_valid_tile(tile, farm)) return false;
     var ni = farm.node_index_for_cell(tile.x, tile.y);
     if (farm.node_terrain_kind[ni] != TerrainKind.Ground) return false;
-    // Watering is safe around crops; turning occupied cells back to dirt is not.
     if (farm.node_object_id[ni] != undefined && tile.g == GroundKind.Dirt) return false;
     r.apply_depth++;
     try {
@@ -113,10 +109,6 @@ function mistrimulti_apply_terrain(tile, ref = undefined) {
     return true;
 }
 
-// Summon Rain waters every dry soil tile of the caster's grid at once (Spells.gml cast_spell sets WEATHER.under_spell, then
-// Weather.set_weather runs water_all(GRID)); there is no tool swing to watch. The spell flag stays on until the player leaves
-// the room or the day ends (Weather.on_room_start, on_new_day). Once per cast: the host sends the grid's soil and water to
-// everybody, a guest asks the host to water its copy (the host's soil decides the crops' growth overnight).
 function mistrimulti_terrain_rain_watch(r, here) {
     var spell = false;
     try { spell = WEATHER.under_spell == true; } catch (e) {}
@@ -127,12 +119,10 @@ function mistrimulti_terrain_rain_watch(r, here) {
         mistrimulti_terrain_job(r, ref, -1);
         r.rain_done = true;
     } else {
-        r.rain_done = mistrimulti_event_request("terrain_rain", ref == undefined ? {} : { l: ref }) != undefined;   // asked again next tick if it could not be sent
+        r.rain_done = mistrimulti_event_request("terrain_rain", ref == undefined ? {} : { l: ref }) != undefined;
     }
 }
 
-// Event kinds: "terrain" (guest request, host result), "terrain_commit" (host change), "terrain_snapshot",
-// "terrain_rain" and "terrain_hello" (guest requests, answered with snapshots).
 function mistrimulti_terrain_register_events() {
     mistrimulti_event_register("terrain", { on_request: mistrimulti_terrain_request, on_result: mistrimulti_terrain_event });
     mistrimulti_event_register("terrain_commit", { on_event: mistrimulti_terrain_event, on_peer: mistrimulti_terrain_peer });
@@ -141,21 +131,14 @@ function mistrimulti_terrain_register_events() {
     mistrimulti_event_register("terrain_hello", { on_request: mistrimulti_terrain_hello });
 }
 
-// The game also waters by itself, in one game only. The rain spell is seen by mistrimulti_terrain_rain_watch. A new day
-// (Grid.gml new_day) dries the soil and waters some again from this game's own perk, chance and forecast: a guest whose new day
-// has just run asks for the host's soil. Boot calls this every tick.
 function mistrimulti_terrain_resync() {
     var r = __mistrimulti_runtime();
     var day = total_days();
     if (r.mode == "join" && r[$ "terrain_day"] != undefined && r.terrain_day != day
-        && mistrimulti_event_request("terrain_hello", {}) == undefined) return;   // again next tick
+        && mistrimulti_event_request("terrain_hello", {}) == undefined) return;
     r.terrain_day = day;
 }
 
-// Host only, once per request id: a guest's rain spell, where the guest is. The host's copy of that grid is watered as the
-// game's water_all does it (every dry soil tile can_water_node allows: not under a rug), then sent to everyone.
-// Not checked, on purpose: the spell, the mana and how often. The host cannot see them, and the game lets a player cast it again
-// there whenever it has the mana, so any limit would refuse real casts (docs/SYNC-BUILDINGS.md, the rain spell).
 function mistrimulti_terrain_rain(player, data, ctx) {
     var r = __mistrimulti_runtime();
     var peer = r.peers[player];
@@ -178,7 +161,6 @@ function mistrimulti_terrain_rain(player, data, ctx) {
     return {};
 }
 
-// Host only: a guest's own new day has run; it is sent the soil and water of the farm and the greenhouses.
 function mistrimulti_terrain_hello(player, data, ctx) {
     var r = __mistrimulti_runtime();
     var peer = r.peers[player];
@@ -189,7 +171,6 @@ function mistrimulti_terrain_hello(player, data, ctx) {
     return {};
 }
 
-// Host only, once per request id. The result (the tile as the host now has it) goes to every guest.
 function mistrimulti_terrain_request(player, data, ctx) {
     var r = __mistrimulti_runtime();
     var none = { tiles: [] };
@@ -202,13 +183,10 @@ function mistrimulti_terrain_request(player, data, ctx) {
     var tile = data.tiles[0];
     var before = data[$ "before"];
     if (!mistrimulti_valid_tile(tile, farm) || !mistrimulti_valid_tile(before, farm)) { mistrimulti_trace("terrain_req", "refused: invalid tile " + json_stringify(data)); return none; }
-    // A request can arrive late (a lost connection), after the guest has walked on: it is not applied, but the answer
-    // still carries the host's tile, so that the guest's own copy does not stay wet (or tilled) while the host's is not.
     var near = peer.room == mistrimulti_room_of_grid(farm) && point_distance(peer.x, peer.y, tile.x*8, tile.y*8) <= 256;
     if (!near) mistrimulti_trace("terrain_req", "refused: guest at " + string(peer.room) + " " + string(peer.x) + "," + string(peer.y) + " tile " + string(tile.x) + "," + string(tile.y));
     var current = mistrimulti_terrain_tile(farm, tile.x, tile.y);
     if (current == undefined) { mistrimulti_trace("terrain_req", "refused: no ground at " + string(tile.x) + "," + string(tile.y)); return none; }
-    // Conflicting predictions are corrected to the existing host state.
     var applied = false;
     if (near && current.g == before.g && current.w == before.w) applied = mistrimulti_apply_terrain(tile, ref);
     mistrimulti_trace("terrain_req", "host " + json_stringify(current) + " guest before " + json_stringify(before) + " after " + json_stringify(tile) + (applied ? " applied" : " NOT applied"));
@@ -219,7 +197,6 @@ function mistrimulti_terrain_request(player, data, ctx) {
     return res;
 }
 
-// Guests apply the host's commits, snapshots and request results.
 function mistrimulti_terrain_event(player, data, ctx) {
     var r = __mistrimulti_runtime();
     var host = r.peers[0];
@@ -231,13 +208,11 @@ function mistrimulti_terrain_event(player, data, ctx) {
     return true;
 }
 
-// A game that just joined (or re-entered the world) gets the current soil and water of the farm and the greenhouses.
 function mistrimulti_terrain_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     if (joined && r.mode == "host") r.snapshot_pending = true;
 }
 
-// The greenhouses (the insides of buildings that have soil): soil and water are shared there like on the farm.
 function mistrimulti_terrain_greenhouses() {
     var out = [];
     var all = mistrimulti_buildings();
@@ -247,8 +222,6 @@ function mistrimulti_terrain_greenhouses() {
     return out;
 }
 
-// slot: one guest, or -1 for everyone. Asked again while the same send is under way, it starts over: the tiles already behind
-// it went out before this request and may not have reached the game that asks now.
 function mistrimulti_terrain_job(r, ref, slot) {
     var jobs = r[$ "terrain_jobs"];
     if (!is_array(jobs)) {
@@ -264,8 +237,6 @@ function mistrimulti_terrain_job(r, ref, slot) {
     if (array_length(jobs) < 32) array_push(jobs, { ref: ref, slot: slot, cursor: 0 });
 }
 
-// A guest that walks into a greenhouse is sent its soil and water, which may have changed (a sleep, a sprinkler)
-// since it last saw them.
 function mistrimulti_terrain_rooms(r) {
     var seen = r[$ "terrain_room"];
     if (!is_array(seen)) {
@@ -285,7 +256,6 @@ function mistrimulti_terrain_rooms(r) {
     }
 }
 
-// Sends the next slice of a grid's soil and water (at most 128 candidates per bridge tick); returns the new cursor, or -1 when done.
 function mistrimulti_terrain_send(grid, cursor, ref, slot) {
     var tiles = [];
     var width = grid.dims.x div 2;

@@ -1,10 +1,3 @@
-"""Mutation check for MistriMultiGuestSave.gml: each mutation must make at least one guest-save test fail.
-
-    python3 tests/mutate_guestsave.py
-
-Breaks one rule of the GML at a time (a guest that may save, no final flush, no goodbye, a host that is never missed, ...), runs
-the tests that should notice, and restores the files. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -31,10 +24,9 @@ MUTATIONS = [
      ["test_guest_save_is_vetoed"]),
     ("save attempt does not flush", G, '''        mistrimulti_guestsave_flush();
         var now = get_timer();''', '''        var now = get_timer();''', ["test_save_attempt_sends_character"]),
-    ("flush not repeated after an in-flight upload", G, '''    g.flush_pending = mistrimulti_player_items_unsettled()    // nothing was recorded: ask again
-        || r.player_revision != r.player_saved_revision || r.progress_revision != r.progress_saved_revision;''',
+    ("flush not repeated after an in-flight upload", G, '    g.flush_pending = mistrimulti_player_items_unsettled()\n        || r.player_revision != r.player_saved_revision || r.progress_revision != r.progress_saved_revision;',
      '''    g.flush_pending = false;''', ["test_save_attempt_sends_character"]),
-    ("flush forgotten while a menu holds items", G, '''mistrimulti_player_items_unsettled()    // nothing''', '''false    // nothing''',
+    ("flush forgotten while a menu holds items", G, 'mistrimulti_player_items_unsettled()', 'false',
      ["test_save_attempt_with_an_item_on_the_cursor"]),
     ("a record while a menu holds items", D, '''    return array_length(mistrimulti_player_menu_items()) > 0;''', '''    return false;''',
      ["test_player_record.py"]),
@@ -102,7 +94,7 @@ MUTATIONS = [
      '''if (false) { mistrimulti_guestsave_leave(state); return; }''', ["test_host_crash_returns_guest_to_title", "test_host_closes_or_restarts_the_world"]),
     ("lost grace far too short", G, '''#macro MISTRIMULTI_GUESTSAVE_GRACE_LOST 20000000''', '''#macro MISTRIMULTI_GUESTSAVE_GRACE_LOST 1000000''',
      ["test_host_crash_returns_guest_to_title", "test_short_outage_and_waiting_guest_stay"]),
-    ("a guest that never saw the host is sent away", G, '''    if (g.host_epoch == "") return;   // the host''', '''    if (false) return;   // the host''',
+    ("a guest that never saw the host is sent away", G, '    if (g.host_epoch == "") return;', '    if (false) return;',
      ["test_short_outage_and_waiting_guest_stay"]),
     ("the host's final frame is ignored", G, '''if (host.world == "") state = "closed";''', '''if (host.world == "") state = "ok";''',
      ["test_host_closes_or_restarts_the_world"]),

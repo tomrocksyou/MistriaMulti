@@ -1,3 +1,5 @@
+// Player data
+
 function mistrimulti_player_data_initialize() {
     var r = __mistrimulti_runtime();
     r.world_key = "";
@@ -15,9 +17,6 @@ function mistrimulti_player_data_initialize() {
     mistrimulti_progress_initialize();
 }
 
-// The places outside ARI.inventory that hold the player's items now: a menu's cursor (InventoryMenu.hand), the museum's
-// Donate basket and a seal tablet's offering slots, temporary inventories whose items the player gets back when the menu closes
-// (the tablet's Offer gives them back too on a guest, MistriMultiSeals.gml). Only those with items in them.
 function mistrimulti_player_menu_items() {
     var held = [];
     var menus = ANCHOR.open_menus;
@@ -28,11 +27,8 @@ function mistrimulti_player_menu_items() {
         for (var v = 0; v < array_length(views); v++) {
             if (is_struct(views[v]) && is_struct(views[v][$ "hand"]) && !views[v].hand.is_empty()) array_push(held, views[v].hand);
         }
-        // The ledger's other menu (View wings) is a menu_inst too, without a basket.
         if (menu == donation && is_struct(menu[$ "left"]) && !menu.left.is_empty()) array_push(held, menu.left);
     }
-    // obj_seal_tablet's menu moves the items to offer into the tablet's own slots (its `inventory`); they hold something only
-    // while that menu is open, which drops them at the player's feet when it closes.
     for (var t = 0; t < instance_number(obj_seal_tablet); t++) {
         var staged = instance_find(obj_seal_tablet, t).inventory;
         if (is_struct(staged) && !staged.is_empty()) array_push(held, staged);
@@ -40,9 +36,6 @@ function mistrimulti_player_menu_items() {
     return held;
 }
 
-// A record taken now would be wrong, so none is taken and the host's last one stays: a menu holds items (the record would miss
-// them), or a donation or a seal offering is unanswered (the host may have taken the items out of the stored record; this one
-// still has them).
 function mistrimulti_player_items_unsettled() {
     var r = __mistrimulti_runtime();
     var mm = r[$ "museum"];
@@ -89,8 +82,6 @@ function mistrimulti_player_inventory_valid(slots, minimum, maximum) {
         if (!is_real(s[$ "count"]) || s.count < 0 || s.count != floor(s.count)) return false;
         if (is_nullish(s[$ "item"])) { if (s.count != 0) return false; continue; }
         if (!is_struct(s.item) || !is_string(s.item[$ "item_id"])) return false;
-        // An item this game does not know (renamed or removed by an update, another mod's) is kept: the game's loader makes it
-        // ItemId.UnknownItem (LiveItem.gml deserialize_live_item, string_to_item_id_or_unknown) instead of refusing the save.
         var id = try_string_to_item_id(s.item.item_id) ?? ItemId.UnknownItem;
         if (s.count < 1 || s.count > ITEM_PROTOTYPES[id].max_stack) return false;
     }
@@ -104,7 +95,7 @@ function mistrimulti_player_valid(data, uid, world) {
     var fields = mistrimulti_player_stat_fields();
     for (var i = 0; i < array_length(fields); i++) {
         var value = data.stats[$ fields[i]];
-        if (!(is_real(value) || is_int64(value)) || value < 0 || value > 1000000000) return false;   // mana is an int64 after a load
+        if (!(is_real(value) || is_int64(value)) || value < 0 || value > 1000000000) return false;
     }
     if (!mistrimulti_player_inventory_valid(data[$ "inventory"], 10, 100)) return false;
     if (!mistrimulti_player_inventory_valid(data[$ "armor"], ArmorSlot.LEN, ArmorSlot.LEN)) return false;
@@ -119,7 +110,6 @@ function mistrimulti_player_valid(data, uid, world) {
         if (!mistrimulti_player_bool_valid(p[$ "gift"]) || !mistrimulti_player_bool_valid(p[$ "talk"]) || !is_real(p[$ "spoken"]) || p.spoken < 0 || p.spoken > 10000) return false;
         if (!mistrimulti_player_item_keys_valid(p[$ "gifts"]) || !mistrimulti_player_item_keys_valid(p[$ "preferences"])) return false;
     }
-    // Parse equipment before changing the live character.
     try { var inv = Inventory(); inv.deserialize(data.inventory); inv.deserialize(data.armor); }
     catch (e) { return false; }
     return true;
@@ -135,9 +125,6 @@ function mistrimulti_player_bool_valid(value) {
     return typeof(value) == "bool";
 }
 
-// A villager's gift history (gifts_given, known_gift_preferences: HashSets of ItemIds) is kept by item name, as the game's own
-// save keeps it (Npc.gml serialize), because ItemId numbers move when an update adds items. Records written before hold the
-// numbers themselves (digits, as HashSet.keys() gives them, or numbers); they still load.
 function mistrimulti_player_item_names(set) {
     var keys = set.keys();
     var names = [];
@@ -158,14 +145,11 @@ function mistrimulti_player_item_keys_valid(values) {
             if (mistrimulti_player_item_key_is_name(value)) continue;
             value = real(value);
         }
-        // An older record's number past ItemId.LEN (an update removed items) is left out on restore, not refused.
         if (!is_real(value) || value < 0 || value != floor(value)) return false;
     }
     return true;
 }
 
-// The HashSet of a validated list: a name this game does not know (an update removed the item) is left out, like an older
-// record's number past the item table; an older record's numbers are kept as they were.
 function mistrimulti_player_item_set(values) {
     var ids = [];
     for (var i = 0; i < array_length(values); i++) {
@@ -194,7 +178,6 @@ function mistrimulti_player_restore(data) {
     mistrimulti_player_show_gold();
     ARI.mana_current = int64(data.stats.mana_current);
     ARI.mana_max = int64(data.stats.mana_max);
-    // The record has what an open menu holds (none was taken since): the menu must not give it back a second time.
     var held = mistrimulti_player_menu_items();
     for (var i = 0; i < array_length(held); i++) held[i].drain();
     ARI.inventory.deserialize(data.inventory);
@@ -204,11 +187,6 @@ function mistrimulti_player_restore(data) {
     ARI.skill_xp = clone_value(data.xp);
     ARI.perks = clone_value(data.perks);
     ARI.spells_learned = clone_value(data.spells);
-    // A record from an earlier day (the host's end-of-day save commits it before this player's own new day; or the player
-    // left at night): the night has passed for this character too, so it starts the day as the game's night leaves the player
-    // (NewDay.gml new_day_non_grid). The maxima add the record's equipment (Fortified, Tireless) and A Day Well Spent is the
-    // record's perk, so this comes after they are restored. (The perk's on/off switch is the progress record's, restored
-    // after this one: the game's current switch is used, normally on.)
     if (data.day != string(CALENDAR.time)) {
         var stamina = ARI.get_max_stamina();
         if (ARI.perk_active(Perk.ADayWellSpent) && ARI.stamina_current <= stamina * 0.05) stamina += ARI.perk_value(Perk.ADayWellSpent);
@@ -219,7 +197,7 @@ function mistrimulti_player_restore(data) {
     for (var i = 0; i < NpcId.LEN; i++) {
         var p = data.relations[i];
         var npc = NPCS[i];
-        if (!mistrimulti_hearts_shared()) npc.heart_points = p.hearts;   // shared hearts: the host's value stays
+        if (!mistrimulti_hearts_shared()) npc.heart_points = p.hearts;
         npc.known_gift_preferences = mistrimulti_player_item_set(p.preferences);
         npc.gifts_given = mistrimulti_player_item_set(p.gifts);
         var same_day = data.day == string(CALENDAR.time);
@@ -241,7 +219,7 @@ function mistrimulti_player_restore(data) {
 
 function mistrimulti_player_fresh() {
     var r = __mistrimulti_runtime();
-    r.kit_owed = true;    // the new character's progress start gives the starter kit (MistriMultiStory.gml), this once
+    r.kit_owed = true;
     ARI.inventory.deserialize(Inventory(10).serialize());
     var items = fiddle_get("misc/ari_stats/starting_inventory");
     for (var i = 0; i < array_length(items); i++) ARI.inventory.add(string_to_item_id(items[i]));
@@ -323,15 +301,11 @@ function mistrimulti_player_store(uid, revision, data) {
     }
 }
 
-// The gold on screen is the HUD's own number, which only Ari.set_gold moves: without this a restored character saw the world
-// save's gold until the next sale. At once, without the coin sound: nothing was earned.
 function mistrimulti_player_show_gold() {
     var hud = ANCHOR.get_menu(Menu.InfoHud);
     if (hud != undefined) hud.gold_animator.set_gold(ARI.gold, true);
 }
 
-// Inventory.deserialize sets the slots without counting an update, so the toolbar (an InventorySubscriber that redraws on
-// changed `updates`) kept showing the host's items after a guest's own inventory was restored. Count one update per slot.
 function mistrimulti_player_touch_inventory() {
     var invs = [ARI.inventory, ARI.armor];
     for (var k = 0; k < array_length(invs); k++) {

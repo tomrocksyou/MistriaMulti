@@ -1,14 +1,3 @@
-"""The game's int64 values reach the mod's validators unchanged (GameMaker's is_real is false for an int64), running the real GML.
-
-    python3 tests/test_int64_values.py [test_name ...]
-
-Where the values come from (decompiled game): Ari.deserialize_stats sets `mana_current = int64(...)` and `mana_max = int64(...)`
-on every load, the character editor sets a birthday from `days(...)` (Time.gml: int64), and MistriMultiPlayerData's own restore
-writes `int64(...)` into both. The host checks its own live capture with mistrimulti_player_valid before it stores it
-(mistrimulti_player_checkpoint -> mistrimulti_player_store), so an int64 there must not read as "not a number".
-Soil and water (MistriMultiTerrain.gml) on the farm use the mod's own `LocationId.Farm`; that literal is modelled as an int64
-here, like the game's compiled enum literals (whether MOMI compiles mod literals the same way is for the in-game probe).
-"""
 import pathlib
 import sys
 

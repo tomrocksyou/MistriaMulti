@@ -1,12 +1,3 @@
-"""Mutation check for MistriMultiStory.gml (and the spouse registry and rewards ledger of MistriMultiProgress.gml): each mutation
-must make at least one test fail.
-
-    python3 tests/mutate_story.py
-
-Breaks one rule of the GML at a time (accepting personal quests, lowering the world story, skipping the boxes of a finished
-stage, acting during a cutscene, moving a villager in sight, paying a step twice, housing a player's own spouse, ...), runs the
-tests that should notice, and restores the file. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -14,7 +5,6 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiStory.gml"
 
-# name, [(old, new), ...], tests that must fail
 MUTATIONS = [
     ("a new character does not get the tools of the finished quests",
      [("__mistrimulti_story_quest_tools(past[i][0], past[i][1]);", "continue;")], ["test_quest_tools_of_the_past_are_the_new_characters"]),
@@ -89,7 +79,6 @@ MUTATIONS = [
     ("a game that is ahead of the host cannot tell it",
      [("    var up = __mistrimulti_story_up(st, local);\n    var claim", "    var up = { q: [], sc: [], f: [], k: {} };\n    var claim")],
      ["test_guest_progress", "test_guest_restart", "test_host_restart"]),
-    # -- rewards for the players who did not do the step
     ("a player's own step is paid a second time",
      [("    if (!st.seen_ok || T2R.read(\"mm_paid_init\") != true) return;\n", "    return;\n")],
      ["test_same_step_race", "test_rewards_exactly_once_under_loss"]),
@@ -116,7 +105,6 @@ MUTATIONS = [
     ("a step is paid from the start of the quest every time",
      [("        var paid = __mistrimulti_story_paid(names[i]);\n        if (first) {", "        var paid = 0;\n        if (first) {")],
      ["test_rewards_offline_and_restart", "test_guest_progress"]),
-    # -- the spouses of other players live at the farm
     ("a spouse is put to bed without being a spouse (no status for the game's function)",
      [("        T2R.write(key, \"spouse\");\n", "")], ["test_guest_spouse_moves_in"]),
     ("a player's own spouse is moved in by the mod as well",

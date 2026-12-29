@@ -1,18 +1,7 @@
-// Title-screen version label and "Update" button (docs/SYNC-UPDATE.md is the launcher side; docs/SYNC-MENU.md has the file bridge).
-//
-// Bottom left of the title screen, right of the game's own "v1.0.8 (modified)" text (TitleMenu.sha_text), the mod shows
-// "MistriMulti 0.4.7", always. When the launcher's daily release check found a newer release, an "Update" button sits next to it.
-// Clicking it sends the `update` command to the launcher, which runs the update program and relays its progress in
-// menu/status.json (fields update, us, uv, um, ue, ur: see mistrimulti_update_fields). The label then shows plain words
-// ("Downloading 0.4.7...", "Updated. Close the game and press Install in MOMI", "Installed. Restart the game", or the error).
-//
-// Nodes: the label is a text node that is a CHILD of the game's version text (Align.RightOut, like the game's own checkbox
-// next to its "tools" text), so it sits right after it whatever its width; the button is a nine-slice child of the label with a
-// text child. If the game's node cannot be found, a plain text slot (MistriMultiHudText.gml) at a fixed place shows the label
-// without a button. Everything is guarded: a failure drops the nodes, logs once and the game goes on.
+// Update button
+
 function mistrimulti_mod_version() { return "0.4.26"; }
 
-// Fixed place of the fallback label (GUI pixels from the left edge), used only when the game's version text node is missing.
 function mistrimulti_updateui_fallback_x() { return 112; }
 
 function __mistrimulti_updateui() {
@@ -26,9 +15,8 @@ function __mistrimulti_updateui() {
     return global.__mistrimulti_updateui;
 }
 
-// ---------------------------------------------------------------- versions ("0.4.7": one to four numbers of 1 to 5 digits)
+// Versions
 
-// The numbers of a version text as an array of four reals, or undefined when it is not a version.
 function mistrimulti_version_parts(text) {
     if (!is_string(text) || string_length(text) < 1 || string_length(text) > 23) return undefined;
     var parts = [0, 0, 0, 0];
@@ -56,7 +44,6 @@ function mistrimulti_version_parts(text) {
 
 function mistrimulti_version_valid(text) { return mistrimulti_version_parts(text) != undefined; }
 
-// true when version a is higher than version b (false if either is not a version).
 function mistrimulti_version_newer(a, b) {
     var pa = mistrimulti_version_parts(a);
     var pb = mistrimulti_version_parts(b);
@@ -68,9 +55,8 @@ function mistrimulti_version_newer(a, b) {
     return false;
 }
 
-// ---------------------------------------------------------------- what the launcher says (status.json)
+// What the launcher says
 
-// Printable ASCII only, at most 90 characters; anything else is dropped to "".
 function mistrimulti_update_clean_text(text) {
     if (!is_string(text) || string_length(text) > 90) return "";
     for (var i = 1; i <= string_length(text); i++) {
@@ -80,8 +66,6 @@ function mistrimulti_update_clean_text(text) {
     return text;
 }
 
-// The update fields of a status.json as a struct of known-good values. A launcher without them (older, or the check is off) gives
-// update "none" and state "none". state: none | checking | downloading | installing | done | failed | needs_momi.
 function mistrimulti_update_fields(raw) {
     var u = { latest: "", state: "none", ver: "", msg: "", err: 0, run: 0 };
     if (!is_struct(raw)) return u;
@@ -103,7 +87,6 @@ function mistrimulti_update_active(u) {
     return u.state == "checking" || u.state == "downloading" || u.state == "installing";
 }
 
-// The newer release the launcher found, or "" (also "" when the launcher is not answering or the release is not newer than this mod).
 function mistrimulti_update_available() {
     try {
         var m = __mistrimulti_menu();
@@ -115,7 +98,6 @@ function mistrimulti_update_available() {
     return "";
 }
 
-// " - update available (0.4.7)" for the in-world badge and the F8 note, or "".
 function mistrimulti_update_note() {
     var v = mistrimulti_update_available();
     return v == "" ? "" : " - update available (" + v + ")";
@@ -139,7 +121,6 @@ function mistrimulti_update_color(kind) {
     return 235 + 235 * 256 + 235 * 65536;
 }
 
-// What the label and button show now: { text, color, button }.
 function mistrimulti_updateui_view() {
     var u = __mistrimulti_updateui();
     var base = { text: "MistriMulti " + mistrimulti_mod_version(), color: mistrimulti_update_color("plain"), button: false };
@@ -148,7 +129,6 @@ function mistrimulti_updateui_view() {
     var up = (st != undefined) ? st[$ "upd"] : undefined;
     if (!is_struct(up) || !m.alive) {
         if (u.pending && get_timer() - u.sent_at >= 10000000) {
-            // The launcher went away with the command unanswered: do not show "Starting the update..." forever.
             u.pending = false;
             u.local_error = "The launcher did not answer. Close the game and start it again from Steam";
         }
@@ -158,7 +138,6 @@ function mistrimulti_updateui_view() {
     }
     var v = up.ver != "" ? up.ver : up.latest;
     var vtext = v != "" ? " " + v : "";
-    // A run the launcher has not started yet (the command is on its way): do not show the answer of an earlier run.
     if (u.pending && up.run <= u.base_run && !mistrimulti_update_active(up)) {
         if (get_timer() - u.sent_at < 10000000) return { text: "Starting the update...", color: mistrimulti_update_color("busy"), button: false };
         u.pending = false;
@@ -179,9 +158,8 @@ function mistrimulti_updateui_view() {
     return base;
 }
 
-// ---------------------------------------------------------------- the click
+// The click
 
-// The button's tap callback. One command per click; nothing while a run is going or the last command is still unanswered.
 function mistrimulti_updateui_press() {
     var u = __mistrimulti_updateui();
     try {
@@ -203,13 +181,12 @@ function mistrimulti_updateui_press() {
     }
 }
 
-// ---------------------------------------------------------------- the nodes
+// The nodes
 
 function mistrimulti_updateui_node_live(node) {
     return node != undefined && is_struct(node) && node[$ "freed"] != true && node[$ "marked_for_death"] != true;
 }
 
-// The game's version text node on the title screen, or undefined.
 function mistrimulti_updateui_game_text() {
     try {
         var menu = __mistrimulti_savespace().title_menu;
@@ -258,11 +235,9 @@ function mistrimulti_updateui_log(u, text) {
     mmapi_log_flush("mistrimulti");
 }
 
-// Puts `view` on screen. Called about every 10th frame and whenever the title appears.
 function mistrimulti_updateui_apply(u, view) {
     var parent = mistrimulti_updateui_game_text();
     if (parent == undefined) {
-        // The game's text is not there (yet, or in this game version): after 5 seconds a plain text slot stands in, without a button.
         if (mistrimulti_updateui_node_live(u.label)) mistrimulti_updateui_drop(u);
         u.title_since += 10;
         if (u.title_since < 300) return;
@@ -286,7 +261,6 @@ function mistrimulti_updateui_apply(u, view) {
     if (u.button_on != view.button) { u.button.set_enabled(view.button); u.button_on = view.button; }
 }
 
-// Hides everything (not on the title screen).
 function mistrimulti_updateui_hide(u) {
     if (u.fallback) {
         u.fallback = false;
@@ -298,7 +272,6 @@ function mistrimulti_updateui_hide(u) {
     } else if (u.label != undefined) mistrimulti_updateui_drop(u);
 }
 
-// Called every frame from mistrimulti_tick (inside its own guard); works about every 10th frame.
 function mistrimulti_updateui_tick() {
     var u = __mistrimulti_updateui();
     u.frames++;

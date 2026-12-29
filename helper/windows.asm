@@ -1,4 +1,4 @@
-; Windows platform layer
+; windows
 
 bits 64
 default rel
@@ -120,7 +120,7 @@ FN pl_bind
     call GetEnvironmentVariableW
     test eax, eax
     jz .bind
-    mov dword [rsi+4], 0x0100007F   ; tests on Windows: 127.0.0.1 only, so no firewall prompt
+    mov dword [rsi+4], 0x0100007F
 .bind:
     mov rcx, rbx
     mov rdx, rsi

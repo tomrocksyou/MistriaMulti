@@ -1,10 +1,3 @@
-"""Mutation check for joining mid-day: each mutation switches off one system's join path; a test of
-tests/test_midday_join.py must then fail.
-
-    python3 tests/mutate_midday_join.py
-
-Restores every file afterwards. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -61,7 +54,7 @@ MUTATIONS = [
      "    while (array_length(st.snaps) > 0) {", "    while (false) {", ["test_story"]),
 ]
 
-originals = {p: p.read_bytes() for p in GML.glob("*.gml")}   # bytes: line endings stay as they are
+originals = {p: p.read_bytes() for p in GML.glob("*.gml")}
 bad = 0
 try:
     for name, file, old, new, tests in MUTATIONS:

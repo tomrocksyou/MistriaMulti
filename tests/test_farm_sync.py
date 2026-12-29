@@ -1,21 +1,10 @@
-"""Farm world sync (MistriMultiFarm.gml) on the event layer, running the real GML with the engine stubbed.
-
-    python3 tests/test_farm_sync.py
-
-MistriMultiFarm.gml runs unmodified in tests/gml_subset.py on top of MistriMultiEvents.gml, over the simulated
-helpers and lossy network of tests/event_sim.py (the harness of tests/test_event_features.py). Only the engine is
-stubbed: `Engine` models the grid, nodes, tools and inventory functions the GML calls, with the rules of the
-game's own scripts (Grid.gml, Chop.gml, Pick.gml, Interact.gml, ...) so that a guest's local action, the host's
-state-only change and the digests can be compared. It checks logic and wiring; it does not replace testing in
-the game (docs/SYNC-FARM.md lists what to check there).
-"""
 import random
 
 from event_sim import GmlNode, World
 import gml_subset as gml
 
-W = 20              # the farm is W x W cells
-TOWN = 10           # a second synchronised location
+W = 20
+TOWN = 10
 CAT = dict(Breakable=0, Building=1, Bush=2, Crop=3, DigSite=4, Furniture=5, Grass=6, Rock=7, Stump=8, Tree=9, LEN=10)
 TOOL = dict(Axe=0, PickAxe=1, Shovel=2, Hoe=3, WateringCan=4)
 GROUND = dict(Grass=0, Dirt=1, Soil=2, RiverBank=3)
@@ -25,7 +14,6 @@ SPELL = dict(FullRestore=0, SummonRain=1, Growth=2, FireBreath=3, SacredLight=4)
 
 
 class S(gml.GStruct):
-    """A GML struct that Python code can also read with attribute syntax."""
 
     def __getattr__(self, name):
         try:
@@ -38,7 +26,6 @@ def vec(x, y):
     return S(x=x, y=y)
 
 
-# name, category, prototype fields
 OBJECTS = [
     ("turnip", "Crop", dict(size=2, harvest="turnip", count=1, max_stage=4, regrow=False, seasons=[True, False, False, False])),
     ("strawberry", "Crop", dict(size=2, harvest="strawberry", count=2, max_stage=4, regrow=True)),
@@ -56,7 +43,6 @@ OBJECTS = [
     ("sprinkler", "Furniture", dict(size=1, fence=False, sprinkler=1)),
     ("chest", "Furniture", dict(size=1, fence=False, sprinkler=None)),
     ("house", "Building", dict(size=4)),
-    # breakable.toml: the farm's weeds (respawned by grow_back_new_day) and the wilted plant a season change leaves; one slash each
     ("weed", "Breakable", dict(size=2, hp=1)),
     ("wilted_plant", "Breakable", dict(size=2, hp=1)),
     ("grass_large", "Grass", dict(size=1)),
@@ -65,13 +51,11 @@ OBJ_ID = {name: i for i, (name, _c, _f) in enumerate(OBJECTS)}
 ITEMS = ["axe", "axe_gold", "pickaxe", "pickaxe_gold", "shovel", "turnip", "strawberry", "mushroom", "berry", "wood",
          "stone_item", "ore_item", "artifact", "fruit", "seed_turnip", "sapling_oak", "fence_item",
          "essence_stone_small", "essence_stone"]
-# fiddle items/other/materials.toml: essence stones charge 1, 5, 10, 20 or 40 days (`essence_charge`), all different.
 CHARGE = {"essence_stone_small": 5, "essence_stone": 10}
 ITEM_ID = {name: i for i, name in enumerate(ITEMS)}
 
 
 def stages(values):
-    """A prototype's List of the stage on each day (day_to_stage): get, try_get, last and find_lazy, as List.gml has them."""
     values = list(values)
     return S(get=lambda i: values[i], try_get=lambda i: values[i] if 0 <= i < len(values) else None,
              last=lambda: values[-1], find_lazy=lambda v: values.index(v) if v in values else None)
@@ -87,18 +71,16 @@ def make_prototypes():
         if "size" in f:
             p["size"] = vec(f["size"], f["size"])
         if cat == "Crop":
-            # Crops.gml: one sprite per stage (the last stage is the last of day_to_stage); `seasons` is one flag per season.
             p.update(harvest=ITEM_ID[f["harvest"]], count=f["count"], max_stage=f["max_stage"], managed_regrow_days=2,
                      day_to_stage=stages(range(f["max_stage"] + 1)),
                      post_harvest_day_to_stage=stages([f["max_stage"] - 1, f["max_stage"]]) if f["regrow"] else None,
                      sprites=gml.GArray([0] * (f["max_stage"] + 1)), seasons=gml.GArray(f.get("seasons", [True] * 4)))
         elif cat == "Tree":
-            # Trees.gml: tree_node_new_day sets hitpoints to max_hitpoints.get(stage).
             p.update(minimum_quality=f["minimum_quality"], stump_id=OBJ_ID[f["stump_id"]], hp=f["hp"],
                      max_hitpoints=S(get=lambda i, hp=f["hp"]: hp[int(i)], count=lambda hp=f["hp"]: len(hp)))
-            p.update(fruit_data=S(harvest=ITEM_ID["fruit"], positions=gml.GArray([0, 1]),     # two of them
+            p.update(fruit_data=S(harvest=ITEM_ID["fruit"], positions=gml.GArray([0, 1]),
                                   seasons=S(contains=lambda season: True)),
-                     day_to_stage=stages([0, 0, 1, 1, 2, 2, 3, 3, 4]))                        # as new_day below
+                     day_to_stage=stages([0, 0, 1, 1, 2, 2, 3, 3, 4]))
         elif cat in ("Stump", "Rock", "Breakable"):
             p.update(minimum_quality=f.get("minimum_quality", 0), hp=f["hp"])
         elif cat == "Bush":
@@ -130,7 +112,6 @@ for _i, _name in enumerate(ITEMS):
 
 
 class Grid:
-    """A location's grid: the arrays and methods of the game's Grid that the GML uses."""
 
     def __init__(self, engine, loc, size):
         self.engine, self.loc, self.size = engine, loc, size
@@ -147,7 +128,6 @@ class Grid:
         return y * self.size + x if 0 <= x < self.size and 0 <= y < self.size else None
 
     def cells(self, oid, x, y):
-        """The cells a node occupies: a tree's 6x6 square without its four 2x2 corners."""
         proto = PROTOS[oid]
         if proto.category_id == CAT["Tree"]:
             return [(x + i, y + j) for i in range(6) for j in range(6) if i in (2, 3) or j in (2, 3)]
@@ -216,7 +196,6 @@ class Grid:
 
 
 class Engine:
-    """The game objects the GML touches, with the game's rules for the actions it replays."""
 
     PICK_NOTHING, PICK_ROCK, PICK_DIG, PICK_FURNITURE = 0, 1, 2, 3
 
@@ -228,13 +207,11 @@ class Engine:
         self.grids = [Grid(self, 0, W), Grid(self, 1, TOWN)]
         self.node = None
         self.calls = []
-        self.shakes = []        # (kind, trauma) of every node shake the GML asked for
-        self.hooks = {}         # MMAPI event name -> the handlers registered with mmapi_on
-        self.ari = S(x=0, y=0)  # obj_ari, where the player stands in pixels
+        self.shakes = []
+        self.hooks = {}
+        self.ari = S(x=0, y=0)
 
-    # -- helpers for the tests --
     def put(self, loc, name, x, y, ctx=None, **fields):
-        """Write a node, replacing a weed in the way (the saves hold random grass)."""
         g = self.grids[loc]
         for cx, cy in g.cells(OBJ_ID[name], x, y):
             i = g.index(cx, cy)
@@ -258,7 +235,6 @@ class Engine:
                 g["node_terrain_ground_kind"][y * g["dims"].x + x] = GROUND[kind]
 
     def at(self, loc, x, y):
-        """The node whose top-left cell is (x, y); a tree's own top-left corner is free, so look two cells on too."""
         g = self.grids[loc]
         for dx in (0, 2):
             i = g.index(x + dx, y)
@@ -274,7 +250,7 @@ class Engine:
         b = self.node.interp.builtins
         b["CURRENT_LOCATION_ID"] = loc
         b["GRID"] = self.grids[loc].struct
-        for n in self.grids[loc].nodes():     # the room's renderers are created as the player arrives
+        for n in self.grids[loc].nodes():
             if n["renderer"] is None:
                 self.grids[loc].draw(n)
 
@@ -285,7 +261,6 @@ class Engine:
         name = ITEMS[item_id]
         self.inventory[name] = self.inventory.get(name, 0) + count
 
-    # -- the engine functions the GML calls --
     def can_interact(self, node):
         cat = node["prototype"].category_id
         if cat == CAT["Crop"]:
@@ -299,7 +274,7 @@ class Engine:
         return False
 
     def interact(self, node):
-        claimed = self.node.interp.call("mistrimulti_farm_interact", node)   # the object.interact override
+        claimed = self.node.interp.call("mistrimulti_farm_interact", node)
         if claimed is not None:
             return claimed
         if not self.can_interact(node):
@@ -397,7 +372,7 @@ class Engine:
         e = self
         b = {
             "GRIDS": gml.GArray([g.struct for g in self.grids]), "GRID": self.grids[0].struct, "CURRENT_LOCATION_ID": 0,
-            "LocationId": S(Farm=0, Town=1, Dungeon=2, LEN=3, SmallGreenhouse=40, LargeGreenhouse=41),   # no greenhouse here
+            "LocationId": S(Farm=0, Town=1, Dungeon=2, LEN=3, SmallGreenhouse=40, LargeGreenhouse=41),
             "LOCATIONS": gml.GArray([S(forageables=0, dig_sites=0, serializable=True), S(forageables=3, dig_sites=1, serializable=True),
                                   S(forageables=2, dig_sites=0, serializable=True)]),
             "location_id_to_string": lambda i: ["farm", "town"][i],
@@ -425,7 +400,6 @@ class Engine:
             "erase_object_node_by_parent": lambda grid, node: e.grids[grid["location_id"]].erase(node),
             "erase_object_renderer": lambda node: node.__setitem__("renderer", None),
             "set_collision_on_node": lambda *a: None,
-            # NodeRendererUtils.gml: the shake of a node's renderer; the fx tables of Chop.gml / Pick.gml (values are made up)
             "traumatize": lambda r, amount: e.shakes.append(("t", amount)),
             "rot_traumatize": lambda r, amount: e.shakes.append(("rot", amount)),
             "fiddle_get": lambda key: FX[key],
@@ -437,7 +411,6 @@ class Engine:
             "abs": abs, "round": lambda v: int(v + 0.5) if v >= 0 else -int(-v + 0.5), "clamp": lambda v, lo, hi: max(lo, min(hi, v)),
             "mmapi_filter": lambda *a: None, "mmapi_override": lambda *a: None,
             "mmapi_on": lambda hook, fn: e.hooks.setdefault(hook, []).append(fn),
-            # The farm has no buildings with an inside here (tests/test_buildings.py adds them).
             "DYNAMIC_GRIDS": S(get=lambda i: None, count=lambda: 0), "get_buildings": lambda: S(count=lambda: 0, get=lambda i: None),
         }
         return b
@@ -446,8 +419,6 @@ class Engine:
         return S(resolve=lambda: self.calls.append("resolve"))
 
     def wilt_crops(self, season):
-        """Grid.gml wilt_crops (new_season, inside new_day): a farm crop that does not grow in the new season wilts; a ripe one
-        (can_interact) first drops its harvest, kept as the farm's lost items when the player is elsewhere (asleep at home)."""
         g = self.grids[0]
         for node in g.nodes():
             proto = node["prototype"]
@@ -461,18 +432,13 @@ class Engine:
                 g.write(x, y, OBJ_ID["wilted_plant"])
 
     def tree_node_new_day(self, grid, node):
-        """Trees.gml: a day more, the stage of that day and its hitpoints (max_hitpoints.get(stage))."""
         node["day_count"] += 1
         stage = node["prototype"].day_to_stage["try_get"](node["day_count"])
         if stage is not None:
             node["stage"] = stage
         node["hitpoints"] = node["prototype"].max_hitpoints["get"](node["stage"])
 
-    # -- the Growth spell in the caster's own game --
     def cast_growth(self):
-        """cast_spell(Spell.Growth) in Spells.gml once its chained stages are done (level_up_crop, level_up_grass,
-        level_up_tree, level_up_bush): the 6x6 cells around the caster, each node once; a tree only through the cell
-        three to the right of and below its top-left corner. Then the MMAPI's spells.cast_done event."""
         g = self.grids[self.location]
         x0, y0 = int(self.ari.x) // 16 * 16 // 8, int(self.ari.y) // 16 * 16 // 8
         done = []
@@ -480,7 +446,7 @@ class Engine:
             for yy in range(y0 - 2, y0 + 4):
                 i = g.index(xx, yy)
                 if i is None:
-                    return              # the game stops the whole spell here (and the event does not fire)
+                    return
                 node = g.struct["node_parent"][i]
                 if node is None or any(node is d for d in done):
                     continue
@@ -517,7 +483,6 @@ class Engine:
         for fn in self.hooks.get("spells.cast_done", []):
             fn(SPELL["Growth"])
 
-    # -- the game's daily growth, run by whichever game executes it --
     def new_day(self):
         rng = self.rng
         for g in self.grids:
@@ -540,7 +505,7 @@ class Engine:
                         x, y, v = node["top_left_x"], node["top_left_y"], node["variant_idx"]
                         g.erase(node)
                         g.write_raw(x, y, OBJ_ID["grass_medium"])["variant_idx"] = v
-            for _ in range(6):   # spawns: random grass and a forageable
+            for _ in range(6):
                 g.write(rng.randrange(g.size), rng.randrange(g.size), OBJ_ID["grass_small"])
             g.write(rng.randrange(g.size // 2) * 2, rng.randrange(g.size // 2) * 2, OBJ_ID["mushroom"], CROP["FORAGEABLE"] | CROP["SPAWN_GROWN"])
 
@@ -555,11 +520,10 @@ class FarmNode(GmlNode):
     def setup(self):
         self.engine.node = self
         self.rt["enabled"] = True
-        self.interp.functions["mistrimulti_farm_new_doppel"] = self.engine.doppel   # `new TangoDoppel()` is engine-only
+        self.interp.functions["mistrimulti_farm_new_doppel"] = self.engine.doppel
 
 
 class Driver:
-    """What MistriMultiBoot.gml does for this feature each bridge tick, and the peer fields it validates."""
 
     def __init__(self, game):
         self.game, self.node = game, game.node
@@ -574,13 +538,12 @@ class Driver:
 
 
 def populate(e):
-    """The farm and town as one save would hold them (cell coordinates are the node's top-left cell)."""
     e.ground(0, 2, 6, 13, 13, "Soil")
     e.put(0, "turnip", 2, 6, stage=4, day_count=4)
     e.put(0, "turnip", 4, 6, stage=2, day_count=2)
     e.put(0, "strawberry", 6, 6, stage=4, day_count=4)
     e.put(0, "mushroom", 18, 10, ctx=CROP["FORAGEABLE"], stage=1)
-    e.put(0, "oak", 2, 14, stage=4, day_count=8, hitpoints=8, has_fruit=True)     # trunk cells x 4..5, y 16..17
+    e.put(0, "oak", 2, 14, stage=4, day_count=8, hitpoints=8, has_fruit=True)
     e.put(0, "oak", 12, 14, stage=0)
     e.put(0, "stone", 16, 2, hitpoints=6)
     e.put(0, "ore", 16, 6, hitpoints=8)
@@ -592,7 +555,7 @@ def populate(e):
     e.put(0, "chest", 6, 0, cardinal_index=0)
     e.put(0, "house", 0, 0)
     r = random.Random(5)
-    for _ in range(30):            # weeds along the north and south edges, away from where the tests plant
+    for _ in range(30):
         e.grids[0].write_raw(r.randrange(W), r.choice([3, 4, 5, 18, 19]), OBJ_ID["grass_small"])
     e.put(1, "mushroom", 4, 4, ctx=CROP["FORAGEABLE"], stage=1)
     e.put(1, "stone", 6, 6, hitpoints=6)
@@ -601,7 +564,6 @@ def populate(e):
 
 
 def view(game):
-    """Every synchronised node of every location: (location, x, y) -> (object, GML signature)."""
     node, out = game.node, {}
     for g in node.engine.grids:
         for n in g.nodes():
@@ -642,13 +604,10 @@ def assert_clean(world):
 
 
 def place(game, x, y):
-    """Where the player stands, in cells."""
     game.feature.x, game.feature.y = x * 8 + 4, y * 8 + 4
 
 
 def swing(game, tool, cells, pattern=0, charged=False):
-    """What the Tool state does: filter the targets, then call the tool's function for every cell left.
-    Returns the number of cells the hook took out of the swing."""
     e = game.node.engine
     e.charging = charged
     item = e.item(tool)
@@ -671,15 +630,14 @@ def swing(game, tool, cells, pattern=0, charged=False):
 
 
 def next_swing(world, game):
-    """Time passes between two swings, so the second is a new one and not the first still in progress."""
     world.run(1500)
     game.node.rt["ticks"] += 200
 
 
-# ---- scenarios --------------------------------------------------------------------------------------------------------
+# Scenarios
 
 class Int64(int):
-    """The game's enum constants are int64, which is_real does not accept (see MistriMultiFishTrap.gml)."""
+    pass
 
 
 def int64_types(node):
@@ -689,8 +647,6 @@ def int64_types(node):
 
 
 def test_int64_enums():
-    """LocationId.Farm and the CropFlag bits of a spawned forageable are int64 in the game: the farm must still be
-    scanned, and a forageable's flags must reach the guests (else a guest harvests it as a planted crop)."""
     world = setup_world(42)
     games = [world.games[i].node for i in range(3)]
     for g in games:
@@ -708,7 +664,6 @@ def test_int64_enums():
 
 
 def test_shake_keeps_ripening():
-    """Shaking a grown tree with no fruit does not restart its ripening (tree_attempt_drop_fruit only resets on fruit)."""
     world = setup_world(43)
     host, g1, g2 = (world.games[i].node for i in range(3))
     world.run(5000)
@@ -722,8 +677,6 @@ def test_shake_keeps_ripening():
 
 
 def test_reset_locations_are_synced():
-    """The Dragonsworn Glade has forageables = 0 and dig_sites = 0, but its flowers and bushes are respawned every night
-    (reset_every_night), so it must be synchronised like any other room that grows things."""
     world = setup_world(44)
     host = world.games[0].node
     host.interp.builtins["LocationId"]["LEN"] = 5
@@ -739,8 +692,6 @@ def test_reset_locations_are_synced():
 
 
 def test_glade_one_yield():
-    """A managed flower in a room with no forageables or dig sites (the Glade's temple flowers, spawned MANAGED |
-    SPAWN_GROWN by spawn_priority_object): two guests picking it get one flower between them."""
     world = setup_world(45, guests=2)
     games = [world.games[i] for i in range(3)]
     for game in games:
@@ -761,7 +712,6 @@ def test_glade_one_yield():
 def test_join_snapshot():
     world = setup_world(31, loss=0.05, dup=0.03, jitter=40)
     host, g1, g2 = (world.games[i].node for i in range(3))
-    # The guests loaded an older save: stale growth, a felled tree, an extra weed, a missing rock, a changed fence.
     e = g1.engine
     e.at(0, 2, 6)["stage"] = 1
     e.remove(0, 2, 14)
@@ -771,8 +721,7 @@ def test_join_snapshot():
     e = g2.engine
     e.remove(1, 4, 4)
     e.put(1, "stone", 8, 0)
-    e.put(0, "chest", 14, 0)           # not ours: must survive untouched
-    # The host has moved on since: it harvested, and a new weed grew.
+    e.put(0, "chest", 14, 0)
     host.engine.at(0, 4, 6)["stage"] = 3
     host.engine.put(0, "grass_medium", 18, 18)
     world.run(12000)
@@ -780,7 +729,7 @@ def test_join_snapshot():
     assert g2.engine.at(0, 14, 0) is not None, "a chest the farm sync does not own was removed"
     assert list(host.rt["farm"]["ids"]) == [0, 1], "the farm and the town are synchronised, the mines (id 2) are not"
     digests = [[loc["digest"] for loc in game.node.call("mistrimulti_farm_debug")["locs"]] for game in world.games.values()]
-    assert digests[0] == digests[1] == digests[2] and all(d != 0 for d in digests[0]), digests   # what the debug function shows
+    assert digests[0] == digests[1] == digests[2] and all(d != 0 for d in digests[0]), digests
     assert_clean(world)
     print("PASS: join: stale saves converge by digests and chunks (changed, missing and extra nodes, two locations), "
           "unrelated objects untouched")
@@ -792,15 +741,12 @@ def test_host_changes():
     world.run(6000)
     assert_same(world, "initial")
     e = host.engine
-    # The host's own play, using the game's own code paths: nothing special for the sync to hook.
     assert e.interact(e.at(0, 2, 6)) is True and e.inventory == {"turnip": 1}
     e.remove(0, 8, 16)
     e.put(0, "turnip", 8, 8, stage=0)
     e.remove(0, 8, 0)
     world.run(5000)
     assert_same(world, "host changes")
-    # The daily growth ran in the host: crops, trees, bushes, new weeds and forageables follow. The guests ran
-    # their own, different, growth too (they may or may not have gone through the sleep sequence).
     e.new_day()
     host.call("mistrimulti_farm_new_day", S(total_days=2))
     for game in list(world.games.values())[1:]:
@@ -820,28 +766,24 @@ def test_guest_harvest():
     assert_same(world, "initial")
     for i in (1, 2, 3):
         place(world.games[i], 4, 8)
-    # Two guests press harvest on the same ripe turnip before either hears the other's result.
     for guest in (g1, g2):
-        assert guest.engine.interact(guest.engine.at(0, 2, 6)) is True    # claimed by the hook: nothing happens yet
+        assert guest.engine.interact(guest.engine.at(0, 2, 6)) is True
         assert guest.engine.inventory == {} and guest.engine.at(0, 2, 6) is not None
     world.run(5000)
     got = sorted(g.engine.inventory.get("turnip", 0) for g in (g1, g2))
-    assert got == [0, 1], got                      # exactly one produce, in the harvester's own inventory
+    assert got == [0, 1], got
     assert host.engine.inventory == {} and g3.engine.inventory == {}
-    # The engine's own harvest (which removed the crop) is not mistaken for a hand-made removal: one request each.
     assert [g.rt["ev"]["next_request"] for g in (g1, g2)] == [2, 2], [g.rt["ev"]["next_request"] for g in (g1, g2)]
     assert host.engine.at(0, 2, 6) is None and g3.engine.at(0, 2, 6) is None
     assert_same(world, "after the harvest")
-    # A regrowing crop stays and starts over; pressing again at once does nothing more.
     assert g3.engine.interact(g3.engine.at(0, 6, 6)) is True
     world.run(3000)
     assert g3.engine.inventory == {"strawberry": 2}, g3.engine.inventory
     berry = host.engine.at(0, 6, 6)
     assert berry["stage"] == 3 and berry["regrow_cycle"] is True and g1.engine.at(0, 6, 6)["stage"] == 3
-    assert g3.engine.interact(g3.engine.at(0, 6, 6)) is False            # not ripe here either: the engine's own answer
+    assert g3.engine.interact(g3.engine.at(0, 6, 6)) is False
     world.run(2000)
     assert g3.engine.inventory == {"strawberry": 2}
-    # Bush, fruit tree and a forageable.
     place(world.games[1], 12, 2)
     assert g1.engine.interact(g1.engine.at(0, 12, 0)) is True
     place(world.games[2], 4, 18)
@@ -850,9 +792,8 @@ def test_guest_harvest():
     assert g1.engine.inventory.get("berry") == 3 and g2.engine.inventory.get("fruit") == 2
     assert host.engine.at(0, 2, 14)["has_fruit"] is False and host.engine.at(0, 12, 0)["day_count"] == 0
     assert_same(world, "bush and tree")
-    # A guest that is far away is refused and corrected: no produce, and nothing changes on the host.
     place(world.games[3], 19, 19)
-    host.engine.at(0, 6, 6)["stage"] = 4          # ripe again on the host, and the guests hear of it
+    host.engine.at(0, 6, 6)["stage"] = 4
     world.run(3000)
     assert g3.engine.interact(g3.engine.at(0, 6, 6)) is True
     world.run(3000)
@@ -864,13 +805,12 @@ def test_guest_harvest():
 
 
 def test_harvest_after_leaving():
-    # The answer can take seconds (a lost connection): a guest who walked off meanwhile still gets the yield.
     world = setup_world(35)
     host, g1 = world.games[0].node, world.games[1].node
     world.run(5000)
     place(world.games[1], 4, 18)
-    assert g1.engine.interact(g1.engine.at(0, 2, 14)) is True      # the ripe fruit tree
-    for _ in range(500):                                          # the host picks, the answer is still on its way
+    assert g1.engine.interact(g1.engine.at(0, 2, 14)) is True
+    for _ in range(500):
         if host.engine.at(0, 2, 14)["has_fruit"] is False:
             break
         world.run(10)
@@ -888,25 +828,22 @@ def test_guest_tools():
     host, g1, g2 = (world.games[i].node for i in range(3))
     world.run(5000)
     place(world.games[1], 5, 19)
-    # The oak (hp 8, trunk cells x 4..5, y 16..17): the swing never hits it locally; the host answers; the chop
-    # then runs in the swinger's own game.
     tree = g1.engine.at(0, 2, 14)
     assert swing(world.games[1], "axe", [(4, 16)]) == 1
     assert tree["hitpoints"] == 8, "the swing hit the tree locally before the host agreed"
     world.run(3000)
     assert host.engine.at(0, 2, 14)["hitpoints"] == 6 and g1.engine.at(0, 2, 14)["hitpoints"] == 6 and g2.engine.at(0, 2, 14)["hitpoints"] == 6
     assert g1.engine.stamina == -4 and g1.engine.essence == 1
-    assert swing(world.games[1], "axe", [(2, 15)]) == 0          # not the trunk: left to the engine
+    assert swing(world.games[1], "axe", [(2, 15)]) == 0
     for _ in range(3):
         next_swing(world, world.games[1])
         swing(world.games[1], "axe", [(5, 17)])
     world.run(3000)
     assert host.engine.at(0, 2, 14) is None and g2.engine.at(0, 2, 14) is None and g1.engine.at(0, 2, 14) is None
     stumps = [(n["top_left_x"], n["top_left_y"]) for n in host.engine.grids[0].nodes() if n["object_id"] == OBJ_ID["oak_stump"]]
-    assert (4, 16) in stumps, stumps       # the stump the felled oak leaves, at its trunk
+    assert (4, 16) in stumps, stumps
     assert g1.engine.inventory.get("wood", 0) == 2 and host.engine.inventory == {} and g2.engine.inventory == {}
     assert_same(world, "felled tree")
-    # Ore needs the good pickaxe; the plain one is refused by the host.
     place(world.games[1], 17, 9)
     swing(world.games[1], "pickaxe", [(16, 6)])
     world.run(3000)
@@ -917,20 +854,18 @@ def test_guest_tools():
     world.run(3000)
     assert host.engine.at(0, 16, 6) is None and g1.engine.at(0, 16, 6) is None and g1.engine.inventory.get("ore_item") == 2
     assert_same(world, "ore")
-    # Dig site by shovel, by the other guest.
     place(world.games[2], 2, 18)
     swing(world.games[2], "shovel", [(0, 16)])
     world.run(3000)
     assert g2.engine.inventory.get("artifact") == 1 and g2.engine.xp == 5 and host.engine.inventory == {}
     assert host.engine.at(0, 0, 16)["object_id"] == OBJ_ID["dig_site_destroyed"] and g1.engine.at(0, 0, 16)["object_id"] == OBJ_ID["dig_site_destroyed"]
-    # A swing from far away changes nothing; a swing still being charged asks for nothing.
     place(world.games[1], 19, 0)
     swing(world.games[1], "axe", [(14, 16)])
     world.run(3000)
     assert host.engine.at(0, 12, 14)["hitpoints"] == g1.engine.at(0, 12, 14)["hitpoints"]
     place(world.games[1], 13, 16)
     swing(world.games[1], "pickaxe_gold", [(16, 2)], pattern=1, charged=True)
-    assert len(g1.rt["farm"]["swing"]) == 0   # nothing asked while the charge button is held
+    assert len(g1.rt["farm"]["swing"]) == 0
     world.run(2000)
     assert host.engine.at(0, 16, 2) is not None
     assert_same(world, "after refused swings")
@@ -944,15 +879,12 @@ def test_hit_shake():
     host, g1, g2 = (world.games[i].node for i in range(3))
     world.run(5000)
     place(world.games[1], 5, 19)
-    # A guest's axe on the oak (stage 4, hp 8 -> 6): the host's and the other guest's copies shake with the table of the
-    # oak's stage; the swinger's own game does it in chop_node (here a stub), and nobody gets items or stamina.
     swing(world.games[1], "axe", [(4, 16)])
     world.run(3000)
     assert host.engine.at(0, 2, 14)["hitpoints"] == 6
     assert host.engine.shakes == [("rot", 0.5)] and g2.engine.shakes == [("rot", 0.5)], (host.engine.shakes, g2.engine.shakes)
     assert g1.engine.shakes == [], "the swinger's copy must not shake twice"
     assert host.engine.inventory == {} and g2.engine.inventory == {} and g2.engine.stamina == 0
-    # The same hit again on a stump (hp 4 -> 2) and a rock (hp 8 -> 5): the plain shake of each table.
     place(world.games[1], 9, 19)
     swing(world.games[1], "axe", [(8, 16)])
     place(world.games[1], 17, 9)
@@ -961,7 +893,6 @@ def test_hit_shake():
     assert host.engine.at(0, 8, 16)["hitpoints"] == 2 and host.engine.at(0, 16, 6)["hitpoints"] == 5
     assert host.engine.shakes == [("rot", 0.5), ("t", 0.7), ("t", 0.9)], host.engine.shakes
     assert g2.engine.shakes == host.engine.shakes, g2.engine.shakes
-    # The blow that fells or breaks the node removes it without a shake (and without an item on the others).
     before = (len(host.engine.shakes), len(g2.engine.shakes))
     for _ in range(3):
         next_swing(world, world.games[1])
@@ -971,7 +902,6 @@ def test_hit_shake():
     assert host.engine.at(0, 2, 14) is None and g2.engine.at(0, 2, 14) is None
     assert len(host.engine.shakes) == before[0] + 2 and len(g2.engine.shakes) == before[1] + 2, "only the non-lethal hits shake"
     assert host.engine.inventory == {} and g2.engine.inventory == {}
-    # A guest standing in the town has no renderer for the farm's nodes: nothing to shake there.
     g2.engine.enter(1)
     n = len(g2.engine.shakes)
     place(world.games[1], 17, 9)
@@ -979,7 +909,6 @@ def test_hit_shake():
     swing(world.games[1], "pickaxe_gold", [(16, 6)])
     world.run(3000)
     assert host.engine.at(0, 16, 6)["hitpoints"] == 2 and len(g2.engine.shakes) == n
-    # A late joiner's snapshot of damaged nodes does not shake them.
     g2.engine.enter(0)
     g1.engine.shakes.clear()
     for loc in (0, 1):
@@ -991,7 +920,6 @@ def test_hit_shake():
     g1.call("mistrimulti_events_reset")
     world.run(12000)
     assert g1.engine.at(0, 16, 6)["hitpoints"] == 2 and g1.engine.shakes == [], g1.engine.shakes
-    # A node with no hitpoints left is going away, not being hit: the helper does not shake it (and a rise does not either).
     ls = host.rt["farm"]["locs"]["0"]
     rock = host.engine.at(0, 16, 6)
     n = len(host.engine.shakes)
@@ -1013,7 +941,6 @@ def test_guest_edits():
     host, g1, g2 = (world.games[i].node for i in range(3))
     world.run(5000)
     place(world.games[1], 9, 4)
-    # Guest 1 plants a turnip, cuts a weed, places a fence, removes the old fence, charges the sprinkler.
     e = g1.engine
     e.put(0, "turnip", 8, 8, stage=0)
     weed = next(n for n in e.grids[0].nodes() if n["object_id"] == OBJ_ID["grass_small"] and n["top_left_y"] < 10)
@@ -1028,7 +955,6 @@ def test_guest_edits():
         assert game.engine.at(0, wx, wy) is None and game.engine.at(0, 10, 4) is not None and game.engine.at(0, 8, 0) is None, who
         assert game.engine.at(0, 10, 0)["essence_supply"] == 3, who
     assert_same(world, "edits")
-    # Both guests plant at the same spot: the first request wins, the second is told the cell is taken.
     for i in (1, 2):
         place(world.games[i], 9, 8)
         world.games[i].node.engine.put(0, "turnip", 10, 8, stage=0)
@@ -1037,14 +963,12 @@ def test_guest_edits():
     assert g1.engine.inventory.get("seed_turnip", 0) + g2.engine.inventory.get("seed_turnip", 0) == 1, \
         (g1.engine.inventory, g2.engine.inventory)
     assert_same(world, "racing plantings")
-    # A planting on ground the host says is not soil (only the guest believes it is): undone, seed given back.
     place(world.games[1], 17, 14)
     g1.engine.ground(0, 16, 12, 18, 14, "Soil")
     g1.engine.put(0, "turnip", 16, 12, stage=0)
     world.run(5000)
     assert g1.engine.at(0, 16, 12) is None and host.engine.at(0, 16, 12) is None, "an unsound planting was kept"
     assert g1.engine.inventory.get("seed_turnip", 0) >= 1
-    # A sapling is placed whole (the 6x6 square without corners).
     place(world.games[2], 14, 12)
     g2.engine.put(0, "oak", 12, 6, stage=0)
     world.run(5000)
@@ -1056,19 +980,15 @@ def test_guest_edits():
 
 
 def test_fence_on_a_taken_tile():
-    """The game places furniture only where every cell of its footprint is free (Furniture.gml furniture_test_flag_mask,
-    GridUtils.gml can_write_object_on_node). A guest whose world is behind the host's puts a fence where the host has just put
-    something else: the host's node stays and the fence comes back to the guest. Two players who put the same fence on the
-    same tile at once spend one fence, as one player would."""
     world = setup_world(49, jitter=20)
     host, g1, g2 = (world.games[i].node for i in range(3))
     world.run(5000)
     assert_same(world, "initial")
     place(world.games[1], 13, 10)
     world.run(1000)
-    host.engine.put(0, "stone", 14, 10, hitpoints=6)                  # the host's new rock, not yet in guest 1's world
-    g1.engine.put(0, "fence", 14, 10, cardinal_index=0)               # guest 1 puts a fence on its top-left cell
-    host.engine.put(0, "fence", 12, 10, cardinal_index=0)             # both put the same fence on the same tile
+    host.engine.put(0, "stone", 14, 10, hitpoints=6)
+    g1.engine.put(0, "fence", 14, 10, cardinal_index=0)
+    host.engine.put(0, "fence", 12, 10, cardinal_index=0)
     g1.engine.put(0, "fence", 12, 10, cardinal_index=0)
     world.run(6000)
     for who, g in (("host", host), ("guest 1", g1), ("guest 2", g2)):
@@ -1083,9 +1003,6 @@ def test_fence_on_a_taken_tile():
 
 
 def test_shared_fence_is_not_the_guests_own():
-    """A guest's fence is placed and paid through the host (MistriMultiRanch.gml), whose answer writes it into every guest's
-    game. The guests' scanners took it for one put up by hand and reported it, the host's tile was taken by that very fence,
-    and the "refused" fence came back: a free fence for every guest at each placement (29 Dec, real game)."""
     world = setup_world(50, jitter=20)
     host, g1, g2 = (world.games[i].node for i in range(3))
     world.run(5000)
@@ -1099,7 +1016,6 @@ def test_shared_fence_is_not_the_guests_own():
     for who, g in (("host", host), ("guest 1", g1), ("guest 2", g2)):
         assert g.engine.at(0, 14, 10)["object_id"] == OBJ_ID["fence"], who
         assert g.engine.inventory.get("fence_item", 0) == 0, (who, "was given a fence for the shared one", g.engine.inventory)
-    # Taken back by the host (the item had left the bag): the guests' copies go without a report of a pick-up.
     host.engine.remove(0, 14, 10)
     for g in (g1, g2):
         g.engine.remove(0, 14, 10)
@@ -1107,37 +1023,33 @@ def test_shared_fence_is_not_the_guests_own():
     host.engine.put(0, "stone", 14, 10, hitpoints=6)
     world.run(6000)
     assert_same(world, "after the shared fence")
-    g1.call("mistrimulti_farm_seen", 99, 14, 10)      # a place that is not known here, or outside of it: nothing happens
+    g1.call("mistrimulti_farm_seen", 99, 14, 10)
     g1.call("mistrimulti_farm_seen", 0, -1, 4000)
     assert_clean(world)
     print("PASS: a fence the host's answer put into a guest's world is not reported as the guest's own (no fence for free)")
 
 
 def test_pick_up_and_leave():
-    """A guest's pick-up of a fence and cut of a weed are reported by its scanner some time after they happened (a slow pass,
-    a full event queue). A player who picks up a fence by the door and walks straight out is in another room by the time the
-    host reads the report: the host must still take the fence away, which the player already holds, or the fence comes back on
-    the farm and the player keeps the item too."""
     world = setup_world(50, jitter=20)
     host, g1, g2 = (world.games[i].node for i in range(3))
     world.run(5000)
     assert_same(world, "initial")
     game, e = world.games[1], g1.engine
     place(game, 9, 1)
-    world.run(1000)                                              # the host has seen guest 1 by the fence
+    world.run(1000)
     weed = next(n for n in e.grids[0].nodes() if n["object_id"] == OBJ_ID["grass_small"] and 3 <= n["top_left_y"] <= 5
                 and abs(n["top_left_x"] - 9) <= 8)
     wx, wy = weed["top_left_x"], weed["top_left_y"]
-    e.remove(0, 8, 0)                                            # the fence, into the inventory
+    e.remove(0, 8, 0)
     e.give(ITEM_ID["fence_item"])
-    e.remove(0, wx, wy)                                          # and a weed cut on the way
-    game.feature.room = "town:undefined"                         # out of the door before the scanner has seen either
+    e.remove(0, wx, wy)
+    game.feature.room = "town:undefined"
     e.enter(1)
     world.run(5000)
     for who, g in (("host", host), ("guest 2", g2)):
         assert g.engine.at(0, 8, 0) is None, (who, "the fence guest 1 picked up before leaving is still on the farm")
         assert g.engine.at(0, wx, wy) is None, (who, "the weed guest 1 cut before leaving is still there")
-    for i in (1, 2):                                             # the minute's digests (asking at once stands in for the timer)
+    for i in (1, 2):
         world.games[i].node.rt["farm"]["hello"] = True
     world.run(5000)
     assert g1.engine.at(0, 8, 0) is None and g1.engine.inventory == {"fence_item": 1}, \
@@ -1152,8 +1064,6 @@ def test_conflicts():
     host, g1, g2, g3 = (world.games[i].node for i in range(4))
     world.run(5000)
     assert_same(world, "initial")
-    # A stale tile: guest 1 is cut off (not long enough to expire) while the host fells the sapling; its swing at the
-    # sapling is only answered after the link is back, and the answer is a refusal: no wood, the tree is gone.
     world.net.partition(0, 1)
     host.engine.remove(0, 12, 14)
     place(world.games[1], 14, 19)
@@ -1164,9 +1074,6 @@ def test_conflicts():
     world.run(6000)
     assert g1.engine.at(0, 12, 14) is None and g1.engine.inventory == {}, g1.engine.inventory
     assert_same(world, "stale tile")
-    # The host's tree wears down under the request (another player's blows, not yet published by its scanner): the
-    # answer carries the oak as the host had it, and the swinger's chop runs from that state, so the oak falls for
-    # the swinger too, with its wood, although the swinger believed it still had all its hitpoints.
     original = host.interp.functions["mistrimulti_farm_request"]
     worn = []
 
@@ -1184,30 +1091,25 @@ def test_conflicts():
     assert worn and g1.engine.at(0, 2, 14) is None and host.engine.at(0, 2, 14) is None
     assert g1.engine.inventory == {"wood": 2}, g1.engine.inventory
     assert_same(world, "worn oak")
-    # The player leaves the room before the answer arrives: the plain yield is given instead of the engine's action.
     place(world.games[2], 4, 8)
     assert g2.engine.interact(g2.engine.at(0, 2, 6)) is True
-    g2.engine.enter(1)         # the host still sees the player on the farm when the request arrives
+    g2.engine.enter(1)
     world.run(4000)
     world.games[2].feature.room = "town:undefined"
     assert g2.engine.inventory == {"turnip": 1}, g2.engine.inventory
     assert host.engine.at(0, 2, 6) is None and g2.engine.at(0, 2, 6) is None
     assert_same(world, "left the room")
-    # Another location: a forageable in the town, harvested by the guest standing there.
     place(world.games[2], 4, 6)
     assert g2.engine.interact(g2.engine.at(1, 4, 4)) is True
     world.run(4000)
     assert g2.engine.inventory.get("mushroom") == 1 and host.engine.at(1, 4, 4) is None and g1.engine.at(1, 4, 4) is None
     assert_same(world, "town forageable")
-    # A local change the host did not agree to (here: a rock blown up by a bomb, which the farm sync does not gate)
-    # is put back when the digests come round; asking for them at once stands in for the minute timer.
     assert g3.engine.at(0, 16, 6) is not None
     g3.engine.remove(0, 16, 6)
     g3.rt["farm"]["hello"] = True
     world.run(5000)
     assert g3.engine.at(0, 16, 6) is not None and host.engine.at(0, 16, 6) is not None
     assert_same(world, "repaired")
-    # A reply that is lost (the host restarted) or expired only makes the guest ask for the host's state again.
     g1.rt["farm"]["hello"] = False
     g1.call("mistrimulti_farm_reply", 0, None, S(kind="farm_act", id="x", lost=True, expired=False, mine=True))
     assert g1.rt["farm"]["hello"] is True
@@ -1222,7 +1124,6 @@ def test_rejoin_and_gap():
     host, g1, g2 = (world.games[i].node for i in range(3))
     world.run(5000)
     assert_same(world, "initial")
-    # A guest re-enters its world: new event stream, and its grids are reloaded from the older save.
     for loc in (0, 1):
         old = g1.engine.grids[loc]
         for n in old.nodes():
@@ -1234,7 +1135,6 @@ def test_rejoin_and_gap():
     g1.call("mistrimulti_events_reset")
     world.run(12000)
     assert_same(world, "re-entry")
-    # A guest cut off for longer than the 10 s expiry sees a gap and is brought up to date.
     world.net.partition(0, 2)
     host.engine.put(0, "turnip", 14, 10, stage=0)
     host.engine.remove(0, 16, 2)
@@ -1254,7 +1154,7 @@ def test_hostile_input():
     chest = host.engine.at(0, 6, 0)
     bad = [
         {}, {"a": 5}, {"a": "harvest"}, {"a": "harvest", "l": "farm", "x": 1, "y": 1}, {"a": "harvest", "l": 0, "x": -1, "y": 99999},
-        {"a": "harvest", "l": 0, "x": 1.5, "y": 2}, {"a": "harvest", "l": 0, "x": 4, "y": 6},   # the young turnip
+        {"a": "harvest", "l": 0, "x": 1.5, "y": 2}, {"a": "harvest", "l": 0, "x": 4, "y": 6},
         {"a": "chop", "l": 0, "x": 4, "y": 16, "i": "pickaxe"},
         {"a": "chop", "l": 0, "x": 4, "y": 16, "i": 99}, {"a": "pick", "l": 7, "x": 16, "y": 6, "i": "pickaxe"},
         {"a": "edit", "l": 0}, {"a": "edit", "l": 0, "e": "x"}, {"a": "edit", "l": 0, "e": [1, [], ["a"], ["a", 5], ["a", ["bogus", 1, 2]]]},
@@ -1264,11 +1164,9 @@ def test_hostile_input():
     ]
     for data in bad:
         assert g1.call("mistrimulti_event_request", "farm_act", data) is not None
-    # Host-only traffic from a guest is ignored.
     g1.call("mistrimulti_event_emit", "farm_delta", {"l": 0, "n": [["oak", 2, 2, 4, 0, 5, 0, 1, 5]], "g": [[2, 6]]})
     g1.call("mistrimulti_event_emit", "farm_chunk", {"l": 0, "c": 0, "n": [], "e": 1})
     g1.call("mistrimulti_event_emit", "farm_digest", {"l": 0, "n": 1, "o": 0, "d": [1]})
-    # Garbage from the host reaches a guest: wrong types and ranges everywhere.
     for data in [{}, {"l": 0, "n": "x", "g": 5}, {"l": 0, "n": [[]], "g": [[1]]}, {"l": 9, "n": []}, {"l": 0, "n": [["oak", 1, 1]]},
                  {"l": 0, "n": [["oak", 2, 2, 4, 0, 5, 0, 1, 1e12]]}, {"l": 0, "n": [["house", 2, 2, 0]]},
                  {"l": 0, "n": [["turnip", 3, 3, 0, 0, 0, 0, -1]]}, {"l": 0, "n": [["bogus", 3, 3, 0]]},
@@ -1294,7 +1192,6 @@ def test_bulk():
     host = world.games[0].node
     world.run(8000)
     e = host.engine
-    # Fill the farm with weeds at once, then clear half of them again.
     n = 0
     for y in range(W):
         for x in range(W):
@@ -1314,16 +1211,12 @@ def test_bulk():
 
 
 def cast_growth(game):
-    """The player casts Growth where it stands."""
     e = game.node.engine
     e.ari = S(x=game.feature.x, y=game.feature.y)
     e.cast_growth()
 
 
 def test_growth_spell():
-    """Growth (cast_spell in Spells.gml) grows every crop to its last stage, makes weeds tall, ripens bushes and takes a tree
-    one stage up, in the 6x6 cells around the caster. A guest's spell must grow the host's world too: otherwise the host
-    refuses the harvest of the crop that looks ripe, the digests take the growth back, and the mana is lost."""
     world = setup_world(61)
     games = [world.games[i].node for i in range(3)]
     host, g1, g2 = games
@@ -1337,7 +1230,6 @@ def test_growth_spell():
         g.call("mistrimulti_farm_register_hooks")
     world.run(5000)
     assert_same(world, "initial")
-    # Guest 1 casts at cell (15, 15): the cells from (12, 12) to (17, 17), with the young oak's centre at (15, 17).
     place(world.games[1], 15, 15)
     cast_growth(world.games[1])
     world.run(4000)
@@ -1350,20 +1242,17 @@ def test_growth_spell():
         assert e.at(0, 16, 14)["day_count"] == 3 and oak["stage"] == 1, (g.slot, "bush or tree not grown")
         assert e.at(0, 4, 6)["stage"] == 2, (g.slot, "a crop outside the spell grew")
     assert_same(world, "after the guest's Growth spell")
-    # The crop it grew is ripe for the host too: another guest harvests it.
     place(world.games[2], 15, 13)
     assert g2.engine.interact(g2.engine.at(0, 14, 12)) is True
     world.run(3000)
     assert g2.engine.inventory == {"turnip": 1}, ("the grown turnip was not harvested", g2.engine.inventory)
     assert host.engine.at(0, 14, 12) is None
-    # A guest cannot grow cells far from where it stands: the growth it reports there is put back.
     place(world.games[2], 18, 19)
     far = list(g2.call("mistrimulti_farm_record", g2.engine.at(0, 4, 6)))
-    far[4], far[5] = 4, 4                                        # the crop's last stage and its day
+    far[4], far[5] = 4, 4
     g2.call("mistrimulti_event_request", "farm_act", {"a": "edit", "l": 0, "e": [["w", far]]})
     world.run(3000)
     assert host.engine.at(0, 4, 6)["stage"] == 2, "a grow request from far away was accepted"
-    # The host's own spell reaches the guests (its scanner sees the growth).
     place(world.games[0], 5, 9)
     cast_growth(world.games[0])
     world.run(4000)
@@ -1375,8 +1264,6 @@ def test_growth_spell():
 
 
 def charge(game, stone, x=10, y=0):
-    """Interact.gml: a held essence stone charges an essence machine only while its essence_supply <= 0; the stone is
-    popped from the inventory and the supply SET to the stone's essence_charge."""
     e = game.node.engine
     node = e.at(0, x, y)
     if node["essence_supply"] > 0 or e.inventory.get(stone, 0) <= 0:
@@ -1387,8 +1274,6 @@ def charge(game, stone, x=10, y=0):
 
 
 def test_sprinkler_charged_twice():
-    """In the game a charged sprinkler cannot be charged (Interact.gml checks essence_supply <= 0), so one stone is spent
-    per charge. Two players charging the same sprinkler at once must not both lose a stone for one charge."""
     for seed, pair in ((41, (1, 2)), (42, (0, 1)), (43, (2, 0))):
         world = setup_world(seed, jitter=40)
         host = world.games[0].node
@@ -1398,7 +1283,7 @@ def test_sprinkler_charged_twice():
         a, b = (world.games[i] for i in pair)
         a.node.engine.inventory["essence_stone_small"] = 1
         b.node.engine.inventory["essence_stone"] = 1
-        assert charge(a, "essence_stone_small") and charge(b, "essence_stone")   # each game saw an empty sprinkler
+        assert charge(a, "essence_stone_small") and charge(b, "essence_stone")
         world.run(6000)
         left = a.node.engine.inventory["essence_stone_small"] + b.node.engine.inventory["essence_stone"]
         assert left == 1, (seed, a.node.engine.inventory, b.node.engine.inventory)
@@ -1407,7 +1292,6 @@ def test_sprinkler_charged_twice():
         assert supply == CHARGE[kept], (seed, supply, kept)
         assert_same(world, f"sprinkler race {seed}")
         assert_clean(world)
-    # One guest alone charges, its supply runs down over the days, and it is charged again: nothing is given back.
     world = setup_world(44, jitter=20)
     world.run(5000)
     g1 = world.games[1]
@@ -1416,7 +1300,7 @@ def test_sprinkler_charged_twice():
     assert charge(g1, "essence_stone_small")
     world.run(4000)
     for game in world.games.values():
-        game.node.engine.at(0, 10, 0)["essence_supply"] = 4      # EndDay.gml takes one a day in every game
+        game.node.engine.at(0, 10, 0)["essence_supply"] = 4
     world.run(4000)
     for game in world.games.values():
         game.node.engine.at(0, 10, 0)["essence_supply"] = 0
@@ -1430,9 +1314,6 @@ def test_sprinkler_charged_twice():
 
 
 def test_no_local_yield_while_the_host_is_lost():
-    """A guest whose connection dropped (the helper expired the host after 10 s) keeps playing for up to 20 s before it is
-    sent to the title. Meanwhile a harvest or a swing at a synchronised node must not give a local yield: the host still has
-    the crop or the tree and gives it back to the guest on reconnection, while the guest keeps the produce (doubled items)."""
     world = setup_world(37)
     host, g1 = world.games[0].node, world.games[1].node
     world.run(5000)
@@ -1441,9 +1322,9 @@ def test_no_local_yield_while_the_host_is_lost():
     world.run(14000)
     assert g1.rt["mask"] & 1 == 0, "the guest's helper expired the host"
     place(world.games[1], 4, 8)
-    g1.engine.interact(g1.engine.at(0, 2, 6))                    # the ripe turnip
+    g1.engine.interact(g1.engine.at(0, 2, 6))
     place(world.games[1], 5, 19)
-    swing(world.games[1], "axe", [(4, 16)])                       # the oak's trunk
+    swing(world.games[1], "axe", [(4, 16)])
     world.run(3000)
     assert g1.engine.inventory == {}, f"a local yield while the host was lost: {g1.engine.inventory}"
     assert g1.engine.at(0, 2, 14)["hitpoints"] == 8, "the swing hit the tree locally while the host was lost"
@@ -1455,21 +1336,17 @@ def test_no_local_yield_while_the_host_is_lost():
 
 
 def test_guest_growth_spell():
-    """Spells.gml, Spell.Growth: a guest's spell grows what is around the player where it stands: level_up_crop moves a crop one
-    stage per ding until it is ripe, level_up_tree a sapling one stage (tree_node_new_day gives it that stage's hitpoints),
-    level_up_bush makes a bush ready to pick, level_up_grass makes a weed the next size with the same look. The guest spent its
-    mana on the shared farm: the growth must reach the host and the other guests, and the digests must not take it back."""
     world = setup_world(46, loss=0.05, dup=0.03, jitter=40)
     host, g1, g2 = (world.games[i].node for i in range(3))
     for game in world.games.values():
-        game.node.engine.at(0, 12, 0)["day_count"] = 1          # the bush was picked yesterday
+        game.node.engine.at(0, 12, 0)["day_count"] = 1
     world.run(5000)
     assert_same(world, "initial")
     place(world.games[1], 8, 10)
     e = g1.engine
     turnip = e.at(0, 4, 6)
     assert turnip["stage"] == 2
-    for stage in (3, 4):                                         # one ding per stage, 27 frames apart
+    for stage in (3, 4):
         turnip.update(stage=stage, day_count=stage)
         world.run(450)
     e.at(0, 12, 14).update(stage=1, day_count=2, hitpoints=PROTOS[OBJ_ID["oak"]].hp[1])
@@ -1481,7 +1358,7 @@ def test_guest_growth_spell():
     e.grids[0].erase(weed)
     e.grids[0].write(wx, wy, OBJ_ID["grass_medium"]).update(look)
     world.run(5000)
-    for i in (1, 2):                                             # the minute's digests (asking at once stands in for the timer)
+    for i in (1, 2):
         world.games[i].node.rt["farm"]["hello"] = True
     world.run(6000)
     for who, g in (("host", host), ("guest 1", g1), ("guest 2", g2)):
@@ -1491,8 +1368,6 @@ def test_guest_growth_spell():
         assert ge.at(0, 12, 0)["day_count"] == 3, (who, "the spell's bush")
         assert ge.at(0, wx, wy)["object_id"] == OBJ_ID["grass_medium"], (who, "the spell's weed")
     assert_same(world, "growth spell")
-    # Only growth is taken: a crop made younger or given other flags, a stage past the last, a bush past its regrow days,
-    # a sapling with the hitpoints of another stage and anything out of reach are refused and put back.
     before = view(world.games[0])
     g1.call("mistrimulti_event_request", "farm_act", {"a": "edit", "l": 0, "e": [
         ["w", ["turnip", 2, 6, 0, 1, 1, 0, -1]], ["w", ["turnip", 4, 6, CROP["NO_HARVEST"], 4, 4, 0, -1]],
@@ -1508,20 +1383,15 @@ def test_guest_growth_spell():
 
 
 def slash(game, x, y, loc=0):
-    """Slash.gml on a breakable: hitpoints - 1; at 0 its drops fall and erase_object_node removes it."""
     e = game.node.engine
     node = e.at(loc, x, y)
     node["hitpoints"] -= 1
     if node["hitpoints"] <= 0:
-        e.give(ITEM_ID["wood"])               # stands in for the weed's fiber
+        e.give(ITEM_ID["wood"])
         e.grids[loc].erase(node)
 
 
 def test_breakables_shared():
-    """The farm's weeds (breakable.toml `weed`, respawned on the farm by grow_back_new_day), its autumn leaf piles and the wilted
-    plants a season change leaves (Grid.gml wilt_crops writes ObjectId.WiltedPlant) are Breakables, not Grass. They stand on
-    the shared farm: a weed somebody cut is gone for everyone (nobody cuts it again for its fiber), the ground under it can be
-    planted by anyone, and the host's new weeds and wilted plants are everybody's."""
     world = setup_world(47, loss=0.05, dup=0.03, jitter=40)
     host, g1, g2 = (world.games[i].node for i in range(3))
     for game in world.games.values():
@@ -1555,7 +1425,6 @@ def test_breakables_shared():
 
 
 def calendar(node, day):
-    """Calendar.gml / Time.gml with one unit per day: 28 days a season, get_days is the day of the season."""
     b = node.interp.builtins
     b["CALENDAR"] = S(time=day, season=lambda: (b["CALENDAR"]["time"] // 28) % 4)
     b["days"] = lambda n: n
@@ -1565,23 +1434,19 @@ def calendar(node, day):
 
 
 def test_season_end_yield_once():
-    """At a season change Grid.gml wilt_crops (new_season, inside new_day()) wilts the farm's crops that do not grow in the new
-    season, and a ripe one drops its harvest first: as the farm's lost items, found by whoever next enters the farm (and on a
-    Monday, which every season's first day is, moved into the player's own Lost and Found). Every game runs its own new_day(),
-    so every game dropped the harvest of the same crops: one ripe turnip left at the end of spring gave one turnip per player."""
     world = setup_world(48, loss=0.03, jitter=30)
     games = [world.games[i].node for i in range(3)]
     for g in games:
-        calendar(g, 27)                                          # the last day of spring
+        calendar(g, 27)
     world.run(5000)
     assert_same(world, "initial")
-    for g in games:                                              # everybody goes to bed: the end-of-day sequence (EodMenu.gml)
+    for g in games:
         g.interp.builtins["ARI"]["end_of_day_sequence"] = True
     world.run(3000)
-    for g in games[1:]:                                          # the host's digests come round while the guests sleep
+    for g in games[1:]:
         g.rt["farm"]["hello"] = True
     world.run(3000)
-    for g in games:                                              # each game's own new_day(): summer
+    for g in games:
         g.interp.builtins["CALENDAR"]["time"] = 28
         g.engine.wilt_crops(1)
         g.engine.new_day()

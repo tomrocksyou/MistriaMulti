@@ -1,12 +1,3 @@
-"""A small stand-in for the parts of the game that MistriMultiRanch.gml touches, for tests/test_ranch.py.
-
-Each simulated game gets its own `Fake` (its own buildings, animals, inventory, farm grid, house decor, pet and
-machines), built from the same starting description so that host and guests begin as copies of one save, as they
-do in the real game. Only the shape of the game's data that the GML reads is modelled; where the real game
-behaves in a way nobody could check here, the stub says so. The stubs are Python callables placed in the
-interpreter's builtin table, so values that the game keeps in globals (FARM_EXPANDED, CURRENT_LOCATION_ID, GRID)
-are updated by replacing the builtin.
-"""
 import json
 
 import gml_subset as gml
@@ -15,7 +6,6 @@ A = gml.GArray
 
 
 class G(gml.GStruct):
-    """A GML struct whose fields can also be read and written as Python attributes."""
 
     def __getattr__(self, name):
         try:
@@ -26,24 +16,22 @@ class G(gml.GStruct):
     def __setattr__(self, name, value):
         self[name] = value
 
-# ---- enumerations (values are arbitrary but distinct) ---------------------------------------------------
+# Enumerations
 
 FARM, HOME, TOWN, BARN = 0, 1, 2, 3
 LOCATION_NAMES = {FARM: "farm", HOME: "home", TOWN: "town", BARN: "barn"}
 O_BARN, O_TABLE, O_CHAIR, O_LAMP, O_APIARY = 1, 2, 3, 4, 5
-O_RUG, O_DESK, O_VASE, O_CHEST, O_FIXED = 6, 7, 8, 11, 12     # a rug, a desk things stand on, a 1x1 vase, a chest, a fixed piece
-O_PHOTO, O_TESSERAE, O_CRADLE = 13, 14, 15     # O_PHOTO: a date photo frame (is_date_photo)
+O_RUG, O_DESK, O_VASE, O_CHEST, O_FIXED = 6, 7, 8, 11, 12
+O_PHOTO, O_TESSERAE, O_CRADLE = 13, 14, 15
 FILLER, O_SITE_BOX = 9, 10
 ITEM_HAY, ITEM_TREAT, ITEM_APPLE, ITEM_EGG, ITEM_CHAIR, ITEM_LAMP, ITEM_BP, ITEM_FLOOR_A, ITEM_FLOOR_B, \
     ITEM_WALL_A, ITEM_WALL_B, ITEM_BEE, ITEM_HONEY, ITEM_PET_TREAT, ITEM_SWORD, ITEM_MILK = range(1, 17)
 ITEM_RUG, ITEM_DESK, ITEM_VASE = 17, 18, 19
-ITEM_PHOTO = 20                       # a date photo (Dates.gml: DATES[date].photo_item); the picture is item.date_photo
-ITEM_BEAD, ITEM_DISH = 21, 22         # ItemId.AnimalCurrency (animal beads); a cooked dish (a recipe, one star)
+ITEM_PHOTO = 20
+ITEM_BEAD, ITEM_DISH = 21, 22
 ITEM_COUNT = 23
-# Perk: the ranching perks the ranch code asks about (ARI.perk_active / perk_value; values from fiddle perks.toml)
 PERK_CURRENCY_OF_CARE, PERK_CURRENCY_OF_CARE_THREE, PERK_WELCOME_HOME, PERK_WELCOME_HOME_TWO = 0, 1, 2, 3
 PERK_VALUES = {PERK_WELCOME_HOME: 1, PERK_WELCOME_HOME_TWO: 2}
-# Dates.gml: DATES[date].photo_item; NPC_PROTOTYPES[npc].date_photo_offset (npc 2 has none: not dateable)
 DATE_COUNT, NPC_COUNT = 3, 3
 USE_NONE, USE_PLACE, USE_BLUEPRINT, USE_FLOORING, USE_WALLPAPER = 0, 1, 2, 3, 4
 SMALL, LARGE = 0, 1
@@ -66,7 +54,6 @@ ENUMS = {
     "Menu": G(Adoption=7, Title=0, Daycare=8),
     "Skill": G(Ranching=3),
     "NpcId": G(Caldarus=9),
-    # FiddleParsers.gml GpTriggeredConversation: the lines Caldarus says about a breeding treat (obj_player_animal "misc_local/feed")
     "GpTriggeredConversation": G(AnimalTreatInitial=0, AnimalTreatSecond=1, AnimalTreatAlreadyIncubating=2, AnimalTreatAlreadyTaken=3,
                                  AnimalTreatBaby=4, AnimalTreatBelowTwoHearts=5, AnimalTreatNoRoom=6, AnimalTreatNoIncubatorSpace=7,
                                  AnimalTreatAlreadyTakenByOther=8),
@@ -132,7 +119,6 @@ def animal_proto(kind):
 
 
 class Fake:
-    """One game's data and the engine functions the ranch code calls."""
 
     def __init__(self, node, plan):
         self.node = node
@@ -142,24 +128,24 @@ class Fake:
         self.items = {}
         self.gold = plan.get("gold", 1000)
         self.xp = 0
-        self.perks = set(plan.get("perks", ()))     # this player's own perks (ARI.perks)
+        self.perks = set(plan.get("perks", ()))
         self.held = None
         self.unlocks = []
         self.expanded = False
         self.location = FARM
-        self.shift = 30 * node.slot           # each game numbers its dynamic grids on its own (guests differ from the host)
+        self.shift = 30 * node.slot
         self.dynamic = {}
         self.grid_dyn = None
         self.rolls = []
         self.warnings = []
-        self.talks = []                       # conversations the game played (play_conversation_from_path), newest last
-        self.breeding_ctx = G(animal_name=None, animal_pair=None, breeding_partner=None, treat_item=None)    # BREEDING_ANIMAL_CTX
+        self.talks = []
+        self.breeding_ctx = G(animal_name=None, animal_pair=None, breeding_partner=None, treat_item=None)
         self.protos = item_protos()
         self.animal_protos = [animal_proto(CHICKEN), animal_proto(COW)]
         self.buildings = []
-        self.daycare_list = make_list()       # the game's DAYCARE: animals at Hayden's, out of every barn
+        self.daycare_list = make_list()
         self.daycare = self.daycare_list.data
-        self.menus = make_list()              # ANCHOR.open_menus: G(type=<Menu>) for a menu the player has open
+        self.menus = make_list()
         self.pet_state = G(name="Mochi", heart_points=0, has_eaten=False, has_been_pat=False, is_pet=True, idx=-1)
         self.pet_state.update(unlocked=lambda: True, pet_kind=lambda: 0)
         self.factories = make_list()
@@ -174,16 +160,14 @@ class Fake:
             self.add_daycare(*spec)
         for spec in plan.get("factories", []):
             self.add_factory(*spec)
-        self.spilled = {}       # items this game threw on its own floor out of erased chests
-        # DATE_PHOTOS (Dates.gml): this game's own list; a frame's node.date_photo and an item's date_photo index it.
-        # Every game starts with the save's copy.
+        self.spilled = {}
         self.date_photos = A([G(photo=p[0], photo_decompressed=None, npc=p[1], timestamp=p[2], date=p[3])
                               for p in plan.get("photos", [])])
-        self.photos_given = []  # (item id, the picture given) for every item given with a date_photo
+        self.photos_given = []
         self.ari = self.make_ari()
         self.install(node)
 
-    # ---- world pieces -------------------------------------------------------------------------------
+    # World pieces
 
     def make_grid(self, location, w, h):
         cells = w * h
@@ -217,7 +201,6 @@ class Fake:
         if stack >= 3 or (stack > 0 and not proto.can_be_child):
             return None
         if not proto.rug:
-            # Like write_furniture_to_location: a cell with a table on it places the piece in the table's child grid.
             i = grid.try_node_index_for_cell(x, y)
             if i is None:
                 return None
@@ -270,7 +253,7 @@ class Fake:
                 protos.append(G(object_id=o, category=1 if o == O_BARN else 0, placeable_locations=A([FARM, HOME]),
                                 house_stairs=None, size=G(x=2, y=2), factory=None, rug=False, sub_grid=False, can_be_child=False,
                                 destructable=True, interaction_chest=None, animal_toy=None, is_date_photo=False))
-            protos[O_LAMP].placeable_locations = A([FARM, HOME, BARN])     # a lamp may stand inside a barn, a chair may not
+            protos[O_LAMP].placeable_locations = A([FARM, HOME, BARN])
             protos[O_APIARY].factory = G(rewards_map=A([A([ITEM_EGG]) for _ in range(5)]), bounce_sprite="bounce")
             protos[O_RUG].update(rug=True, size=G(x=4, y=4), placeable_locations=A([HOME, FARM]))
             protos[O_DESK].update(sub_grid=True)
@@ -278,7 +261,7 @@ class Fake:
             protos[O_CHEST].update(interaction_chest=G(inventory_size=4))
             protos[O_FIXED].update(destructable=False)
             protos[O_PHOTO].update(is_date_photo=True)
-            protos[O_SITE_BOX].update(interaction_chest=G(inventory_size=10), destructable=False)    # furniture.toml [turn_in_box]
+            protos[O_SITE_BOX].update(interaction_chest=G(inventory_size=10), destructable=False)
             self._node_protos = protos
         return self._node_protos
 
@@ -306,7 +289,7 @@ class Fake:
             raise gml.GmlError("Tried to add an animal to a full stall!")
 
         def deregister(animal):
-            if animal.breeding_with is not None:     # Stable.deregister: the pair is called off on both sides
+            if animal.breeding_with is not None:
                 mate = self.find_animal(animal.breeding_with)
                 if mate is not None:
                     mate.breeding_with = None
@@ -390,7 +373,7 @@ class Fake:
             fake.items[int(i)] = fake.items.get(int(i), 0) - int(n)
 
         inv.remove = remove
-        inv.slot_with_item = lambda item: None      # this fake counts items, it has no slots (the charge falls back to remove)
+        inv.slot_with_item = lambda item: None
         unlock = lambda: G(insert=lambda v: fake.unlocks.append(v))
         ari = G(inventory=inv, held_animal_id=None, animal_variant_unlocks=A([unlock(), unlock()]),
                 animal_cosmetic_unlocks=A([unlock(), unlock()]))
@@ -414,7 +397,7 @@ class Fake:
                                                                  get_display_name=lambda: "item" + str(fake.held))
         return ari
 
-    # ---- engine functions ----------------------------------------------------------------------------
+    # Engine functions
 
     def find_animal(self, idx, daycare=False):
         if idx == -1:
@@ -433,7 +416,7 @@ class Fake:
         a = G(idx=1000000 + len(self.rolls), kind=kind, variant=variant, sex=sex, name="Anon", heart_points=0, days_old=0,
               unhappy_days=0, has_eaten=False, has_been_pat=False, has_been_outside=False, production_days=0,
               ate_breeding_treat=False, breeding_with=None, is_incubating=False, cosmetic=None, birthday=0, stable=None,
-              instance=None, is_pet=False, festival_tier=None)      # Animal.gml: the best Animal Festival prize, saved
+              instance=None, is_pet=False, festival_tier=None)
         self.rolls.append(a)
         a.prototype = self.animal_protos[kind]
         a.is_baby = lambda: a.days_old < 3
@@ -446,7 +429,6 @@ class Fake:
         node = grid.node_parent[i]
         if node is None:
             return False
-        # erase_object_node_data (GridUtils.gml): a chest that is erased with something in it throws the contents out.
         for item_id, n in (node.get("contents") or {}).items():
             self.spilled[item_id] = self.spilled.get(item_id, 0) + n
         for k in range(len(grid.node_parent)):
@@ -464,7 +446,6 @@ class Fake:
         return True
 
     def erase_by_parent(self, grid, node):
-        """erase_object_node_by_parent for a building: the node, its cells and its interior are gone, nothing drops."""
         for k in range(len(grid.node_parent)):
             if grid.node_parent[k] is node:
                 grid.node_parent[k] = None
@@ -490,7 +471,6 @@ class Fake:
         return None
 
     def can_pick_node(self, grid, ni, quality):
-        """Pick.gml can_pick_node, for furniture and rugs."""
         if grid.node_object_id[ni] is None:
             return grid.node_rug_id[ni] is not None
         node = grid.node_parent[ni]
@@ -507,7 +487,6 @@ class Fake:
         cells = [(x + dx, y + dy) for dx in range(4) for dy in range(4)]
         if not self.free(grid, cells):
             return False
-        # The site's turn-in box holds the materials handed in for the building (a chest: interaction_chest, in STORAGE_NODES).
         box = G(object_id=O_SITE_BOX, top_left_x=x, top_left_y=y, parent_grid=grid, blueprint_id=bp,
                 blueprint_top_left_x=x, blueprint_top_left_y=y, blueprint_spawner=item, prototype=self.node_protos()[O_SITE_BOX],
                 child_grid=None)
@@ -521,8 +500,6 @@ class Fake:
         return True
 
     def remove_blueprint(self, grid, x, y, bp):
-        """Blueprints.gml remove_blueprint_from_location: erase_object_node on every cell of the site, so the turn-in box
-        throws what is still in it on the ground (erase_object_node_data)."""
         for dx in range(4):
             for dy in range(4):
                 i = grid.try_node_index_for_cell(x + dx, y + dy)
@@ -542,7 +519,6 @@ class Fake:
     sprites = None
 
     def decompress(self, text, w, h):
-        """animation_compress's output is the game's own; here a picture is "img:" and anything else cannot be opened."""
         if not isinstance(text, str) or not text.startswith("img:") or (w, h) != (226, 166):
             raise gml.GmlError("animation_decompress: not a picture")
         if self.sprites is None:
@@ -569,7 +545,7 @@ class Fake:
         pet_fiddle = {"ranching/misc/heart_points/pet": 4, "ranching/misc/min_heart_level_for_breeding": 2,
                       "misc/home_variant_cost": 300, "misc/date_photo_size": A([226, 166]),
                       "perks/welcome_home/value": PERK_VALUES[PERK_WELCOME_HOME], "perks/welcome_home_two/value": PERK_VALUES[PERK_WELCOME_HOME_TWO]}
-        interp_real = interp.builtins["real"]          # a number (an int64 becomes a real), as the interpreter has it
+        interp_real = interp.builtins["real"]
         builtins = {
             "get_buildings": get_buildings, "DYNAMIC_GRIDS": G(get=lambda i: self.dynamic.get(int(i)),
                                                               count=lambda: max(self.dynamic, default=-1) + 1), "find_animal": self.find_animal, "DAYCARE": self.daycare_list, "ANIMAL_PROTOTYPES": A(self.animal_protos),
@@ -577,14 +553,12 @@ class Fake:
             "BLUEPRINT_PROTOTYPES": A([G(size=G(x=4, y=4)), G(size=G(x=4, y=4))]), "GRIDS": self.grids, "GRID": G(dyn_index=None),
             "DECOR": self.decor, "ARI": self.ari, "PET": self.pet_state, "PET_ID": -1, "FACTORIES": self.factories,
             "FARM_EXPANDED": False, "CURRENT_LOCATION_ID": FARM, "GAME_STATS": self.stats,
-            # Camera.gml: on the farm the view stops at 1504 px until the farm is expanded (set when the room starts)
             "CAMERA": G(room_view_bound_width=1504), "room_width": lambda: 2400,
             "ANIMAL_HEART_POINTS": G(base_value=2, feed=A([1, 2, 3, 4])), "ANIMAL_XP": G(feed=5),
             "EXPANSION_COST": G(gold=700, items=make_list([G(item_id=ITEM_HAY, count=3)])),
             "fiddle_get": lambda path: pet_fiddle[path],
             "animal_heart_level_to_points": lambda lvl: 100 * lvl, "points_to_animal_heart_level": lambda p: int(p // 100),
             "item_heart_value_for_animal": lambda proto: 6, "spawn_animal": lambda a: None,
-            # AnimalUtils.gml item_prototype_to_beads (crops and fruit trees are not modelled: 1)
             "item_prototype_to_beads": lambda proto: proto.stars * 2 if proto.stars is not None else
                 proto.animal_feed.tier + 1 if proto.animal_feed is not None else 1,
             "instance_destroy": lambda i: None, "instance_exists": lambda i: False, "instance_find": lambda o, n: G(cell_select=self.cell),
@@ -609,8 +583,6 @@ class Fake:
             "NPC_PROTOTYPES": A([G(date_photo_offset=A([0, 0])), G(date_photo_offset=A([2, -4])), G(date_photo_offset=None)]),
             "animation_decompress": self.decompress, "animation_remove": lambda spr: self.sprites.remove(spr),
             "INPUT": G(check=lambda key: False), "InputId": G(UseToolCharged=5), "ToolType": G(Axe=0, PickAxe=1, Shovel=2),
-            # ConversationDriver.gml: the conversation runs on, then close_callback(driver, args...) with driver.prompt_index_selected
-            # (undefined without a prompt, 0 for the first answer). The test answers it (test_ranch.answer).
             "play_conversation_from_path": lambda npc, path, cb=None, args=None: fake.talks.append(
                 G(npc=npc, path=path, cb=cb, args=list(args or []), done=False, ctx=G(fake.breeding_ctx))),
             "GAMEPLAY_CONVERSATIONS": A(TREAT_TALKS), "BREEDING_ANIMAL_CTX": self.breeding_ctx,

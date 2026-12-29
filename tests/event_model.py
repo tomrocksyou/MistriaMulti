@@ -1,41 +1,28 @@
-"""Reference model of the MistriaMulti event layer.
-
-This is the executable specification of mod/mistrimulti/gml/MistriMultiEvents.gml. Every method mirrors
-one GML function, in the same order and with the same control flow:
-
-    GML  mistrimulti_event_x / mistrimulti_events_x   <->  Python method of the same name
-    GML  __mistrimulti_ev_x  (internal)               <->  Python method _ev_x
-
-GML structs are modelled by `Struct` (attribute access) for local state and by plain dicts for JSON that
-crossed the bridge (GML `value[$ "key"]` <-> `value.get("key")`). GML `undefined` is Python `None`.
-Python is only a developer test tool; players run the GML and the native helpers.
-"""
 import json
 import math
 
 MAX_PLAYERS = 8
-FRAME_LIMIT = 16384       # the helper's snapshot limit (JSON bytes after the two-byte prefix)
-FRAME_MARGIN = 256        # head room for number formatting differences
-WINDOW_BYTES = 12288      # at most this many event bytes ride in one frame
-EVENT_BYTES = 8192        # largest encoded event; larger payloads use blobs
-QUEUE_EVENTS = 512        # unacknowledged events kept by one sender
-QUEUE_BYTES = 524288      # and their encoded bytes
-BLOB_BYTES = 262144       # largest blob (UTF-8 bytes)
-BLOB_JOBS = 8             # outgoing blobs waiting to be chunked
-BLOB_META_BYTES = 2048    # encoded size of a blob's meta struct
-CHUNK_CHARS = 2048        # first chunk size tried, in characters
-CHUNK_BYTES = 6144        # largest encoded chunk text
-PENDING_LIMIT = 64        # outstanding requests (guest) or queued local requests (host)
-DONE_LIMIT = 64           # results the host keeps per requester stream, to answer a resend after a reconnect
-DONE_BYTES = 65536        # and their encoded bytes per requester stream
-REQ_STREAMS = 16          # requester streams the host remembers (least recently active forgotten first)
-ACK_HOT_TICKS = 90        # game frames a changed ACK keeps the frame on the 100 ms resend timer
-STALL_TICKS = 900         # game frames without ACK progress before a peer that is in the way is set aside
+FRAME_LIMIT = 16384
+FRAME_MARGIN = 256
+WINDOW_BYTES = 12288
+EVENT_BYTES = 8192
+QUEUE_EVENTS = 512
+QUEUE_BYTES = 524288
+BLOB_BYTES = 262144
+BLOB_JOBS = 8
+BLOB_META_BYTES = 2048
+CHUNK_CHARS = 2048
+CHUNK_BYTES = 6144
+PENDING_LIMIT = 64
+DONE_LIMIT = 64
+DONE_BYTES = 65536
+REQ_STREAMS = 16
+ACK_HOT_TICKS = 90
+STALL_TICKS = 900
 FNV_OFFSET = 2166136261
 
 
 class Struct:
-    """A GML struct: attribute access, missing attributes are an error (as in GML)."""
 
     def __init__(self, **fields):
         self.__dict__.update(fields)
@@ -48,7 +35,6 @@ class Struct:
 
 
 class Runtime:
-    """The fields of global.__mistrimulti that the event layer reads."""
 
     def __init__(self, slot, epoch, mode=None):
         self.id = slot
@@ -73,14 +59,12 @@ def is_real(value):
 
 
 def gml_string(value):
-    """GML string() of a number: integers print without decimals."""
     if is_real(value) and value == math.floor(value):
         return str(int(value))
     return f"{value:.2f}"
 
 
 def fnv(h, text):
-    """FNV-1a over UTF-8 bytes, continued from h. h * 16777619 == (h << 24) + h * 403 keeps GML doubles exact."""
     for byte in text.encode("utf-8"):
         h ^= byte
         h = (((h << 24) & 0xFFFFFFFF) + h * 403) & 0xFFFFFFFF
@@ -93,11 +77,10 @@ class EventLayer:
         self.timer = timer
         self.log = log or (lambda key, text: None)
 
-    # ---- lifecycle -------------------------------------------------------------------------------------
+    # Lifecycle
 
     @staticmethod
     def mistrimulti_is_instance_of(subject, asset):
-        """Mirror of the GML helper: reads object_index with no struct/number test first (a real instance is neither)."""
         if subject is None or isinstance(subject, (str, list, bool)):
             return False
         try:
@@ -107,7 +90,6 @@ class EventLayer:
 
     @staticmethod
     def mistrimulti_text_before(a, b):
-        """Mirror of the GML helper: names in character order, without the string comparison the game does not have."""
         return a < b
 
     def mistrimulti_events_initialize(self):
@@ -152,7 +134,7 @@ class EventLayer:
         self.r.ev.handlers[kind] = handlers
         return True
 
-    # ---- sending ---------------------------------------------------------------------------------------
+    # Sending
 
     def mistrimulti_event_emit(self, kind, data, target=-1):
         r = self.r
@@ -175,9 +157,6 @@ class EventLayer:
         else:
             if len(ev.pending_ids) >= PENDING_LIMIT:
                 return None
-            # A request is bound to the host session it is made in. Until this guest has seen the host's stream it
-            # could not say which session that is, and a request without it would also be applied by a later host
-            # session (exactly-once across a host restart).
             host = self._ev_stream_of(0)
             if host == "" or host != ev.host_stream:
                 return None
@@ -218,7 +197,7 @@ class EventLayer:
         ev = self.r.ev
         return len(ev.pending_ids) + len(ev.local)
 
-    # ---- bridge tick -----------------------------------------------------------------------------------
+    # Bridge tick
 
     def mistrimulti_events_receive(self, slot, frame):
         r = self.r
@@ -228,13 +207,11 @@ class EventLayer:
             return
         rx = ev.rx[slot]
         if rx.s != e["s"]:
-            # First contact or a restarted sender: start at its oldest unacknowledged event.
             rx.s = e["s"]
             rx.x = e["b"]
             rx.blob = None
             ev.ack_hot = r.ticks + ACK_HOT_TICKS
         elif e["b"] > rx.x:
-            # The sender retired events this node never received (it was away).
             expected = rx.x
             rx.x = e["b"]
             rx.blob = None
@@ -310,7 +287,7 @@ class EventLayer:
                 "blobs": len(ev.blobs), "requests": len(ev.pending_ids) + len(ev.local), "errors": ev.errors,
                 "stalls": ev.stalls, "gaps": ev.gaps, "acks": [rx.x - 1 for rx in ev.rx]}
 
-    # ---- internals -------------------------------------------------------------------------------------
+    # Internals
 
     def _ev_valid_kind(self, kind):
         return isinstance(kind, str) and 1 <= len(kind) <= 32 and kind[0] != "~"
@@ -367,7 +344,7 @@ class EventLayer:
     def _ev_invoke(self, fn, a, b, c):
         try:
             return fn(a, b, c)
-        except Exception as error:  # a broken handler must not stall the stream
+        except Exception as error:
             self._ev_error("An event handler failed: " + str(error))
             return None
 
@@ -417,7 +394,6 @@ class EventLayer:
         ctx = {"kind": d["k"], "id": d["i"], "from": sender, "mine": sender == r.id, "lost": False, "expired": False}
         rec = ev.req.get(stream)
         if rec is not None and d["n"] <= rec.high:
-            # Already applied: never apply twice, but give the requester its answer again.
             if sender != r.id:
                 res = {"k": d["k"], "i": d["i"], "f": sender}
                 old = rec.results.get(d["i"])
@@ -446,7 +422,6 @@ class EventLayer:
         return True
 
     def _ev_remember(self, stream, n, rid, result):
-        # Per requester stream: the completed-request watermark (exactly-once) and its newest results.
         ev = self.r.ev
         rec = ev.req.get(stream)
         if rec is None:
@@ -456,8 +431,6 @@ class EventLayer:
             ev.req_order.remove(stream)
         ev.req_order.append(stream)
         if len(ev.req_order) > REQ_STREAMS:
-            # The least recently active stream that is nobody's current one goes: a guest announcing stream after stream must
-            # not push out the record of a player who is away and will re-send what was already applied.
             drop = 0
             while drop < len(ev.req_order) - 1 and (ev.req_order[drop] == ev.stream
                                                     or any(rx.s == ev.req_order[drop] for rx in ev.rx)):
@@ -487,7 +460,7 @@ class EventLayer:
         mine = d["f"] == r.id
         if targeted and not mine:
             return True
-        ctx = {"kind": d["k"], "id": d["i"], "from": d["f"], "mine": mine, "lost": False, "expired": d.get("x") == True}  # noqa: E712 (GML ==)
+        ctx = {"kind": d["k"], "id": d["i"], "from": d["f"], "mine": mine, "lost": False, "expired": d.get("x") == True}
         h = ev.handlers.get(d["k"])
         if mine:
             if d["i"] not in ev.pending:
@@ -546,7 +519,7 @@ class EventLayer:
             b.h = self._ev_hash(b.h, d["x"])
             b.text += d["x"]
             b.n += 1
-            if d.get("e") != True:  # noqa: E712 (GML !=)
+            if d.get("e") != True:
                 return True
             if b.bytes != b.l or d.get("h") != b.h:
                 rx.blob = None
@@ -583,7 +556,6 @@ class EventLayer:
                 self._ev_notify("on_peer", p, True, s)
 
     def _ev_fail_pending(self):
-        # The host restarted: it cannot know whether these were applied before its restart.
         ev = self.r.ev
         ids = ev.pending_ids
         pending = ev.pending
@@ -607,7 +579,6 @@ class EventLayer:
         ev.resend = False
 
     def _ev_ack_of(self, slot):
-        # The highest of this game's events the peer says it has delivered (0 while it has not seen this stream).
         r = self.r
         f = r.peers[slot]
         e = f.get("ev") if isinstance(f, dict) else None
@@ -616,7 +587,6 @@ class EventLayer:
         return e["a"][r.id]
 
     def _ev_lag(self):
-        # A peer that stays present but acknowledges nothing (its game hangs) would hold everyone else back.
         r = self.r
         ev = r.ev
         for p in range(MAX_PLAYERS):
@@ -630,18 +600,12 @@ class EventLayer:
                 continue
             ack = self._ev_ack_of(p)
             if ev.lag[p]:
-                # Back once it has caught up with what was retired without it.
                 base = ev.out[0]["s"] if len(ev.out) > 0 else ev.next
                 if f["ev"]["c"][r.id] == ev.stream and ack >= base - 1:
                     ev.lag[p] = False
                     ev.ack_at[p] = r.ticks
                     ev.ack_seen[p] = ack
                 continue
-            # Progress is having caught up with everything queued at the last progress: an ACK that only moves (back and
-            # forth, or one event at a time) would hold every event, and the whole queue, for good. The count runs only while
-            # this peer is the one holding the queue back: nobody this game waits for is further behind, and on a guest the
-            # host (never set aside) is ahead of it. Waiting behind a slower peer, or seeing every ACK stand still because this
-            # game's own link is bad, is not hanging.
             low = ev.next - 1
             for k in range(MAX_PLAYERS):
                 if k != p and self._ev_live(k):
@@ -653,7 +617,6 @@ class EventLayer:
                 continue
             if r.ticks - ev.ack_at[p] < STALL_TICKS:
                 continue
-            # Only when it is in the way: the queue is nearly full, or others wait for events behind its window.
             blocking = len(ev.out) >= QUEUE_EVENTS * 3 / 4 or ev.out_bytes >= QUEUE_BYTES * 3 / 4
             if not blocking and ev.out_bytes >= WINDOW_BYTES:
                 for o in range(MAX_PLAYERS):

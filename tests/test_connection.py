@@ -1,11 +1,3 @@
-"""Connection robustness: the things that must not turn a short hiccup into a dropped or stuck session.
-
-    python3 tests/test_connection.py
-
-1. MistriMultiBoot.gml's tick: one unreadable status.json does not disconnect everybody.
-2. MistriMultiBoot.gml's start: a new session in the same game process does not inherit the previous session's peers
-   (a guest that rejoins would take the old host frame for the host and then call the real one "restarted").
-"""
 from event_sim import ROOT
 import gml_subset as gml
 
@@ -13,11 +5,10 @@ GML = ROOT / "mod/mistrimulti/gml"
 
 
 class Boot:
-    """MistriMultiBoot.gml and MistriMultiGuestSave.gml with the engine and every other file stubbed."""
 
     def __init__(self):
         self.us = 10_000_000
-        self.status = None                 # what reading status.json gives (None: unreadable)
+        self.status = None
         self.left = []
         no = lambda *a, **k: None
         names = ("mmapi_mod_declare object_create mmapi_register mmapi_filter mmapi_on mmapi_guard mmapi_override "
@@ -58,20 +49,18 @@ def test_unreadable_status():
     def second(status):
         boot.status = status
         boot.us += 1_000_000
-        rt["ticks"] = (rt["ticks"] // 60 + 1) * 60          # the next tick reads status.json
+        rt["ticks"] = (rt["ticks"] // 60 + 1) * 60
         boot.interp.call("mistrimulti_tick")
         return rt["mask"]
 
     assert second({"running": True, "mask": 1, "heartbeat": 1000}) == 1
     assert second(None) == 1, "one unreadable status.json dropped every peer"
     assert second({"running": True, "mask": 1, "heartbeat": 3000}) == 1
-    # A helper that is really gone still expires: unreadable, or no new heartbeat, for three seconds.
     masks = [second(None) for _ in range(4)]
     assert masks[-1] == 0, masks
     assert second({"running": True, "mask": 1, "heartbeat": 9000}) == 1
     masks = [second({"running": True, "mask": 1, "heartbeat": 9000}) for _ in range(4)]
     assert masks[-1] == 0, masks
-    # A helper that says it stopped is believed at once.
     assert second({"running": True, "mask": 1, "heartbeat": 20000}) == 1
     assert second({"running": False, "mask": 0}) == 0
     print("PASS: an unreadable status.json is ridden out; a stopped or silent helper still expires")
@@ -84,10 +73,8 @@ def test_new_session_forgets_peers():
     rt["peers"][0] = old
     rt["peer_epoch"][0] = "old-host"
     rt.update(mask=1, last_mask=1, status_heartbeat=500, status_seen_at=boot.us)
-    # Back at the title screen (initialized=false), then into a multiplayer world again.
     boot.interp.call("mistrimulti_initialize")
     assert rt["enabled"]
-    # What that leads to: the guest's host watch must take the NEW host as the host.
     watch = lambda: boot.interp.call("mistrimulti_guestsave_watch_host",
                                      boot.interp.call("__mistrimulti_guestsave"))
     watch()
@@ -101,10 +88,6 @@ def test_new_session_forgets_peers():
 
 
 def test_a_frame_cannot_name_an_instance():
-    """The character instance of another player is the one this game made for it (MistriMultiPeers.gml keeps it in the peer's frame
-    struct as "ghost"). The frame itself comes from that player's game: one that carries its own "ghost" (an instance id is a number
-    anyone can guess: the host's own character, an NPC, a door) must not make this game destroy that instance. Every new epoch is
-    a first frame, so a modified game could do it again and again."""
     import json
     files = {}
     destroyed = []

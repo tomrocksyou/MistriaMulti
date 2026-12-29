@@ -1,10 +1,3 @@
-"""Mutation check for MistriMultiRequests.gml: each mutation must make at least one request board test fail.
-
-    python3 tests/mutate_request_board.py
-
-Breaks one rule of the GML at a time (no held filter, no ledger, no undo of a refused claim, list rewritten under an open menu, ...),
-runs the tests that should notice, and restores the file. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -44,7 +37,6 @@ MUTATIONS = [
      "    if (__mistrimulti_runtime().mode != \"join\") return true;\n    try { __mistrimulti_rb_take_state(__mistrimulti_rb(), data); }", ["test_hostile_claims"]),
     ("a board is not size checked", "    if (!is_array(arr) || array_length(arr) > MISTRIMULTI_RB_MAX) return false;", "    if (!is_array(arr)) return false;",
      ["test_hostile_claims"]),
-    # A joining guest gets the board twice over (the host's snapshot and the guest's own ask): both are taken away.
     ("no board for a joining guest", [("    if (r.mode == \"host\") b.snaps[slot] = joined && slot != 0;\n    else if (slot == 0 && joined) b.resync = true;",
      "    if (r.mode == \"host\") b.snaps[slot] = false;")], None, ["test_one_board_for_everyone", "test_guest_drops_with_a_request"]),
     ("a guest keeps its own rebuilt board", "            if (!__mistrimulti_rb_same(__mistrimulti_rb_names(REQUEST_BOARD), show)) __mistrimulti_rb_write(REQUEST_BOARD, show);",
@@ -61,7 +53,7 @@ MUTATIONS = [
      "    return __mistrimulti_rb_name(q) && !__mistrimulti_rb_heart(q);", ["test_story_quest_on_the_board", "test_hostile_claims"]),
     ("a heart request is claimed", "    return __mistrimulti_rb_name(q) && mistrimulti_progress_quest_personal(q) && !__mistrimulti_rb_heart(q);",
      "    return __mistrimulti_rb_name(q) && mistrimulti_progress_quest_personal(q);", ["test_heart_requests_are_personal"]),
-    ("the host's heart requests enter the world's board", "        if (__mistrimulti_rb_heart(q)) continue;    // the host's own", "        // (",
+    ("the host's heart requests enter the world's board", '        if (__mistrimulti_rb_heart(q)) continue;', '',
      ["test_heart_requests_are_personal"]),
     ("a player's own heart requests are not shown", "    var own = __mistrimulti_rb_own_hearts(b);", "    var own = [];",
      ["test_heart_requests_are_personal"]),

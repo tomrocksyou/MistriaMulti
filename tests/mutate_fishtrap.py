@@ -1,10 +1,3 @@
-"""Mutation check for MistriMultiFishTrap.gml: each mutation must make at least one fish trap test fail.
-
-    python3 tests/mutate_fishtrap.py
-
-Breaks one rule of the GML at a time (pay twice, pay on a refusal, give the yield twice, open an unready trap, skip the record,
-...), runs the tests that should notice, and restores the file. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys

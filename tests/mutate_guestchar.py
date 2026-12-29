@@ -1,11 +1,3 @@
-"""Mutation check for the guest character flow: each mutation must make at least one tests/test_guestchar.py test fail.
-
-    python3 tests/mutate_guestchar.py
-
-Breaks one rule of the GML at a time (an editor that starts from the host's character, a record that replaces the editor, a question
-that is never asked, a lost backup, ...), runs the tests that should notice, and restores the files. Exit status 1 if a mutation
-goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -76,9 +68,9 @@ MUTATIONS = [
     ("a new character asked for again is the old one", S, "fresh = saved == undefined || (prior.replaced && prior.revision == 0);", "fresh = saved == undefined;",
      ["test_dropout_during_the_handshake"]),
     ("an answered question is asked again after a drop", S, "asking = saved != undefined && prior.asking;", "", ["test_dropout_during_the_handshake"]),
-    ("the second answer takes a playing guest back", S, "        if (r.progress_core_loaded) return true;    // the second answer to a question asked twice: never go back to it\n", "",
+    ("the second answer takes a playing guest back", S, '        if (r.progress_core_loaded) return true;\n        if (!mistrimulti_player_restore(profile))', "        if (!mistrimulti_player_restore(profile))",
      ["test_second_answer_changes_nothing"]),
-    ("the second answer sends a playing guest to the editor", S, "            if (r.progress_core_loaded) return true;    // the second answer to a question asked twice\n", "",
+    ("the second answer sends a playing guest to the editor", S, '            if (r.progress_core_loaded) return true;\n', "",
      ["test_second_answer_changes_nothing"]),
     ("a changed host identity is not noticed after a drop", S, "            if (!r.trust.host_verified) {\n                r.player_ready = false;", "            if (false) {\n                r.player_ready = false;",
      ["test_resume_checks_the_hosts_identity"]),
@@ -88,7 +80,6 @@ MUTATIONS = [
      'if (r[$ "character_phase"] == "ask" || r[$ "character_phase"] == "edit") return true;',
      ["test_new_character_answer_survives_a_drop"]),
     ("the new events are not registered", S, '    mistrimulti_event_register("profile_choice", plain);\n', "", ["test_wiring"]),
-    # The choice between a player's characters in a world, and the Load Game list (MistriMultiCharPicker.gml).
     ("a sixth generation is kept", K, "    return 5;", "    return 6;", ["test_history_keeps_five_generations"]),
     ("a full history rotates out the newest generation", K, "slot = items[array_length(items) - 1].slot;", "slot = items[0].slot;",
      ["test_history_keeps_five_generations"]),
@@ -129,10 +120,6 @@ MUTATIONS = [
 ]
 
 originals = {}
-# After a drop two paths repair what was lost, each on its own: the guest resumes by itself (mistrimulti_player_resume), and the
-# host tells it to ask again (profile_resync). A mutation of one is only noticed while the other is switched off.
-# A host that remembers the drop also answers a repeated request that does not say "again": HOST_FORGETS switches that off as
-# well as the profile_resync that depends on it.
 NO_RESYNC = (S, 'mistrimulti_event_emit("profile_resync", { peer_epoch: session.epoch }, slot);', "")
 NO_RESUME = (S, 'if (r[$ "player_resume"] == true && !mistrimulti_player_resume()) return;', "if (false) return;")
 HOST_FORGETS = (S, "    if (!joined) {\n        session.dropped = stream;", "    if (false) {\n        session.dropped = stream;")
@@ -165,7 +152,6 @@ try:
             now = side.read_text()
             assert a in now, (name, a)
             side.write_text(now.replace(a, b, 1))
-            # The other path alone switched off must pass, or the mutation itself was not what the test noticed.
             if subprocess.run([sys.executable, "test_guestchar.py"] + tests, cwd=ROOT / "tests", capture_output=True, timeout=900).returncode:
                 print("FAILS WITHOUT THE MUTATION:", name, flush=True)
                 bad += 1

@@ -1,4 +1,3 @@
-"""The mod's version appears in three places; they must agree (a forgotten one shows the wrong version on screen)."""
 import re
 from pathlib import Path
 

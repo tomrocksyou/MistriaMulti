@@ -1,4 +1,4 @@
-; Test stand-in for curl.exe
+; fakecurl
 
 bits 64
 default rel

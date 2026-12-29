@@ -1188,7 +1188,7 @@ FN disc_loopback
     call GetEnvironmentVariableW
     test eax, eax
     jz .d
-    mov dword [disc_from+4], 0x0100007F   ; tests on Windows: 127.0.0.1 only, so no firewall prompt
+    mov dword [disc_from+4], 0x0100007F
 .d:
 END_FN
 
@@ -1249,7 +1249,7 @@ FN disc_start
     test eax, eax
     jnz .tcpfail
     mov rcx, r12
-    mov edx, 8              ; one connection is served at a time: up to seven guests joining at once wait in the queue
+    mov edx, 8
     call listen
     test eax, eax
     jnz .tcpfail

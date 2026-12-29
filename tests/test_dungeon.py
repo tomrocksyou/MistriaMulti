@@ -1,14 +1,3 @@
-"""Mines sync (MistriMultiDungeon.gml) on the event layer, running the real GML with the engine stubbed.
-
-    python3 tests/test_dungeon.py [test_name ...]
-
-MistriMultiDungeon.gml runs unmodified in tests/gml_subset.py on top of MistriMultiEvents.gml, over the simulated helpers
-and lossy network of tests/event_sim.py. Only the engine is stubbed: `Mine` models one game's dungeon floor (a grid of
-rocks, ore, pots, chests, forageables and dig sites; monsters with health and a death that pays drops and xp; the runner's
-ladder score; the generator's use of `random_set_seed`), with the rules of the game's own scripts (build_dungeon_room.gml,
-DungeonRunner.gml, par_monster.gml, Pick.gml, GridUtils.gml). It checks logic and wiring; it does not replace testing in the
-game (docs/SYNC-DUNGEON.md lists what has to be checked there).
-"""
 import math
 import random
 import sys
@@ -16,7 +5,7 @@ import sys
 from event_sim import GmlNode, World
 import gml_subset as gml
 
-W = 12                       # a floor is W x W cells (W/2 x W/2 tiles; every object is 2x2 cells)
+W = 12
 MONSTER_POINTS, OBJECT_POINTS = 2, 1
 DUNGEON, HOME = 2, 0
 CAT = dict(Breakable=0, Building=1, Bush=2, Crop=3, DigSite=4, Furniture=5, Grass=6, Rock=7, Stump=8, Tree=9, LEN=10)
@@ -24,7 +13,6 @@ TOOL = dict(Axe=0, PickAxe=1, Shovel=2)
 
 
 class S(gml.GStruct):
-    """A GML struct that Python code can also read with attribute syntax."""
 
     def __getattr__(self, name):
         try:
@@ -34,7 +22,7 @@ class S(gml.GStruct):
 
 
 class I(S, gml.GInstance):
-    """A live game instance (monster, renderer, projectile, ladder, player): an engine reference, not a struct."""
+    pass
 
 
 def vec(x, y):
@@ -46,7 +34,6 @@ def lst(items=None):
     return S(count=lambda: len(items), get=lambda i: items[i], push=items.append, arr=items)
 
 
-# name, category, prototype fields
 OBJECTS = [
     ("rock", "Rock", dict(hp=3, minimum_quality=0)),
     ("ore", "Rock", dict(hp=5, minimum_quality=1)),
@@ -62,7 +49,7 @@ NODE_PROTOS = gml.GArray()
 for _i, (_name, _cat, _f) in enumerate(OBJECTS):
     NODE_PROTOS.append(S(object_id=_i, category_id=CAT[_cat], minimum_quality=_f.get("minimum_quality", 0), hp=_f.get("hp", 0),
                          chest=S(open_sprite="open", opening_sprite="opening", closed_sprite="closed") if _f.get("chest") else None, size=vec(2, 2)))
-MONSTERS = [("mite", 3), ("bat", 4), ("clod", 6), ("sap", 5), ("sapling", 2)]   # the generator only rolls the first three
+MONSTERS = [("mite", 3), ("bat", 4), ("clod", 6), ("sap", 5), ("sapling", 2)]
 MON_ID = {name: i for i, (name, _hp) in enumerate(MONSTERS)}
 ITEMS = ["pickaxe", "pickaxe_gold", "shovel", "sword"]
 ITEM_ID = {name: i for i, name in enumerate(ITEMS)}
@@ -74,14 +61,13 @@ ITEM_PROTOS = gml.GArray([
 
 
 class Mine:
-    """One game's dungeon: the floor it stands on, its player and the engine rules the GML relies on."""
 
     def __init__(self, node):
         self.node = node
         self.entropy = random.Random(900 + node.slot)
         self.rng = random.Random(self.entropy.random())
         self.size = W
-        self.perk = False             # a perk that changes what the generator rolls (so builds differ between players)
+        self.perk = False
         self.uid = 1
         self.monsters, self.nodes_ = [], []
         self.items, self.drops, self.xp, self.kills, self.essence = {}, [], 0, 0, 0
@@ -90,21 +76,20 @@ class Mine:
         self.ladder = None
         self.ladder_alive = False
         self.reward_chest = None
-        self.arena = None             # the arena floor's fight: None, "ongoing" or "finished" (DungeonRunner.finished_enemy_floor)
+        self.arena = None
         self.ladder_obj = I(x=0, y=0)
         self.player = I(x=40, y=40)
         self.in_mines = False
         self.aggro_radius, self.wander, self.struck = 48, False, 0
         self.raw = None
-        self.shots, self.ghosts = [], []   # this game's monster projectiles; the other games' drawn as ghosts
-        self.split = {}                    # monster key -> children born where it dies (obj_monster_sap.gml Splitting)
+        self.shots, self.ghosts = [], []
+        self.split = {}
         self.room_name = "none"
         self.room_override = None
         self.fresh_grid()
         self.ari = S(has_seen_arena_level_today=False, gain_essence=lambda a, x, y: setattr(self, "essence", self.essence + a),
                      modify_stamina=lambda a: None, gain_xp=lambda skill, xp: setattr(self, "xp", self.xp + xp))
 
-    # -- the grid -------------------------------------------------------------------------------------------
     def fresh_grid(self):
         n = self.size * self.size
         self.nodes_ = []
@@ -153,13 +138,11 @@ class Mine:
         return sorted((n for n in self.nodes_ if OBJECTS[n["object_id"]][0] == name), key=lambda n: (n["top_left_x"], n["top_left_y"]))
 
     def layout(self):
-        """Everything the players share: node objects, positions and health; live monsters with their health."""
         nodes = sorted((OBJECTS[n["object_id"]][0], n["top_left_x"], n["top_left_y"], n.get("hitpoints"), n.get("is_open"))
                        for n in self.nodes_ if OBJECTS[n["object_id"]][1] in ("Rock", "Breakable", "Crop") or n["object_id"] == OBJ_ID["dig_site"])
         mons = sorted((MONSTERS[m.monster_id][0], m.original_spawn_pos.x, m.original_spawn_pos.y, m.hit_points) for m in self.monsters if m.alive)
         return nodes, mons
 
-    # -- the generator (build_dungeon_room.gml): the same random numbers give the same floor ---------------------
     def build(self):
         rng = self.rng
         for ty in range(self.size // 2):
@@ -176,7 +159,7 @@ class Mine:
                     self.write(x, y, OBJ_ID["pot"])
                 elif roll < t + 0.16 + chest:
                     self.write(x, y, OBJ_ID["chest"])
-                    rng.random()             # the chest's variant: an extra draw the others do not make
+                    rng.random()
                 elif roll < t + 0.22 + chest:
                     self.write(x, y, OBJ_ID["herb"])
                 elif roll < t + 0.27 + chest:
@@ -185,15 +168,12 @@ class Mine:
                     self.spawn_monster((x + 1) * 8, (y + 1) * 8, rng.randrange(3))
 
     def spawn_monster(self, x, y, monster_id):
-        """par_monster: the fields the stream reads and the follower writes (states 0 idle, 1 walk, 2 attack, 3 hidden)."""
         self.uid += 1
         name = MONSTERS[monster_id][0]
         catalogue = gml.GArray(gml.GArray("spr_%s_%d_%d" % (name, st, c) for c in range(4)) for st in range(4))
         mon = I(uid=self.uid, monster_id=monster_id, hit_points=MONSTERS[monster_id][1], original_spawn_pos=vec(x, y), x=x, y=y,
                 depth=0, skip_destroy_logic=False, alive=True, dir=0, z=0, aggro=False, image_index=0, image_xscale=1,
                 draw_y_offset=0, state=0, config=S(sprite_catalogue=catalogue), sprite_index="spr_%s_0_0" % name)
-        # The game registers states with its own enum literals (StateBuilder(BatState.Idle), obj_monster_bat.gml), which are
-        # int64 (Requirements.gml requirements_pass tells one from an array with is_int64): so is current_state_id().
         mon["fsm"] = S(current_state_id=lambda: gml.Int64(mon.state))
         mon["get_cardinal"] = lambda: int(mon.dir // 90) % 4
         mon["calculate_flipper"] = lambda: -1 if 90 <= mon.dir < 270 else 1
@@ -202,9 +182,8 @@ class Mine:
         return mon
 
     def ai(self, mon):
-        """The species' step: aggro within 48 px of this game's player, walk at it, strike when close."""
         if mon.state == 3:
-            return                                     # hidden (a mite under ground): no AI in this model
+            return
         dx, dy = self.player.x - mon.x, self.player.y - mon.y
         dist = math.hypot(dx, dy)
         mon["aggro"] = dist < self.aggro_radius
@@ -262,8 +241,6 @@ class Mine:
         self.ladder_obj["x"], self.ladder_obj["y"] = x * 8, y * 8
 
     def on_room_start(self, impl=0):
-        """DungeonRunner.on_room_start: how many pieces the floor has and how many must fall. On an arena floor it also
-        writes the trapdoor's reward chest, locked (gold or silver by the game's own roll), and notes the day's arena."""
         total = len(self.monsters) * MONSTER_POINTS + sum(1 for n in self.nodes_ if n.get("ladder_candidate")) * OBJECT_POINTS
         self.runner["ladder_score_needed"] = max(1, int(total * (0.4 + 0.4 * self.rng.random())))
         self.runner["ladder_score"] = 0
@@ -276,16 +253,12 @@ class Mine:
             self.ari["has_seen_arena_level_today"] = True
 
     def arena_end(self):
-        """Game.gml's step: the arena's last monster gone -> the arena_end scene opens the ladder, unlocks the reward chest and
-        opens it (Std.gml __setup_arena "chest_unlocked": breakable_open_chest)."""
         if self.arena == "ongoing" and self.in_mines and not any(m.alive for m in self.monsters):
             self.arena = "finished"
             self.reward_chest["is_locked"] = False
             self.open_chest(self.reward_chest)
 
-    # -- entering and leaving, as the game's hooks see it ----------------------------------------------------------
     def enter_mines(self):
-        """enter_dungeon(): a new runner (with the game's own, unseeded itinerary) and the hook."""
         self.runner = self.make_runner()
         self.local_itinerary = [(i.impl, i.gm_room) for i in self.runner["itinerary"]["arr"]]
         self.node.call("mistrimulti_dg_runner_created", S(runner=self.runner))
@@ -293,7 +266,6 @@ class Mine:
         self.set_location(DUNGEON)
 
     def enter_floor(self, flr, side=False, impl=0):
-        """on_dungeon_enter(): the floor's hooks around build_dungeon_room, then the runner's room start."""
         self.monsters = []
         self.reward_chest, self.arena = None, None
         self.fresh_grid()
@@ -329,11 +301,7 @@ class Mine:
             return "farm:undefined"
         return "dungeon:undefined" + self.node.call("mistrimulti_dg_room_suffix")
 
-    # -- monsters (par_monster.gml and the species' step_end) -------------------------------------------------------
     def strike(self, mon, damage, absorbed=False, take=None):
-        """A tarball resolves against the monster's receiver: the combat.damage filter, then the species takes the damage
-        (unless it ignores the hit: a shell, a phase in which it cannot be hurt). `take` is a species' own rule for what a
-        tarball costs it (the rock clod's 1 a blow, a petrified cat's double)."""
         if not mon.alive:
             return
         tarball = S(damage=damage, alive=True)
@@ -342,9 +310,6 @@ class Mine:
             mon["hit_points"] -= tarball["damage"] if take is None else take(tarball["damage"])
 
     def swat(self, thing, damage=1):
-        """A blow on a damage receiver whose parent is not a monster: a monster projectile's (obj_monster_clod_projectile.gml
-        line 54 makes it with the projectile itself as the parent; a sword reflects the shot) or a trigger's. The combat.damage
-        filter runs for every receiver (obj_damage_receiver.try_take_damage). Returns the damage the tarball still carries."""
         tarball = S(damage=damage, alive=True)
         self.node.call("mistrimulti_dg_damage", tarball, S(parent_id=thing))
         return tarball["damage"]
@@ -358,15 +323,12 @@ class Mine:
             if not mon.alive:
                 continue
             self.ai(mon)
-            # par_monster's step_end (process_status, then the monster.step_end hook) comes before the species' own check
             self.node.call("mistrimulti_dg_monster_step", mon)
             if mon.hit_points <= 0:
                 self.die(mon)
         self.arena_end()
 
     def die(self, mon):
-        """The Dying state and its poof: drops, essence and xp for this game's player, then the instance goes. A sap
-        splits instead (only the killer's copy reaches this state): children at its place, made with skip_destroy_logic."""
         self.drops.append(MONSTERS[mon.monster_id][0])
         self.xp += 10
         children = 0 if mon.monster_id == MON_ID["sapling"] else self.split.get((mon.original_spawn_pos.x, mon.original_spawn_pos.y), 0)
@@ -375,7 +337,6 @@ class Mine:
             child = self.spawn_monster(mon.x, mon.y, MON_ID["sapling"])
             child["skip_destroy_logic"] = True
 
-    # -- monster projectiles (objects/Combat/*_projectile.gml): fired by this game's copies -------------------------------
     def fire(self, x, y, vx, vy, life=60, sprite="spr_monster_flame_spirit_projectile_main"):
         self.uid += 1
         shot = I(uid=self.uid, x=x, y=y, vx=vx, vy=vy, life=life, sprite_index=sprite, image_angle=0, alive=True)
@@ -406,11 +367,9 @@ class Mine:
         if mon in self.monsters:
             self.monsters.remove(mon)
         if not mon.skip_destroy_logic:
-            # par_monster's destroy event: the kill count and the floor's ladder score
             self.kills += 1
             self.runner.on_monster_destroy(mon.x // 8, mon.y // 8)
 
-    # -- tools (Pick.gml, Shovel.gml, Interact.gml) ---------------------------------------------------------------------
     def give(self, name, n=1):
         self.items[name] = self.items.get(name, 0) + n
 
@@ -455,13 +414,11 @@ class Mine:
         return cat == "Crop"
 
     def open_chest(self, node):
-        """breakable_open_chest: only the animation starts; is_open and the loot wait for its end (animate)."""
         node["renderer"]["sprite_index"] = node.prototype.chest.opening_sprite
         node["renderer"]["image_speed"] = 1
         node["renderer"]["frames"] = 30
 
     def animate(self):
-        """The chest renderer's animation-end callback (Breakables.gml): loot only if the sprite is still the opening one."""
         chest = self.reward_chest
         for node in list(self.nodes_) + ([chest] if chest is not None and chest not in self.nodes_ else []):
             rd = node["renderer"]
@@ -474,7 +431,6 @@ class Mine:
                     self.give("loot")
 
     def slash(self, node):
-        """Slash.gml: a sword or fire on an unlocked closed chest opens it, unless a chest_open_guard says no."""
         if node.get("is_locked") or node["is_open"]:
             return
         if self.node.call("mistrimulti_dg_chest_guard", S(node=node, source="slash")) is False:
@@ -494,7 +450,6 @@ class Mine:
     def item(self, name):
         return S(item_id=ITEM_ID[name], prototype=ITEM_PROTOS[ITEM_ID[name]])
 
-    # -- the names the GML uses ----------------------------------------------------------------------------------------
     def builtins(self):
         e = self
 
@@ -546,7 +501,6 @@ class Mine:
             "mmapi_guard": lambda *a: None,
             "try_string_to_asset": lambda name: name if isinstance(name, str) and name.endswith("_main") else None,
             "get_instance_depth": lambda y: -y,
-            # each game lists its candidate rooms in its own order; the mod sorts them (test_dungeon_itinerary.py)
             "DUNGEON": S(level_ranges=[["rm_b", "rm_a"], ["rm_c", "rm_a", "rm_b"]]),
         }
 
@@ -572,11 +526,6 @@ class DungeonNode(GmlNode):
 
 
 class Driver:
-    """What MistriMultiBoot.gml does for this feature each bridge tick, and the peer fields the host validates.
-
-    With `settle` (the default), also Boot's room settling: after the room key or the engine room changed, the game is not
-    `active` for 60 ticks; meanwhile its frame says so (requests queued by hooks during the change travel in such frames),
-    carries no `dm`, and Boot does not call the mines tick."""
 
     def __init__(self, game, settle=True):
         self.game, self.node = game, game.node
@@ -587,7 +536,7 @@ class Driver:
     def frame(self):
         frame = self.node.data({"room": self.node.mine.room_key(), "x": 40, "y": 40, "active": self.active})
         if self.active:
-            self.node.call("mistrimulti_dungeon_frame", frame)       # what Boot adds to the peer frame
+            self.node.call("mistrimulti_dungeon_frame", frame)
         return dict(frame)
 
     def tick(self, now):
@@ -600,7 +549,7 @@ class Driver:
             self.node.call("mistrimulti_dungeon_tick")
         self.node.mine.frame()
         self.node.mine.move_shots()
-        self.node.call("mistrimulti_dungeon_step")          # Boot calls it every game frame
+        self.node.call("mistrimulti_dungeon_step")
 
 
 def make_world(seed, guests=2, perks=(), settle=True, **faults):
@@ -621,7 +570,6 @@ def dg(node):
 
 
 def go(world, slot, flr, ms=2500, new_runner=True, **kw):
-    """The game of `slot` enters the mines (when asked to) and the floor, then time passes."""
     mine = world.games[slot].node.mine
     if new_runner or mine.runner is None:
         mine.enter_mines()
@@ -630,7 +578,6 @@ def go(world, slot, flr, ms=2500, new_runner=True, **kw):
 
 
 def synced(world, floor_slots, what):
-    """Every listed game is live on its floor and all hold the same layout."""
     first = None
     for slot in floor_slots:
         node = world.games[slot].node
@@ -655,7 +602,6 @@ def total(world, attr, slots=None):
 
 
 def swing(game, tool, cells, pattern=0, charged=False):
-    """What the Tool state does: filter the targets, then call the tool's function for every cell left."""
     mine = game.node.mine
     mine.charging = charged
     item = mine.item(tool)
@@ -672,13 +618,11 @@ def swing(game, tool, cells, pattern=0, charged=False):
 
 
 def press(game, node):
-    """The Interact press: the hook may claim it, otherwise the engine's own interact runs."""
     if game.node.call("mistrimulti_dg_interact", node) is None:
         game.node.mine.interact(node)
 
 
 def next_swing(world, game):
-    """Time passes between two swings, so the second is a new one and not the first still in progress."""
     world.run(1500)
     game.node.rt["ticks"] += 200
 
@@ -693,23 +637,20 @@ def wait_live(world, slots, ms=6000):
 
 
 def find_floor(slot_perk=(), want=4):
-    """A floor number whose generated floor, for the first run seed, holds enough monsters. (Floors only differ by seed.)"""
     return 3
 
 
-# ---- scenarios ---------------------------------------------------------------------------------------------------------
+# Scenarios
 
 def test_same_floor():
     world = make_world(11, perks=(2,), loss=0.05, dup=0.03, jitter=30)
     host, g1, g2 = nodes(world)
     for slot in (0, 1, 2):
         world.games[slot].node.mine.enter_mines()
-    # The game's own itineraries differ (unseeded); the hook replaced them with the run's.
     locals_ = [n.mine.local_itinerary for n in (host, g1, g2)]
     assert len({str(x) for x in locals_}) > 1, "the stub itineraries should differ before the hook"
     assert host.mine.itinerary == g1.mine.itinerary == g2.mine.itinerary, "everyone walks the run's itinerary"
     assert dg(host)["my_run"] == dg(g1)["my_run"] == dg(g2)["my_run"] != 0
-    # The host founds floor 3; the guests arrive later. g2's perk makes its own build differ.
     host.mine.enter_floor(3)
     world.run(2500)
     g1.mine.enter_floor(3)
@@ -723,7 +664,6 @@ def test_same_floor():
     assert len(needs) == 1, needs
     keys = {n.mine.room_key() for n in (host, g1, g2)}
     assert len(keys) == 1 and "r" in keys.pop(), "players on one floor share a room key"
-    # A guest that founds a floor (the host is elsewhere) gives the same result to everybody who comes later.
     g1.mine.enter_floor(5)
     wait_live(world, (1,))
     host.mine.enter_floor(5)
@@ -735,7 +675,6 @@ def test_same_floor():
 
 
 def test_seed_matters():
-    # Without the run's seed the builds differ, so the equality above is the seeding's doing and not luck.
     world = make_world(12, guests=1)
     host, g1 = nodes(world)
     host.mine.enter_mines()
@@ -776,7 +715,6 @@ def test_two_players_one_enemy():
     mons = pick_monsters(host.mine, 3)
     k = key_of([m for m in mons if m.monster_id == MON_ID["clod"]][0] if any(m.monster_id == MON_ID["clod"] for m in mons) else mons[0])
     start_hp = copy_of(world.games[0], k).hit_points
-    # Two players wound the same monster: the host adds the damage up and every copy follows.
     g1.mine.strike(copy_of(world.games[1], k), 1)
     g2.mine.strike(copy_of(world.games[2], k), 1)
     world.run(2500)
@@ -784,7 +722,6 @@ def test_two_players_one_enemy():
         assert copy_of(world.games[slot], k).hit_points == start_hp - 2, (slot, copy_of(world.games[slot], k).hit_points, start_hp)
     base_drops, base_xp = total(world, "drops"), total(world, "xp")
     score_before = [n.mine.runner["ladder_score"] for n in (host, g1, g2)]
-    # Both land a killing blow at the same moment: no copy may die by itself, exactly one player is the killer.
     g1.mine.strike(copy_of(world.games[1], k), 99)
     g2.mine.strike(copy_of(world.games[2], k), 99)
     host.mine.strike(copy_of(world.games[0], k), 99)
@@ -802,7 +739,6 @@ def test_two_players_one_enemy():
     scores = [n.mine.runner["ladder_score"] for n in (host, g1, g2)]
     assert scores == [score_before[0] + MONSTER_POINTS] * 3, (scores, score_before)
     synced(world, (0, 1, 2), "after the kill")
-    # Hits on an already dead monster cost nothing and drop nothing (a late report).
     clean(world, "one enemy")
     print("PASS: two players on one enemy: health pooled by the host, one killer, one drop set and xp, every copy removed")
 
@@ -818,7 +754,6 @@ def test_poison_and_late_hit():
     mine = g1.mine
     copy = copy_of(world.games[1], k)
     hp = copy.hit_points
-    # Venom lowers the copy's health below what it expects: reported, and the copy is kept alive.
     mine.poison(copy, 1)
     world.run(500)
     assert copy_of(world.games[0], k).hit_points == hp - 1
@@ -826,7 +761,6 @@ def test_poison_and_late_hit():
     world.run(2500)
     assert copy_of(world.games[0], k) is None and copy_of(world.games[1], k) is None
     assert g1.mine.kills == 1 and host.mine.kills == 0 and len(g1.mine.drops) == 1 and not host.mine.drops
-    # A hit the species ignores (a shell) is not reported and costs the monster nothing.
     others = [m for m in pick_monsters(host.mine) if key_of(m) != k]
     k2 = key_of(others[0])
     before = (g1.rt["dg"]["hits"], copy_of(world.games[0], k2).hit_points)
@@ -838,9 +772,6 @@ def test_poison_and_late_hit():
 
 
 def test_last_health_point():
-    """Every copy is kept at hp - 1 or more by the combat.damage filter. A monster worn down to exactly 1 health (a 65 hp mite
-    and a copper sword: 65 - 8 x 8 = 1; monsters.toml, blacksmithing.toml) had every later hit capped to 0 there: the species
-    took nothing, nothing was reported, and no weapon could kill it."""
     world = make_world(13, guests=1, jitter=20)
     host, g1 = nodes(world)
     for slot in (0, 1):
@@ -853,11 +784,9 @@ def test_last_health_point():
     world.run(2500)
     assert [copy_of(world.games[s], key).hit_points for s in (0, 1) for key in (k, k2)] == [1] * 4, "both worn down to 1"
     drops = total(world, "drops")
-    # A hit the species ignores (a shell) still costs a monster at 1 health nothing.
     g1.mine.strike(copy_of(world.games[1], k2), 8, absorbed=True)
     world.run(2500)
     assert copy_of(world.games[0], k2).hit_points == 1 and copy_of(world.games[1], k2).hit_points == 1
-    # A hit it takes is its last: once, for the player who struck it.
     g1.mine.strike(copy_of(world.games[1], k), 8)
     world.run(2500)
     assert copy_of(world.games[0], k) is None and copy_of(world.games[1], k) is None, "the last health point is struck off"
@@ -871,10 +800,6 @@ def test_last_health_point():
 
 
 def test_species_own_damage():
-    """Some species decide what a hit costs them: a rock clod loses 1 to a sword (obj_monster_clod.gml step_end: dmg =
-    from_projectile ? tarball.damage : 1), a sap with hyper armor 1 (obj_monster_sap.gml), a petrified cat twice the hit
-    (obj_monster_cat.gml). The host must count what the species took: it counted the sword's full damage, so a 16 hp clod
-    died to two copper-sword blows instead of sixteen."""
     world = make_world(13, guests=1, jitter=20)
     host, g1 = nodes(world)
     for slot in (0, 1):
@@ -884,15 +809,14 @@ def test_species_own_damage():
     k, k2 = key_of(mons[0]), key_of(mons[1])
     hp = copy_of(world.games[0], k).hit_points
     assert hp >= 4, "the stub floor needs a monster that outlives three blows of 1"
-    for n, game in enumerate((world.games[1], world.games[0], world.games[1]), 1):     # sword blows on a clod
+    for n, game in enumerate((world.games[1], world.games[0], world.games[1]), 1):
         game.node.mine.strike(copy_of(game, k), 8, take=lambda dmg: 1)
         world.run(2500)
         assert [copy_of(world.games[s], k).hit_points for s in (0, 1)] == [hp - n] * 2, (n, hp, [copy_of(world.games[s], k).hit_points for s in (0, 1)])
     hp2 = copy_of(world.games[0], k2).hit_points
-    g1.mine.strike(copy_of(world.games[1], k2), 1, take=lambda dmg: 2 * dmg)                # a petrified cat
+    g1.mine.strike(copy_of(world.games[1], k2), 1, take=lambda dmg: 2 * dmg)
     world.run(2500)
     assert [copy_of(world.games[s], k2).hit_points for s in (0, 1)] == [hp2 - 2] * 2
-    # A blow worth the rest of a monster's health under the species' own rule still kills it once.
     drops = total(world, "drops")
     host.mine.strike(copy_of(world.games[0], k2), 99)
     world.run(2500)
@@ -910,7 +834,6 @@ def test_nodes():
     rocks = host.mine.named("rock")
     assert len(rocks) >= 2, "the stub floor needs rocks"
     x, y = rocks[0]["top_left_x"], rocks[0]["top_left_y"]
-    # A rock (3 hitpoints, pickaxe 2): the first swing chips it, the second breaks it. Nobody swings alone.
     taken = swing(world.games[1], "pickaxe", [(x, y)])
     assert taken == 1, "the swing at a shared rock is taken over by the hook"
     world.run(1500)
@@ -918,7 +841,6 @@ def test_nodes():
         assert n.mine.named("rock")[0]["hitpoints"] == 1, "the chip is applied everywhere"
     assert all(not n.mine.items for n in (host, g1, g2)), "a chip yields nothing"
     next_swing(world, world.games[1])
-    # Both players deliver the breaking swing at once: one yield.
     swing(world.games[1], "pickaxe", [(x, y)])
     swing(world.games[2], "pickaxe", [(x, y)])
     world.run(3000)
@@ -926,7 +848,6 @@ def test_nodes():
     assert yields == 1, yields
     for n in (host, g1, g2):
         assert all((r["top_left_x"], r["top_left_y"]) != (x, y) for r in n.mine.named("rock")), "the rock is gone everywhere"
-    # Ore needs a better pickaxe: the weak one asks, the host refuses, the ore stays.
     ores = host.mine.named("ore")
     if ores:
         ox, oy = ores[0]["top_left_x"], ores[0]["top_left_y"]
@@ -939,7 +860,6 @@ def test_nodes():
             swing(world.games[2], "pickaxe_gold", [(ox, oy)])
             next_swing(world, world.games[2])
         assert sum(n.mine.items.get("ore_item", 0) for n in (host, g1, g2)) == 1 and g2.mine.items.get("ore_item") == 1
-    # A chest opened by two players at once: one loot.
     chests = host.mine.named("chest")
     assert chests, "the stub floor needs a chest"
     cx, cy = chests[0]["top_left_x"], chests[0]["top_left_y"]
@@ -950,7 +870,6 @@ def test_nodes():
     assert sum(n.mine.items.get("loot", 0) for n in (host, g1, g2)) == 1
     for n in (host, g1, g2):
         assert [c["is_open"] for c in n.mine.named("chest") if (c["top_left_x"], c["top_left_y"]) == (cx, cy)] == [True]
-    # A herb and a dig site: one yield each, whoever asks.
     herbs, digs = host.mine.named("herb"), host.mine.named("dig_site")
     if herbs:
         hx, hy = herbs[0]["top_left_x"], herbs[0]["top_left_y"]
@@ -966,7 +885,6 @@ def test_nodes():
         swing(world.games[2], "pickaxe", [(dx, dy)])
         world.run(3000)
         assert sum(n.mine.items.get("artifact", 0) for n in (host, g1, g2)) == 1
-    # Something the hooks do not gate (a bomb, a sword on a pot) is reported afterwards and removed everywhere.
     pots = host.mine.named("pot")
     if pots:
         px, py = pots[0]["top_left_x"], pots[0]["top_left_y"]
@@ -985,7 +903,7 @@ def chest_at(game, x, y):
 
 
 def test_chest_opened_by_one_player_pays_out():
-    world = make_world(15, guests=2, perks=(0,), jitter=30)      # the founder rolls more chests
+    world = make_world(15, guests=2, perks=(0,), jitter=30)
     for slot in (0, 1, 2):
         go(world, slot, 3, ms=300)
     wait_live(world, (0, 1, 2))
@@ -996,7 +914,7 @@ def test_chest_opened_by_one_player_pays_out():
         before = sum(g.node.mine.items.get("loot", 0) for g in world.games.values())
         press(world.games[slot], chest_at(world.games[slot], x, y))
         world.run(300)
-        press(world.games[slot], chest_at(world.games[slot], x, y))      # pressed again while the lid is going up
+        press(world.games[slot], chest_at(world.games[slot], x, y))
         world.run(4000)
         got = sum(g.node.mine.items.get("loot", 0) for g in world.games.values()) - before
         assert got == 1 and world.games[slot].node.mine.items.get("loot", 0) >= 1, (slot, got)
@@ -1012,7 +930,6 @@ def test_slashed_chest_is_claimed():
     wait_live(world, (0, 1, 2))
     c = world.games[0].node.mine.named("chest")[0]
     x, y = c["top_left_x"], c["top_left_y"]
-    # two players hit the chest with a sword at the same moment; the swing lasts several frames
     for _ in range(3):
         for slot in (1, 2):
             world.games[slot].node.mine.slash(chest_at(world.games[slot], x, y))
@@ -1025,8 +942,6 @@ def test_slashed_chest_is_claimed():
 
 
 def test_chest_opened_before_the_floor_is_live():
-    """A player presses a shared chest (or hits it with a sword) right after arriving, while its game still waits for the
-    floor's record: the chest must not pay out there and then again to another player through the host."""
     for how in ("press", "slash"):
         world = make_world(15, guests=2, jitter=30)
         for slot in (0, 1):
@@ -1035,7 +950,7 @@ def test_chest_opened_before_the_floor_is_live():
         c = world.games[0].node.mine.named("chest")[0]
         x, y = c["top_left_x"], c["top_left_y"]
         late = world.games[2]
-        go(world, 2, 3, ms=0)                         # arrives; the record is not there yet
+        go(world, 2, 3, ms=0)
         assert dg(late.node)["st"] != "live"
         for _ in range(3):
             if how == "press":
@@ -1056,10 +971,6 @@ def test_chest_opened_before_the_floor_is_live():
 
 
 def test_monsters_and_rocks_before_the_floor_is_live():
-    """A player who arrives on a floor where others already are plays a fresh build of it until the record arrives (a second
-    or more: Boot's room settling comes first): monsters the others killed and rocks they broke are still there. Killing or
-    mining one of them pays a second time, and a monster killed or a rock mined there that the record still holds comes back
-    with the record and pays again."""
     world = make_world(15, guests=2, jitter=30)
     host, g1, late = nodes(world)
     for slot in (0, 1):
@@ -1076,9 +987,8 @@ def test_monsters_and_rocks_before_the_floor_is_live():
     world.run(2000)
     assert copy_of(world.games[0], dead) is None and host.mine.items.get("rock_item") == 1
     drops = total(world, "drops")
-    go(world, 2, 3, ms=0)                          # arrives; the record is not there yet
+    go(world, 2, 3, ms=0)
     assert dg(late)["st"] != "live"
-    # in its fresh build: the monster the host killed, one that is still alive, and the rock the host broke
     late.mine.strike(copy_of(world.games[2], dead), 99)
     late.mine.strike(copy_of(world.games[2], alive), 99)
     for _ in range(2):
@@ -1101,8 +1011,6 @@ def test_monsters_and_rocks_before_the_floor_is_live():
 
 
 def test_a_frozen_host_releases_the_hold():
-    """The hold before live is bounded: a host that does not answer (its game hangs while its helper keeps it connected, or it
-    is paused) must not leave a guest with monsters that cannot die and chests that do not open."""
     world = make_world(15, guests=1, jitter=20)
     host, g1 = nodes(world)
     world.games[0].frozen = True
@@ -1128,22 +1036,17 @@ def test_a_frozen_host_releases_the_hold():
 
 
 def test_projectiles_swatted_while_held():
-    """The combat.damage filter runs for every damage receiver (obj_damage_receiver.try_take_damage), and a monster projectile's
-    receiver has the projectile as its parent (the rock clod's stones and bombs, the spirit's and the enchantern's fireballs, the
-    bat's sonic attack): only par_monster has hit points. A player who swats such a shot back in the first seconds on a floor,
-    while the record is on its way, must not count a mines error each time: at 40 the mines sync switches itself off in that
-    game for the rest of the session."""
     world = make_world(15, guests=1, jitter=20)
     host, g1 = nodes(world)
     go(world, 0, 3, ms=300)
     wait_live(world, (0,))
-    go(world, 1, 3, ms=0)                          # arrives; the floor is held until the record is there
+    go(world, 1, 3, ms=0)
     assert dg(g1)["f"] == 3 and dg(g1)["st"] != "live"
     kept = []
     for i in range(45):
         shot = g1.mine.fire(40 + i, 40, 1, 0)
         kept.append(g1.mine.swat(shot, 3))
-        g1.mine.swat(I(uid=9000 + i, alive=True, x=10, y=10), 2)   # a trigger's receiver: no hit points either
+        g1.mine.swat(I(uid=9000 + i, alive=True, x=10, y=10), 2)
     assert dg(g1)["errors"] == 0, (dg(g1)["errors"], world.games[1].warnings[:2])
     assert kept == [3] * 45, "the shot takes the blow as the game deals it (it is reflected)"
     mon = copy_of(world.games[1], key_of(pick_monsters(g1.mine)[0]))
@@ -1157,12 +1060,10 @@ def test_projectiles_swatted_while_held():
 
 
 def test_arena_reward_chest_is_left_alone():
-    """DungeonRunner.on_room_start writes the arena's chest with choose(gold, silver) after the generator's seed is
-    given back, and keeps it as the trapdoor's linked_chest: the record must never erase or replace it."""
     world = make_world(15, guests=1, jitter=30)
     host, g1 = nodes(world)
     kept = {}
-    for slot, kind in ((0, "chest"), (1, "pot")):     # the two games rolled different chests in the same place
+    for slot, kind in ((0, "chest"), (1, "pot")):
         mine = world.games[slot].node.mine
         go(world, slot, 3, ms=0)
         for node in [n for n in mine.nodes_ if (n["top_left_x"], n["top_left_y"]) == (0, 0)]:
@@ -1187,7 +1088,6 @@ def test_ladder():
     for slot in (0, 1, 2):
         go(world, slot, 3, ms=300)
     wait_live(world, (0, 1, 2))
-    # Clear the floor with all three players' help: when the score is reached there is one ladder, in one place.
     for _ in range(40):
         if host.mine.ladder_alive:
             break
@@ -1221,7 +1121,6 @@ def test_floors_apart():
     world.run(2500)
     assert copy_of(world.games[0], k) is None, "the host's floor-2 copy is gone"
     assert g1.mine.layout() == base, "floor 4 is untouched"
-    # g1 breaks a rock on floor 4 and kills something there; the host comes later and finds it so.
     rocks = g1.mine.named("rock")
     if rocks:
         rx, ry = rocks[0]["top_left_x"], rocks[0]["top_left_y"]
@@ -1258,7 +1157,6 @@ def test_leave_and_rejoin():
         next_swing(world, world.games[2])
     world.run(2000)
     after = host.mine.layout()
-    # g1 passes out / walks home, then walks back in to the same floor of the same run.
     g1.mine.leave_mines()
     world.run(1500)
     assert dg(g1)["f"] == -1 and host.mine.room_key() != g1.mine.room_key()
@@ -1268,7 +1166,6 @@ def test_leave_and_rejoin():
     g1.mine.enter_floor(3)
     wait_live(world, (1,))
     assert g1.mine.layout() == after, (g1.mine.layout(), after)
-    # Everybody leaves; after the grace period the run ends and the next entry gets a new seed and floors.
     for slot in (0, 1, 2):
         world.games[slot].node.mine.leave_mines()
     world.run(8000)
@@ -1277,7 +1174,6 @@ def test_leave_and_rejoin():
     host.mine.enter_floor(3)
     world.run(2000)
     assert dg(host)["my_run"] != run_id and host.mine.raw != after
-    # A game that walked in while the new run was unknown... (see test_stale_run) -- here a guest enters the new run.
     g2.mine.enter_mines()
     g2.mine.enter_floor(3)
     wait_live(world, (0, 2))
@@ -1292,7 +1188,7 @@ def test_host_away():
     for slot in (0, 1, 2):
         go(world, slot, 3, ms=300)
     wait_live(world, (0, 1, 2))
-    host.mine.leave_mines()                  # the host walks home; its logical state stays
+    host.mine.leave_mines()
     world.run(1500)
     k = key_of(pick_monsters(g1.mine)[0])
     g1.mine.strike(copy_of(world.games[1], k), 99)
@@ -1325,18 +1221,16 @@ def test_host_restart():
     g1.mine.strike(copy_of(world.games[1], k), 1)
     world.run(1500)
     hurt = g1.mine.layout()
-    # The host game restarts (it knows nothing): the guests inside the mines found the floor again from what they hold.
     world.start(0)
     game = world.games[0]
     game.feature = Driver(game)
-    game.node.mine.rng = random.Random(4242)          # a new host picks its own run
+    game.node.mine.rng = random.Random(4242)
     world.run(9000)
     for slot in (1, 2):
         assert dg(world.games[slot].node)["st"] == "live", (slot, dg(world.games[slot].node)["st"])
     assert dg(world.games[0].node)["run"] == run_id, "the new host adopted the run that is in use"
     assert dg(g1)["run"] == run_id and dg(g2)["my_run"] == run_id
     assert g1.mine.layout() == hurt and g2.mine.layout() == hurt
-    # It works as before: a kill resolves once, and a game arriving later sees the floor as it is.
     g2.mine.strike(copy_of(world.games[2], k), 99)
     world.run(2500)
     assert total(world, "kills", (1, 2)) == 1
@@ -1349,8 +1243,6 @@ def test_host_restart():
 
 
 def test_an_upload_the_host_forgot_starts_over():
-    """A founder whose host forgot where it is while its upload is on the way (the host's slot record cleared: an expiry, a
-    hung game set aside) gets every slice refused as gone. It must found the floor again instead of waiting for ever."""
     world = make_world(30, guests=1, jitter=20)
     host, g1 = nodes(world)
     g1.mine.enter_mines()
@@ -1371,8 +1263,6 @@ def test_an_upload_the_host_forgot_starts_over():
 
 
 def test_different_rooms_are_not_shared():
-    # Two games whose itineraries disagreed would build different rooms for floor 3: the second one must not take on the
-    # first one's record (its positions mean nothing in another room).
     world = make_world(29, guests=1, jitter=20)
     host, g1 = nodes(world)
     go(world, 0, 3, ms=300)
@@ -1394,7 +1284,6 @@ def test_unshared_floors():
     host, g1 = nodes(world)
     host.mine.enter_mines()
     g1.mine.enter_mines()
-    # A side room is not shared: the game's own rules apply (monsters die by themselves).
     for kw in (dict(side=True),):
         g1.mine.enter_floor(2, **kw)
         world.run(500)
@@ -1406,14 +1295,12 @@ def test_unshared_floors():
             assert not mon.alive and g1.mine.kills >= 1, "unshared monsters die as in the game"
         g1.mine.kills = 0
         assert ":p1" in g1.mine.room_key(), g1.mine.room_key()
-    # Before the run is known (a game that joined moments ago) the floor is simply the game's own.
     lone = make_world(22, guests=1)
     other = lone.games[1].node
     dg(other)["run"] = 0
     other.mine.enter_mines()
     other.mine.enter_floor(1)
     assert dg(other)["f"] == -1
-    # Losing the host: the floor stops being shared after the grace period, monsters become mortal again.
     world2 = make_world(23, guests=1)
     h2, p2 = nodes(world2)
     for slot in (0, 1):
@@ -1446,11 +1333,9 @@ def test_hostile_input():
             {"o": "here", "run": run, "f": "a", "sp": True}, {"o": "here", "run": run, "f": 4, "sp": "yes"}]
     for data in junk:
         node = g1
-        # as the host would receive them (from slot 1) and as a guest would send them
         res = host.call("mistrimulti_dg_request", 1, data, S(kind="dg_act"))
         assert isinstance(res, dict), (data, res)
         node.call("mistrimulti_event_request", "dg_act", data) if isinstance(data, dict) else None
-    # Hostile snapshot slices and results, as the host's name.
     snap_bad = [None, {}, {"run": 1, "f": 3, "i": 0, "n": 1, "nd": [["nope", 0, 0, 0, 0]], "mo": [], "h": {"need": 1, "rv": 0}},
                 {"run": 1, "f": 3, "i": "a", "n": 1, "nd": [], "mo": []}]
     for data in snap_bad:
@@ -1460,10 +1345,8 @@ def test_hostile_input():
     world.run(3000)
     assert host.mine.layout() == base and g1.mine.layout() == base and g2.mine.layout() == base
     assert total(world, "drops") == 0 and total(world, "xp") == 0
-    # Another floor's player cannot touch this floor: g1 is on floor 3, a request naming floor 4 is refused.
     res = host.call("mistrimulti_dg_request", 1, {"o": "gone", "run": run, "f": 4, "x": 0, "y": 0}, S())
     assert res["ok"] is False
-    # A request from a slot the host never saw (no frame) is refused.
     res = host.call("mistrimulti_dg_request", 5, {"o": "here", "run": run, "f": 3}, S())
     assert res["ok"] is False
     for slot, game in world.games.items():
@@ -1472,7 +1355,6 @@ def test_hostile_input():
 
 
 def test_loss_matrix():
-    # The same fight and mining under heavy loss, duplication and a partition; the totals must still be exactly once.
     for seed, loss, dup in ((31, 0.15, 0.1), (32, 0.25, 0.2), (33, 0.1, 0.3)):
         world = make_world(seed, guests=2, loss=loss, dup=dup, jitter=60)
         host, g1, g2 = nodes(world)
@@ -1498,7 +1380,6 @@ def test_loss_matrix():
 
 
 def test_big_floor_and_simultaneous_entry():
-    # A floor of more than one slice (50 entries), founded by whoever asks first while the others have to wait.
     world = make_world(25, guests=2, loss=0.1, dup=0.1, jitter=50)
     host, g1, g2 = nodes(world)
     for n in (host, g1, g2):
@@ -1522,7 +1403,6 @@ def test_join_during_changes():
     wait_live(world, (0, 1))
     g2.mine.enter_mines()
     g2.mine.enter_floor(2)
-    # While the third game is being brought up to date, the others keep hitting monsters and rocks.
     for step in range(10):
         for slot in (0, 1):
             mine = world.games[slot].node.mine
@@ -1541,8 +1421,6 @@ def test_join_during_changes():
 
 
 def test_results_during_a_join():
-    # A result that arrives while the floor record is on its way is kept, and replayed when the record is in
-    # (but only when it is newer than the record).
     world = make_world(28, guests=1, jitter=20)
     host, g1 = nodes(world)
     go(world, 0, 3, ms=300)
@@ -1575,16 +1453,13 @@ def test_ladder_position_and_hostile_hits():
     go(world, 1, 3, ms=300)
     wait_live(world, (0, 1))
     run = dg(host)["run"]
-    # g1 earns the ladder at one place: the host and every later arrival put theirs there.
     g1.mine.spawn_ladder(g1.mine.runner, 4, 6)
     world.run(2000)
     assert host.mine.ladder == (4, 6) and host.mine.ladder_alive, host.mine.ladder
     go(world, 2, 3, ms=300, new_runner=True)
     wait_live(world, (2,))
     assert g2.mine.ladder == (4, 6), g2.mine.ladder
-    # A second claimant's ladder is vetoed by the guard once the place is known.
     assert g2.call("mistrimulti_dg_ladder_guard", S(runner=g2.mine.runner, x=1, y=1)) is False
-    # A hit with a valid key but an absurd amount is refused and the monster stays.
     k = key_of(pick_monsters(host.mine)[0])
     hp = copy_of(world.games[0], k).hit_points
     name = "%d,%d" % k
@@ -1592,7 +1467,6 @@ def test_ladder_position_and_hostile_hits():
     assert res["ok"] is False and copy_of(world.games[0], k).hit_points == hp
     res = host.call("mistrimulti_dg_request", 1, {"o": "hit", "run": run, "f": 3, "m": name, "d": 1.5}, S())
     assert res["ok"] is False
-    # A guest cannot hit a monster on a floor it is not on, nor after leaving.
     g1.mine.leave_mines()
     world.run(1500)
     res = host.call("mistrimulti_dg_request", 1, {"o": "hit", "run": run, "f": 3, "m": name, "d": 1}, S())
@@ -1601,10 +1475,9 @@ def test_ladder_position_and_hostile_hits():
     print("PASS: one ladder place per floor; absurd, fractional and off-floor hits are refused")
 
 
-# ---- monster movement: the floor's authority streams, the others follow ---------------------------------------------------------
+# Monster movement
 
 def far(world, slots=None):
-    """Every player far from every monster (nothing is aggro), so that only the authority's movement shows."""
     for slot, game in world.games.items():
         if slots is None or slot in slots:
             game.node.mine.player.x, game.node.mine.player.y = 5000, 5000
@@ -1615,7 +1488,6 @@ def positions(game):
 
 
 def spread(world, a, b):
-    """The largest distance between the same monster's place in two games."""
     pa, pb = positions(world.games[a]), positions(world.games[b])
     assert pa.keys() == pb.keys(), (sorted(pa), sorted(pb))
     return max(abs(pa[k][0] - pb[k][0]) + abs(pa[k][1] - pb[k][1]) for k in pa)
@@ -1635,19 +1507,17 @@ def test_followers_move_with_the_authority():
     world.run(1500)
     assert dg(host)["au"] == dg(g1)["au"] == dg(g2)["au"] == 0, "the host is on the floor, so it is the authority"
     assert len(positions(world.games[0])) >= 3
-    host.mine.wander = True                       # only the authority's AI moves anything (the others' players are far away)
+    host.mine.wander = True
     world.run(3000)
     moved = max(x - k[0] for k, (x, y) in positions(world.games[0]).items())
     moved_y = max(y - k[1] for k, (x, y) in positions(world.games[0]).items())
     assert moved > 15 and moved_y > 7, "the host's monsters walked"
     for slot in (1, 2):
         assert spread(world, 0, slot) < 8, (slot, spread(world, 0, slot))
-    # They also look like the authority's copies: the walking sprite, the same facing.
     for m in host.mine.monsters:
         for n in (g1, g2):
             c = copy_of(world.games[n.slot], key_of(m))
             assert c.sprite_index == m.sprite_index and c.dir == m.dir, (key_of(m), c.sprite_index, m.sprite_index)
-    # The follower's own AI was idle; it never moved a copy by itself.
     assert g1.mine.struck == 0 and g2.mine.struck == 0
     assert max(g.max_frame for g in world.games.values()) < 16384
     clean(world, "followers")
@@ -1664,7 +1534,6 @@ def test_authority_election():
     g1.mine.wander = True
     world.run(2500)
     assert spread(world, 1, 2) < 8
-    # The host arrives: it takes over, the others follow it.
     floor_with(world, (0,))
     world.run(2000)
     assert dg(host)["au"] == dg(g1)["au"] == dg(g2)["au"] == 0, [dg(n)["au"] for n in (host, g1, g2)]
@@ -1672,15 +1541,12 @@ def test_authority_election():
     host.mine.wander = True
     world.run(2500)
     assert spread(world, 0, 1) < 8 and spread(world, 0, 2) < 8
-    # The host leaves: the lowest slot left takes over again.
     host.mine.leave_mines()
     world.run(2500)
     assert dg(g1)["au"] == dg(g2)["au"] == 1, (dg(g1)["au"], dg(g2)["au"])
-    # g1 leaves: g2 is alone, streams to nobody and runs its monsters itself.
     g1.mine.leave_mines()
     world.run(2500)
     assert dg(g2)["au"] == 2 and len(dg(g2)["fol"]) == 0
-    # Only live games count: a game still waiting for its record is never elected.
     g1.mine.enter_mines()
     g1.mine.enter_floor(3)
     assert dg(g1)["st"] != "live"
@@ -1697,15 +1563,13 @@ def test_follower_keeps_local_threats():
     floor_with(world, (0, 1))
     host.mine.wander = True
     world.run(1500)
-    # g1's player stands next to the place where the host has the first monster: its copy is aggro there, shows its own
-    # animation and strikes, while the other copies still follow the host.
     near = sorted(positions(world.games[1]).items())[0]
     k = near[0]
     g1.mine.player.x, g1.mine.player.y = near[1][0] + 4, near[1][1] + 4
     world.run(2000)
     c = copy_of(world.games[1], k)
     h = copy_of(world.games[0], k)
-    g1.mine.player.x, g1.mine.player.y = h.x + 4, h.y + 4      # the authority's copy has walked on
+    g1.mine.player.x, g1.mine.player.y = h.x + 4, h.y + 4
     world.run(1500)
     c = copy_of(world.games[1], k)
     assert g1.mine.struck > 0, "damage comes from a monster that is where this player sees it"
@@ -1734,7 +1598,6 @@ def test_stream_budget_and_rotation():
     world.run(4000)
     peer = g1.rt["peers"][0]
     assert len(peer["dm"]["m"]) <= 40 and peer["dm"]["a"] == 1
-    # Every monster is heard of within a few frames (rotation), so everything follows although a frame holds 40.
     assert spread(world, 0, 1) < 14, spread(world, 0, 1)
     assert max(g.max_frame for g in world.games.values()) < 16384
     clean(world, "budget")
@@ -1756,7 +1619,6 @@ def test_silent_authority_and_hostile_streams():
     def forge(slot, dm):
         g1.rt["peers"][slot] = g1.data({"v": 2, "id": slot, "active": True, "room": "x", "dm": dm})
 
-    # Hostile entries from the authority itself: each is dropped, nothing moves, nothing raises.
     bad_entries = [None, 5, "x", [], [1], good[:-1], good + [0], [1.5] + good[1:], [-1] + good[1:], good[:2] + [10 ** 9, 0] + good[4:],
                    good[:4] + [400] + good[5:], good[:5] + [99, 0, 0, 0], good[:7] + [2, 0], good[:8] + [1000], ["a"] * 9,
                    [999, 999] + good[2:]]
@@ -1767,7 +1629,6 @@ def test_silent_authority_and_hostile_streams():
         d["fseq"] = -1
         g1.mine.frame()
         assert all(abs(copy_of(world.games[1], k).x - before[k][0]) < 40 for k in before), entry
-    # Forged structures: wrong floor, far too many entries, not an array, no counter, not the authority's flag, junk.
     for dm in ({"t": 5, "k": "other", "a": 1, "m": [good]}, {"t": 6, "k": key, "a": 1, "m": [good] * 500},
                {"t": 7, "k": key, "a": 1, "m": "no"}, {"k": key, "a": 1, "m": [good]}, {"t": 8, "k": key, "a": 0, "m": [good]},
                "string", 5, []):
@@ -1778,13 +1639,11 @@ def test_silent_authority_and_hostile_streams():
         assert abs(copy_of(world.games[1], keys[0]).x - before[keys[0]][0]) < 40, dm
     g1.rt["peers"][0] = host_frame
     assert dg(g1)["errors"] == 0
-    # g2 is not the authority: what its frame claims moves nothing on g1.
     claim = {"t": 1, "k": key, "a": 1, "m": [[keys[0][0], keys[0][1], 300, 300, 0, 1, 0, 0, 0]]}
     for _ in range(4):
         g1.rt["peers"][2] = g1.data({"v": 2, "id": 2, "active": True, "dm": claim})
         world.run(150)
     assert abs(copy_of(world.games[1], keys[0]).x - before[keys[0]][0]) < 10 and dg(g1)["au"] == 0
-    # The authority goes silent (its counter stops): after the grace the followers elect themselves and their own AI runs.
     world.net.partition(0, 1)
     world.net.partition(0, 2)
     world.run(5500)
@@ -1803,7 +1662,6 @@ def test_kills_while_following():
     keys = sorted(positions(world.games[1]))
     k1, k2 = keys[0], keys[1]
     drops, kills = total(world, "drops"), total(world, "kills")
-    # A follower and the authority both land killing blows on different monsters, and the other follower on the first again.
     g1.mine.strike(copy_of(world.games[1], k1), 99)
     host.mine.strike(copy_of(world.games[0], k2), 99)
     g2.mine.strike(copy_of(world.games[2], k1), 99)
@@ -1817,7 +1675,7 @@ def test_kills_while_following():
     print("PASS: kills by followers and by the authority stay exactly once while copies are being moved")
 
 
-# ---- the arena and the special rooms --------------------------------------------------------------------------------------
+# The arena and the special rooms
 
 def test_arena_floor_is_shared():
     world = make_world(47, guests=2, loss=0.05, jitter=30)
@@ -1826,7 +1684,6 @@ def test_arena_floor_is_shared():
     floor_with(world, (0, 1, 2), impl=1)
     synced(world, (0, 1, 2), "arena")
     assert all(dg(n)["f"] == 3 and ":p" not in n.mine.room_key() for n in (host, g1, g2))
-    # Its monsters are the floor's record like any other: one kill, one drop set, and the floor empties on every game.
     count = len(positions(world.games[0]))
     drops = total(world, "drops")
     for k in sorted(positions(world.games[0])):
@@ -1842,11 +1699,6 @@ def test_arena_floor_is_shared():
 
 
 def test_arena_reward_once_a_day():
-    """The game offers the arena once a day (create_dungeon_itinerary: can_select_arena = !has_seen_arena_level_today, which
-    DungeonRunner.on_room_start sets) and its chest pays when the last monster is gone (Game.gml runs arena_end, whose
-    "chest_unlocked" opens it). The run's itinerary offers it to everybody, and a player can walk back into the run's arena
-    (up the ladder and down again while another player keeps the run, or by the elevator): there the cleared floor ran
-    arena_end again and the chest paid again, as often as the player liked."""
     world = make_world(47, guests=2, jitter=30)
     host, g1, g2 = nodes(world)
     far(world)
@@ -1858,12 +1710,10 @@ def test_arena_reward_once_a_day():
                 world.games[slot].node.mine.strike(c, 99)
     world.run(6000)
     assert [n.mine.items.get("loot", 0) for n in (host, g1)] == [1, 1], "each player in the arena has its reward"
-    # A player who had no arena today arrives at the cleared one: its own reward, as before.
     go(world, 2, 3, ms=300, impl=1)
     wait_live(world, (2,))
     world.run(4000)
     assert g2.mine.items.get("loot", 0) == 1, g2.mine.items
-    # g1 goes up to the surface and back down to the run's arena (the host keeps the run alive).
     g1.mine.leave_mines()
     world.run(1500)
     run = dg(host)["run"]
@@ -1893,23 +1743,20 @@ def test_special_rooms_keep_the_run():
     far(world)
     floor_with(world, (0, 1))
     run = dg(host)["run"]
-    # Both walk on to a seal room (floor 4 here): no record, no monsters, not "on a floor", but still in the run.
     for slot in (0, 1):
         special_floor(world, slot, 4)
     world.run(1500)
     assert dg(host)["sp"] == 4 and dg(g1)["sp"] == 4 and dg(host)["f"] == -1
     assert dg(host)["at"][0]["sp"] is True and dg(host)["at"][1]["sp"] is True
     assert not any(k.endswith(":4") for k in dg(host)["floors"].keys())
-    world.run(12000)                                     # a long quest scene: much longer than the 5 s an empty mine lives
+    world.run(12000)
     assert dg(host)["run"] == run, "the run must not end under players who are inside a seal room"
-    # They go down to the next floor together: still the same run, shared and live.
     for slot in (0, 1):
         world.games[slot].node.mine.enter_floor(5)
     wait_live(world, (0, 1))
     assert dg(g1)["my_run"] == run == dg(g1)["run"]
     synced(world, (0, 1), "after the seal room")
     assert dg(host)["sp"] == -1 and dg(host)["at"][0]["f"] == 5
-    # A player who leaves the mines from a seal room is forgotten at once; with nobody left the run ends as usual.
     for slot in (0, 1):
         special_floor(world, slot, 6)
     world.run(500)
@@ -1924,27 +1771,22 @@ def test_special_rooms_keep_the_run():
 
 
 def test_side_room_keeps_the_run():
-    """A treasure or ritual side room (DungeonRunner: try_create_side_room, is_side_room; proceed() then goes on to the
-    itinerary's floor) is the player's own, but the player is still inside the run. A player alone in the mines who stayed
-    in one for more than 5 s came out to a floor the host called stale: every floor below was its own, and a player who
-    came down later never met it."""
     world = make_world(21, guests=1, jitter=20)
     host, g1 = nodes(world)
     go(world, 1, 2, ms=300)
     wait_live(world, (1,))
     run = dg(g1)["my_run"]
-    g1.mine.enter_floor(3, side=True)                    # the treasure room before floor 3; the host is on the farm
+    g1.mine.enter_floor(3, side=True)
     world.run(12000)
     assert dg(g1)["f"] == -1 and ":p1" in g1.mine.room_key(), "the side room is the player's own"
     assert dg(host)["run"] == run, "the run must not end under a player in a side room"
     g1.mine.enter_floor(3)
     wait_live(world, (1,))
     assert dg(g1)["my_run"] == run
-    go(world, 0, 3, ms=300)                              # the host comes down and meets the guest there
+    go(world, 0, 3, ms=300)
     wait_live(world, (0, 1))
     synced(world, (0, 1), "after the side room")
     assert host.mine.room_key() == g1.mine.room_key()
-    # Leaving the mines from a side room is noticed; with nobody left the run ends as usual.
     host.mine.leave_mines()
     g1.mine.enter_floor(4, side=True)
     world.run(500)
@@ -1958,10 +1800,6 @@ def test_side_room_keeps_the_run():
 
 
 def test_special_room_after_host_restart():
-    # With Boot's room settling (the guest's frames) the guest often sees the new host a moment before the host sees the guest:
-    # the host then gets the guest's announcement in the same tick in which the event layer reports the guest as joined
-    # (on_peer comes after the frame's events were delivered), and joining must not wipe it. Several timings (and a new host
-    # with or without its own settling), so that both orders happen.
     for wait, settle in ((1000, False), (1500, False), (2000, True), (2500, True)):
         world = make_world(49, guests=1, jitter=20)
         host, g1 = nodes(world)
@@ -1971,8 +1809,6 @@ def test_special_room_after_host_restart():
         world.run(wait)
         run = dg(g1)["my_run"]
         assert dg(host)["at"][1]["sp"] is True
-        # The host's game restarts and knows nothing; the guest in the seal room says again that it is inside the run, and
-        # the new host (nobody has used it yet) adopts that run.
         world.start(0)
         game = world.games[0]
         game.feature = Driver(game, settle=settle)
@@ -1986,9 +1822,6 @@ def test_special_room_after_host_restart():
 
 
 def test_new_day_keeps_the_run_of_a_guest_inside():
-    """Every game runs its own new_day() when its player leaves the end-of-day screens (docs/SYNC-CLOCK.md: a guest that wakes
-    before the host waits at 6 am), so a guest can be in the mines before the host's game.new_day. The host's new day must not
-    start another run under it: the guest's floor would stop being shared and the host would walk into other floors."""
     world = make_world(50, guests=1, jitter=20)
     host, g1 = nodes(world)
     go(world, 1, 3, ms=300)
@@ -2005,7 +1838,6 @@ def test_new_day_keeps_the_run_of_a_guest_inside():
     wait_live(world, (0, 1))
     assert dg(host)["my_run"] == run and host.mine.room_key() == g1.mine.room_key()
     synced(world, (0, 1), "the host joins the guest after its new day")
-    # Once everybody has left the run ends as usual; a new day with nobody inside starts a new run at once.
     for slot in (0, 1):
         world.games[slot].node.mine.leave_mines()
     world.run(8000)
@@ -2018,11 +1850,6 @@ def test_new_day_keeps_the_run_of_a_guest_inside():
 
 
 def test_presence_during_room_changes():
-    """In the game a guest's frames say active: false for a second after every room change (Boot's room settling), and the
-    host refuses requests from frames like that. The mines' announcements made by the room-build hook travel in exactly
-    those frames: leaving a floor for a side room, and arriving in a seal room."""
-    # A guest takes the elevator straight into a seal room while the host mines on; the host leaves: the run lives on for
-    # the guest, who later goes down and shares the next floor with the host.
     world = make_world(51, guests=1, jitter=20)
     host, g1 = nodes(world)
     far(world)
@@ -2041,7 +1868,6 @@ def test_presence_during_room_changes():
     wait_live(world, (0, 1), ms=8000)
     assert dg(g1)["my_run"] == run == dg(host)["my_run"]
     synced(world, (0, 1), "after the seal room")
-    # Both go on to a side room of their own, stay there longer than an empty mine lives, and come back to the next floor.
     for slot in (0, 1):
         world.games[slot].node.mine.enter_floor(6, side=True)
     world.run(12000)
@@ -2050,7 +1876,6 @@ def test_presence_during_room_changes():
         world.games[slot].node.mine.enter_floor(7)
     wait_live(world, (0, 1), ms=8000)
     synced(world, (0, 1), "after the side rooms")
-    # The guest walks into a side room and leaves the mines from there; the host leaves too: the empty mine ends the run.
     g1.mine.enter_floor(8, side=True)
     world.run(3000)
     g1.mine.leave_mines()
@@ -2064,16 +1889,12 @@ def test_presence_during_room_changes():
 
 
 def test_host_mines_switched_off():
-    """After too many errors the mines code switches itself off (MISTRIMULTI_DG_ERRORS) so that the mines play as in the game.
-    A guest whose host's mines are off must fall back to its own rules too, not wait for ever for a record (meanwhile its
-    shared chests are refused) or keep monsters that only the host can let die."""
     world = make_world(52, guests=1, jitter=20)
     host, g1 = nodes(world)
     go(world, 0, 3, ms=300)
     go(world, 1, 3, ms=300)
     wait_live(world, (0, 1))
     dg(host)["errors"] = 40
-    # A guest already live on the floor: its next hit finds out, and its monsters die by themselves again.
     k = key_of(pick_monsters(g1.mine)[0])
     g1.mine.strike(copy_of(world.games[1], k), 1)
     world.run(2000)
@@ -2082,7 +1903,6 @@ def test_host_mines_switched_off():
     g1.mine.strike(mon, 99)
     world.run(500)
     assert not mon.alive and g1.mine.kills == 1, "the guest's own copy dies as in the game"
-    # A guest arriving on a floor: it stops asking, and the chest it presses opens for it.
     g1.mine.enter_floor(4)
     world.run(3000)
     assert dg(g1)["st"] == "off" and dg(g1)["f"] == -1, (dg(g1)["st"], dg(g1)["f"])
@@ -2095,7 +1915,7 @@ def test_host_mines_switched_off():
     print("PASS: a host whose mines switched themselves off leaves every guest's floor to the game's own rules")
 
 
-# ---- monster projectiles and monsters born on the floor ---------------------------------------------------------------------------
+# Monster projectiles and monsters born on the
 
 def ghosts_of(game, sprite=None):
     return [g for g in game.node.mine.ghosts if g.alive and (sprite is None or g.sprite_index == sprite)]
@@ -2116,8 +1936,6 @@ def test_projectiles_are_seen_by_everybody():
     floor_with(world, (0, 1, 2))
     world.run(1000)
     assert dg(host)["au"] == dg(g1)["au"] == 0
-    # The authority's copy fires at its player, and a follower's copy (awake for the follower) fires at the follower: each
-    # shot is real only where it was fired, and every other game on the floor draws it.
     a = host.mine.fire(100, 100, 1, 0.5, life=300)
     b = g1.mine.fire(200, 60, -1, 1, life=300, sprite=SONIC)
     worst = 0
@@ -2133,19 +1951,16 @@ def test_projectiles_are_seen_by_everybody():
     assert worst <= 30, "the ghosts stay on the projectiles' track, about 0.1 s behind like the monsters (%d px at worst)" % worst
     assert not ghosts_of(world.games[0], FIRE) and not ghosts_of(world.games[1], SONIC), "nobody draws a ghost of its own shot"
     assert len(ghosts_of(world.games[1])) == 1
-    # A projectile that ends (hit, burnt out) disappears everywhere within a few samples.
     a["life"] = 0
     world.run(250)
     assert not ghosts_of(world.games[1], FIRE) and not ghosts_of(world.games[2], FIRE)
     assert len(ghosts_of(world.games[0], SONIC)) == 1, "the other shot flies on"
-    # A follower that leaves the floor takes its projectiles with it; a sprite that is not a monster's is never sent.
     g1.mine.fire(220, 220, 0, 0, life=900, sprite="spr_player_sword_main")
     world.run(400)
     assert not [g for g in world.games[0].node.mine.ghosts if g.sprite_index == "spr_player_sword_main"]
     g1.mine.leave_mines()
     world.run(800)
     assert not ghosts_of(world.games[0]) and not ghosts_of(world.games[2]), "the ghosts of a game that left are gone"
-    # A volley larger than a frame: at most 16 a frame, inside the frame limit, and never more ghosts than that per game.
     for i in range(30):
         host.mine.fire(50 + i, 150, 0.5, 0, life=300)
     world.run(600)
@@ -2177,8 +1992,8 @@ def test_hostile_projectile_streams():
     for entry in bad_entries:
         forge({"t": 1, "k": key, "q": 7, "p": [entry], "pn": names})
         assert not g1.mine.ghosts, entry
-    bad_frames = [{"t": 1, "k": key, "q": 7, "p": [good], "pn": ["spr_player_hair_main"]},     # not a monster's sprite
-                  {"t": 1, "k": key, "q": 7, "p": [good], "pn": ["spr_monster_nope"]},         # no such sprite
+    bad_frames = [{"t": 1, "k": key, "q": 7, "p": [good], "pn": ["spr_player_hair_main"]},
+                  {"t": 1, "k": key, "q": 7, "p": [good], "pn": ["spr_monster_nope"]},
                   {"t": 1, "k": key, "q": 7, "p": [good], "pn": [5]},
                   {"t": 1, "k": key, "q": 7, "p": [good], "pn": ["spr_monster_" + "x" * 80 + "_main"]},
                   {"t": 1, "k": key, "q": 7, "p": [good] * 17, "pn": names},
@@ -2211,14 +2026,12 @@ def test_projectile_failures_stay_contained():
     def broken():
         calls.append(1)
         raise gml.GmlError("no such object")
-    # The engine call behind the projectiles fails in g1 (an object the game does not have, a sprite with no name...).
     g1.interp.functions["mistrimulti_dg_projectile_list"] = broken
     host.mine.fire(100, 100, 1, 0, life=600)
     world.run(3000)
     assert dg(g1)["perr"] == 3 and len(calls) == 3, "three failures switch the projectiles off, and only them"
     assert dg(g1)["errors"] == 0 and dg(g1)["st"] == "live"
     assert not g1.mine.ghosts, "its ghosts went with them"
-    # The rest of the floor works on: a kill is still once.
     drops = total(world, "drops")
     k = key_of(pick_monsters(host.mine)[0])
     g1.mine.strike(copy_of(world.games[1], k), 99)
@@ -2243,7 +2056,6 @@ def test_monsters_born_on_the_floor_are_shared():
         n.mine.split[k] = 3
     scores = [n.mine.runner["ladder_score"] for n in (host, g1)]
     drops = total(world, "drops")
-    # A follower kills a sap: its copy splits (only the killer's copy reaches that state); the children reach every game.
     g1.mine.strike(copy_of(world.games[1], k), 99)
     world.run(3000)
     kids = children(world.games[1])
@@ -2252,14 +2064,12 @@ def test_monsters_born_on_the_floor_are_shared():
     fl = dg(host)["floors"][dg(host)["key"]]
     assert sorted(len(fl["mons"]["%d,%d" % c]) for c in kids) == [5, 5, 5], "the record holds them as children"
     assert [n.mine.runner["ladder_score"] for n in (host, g1)] == [scores[0] + MONSTER_POINTS, scores[1] + MONSTER_POINTS]
-    # A game that arrives later gets them from the record; they move with the authority like the others.
     floor_with(world, (2,))
     world.run(1000)
     assert children(world.games[2]) == kids
     host.mine.wander = True
     world.run(2500)
     assert spread(world, 0, 1) < 10 and spread(world, 0, 2) < 10
-    # Each child dies once, to one killer, and (as the game removes them) scores nothing for the ladder anywhere.
     scores = [n.mine.runner["ladder_score"] for n in (host, g1, g2)]
     c1, c2, c3 = kids
     g1.mine.strike(copy_of(world.games[1], c1), 99)
@@ -2272,7 +2082,6 @@ def test_monsters_born_on_the_floor_are_shared():
     assert total(world, "drops") - drops == 1 + 3, "the sap and each child pay once"
     assert [n.mine.runner["ladder_score"] for n in (host, g1, g2)] == scores
     synced(world, (0, 1, 2), "after the children")
-    # The host kills a sap (its own request takes the host's local path): the same, for everybody.
     k2 = key_of(pick_monsters(host.mine)[0])
     for n in (host, g1, g2):
         n.mine.split[k2] = 2
@@ -2283,7 +2092,6 @@ def test_monsters_born_on_the_floor_are_shared():
     assert len(set(kids2)) == 2 and children(world.games[1]) == kids2 and children(world.games[2]) == kids2, kids2
     assert [n.mine.runner["ladder_score"] for n in (host, g1, g2)] == [v + MONSTER_POINTS for v in scores]
     synced(world, (0, 1, 2), "after the host's sap")
-    # Hostile births: unknown species, out of range, fractional, a place already taken.
     run = dg(host)["run"]
     taken = "%d,%d" % key_of(pick_monsters(host.mine)[0])
     tx, ty = (int(v) for v in taken.split(","))
@@ -2293,7 +2101,7 @@ def test_monsters_born_on_the_floor_are_shared():
                  {"o": "add", "run": run, "f": 3, "x": 10.5, "y": 10, "n": "sapling", "hp": 3},
                  {"o": "add", "run": run, "f": 3, "x": 10, "y": 10, "n": "sapling", "hp": 10 ** 7},
                  {"o": "add", "run": run, "f": 3, "x": tx, "y": ty, "n": "sapling", "hp": 3},
-                 {"o": "add", "run": run, "f": 3, "x": k[0], "y": k[1], "n": "sapling", "hp": 3},     # the dead sap's place
+                 {"o": "add", "run": run, "f": 3, "x": k[0], "y": k[1], "n": "sapling", "hp": 3},
                  {"o": "add", "run": run, "f": 3, "x": 10, "y": 10, "n": ["sapling"], "hp": 3}):
         res = host.call("mistrimulti_dg_request", 1, data, S())
         assert res["ok"] is False, (data, res)
@@ -2315,7 +2123,6 @@ def test_children_survive_a_host_restart():
     kids = children(world.games[1])
     assert len(kids) == 2 and children(world.games[2]) == kids
     scores = [n.mine.runner["ladder_score"] for n in (g1, g2)]
-    # The host restarts: a guest re-founds the floor from its room, children included (as children).
     world.start(0)
     game = world.games[0]
     game.feature = Driver(game)
@@ -2338,10 +2145,6 @@ def test_children_survive_a_host_restart():
 
 
 def test_lost_host_unshares_the_floor_in_the_real_tick():
-    """MistriMultiBoot.gml runs mistrimulti_dungeon_tick only while the game takes part in the world (mistrimulti_local_active),
-    and MistriMultiPlayerSync.gml pauses a guest's record session (player_ready false) as soon as its helper expired the host.
-    The floor must still stop being shared after the grace period then: otherwise a guest whose connection dropped mid-fight
-    cannot kill a monster for the 20 s until it is sent to the title, while the monsters keep hitting it."""
     world = make_world(24, guests=1)
     host, g1 = nodes(world)
     for slot in (0, 1):
@@ -2352,12 +2155,12 @@ def test_lost_host_unshares_the_floor_in_the_real_tick():
     def boot_tick(now):
         node = game.node
         if node.rt["mask"] & 1 == 0:
-            node.rt["player_ready"] = False        # mistrimulti_player_data_tick: the host is gone
-        if node.rt.get("player_ready", True):     # mistrimulti_local_active: the feature ticks
+            node.rt["player_ready"] = False
+        if node.rt.get("player_ready", True):
             node.call("mistrimulti_dungeon_tick")
         node.mine.frame()
         node.mine.move_shots()
-        node.call("mistrimulti_dungeon_step")      # every game frame, active or not
+        node.call("mistrimulti_dungeon_step")
 
     game.feature.tick = boot_tick
     world.net.partition(0, 1)
@@ -2373,10 +2176,6 @@ def test_lost_host_unshares_the_floor_in_the_real_tick():
 
 
 def test_floor_shared_again_after_an_outage():
-    """A guest whose connection drops for longer than the 5 s grace plays its floor on the game's own rules (the test above).
-    Its game waits 20 s before it sends the player to the title (MistriMultiGuestSave.gml MISTRIMULTI_GUESTSAVE_GRACE_LOST),
-    and a connection back within them resumes the same session. The floor stayed the guest's own until the next floor then:
-    the players no longer saw each other there, and every monster, rock and chest on it could be taken once on each side."""
     world = make_world(24, guests=1)
     host, g1 = nodes(world)
     for slot in (0, 1):
@@ -2386,7 +2185,7 @@ def test_floor_shared_again_after_an_outage():
 
     def boot_tick(now):
         node = game.node
-        node.rt["player_ready"] = node.rt["mask"] & 1 != 0     # paused while the host is gone, resumed when it is back
+        node.rt["player_ready"] = node.rt["mask"] & 1 != 0
         if node.rt["player_ready"]:
             node.call("mistrimulti_dungeon_tick")
         node.mine.frame()
@@ -2395,7 +2194,7 @@ def test_floor_shared_again_after_an_outage():
 
     game.feature.tick = boot_tick
     world.net.partition(0, 1)
-    world.run(17000)                                     # the helper expires the host (10 s here), then the 5 s grace
+    world.run(17000)
     assert dg(g1)["st"] == "off" and dg(g1)["f"] == -1, (dg(g1)["st"], dg(g1)["f"])
     world.net.partition(0, 1, on=False)
     world.run(6000)
@@ -2408,8 +2207,6 @@ def test_floor_shared_again_after_an_outage():
     world.run(2500)
     assert copy_of(world.games[0], k) is None and copy_of(world.games[1], k) is None and total(world, "drops") - drops == 1
     clean(world, "outage")
-    # Alone in the mines: the host forgot the guest and ended the empty run meanwhile; nobody has used the new one, so the host
-    # takes the guest's run back, the guest founds its floor again, and the host meets it there.
     world = make_world(25, guests=1)
     host, g1 = nodes(world)
     go(world, 1, 3, ms=300)
@@ -2431,7 +2228,6 @@ def test_floor_shared_again_after_an_outage():
 
 
 def paused_while_lost(game):
-    """Boot's tick for a guest: the features tick only while its record session runs, which pauses while the host is lost."""
     def boot_tick(now):
         node = game.node
         node.rt["player_ready"] = node.rt["mask"] & 1 != 0
@@ -2452,10 +2248,6 @@ def cell_of(node):
 
 
 def test_what_a_guest_took_alone_in_an_outage_pays_once():
-    """A guest cut off for longer than the grace plays its floor by the game's own rules: what it mines, picks, digs, opens and
-    kills pays there and then, and the host hears nothing of it. When the floor is taken up again, the record still holds all of
-    it: it must not be built or spawned again in the guest's room (a second yield, on every floor, for anyone who pulls the
-    cable), and the host and the others must lose it too, so that nobody takes it a second time."""
     world = make_world(24, guests=2, loss=0.05, jitter=30)
     host, g1, g2 = nodes(world)
     for slot in (0, 1, 2):
@@ -2494,7 +2286,6 @@ def test_what_a_guest_took_alone_in_an_outage_pays_once():
         assert "%d,%d" % cell not in fl["nodes"], cell
     assert "%d,%d" % slain not in fl["mons"] and fl["nodes"]["%d,%d" % chest][4] == 1
     assert len({n.mine.runner["ladder_score"] for n in (host, g1, g2)}) == 1, "what went counts towards the ladder everywhere"
-    # nobody takes any of it a second time
     for slot in (1, 0, 2):
         g = world.games[slot]
         for _ in range(2):
@@ -2507,7 +2298,6 @@ def test_what_a_guest_took_alone_in_an_outage_pays_once():
     assert got == {"rock_item": 1, "herb_item": 1, "artifact": 1, "loot": 1}, got
     assert total(world, "drops") - drops == 1
     synced(world, (0, 1, 2), "after the outage")
-    # the floor is shared as before: a kill resolves once
     k = key_of(pick_monsters(g1.mine)[0])
     g1.mine.strike(copy_of(game, k), 99)
     world.run(2500)
@@ -2517,9 +2307,6 @@ def test_what_a_guest_took_alone_in_an_outage_pays_once():
 
 
 def test_a_floor_taken_up_again_is_held():
-    """When the host is back after an outage, the guest's room is the one it played alone until the record arrives: the rock and
-    the monster the host took meanwhile are still there. The floor is held as after any arrival (MISTRIMULTI_DG_HOLD), or they
-    pay a second time to the guest before the record removes them."""
     world = make_world(24, guests=1)
     host, g1 = nodes(world)
     for slot in (0, 1):

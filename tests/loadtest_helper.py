@@ -3,18 +3,6 @@
     python3 tests/loadtest_helper.py build/mistrimulti-helper-linux [--guests 7] [--seconds 60] [--blob-kb 100]
     python3 tests/loadtest_helper.py build/mistrimulti-helper-linux --matrix --seconds 60   # 1, 3 and 7 guests, then 3 behind a lossy proxy
     python3 tests/loadtest_helper.py build/mistrimulti-helper.exe --guests 3                  # Windows helper under Wine (or on Windows)
-
-Runs itself in a private network namespace (`unshare -n`, lo up). One host helper and N guest helpers run on
-loopback; the game side of every player is the Python reference model (tests/event_model.py) driven by the
-harness of tests/test_event_bridge.py: status.json once a second, rx_<slot>.json at 20 Hz, tx.frame written at
-20 Hz. Every game sends a changing frame of about 3 KB at 20 Hz (like the real game's player state) plus a few
-small events and requests; the host sends one blob (default 100 KB) to everybody every 5 s and every guest sends
-a 10 KB record to the host every 6 s. A world download (TCP 7775) is NOT part of this test: the helper does not
-serve it (the launcher/manager does), see tests/test_world.py.
-
-The numbers are a LOOPBACK SIMULATION on whatever machine runs it. They are not a real network and not the real
-game. CPU is the helper PROCESS's own utime+stime (from /proc/<pid>/stat, or GetProcessTimes on Windows), so
-other jobs on the machine do not distort it. The Python harness (8 games in one thread) is not measured.
 """
 import argparse
 import fcntl
@@ -35,18 +23,17 @@ CLK = os.sysconf("SC_CLK_TCK") if not ON_WINDOWS else 0
 
 def lo_up():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    fcntl.ioctl(s, 0x8914, struct.pack("16sH14s", b"lo", 0x41, b"\0" * 14))   # SIOCSIFFLAGS: IFF_UP | IFF_RUNNING
+    fcntl.ioctl(s, 0x8914, struct.pack("16sH14s", b"lo", 0x41, b"\0" * 14))
 
 
-# ---- process measurements ---------------------------------------------------------------------------------
+# Process measurements
 
 def proc_cpu(pid):
-    """utime+stime in seconds, or None when the process is gone."""
     if ON_WINDOWS:
         import ctypes
         from ctypes import wintypes
         k = ctypes.windll.kernel32
-        handle = k.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        handle = k.OpenProcess(0x1000, False, pid)
         if not handle:
             return None
         t = [wintypes.FILETIME() for _ in range(4)]
@@ -59,11 +46,10 @@ def proc_cpu(pid):
         fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
     except OSError:
         return None
-    return (int(fields[11]) + int(fields[12])) / CLK        # utime, stime are fields 14 and 15
+    return (int(fields[11]) + int(fields[12])) / CLK
 
 
 def proc_split(pid):
-    """(utime, stime) seconds on Linux, None elsewhere."""
     if ON_WINDOWS:
         return None
     try:
@@ -74,7 +60,6 @@ def proc_split(pid):
 
 
 def proc_mem(pid):
-    """(VmRSS, VmHWM) in KB; on Windows (WorkingSetSize, PeakWorkingSetSize)."""
     if ON_WINDOWS:
         import ctypes
         from ctypes import wintypes
@@ -102,7 +87,6 @@ def proc_mem(pid):
 
 
 def lo_counters():
-    """(packets, bytes) the namespace's loopback has carried (each datagram counted once)."""
     for line in Path("/proc/net/dev").read_text().splitlines():
         if line.strip().startswith("lo:"):
             f = line.split(":")[1].split()
@@ -119,7 +103,7 @@ def status_counts(bridge):
         return None
 
 
-# ---- the run ---------------------------------------------------------------------------------------------
+# The run
 
 def stats(values):
     return (sum(values) / len(values), max(values)) if values else (0.0, 0.0)
@@ -130,7 +114,6 @@ def run(helper, guests, seconds, blob_kb, lossy, seed=1):
     import test_event_layer as layer
 
     world = bridge.World(helper, guests, seed)
-    # Every game also sends player-state-like data: about 3 KB that changes on every one of its 20 Hz ticks.
     rng = random.Random(seed + 7)
     ticks = {}
 
@@ -155,7 +138,7 @@ def run(helper, guests, seconds, blob_kb, lossy, seed=1):
             world.start_helper(slot)
             wrap(world.start_game(slot, dict(traffic)))
         assert world.run(30, lambda: bridge.everyone_connected(world, guests)), f"admission: {world.masks()}"
-        world.run(5)                                       # warm up: first blobs, buffers, caches
+        world.run(5)
 
         pids = {slot: p.pid for slot, p in world.processes.items()}
         start_mem = {s: proc_mem(p) for s, p in pids.items()}
@@ -167,7 +150,7 @@ def run(helper, guests, seconds, blob_kb, lossy, seed=1):
         tick0 = dict(ticks)
         cpu0 = dict(last_cpu)
         split0 = {s: proc_split(p) for s, p in pids.items()}
-        series = {s: [] for s in pids}                     # RSS (KB) every 10 s, to tell a leak from a plateau
+        series = {s: [] for s in pids}
         cnt0 = dict(last_cnt)
         lo0 = lo_last
         wall0 = last_t = time.monotonic()
@@ -222,11 +205,10 @@ def run(helper, guests, seconds, blob_kb, lossy, seed=1):
         cnt1 = {s: status_counts(world.bridge(s)) for s in pids}
         tick_rate = {s: (ticks[s] - tick0[s]) / wall for s in ticks}
 
-        # Delivery check: every blob sent during the run (but the last few seconds) must have arrived.
         for game in world.games.values():
             game.feature.plan["until"] = 0
         state["stop"] = True
-        seen = layer_blobs_seen(world, guests)       # stop the traffic, give the queues 30 s to drain, then count
+        seen = layer_blobs_seen(world, guests)
         result = {"guests": guests, "lossy": lossy, "seconds": wall, "blob_kb": blob_kb, "blobs_sent": state["blobs"],
                   "blobs_refused": state["refused"], "blobs_seen": seen, "tick_rate": tick_rate,
                   "lo_pps": stats([p for p, _ in lo_samples])[0], "lo_Bps": (lo1[1] - lo0[1]) / wall,
@@ -247,7 +229,6 @@ def run(helper, guests, seconds, blob_kb, lossy, seed=1):
 
 
 def layer_blobs_seen(world, guests):
-    """(blob deliveries received, deliveries expected): a host blob goes to every guest, a guest blob to the host."""
     expected = sum(guests if b["target"] == -1 else 1 for b in world.ledger.blobs_sent.values())
     world.run(30, lambda: sum(world.ledger.blobs_seen.values()) >= expected)
     return sum(world.ledger.blobs_seen.values()), expected
@@ -260,12 +241,12 @@ def report(results, label_cols=True):
     lines.append(" | ".join(head))
     for r in results:
         name = f"{r['guests']} guests" + (" lossy" if r["lossy"] else "")
-        avg_size = r["lo_Bps"] / r["lo_pps"] if r["lo_pps"] else 0       # mean datagram size on lo
+        avg_size = r["lo_Bps"] / r["lo_pps"] if r["lo_pps"] else 0
         slots = [0, 1] + ([2] if r["lossy"] else [])
         for s in slots:
             p = r["procs"][s]
             others = sum(r["procs"][g]["tx_pps"] for g in range(1, r["guests"] + 1))
-            dgram_in = others if s == 0 else r["procs"][0]["tx_pps"] / r["guests"]    # host: exact; guest: host's output / guests
+            dgram_in = others if s == 0 else r["procs"][0]["tx_pps"] / r["guests"]
             role = "host" if s == 0 else f"guest {s}" + (" (proxy)" if r["lossy"] and s == 2 else "")
             if p["cpu_avg"] is None:
                 continue

@@ -1,4 +1,3 @@
-"""Inject packet faults through a real bound host socket into the ASM join helper."""
 import argparse
 import json
 import os
@@ -14,7 +13,7 @@ from test_transport import available_port, read_json, wait_until
 
 HEADER = struct.Struct("<4sHHIIIIIHHII")
 CODE = 0xA1B2C3D4
-KEY = {}    # the session key negotiated with the helper under test (the test plays the host)
+KEY = {}
 
 
 def checksum(data):
@@ -30,7 +29,6 @@ def packets(data, seq, epoch=100):
 
 
 def handshake(host, address):
-    """Plays the host's half of the join handshake against the helper under test."""
     player = mmauth.Host(CODE)
     deadline = time.monotonic() + 8
     host.settimeout(0.5)
@@ -73,7 +71,6 @@ def main():
                 output = bridge / "rx_0.json"
                 data = {"active": True, "value": "é日本", "payload": "a" * 8000}
                 fragments = packets(data, 5)
-                # Reverse order, duplicate fragments, and hold one fragment back.
                 for i in reversed(range(len(fragments))):
                     if i != 2:
                         host.sendto(fragments[i], destination)
@@ -112,7 +109,6 @@ def main():
                         outsider.sendto(packet, destination)
                 invalid = HEADER.pack(b"MSMP", 2, 0, 0, 8, CODE, 0, 16385, 0, 15, 100, 0) + b"x"
                 host.sendto(invalid + mmauth.tag_data(KEY["sk"], 1, invalid), destination)
-                # Correctly signed but impossible: fragment index beyond the count, a zero length, a length over the limit.
                 for length, index, count in ((16385, 0, 15), (100, 5, 1), (1, 0, 1), (16384, 15, 15), (16384, 0, 16)):
                     bad = HEADER.pack(b"MSMP", 2, 0, 0, 9, CODE, 0, length, index, count, 100, 0) + b"x" * 100
                     host.sendto(bad + mmauth.tag_data(KEY["sk"], 1, bad), destination)

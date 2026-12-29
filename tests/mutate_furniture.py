@@ -1,11 +1,3 @@
-"""Mutation check for furniture sync (MistriMultiRanch.gml, MistriMultiHearts.gml): each mutation must make a test of
-tests/test_furniture.py fail.
-
-    python3 tests/mutate_furniture.py
-
-Breaks one rule at a time (the guest picks locally, items given twice, rugs or pieces on tables forgotten, the permission
-not enforced, ...), runs the tests that should notice, and restores the files. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -23,7 +15,7 @@ MUTATIONS = [
      ["test_fence_belongs_to_the_farm_sync"]),
     ("a fence is put up again later", R, [("if (__mistrimulti_furn_farm_owned({ prototype: NODE_PROTOTYPES[rec.o] })) ok = true;", "")],
      ["test_fence_belongs_to_the_farm_sync"]),
-    ("the ledger keeps a fence", R, [("    if (is_struct(node) && __mistrimulti_furn_farm_owned(node)) return; ", "    ")],
+    ("the ledger keeps a fence", R, [('    if (is_struct(node) && __mistrimulti_furn_farm_owned(node)) return;', "    ")],
      ["test_fence_belongs_to_the_farm_sync"]),
     ("the taking back of a fence is refused", R, [("(!take_back && __mistrimulti_furn_farm_owned(t.node))", "__mistrimulti_furn_farm_owned(t.node)")],
      ["test_fence_belongs_to_the_farm_sync"]),
@@ -171,7 +163,7 @@ try:
         text = files[target].decode("utf-8")
         ok = True
         for old, new in pairs:
-            if "\r\n" in text:      # a Windows checkout
+            if "\r\n" in text:
                 old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
             if text.count(old) != 1:
                 print("MISSING PATTERN:" if old not in text else "PATTERN NOT UNIQUE:", name)

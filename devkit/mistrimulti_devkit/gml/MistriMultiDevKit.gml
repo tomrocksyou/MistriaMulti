@@ -1,13 +1,4 @@
-// MistriaMulti dev kit: shortcuts for testing multiplayer in the real game. NOT part of the release (scripts/make-release.sh
-// and Install-Mod.bat ship only mod/mistrimulti). See devkit/README.md.
-//
-// Every command is a debug function (MMAPI debug agent, `debug_enabled` in mmapi.json) so a script can drive two games
-// through their control.json files, and a few are hotkeys:
-//   Ctrl+F5  host / single player: the game's own "full start" farm (crops, fruit trees, a large coop and a large barn with
-//            animals of every kind, a greenhouse, a mini museum)
-//   Ctrl+F4  this player: a ranch kit (hay, feed, treats, seeds, a chest, an auto feeder) and 5000 gold
-//
-// Results go to the MMAPI log as "devkit: ..." and to a notification.
+// Development kit
 
 function __mmdev_say(text) {
     try { mmapi_log_info("mistrimulti_devkit", "devkit: " + string(text)); mmapi_log_flush("mistrimulti_devkit"); } catch (e) {}
@@ -15,7 +6,6 @@ function __mmdev_say(text) {
     return text;
 }
 
-// "host", "join" or "off", from MistriaMulti's runtime when it is installed.
 function __mmdev_mode() {
     var r = global[$ "__mistrimulti"];
     return is_struct(r) && is_string(r[$ "mode"]) ? r.mode : "off";
@@ -25,7 +15,6 @@ function __mmdev_in_world() {
     return instance_exists(obj_ari) && is_array(global[$ "__grids"]);
 }
 
-// The game's own debug console ("Bugger"), created on first use: release builds do not make it.
 function mmdev_bugger(command) {
     if (!is_string(command) || command == "") return __mmdev_say("bugger: give a command");
     try {
@@ -76,7 +65,6 @@ function mmdev_ranch_kit() {
     return __mmdev_say("kit: " + string(given) + " kinds of items and 5000 gold");
 }
 
-// Where this player is and what the ranch looks like here: compared between games by the test driver.
 function mmdev_state() {
     var out = { mode: __mmdev_mode(), in_world: __mmdev_in_world() };
     if (!out.in_world) return out;
@@ -116,7 +104,6 @@ function mmdev_state() {
     return out;
 }
 
-// Leaving a room while one of the game's scenes plays crashed the game (the scene went on animating actors that were gone).
 function __mmdev_scene_playing() {
     try { return MIST.is_running(); } catch (e) { return false; }
 }
@@ -126,9 +113,8 @@ function mmdev_goto(name) {
     return mmdev_bugger("goto " + string(name));
 }
 
-// ---- driving a player for two-game tests: go into a building, stand next to an animal, pet, save --------------------------
+// Driving a player for two-game tests
 
-// The building whose top-left tile is (x, y) on the farm, or undefined.
 function __mmdev_building_at(tx, ty) {
     var list = get_buildings();
     for (var b = 0; b < list.count(); b++) {
@@ -138,7 +124,6 @@ function __mmdev_building_at(tx, ty) {
     return undefined;
 }
 
-// Walks in (the game's own taxi, instantly) to the inside of the building at farm tile (x, y): 72 52 barn, 100 52 coop, ...
 function mmdev_enter(tx, ty) {
     if (!__mmdev_in_world()) return __mmdev_say("enter: load a world first");
     var bd = __mmdev_building_at(tx, ty);
@@ -148,7 +133,6 @@ function mmdev_enter(tx, ty) {
     return __mmdev_say("enter: going into " + object_id_to_string(bd.object_id));
 }
 
-// The animal of this name in this room (an obj_player_animal), or undefined.
 function __mmdev_animal_inst(name) {
     var found = undefined;
     with (obj_player_animal) {
@@ -157,7 +141,6 @@ function __mmdev_animal_inst(name) {
     return found;
 }
 
-// Puts the player just right of the animal, facing it, so a press of the interact key pets or feeds it as a player would.
 function mmdev_near(name) {
     if (!__mmdev_in_world()) return __mmdev_say("near: load a world first");
     var inst = __mmdev_animal_inst(string(name));
@@ -169,8 +152,6 @@ function mmdev_near(name) {
     return __mmdev_say("near: next to " + string(name) + " at " + string(inst.x) + "," + string(inst.y));
 }
 
-// Pets the named animal the way the game does on a press (the animal's own pet()), wherever it is. MistriaMulti treats it as
-// the player's action (on a guest it is reported to the host).
 function mmdev_pet(name) {
     if (!__mmdev_in_world()) return __mmdev_say("pet: load a world first");
     var list = get_buildings();
@@ -189,7 +170,6 @@ function mmdev_pet(name) {
     return __mmdev_say("pet: no animal " + string(name));
 }
 
-// Drops n of an item on the ground next to the player, the way the game drops things (drop_item).
 function mmdev_drop(item_name, count = 1) {
     if (!__mmdev_in_world()) return __mmdev_say("drop: load a world first");
     var id = try_string_to_item_id(string(item_name));
@@ -201,7 +181,6 @@ function mmdev_drop(item_name, count = 1) {
     return __mmdev_say("drop: " + string(n) + " " + string(item_name));
 }
 
-// Loose items here and the items this room keeps for later (the game's lost items of the room).
 function mmdev_items() {
     if (!__mmdev_in_world()) return { in_world: false };
     var here = [];
@@ -211,7 +190,6 @@ function mmdev_items() {
     return { loc: location_id_to_string(CURRENT_LOCATION_ID), here: here, kept: kept };
 }
 
-// Host / single player: saves the world where the player stands (the journal's save), so a guest can download it.
 function mmdev_save() {
     if (!__mmdev_in_world()) return __mmdev_say("save: load a world first");
     if (__mmdev_mode() == "join") return __mmdev_say("save: only the host saves the world");
@@ -224,7 +202,6 @@ function mmdev_save() {
     }
 }
 
-// The end-of-day summary waits for a press of "Next day" (the interact key); this presses it, for a game nobody is at.
 function mmdev_eod_next() {
     var m = undefined;
     try { m = ANCHOR.get_menu(Menu.Eod); } catch (e) {}
@@ -238,7 +215,6 @@ function mmdev_eod_next() {
     }
 }
 
-// Puts the player at (x, y) in this room (pixels), facing south.
 function mmdev_tp(xx, yy) {
     if (!__mmdev_in_world()) return __mmdev_say("tp: load a world first");
     obj_ari.x = xx;
@@ -246,7 +222,6 @@ function mmdev_tp(xx, yy) {
     return { x: obj_ari.x, y: obj_ari.y };
 }
 
-// The monsters in this room: object, position and hit points (compared between games by the test driver).
 function mmdev_monsters() {
     var out = [];
     if (!__mmdev_in_world()) return out;
@@ -256,10 +231,7 @@ function mmdev_monsters() {
     return out;
 }
 
-// ---- driving a game nobody is at: inputs, buttons ----------------------------------------------------------------------------
-// A window in the background gets no key presses, and the runtime has no keyboard_key_press. So the dev kit writes the key's
-// state into the game's own input arrays (INPUT.raw_keyboard) on game.clock_tick, which MMAPI raises every frame from
-// CLOCK.update(), right after INPUT.begin_frame() read the real keyboard: the game then sees the press as if typed.
+// Driving a game nobody is at
 
 function __mmdev_input_id(name) {
     switch (string_lower(string(name))) {
@@ -292,7 +264,6 @@ function __mmdev_input_id(name) {
     return undefined;
 }
 
-// The index in INPUT.raw_keyboard of the first keyboard key bound to this input, or -1.
 function __mmdev_input_slot(input_id) {
     var group = BINDINGS.bindings[input_id];
     for (var i = 0; i < array_length(group); i++) {
@@ -304,7 +275,6 @@ function __mmdev_input_slot(input_id) {
     return -1;
 }
 
-// Holds an input for `frames` frames (press on the first, release after the last): mmdev.input interact, mmdev.input left 30.
 function mmdev_input(name, frames = 2) {
     var id = __mmdev_input_id(name);
     if (id == undefined) return __mmdev_say("input: unknown input " + string(name));
@@ -384,8 +354,6 @@ function __mmdev_all_buttons() {
     return out;
 }
 
-// What is on screen: the open menus (type), the buttons in them (path and nearby text; mmdev.press presses one), a popup
-// and a scene.
 function mmdev_ui() {
     var res = { popup: false, scene: false, paused: false, menus: [], buttons: [] };
     try { res.popup = ANCHOR.popup_is_open(); } catch (e) {}
@@ -402,7 +370,6 @@ function mmdev_ui() {
     return res;
 }
 
-// Presses the button whose nearby text contains `what` (case ignored), or the button numbered `what` in mmdev.ui.
 function mmdev_press(what) {
     var bs = __mmdev_all_buttons();
     var pick = undefined;
@@ -427,8 +394,6 @@ function mmdev_press(what) {
 function __mmdev_hotkey_full_start() { mmdev_full_start(); }
 function __mmdev_hotkey_kit() { mmdev_ranch_kit(); }
 
-// The runtime type of values the mod validates (is_real is false for an int64): typeof of each, "error: ..." when it throws.
-// In a world, holding something: `python scripts/mmdev.py call mmdev.types`. Read-only.
 function mmdev_types() {
     var probes = [
         ["mod LocationId.Farm", function() { return LocationId.Farm; }],
@@ -483,8 +448,6 @@ function mmdev_register() {
     if (b != undefined) mmapi_hotkey_register_binding(b, __mmdev_hotkey_full_start);
     b = mmapi_hotkey_binding_from_name("CONTROL+F4");
     if (b != undefined) mmapi_hotkey_register_binding(b, __mmdev_hotkey_kit);
-    // The dev kit is for testing only, so the debug agent is always on with it. MMAPI reads its own switch once, from the
-    // config folder of the moment, and a multiplayer world has moved that folder (<config>/multiplayer).
     try { mmapi_debug_set_enabled(true); } catch (e) {}
     try {
         mmapi_debug_register_fn("mmdev.bugger", mmdev_bugger, { mod_name: "mistrimulti_devkit", args: ["command"] });

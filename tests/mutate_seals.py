@@ -1,11 +1,3 @@
-"""Mutation check for MistriMultiSeals.gml: each mutation must make at least one seal test fail.
-
-    python3 tests/mutate_seals.py
-
-Breaks one rule of the GML at a time (charging twice, no refund, taking more than the tablet needs, forgetting the ledger, two
-players finishing a tablet, ...), runs the tests that should notice, and restores the file. Exit status 1 if a mutation goes
-unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -52,7 +44,7 @@ MUTATIONS = [
 ]
 
 raw = GML.read_bytes()
-original = raw.decode("utf-8").replace("\r\n", "\n")      # patterns are written with \n; a CRLF checkout keeps CRLF
+original = raw.decode("utf-8").replace("\r\n", "\n")
 eol = "\r\n" if b"\r\n" in raw else "\n"
 bad = 0
 try:

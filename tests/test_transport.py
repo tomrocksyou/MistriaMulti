@@ -1,4 +1,3 @@
-"""Black-box transport checks. Python is a developer test tool, not a runtime dependency."""
 import argparse
 import json
 import os
@@ -13,9 +12,6 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_sandbox
 
-# Windows asks the owner about the firewall for every new program path that opens a port on all addresses, so on Windows the
-# helpers these tests start (and those of test_trust, test_packet_faults and test_event_bridge, which import this module) bind
-# 127.0.0.1 only and run from one fixed folder (tests/native_sandbox.py). Wine and Linux runs keep the default.
 native_sandbox.prepare()
 
 
@@ -81,7 +77,6 @@ def main():
             wait_until(lambda: read_json(bridges[2] / "rx_1.json") == large, label="large forwarding")
             results.append("15 KB fragmented snapshots reassemble exactly")
 
-            # Invalid data must not overwrite the last good publication.
             before = (bridges[2] / "rx_1.json").read_bytes()
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 s.sendto(b"invalid" * 200, ("127.0.0.1", ports[2]))

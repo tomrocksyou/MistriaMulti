@@ -1,4 +1,4 @@
-; UDP transport
+; core
 
 %define MAX_PLAYERS 8
 %define MAX_STATE 16384

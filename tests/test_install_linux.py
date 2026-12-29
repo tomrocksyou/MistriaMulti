@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""Tests install.sh against a fake HOME with a fake Steam tree. No build tools, no real Steam, no network.
-
-    python3 tests/test_install_linux.py
-"""
 import hashlib, http.server, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, unittest
 from pathlib import Path
 
@@ -40,7 +36,6 @@ VDF_OLD_OPTION = VDF_PLAIN.replace('"220"', '"%s"' % APPID).replace("-novid", "g
 
 
 def make_env(tmp, vdfs=None, manifest=True, library_extra=False):
-    """Returns (home, repo). vdfs maps Steam user id -> localconfig.vdf text."""
     home = tmp / "home"
     repo = tmp / "repo"
     home.mkdir()
@@ -54,7 +49,7 @@ def make_env(tmp, vdfs=None, manifest=True, library_extra=False):
     steam = home / ".local/share/Steam"
     (steam / "steamapps/common").mkdir(parents=True)
     (home / ".steam").mkdir()
-    (home / ".steam/steam").symlink_to(steam)       # the usual symlink: must not be processed twice
+    (home / ".steam/steam").symlink_to(steam)
     libs = [steam]
     if library_extra:
         libs.append(tmp / "games")
@@ -111,14 +106,14 @@ class InstallTests(unittest.TestCase):
         text = vdf_path(home, "1001").read_text()
         self.assertIn('"LaunchOptions"\t\t"%s"' % self.line(home).replace('"', '\\"'), text)
         self.assertIn('"%s"' % APPID, text)
-        self.assertIn('"-novid"', text)                       # other apps untouched
+        self.assertIn('"-novid"', text)
         self.assertIn('"PersonaName"', text)
         self.assertTrue(balanced(text))
         self.assertTrue(vdf_path(home, "1001").with_name("localconfig.vdf.mistrimulti-backup").exists())
         mod = home / ".local/share/Steam/steamapps/common/Fields of Mistria/mods/mistrimulti"
         self.assertTrue((mod / "manifest.toml").exists())
         self.assertTrue((mod / "gml").is_dir())
-        self.assertIn("choose New Game or Load Game, then Multiplayer", r.stdout)     # the whole story: nothing to run before the game
+        self.assertIn("choose New Game or Load Game, then Multiplayer", r.stdout)
         self.assertIn("Host a game", r.stdout)
         self.assertIn("Join a game", r.stdout)
         self.assertNotIn("To host run", r.stdout)
@@ -149,8 +144,8 @@ class InstallTests(unittest.TestCase):
         r = run(home, repo, stdin="n\n")
         self.assertEqual(vdf_path(home, "1001").read_text(), VDF_OLD_OPTION)
         self.assertIn("gamemoderun %command%", r.stdout)
-        self.assertIn(self.line(home), r.stdout)              # printed for manual use
-        r = run(home, repo, stdin="")                         # no answer at all = no
+        self.assertIn(self.line(home), r.stdout)
+        r = run(home, repo, stdin="")
         self.assertEqual(vdf_path(home, "1001").read_text(), VDF_OLD_OPTION)
         r = run(home, repo, stdin="y\n")
         text = vdf_path(home, "1001").read_text()
@@ -167,7 +162,7 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(vdf_path(home, "1001").with_name("localconfig.vdf.mistrimulti-backup").exists())
         self.assertIn(self.line(home), r.stdout)
         self.assertIn("close steam", r.stdout.lower())
-        self.assertTrue((home / ".local/share/mistrimulti/mistrimulti-launcher").exists())   # programs still installed
+        self.assertTrue((home / ".local/share/mistrimulti/mistrimulti-launcher").exists())
 
     def test_missing_appmanifest(self):
         home, repo = make_env(self.tmp, {"1001": VDF_NO_OPTION}, manifest=False)
@@ -186,7 +181,6 @@ class InstallTests(unittest.TestCase):
             text = vdf_path(home, uid).read_text()
             self.assertEqual(text.count("mistrimulti-launcher"), 1, uid)
             self.assertTrue(balanced(text), uid)
-        # app-missing user got a fresh block
         self.assertIn('"%s"' % APPID, vdf_path(home, "2002").read_text())
         self.assertTrue((self.tmp / "games/steamapps/common/Fields of Mistria/mods/mistrimulti/manifest.toml").exists())
 
@@ -194,14 +188,14 @@ class InstallTests(unittest.TestCase):
         home, repo = make_env(self.tmp, {"1001": VDF_NO_OPTION, "2002": VDF_PLAIN})
         run(home, repo)
         r = run(home, repo, "--uninstall", running=True)
-        self.assertNotEqual(r.returncode, 0)                  # refuses while Steam runs
+        self.assertNotEqual(r.returncode, 0)
         self.assertTrue((home / ".local/share/mistrimulti").exists())
         r = run(home, repo, "--uninstall")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(vdf_path(home, "1001").read_text(), VDF_NO_OPTION)
         self.assertEqual(vdf_path(home, "2002").read_text(), VDF_PLAIN)
         self.assertFalse((home / ".local/share/mistrimulti").exists())
-        self.assertEqual(run(home, repo, "--uninstall").returncode, 0)   # twice is fine
+        self.assertEqual(run(home, repo, "--uninstall").returncode, 0)
 
     def test_uninstall_after_steam_changed_the_file(self):
         home, repo = make_env(self.tmp, {"1001": VDF_NO_OPTION})
@@ -211,7 +205,7 @@ class InstallTests(unittest.TestCase):
         r = run(home, repo, "--uninstall")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         text = p.read_text()
-        self.assertIn('"Renamed"', text)                      # Steam's own change survives
+        self.assertIn('"Renamed"', text)
         self.assertNotIn("mistrimulti-launcher", text)
         self.assertTrue(balanced(text))
 
@@ -259,13 +253,12 @@ class InstallTests(unittest.TestCase):
         self.assertIn("SomethingElse", (other / "manifest.toml").read_text())
 
 
-# ---------------------------------------------------------------- update from a (fake) release server
+# Update from a  release server
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
 class Site:
-    """A local web server that mimics the release layout (docs/RELEASES.md): /release/latest.txt, /mod/mistrimulti/<file>, /dl/<tar.gz>."""
 
     def __init__(self):
         self.files = {}
@@ -300,7 +293,6 @@ class Site:
         self.server.server_close()
 
     def publish(self, version, mod, progs=None, raw=None, tar_hash=None, bad_tar=False):
-        """mod: {relative path under mod/mistrimulti: bytes}; progs: {program name: bytes} (default: new versions of all four), False = no tar."""
         lines = ["version " + version]
         for rel, data in mod.items():
             self.files["/mod/mistrimulti/" + rel] = data
@@ -343,7 +335,6 @@ class UpdateTests(unittest.TestCase):
         self.dir = self.home / ".local/share/mistrimulti"
         self.mod = self.home / ".local/share/Steam/steamapps/common/Fields of Mistria/mods/mistrimulti"
         self.game = self.mod.parent.parent
-        # an installed 0.4.6 (the mod files of the old release, programs of the old build)
         shutil.rmtree(self.repo / "mod" / "mistrimulti")
         for rel, data in MOD_V1.items():
             (self.repo / "mod/mistrimulti" / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -382,7 +373,6 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(list(self.dir.glob("*.new")) or list(self.mod.parent.glob("*.new")) or list(self.mod.parent.glob("*.old")))
         self.assertIn("click Install", r.stdout)
         self.assertIn("--momi-cli", r.stdout)
-        # idempotent: the second run changes nothing and asks for no MOMI step
         before = self.snapshot()
         n = len(self.site.requests)
         r = self.upd("--update")
@@ -390,7 +380,6 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.assertIn("Mod files: already up to date", r.stdout)
         self.assertIn("nothing to do", r.stdout)
-        # only the list and the program archive are fetched when the mod files already match
         self.assertEqual(sorted(set(self.site.requests[n:])), ["/dl/MistriaMulti-0.9.0-Linux.tar.gz", "/release/latest.txt"])
 
     def test_only_changed_mod_files_are_downloaded(self):
@@ -474,8 +463,6 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((self.mod / "gml/A.gml").read_bytes(), MOD_V1["gml/A.gml"])
 
     def test_newer_install_keeps_its_programs(self):
-        """A newer release unpacked by hand and installed (programs and mod), then --update while the published release is older:
-        the programs and the update script do not go back to the published version either, or they no longer match the mod."""
         newer = {b: "#!/bin/sh\necho %s 0.10.0\n" % b for b in BINS}
         for b, text in newer.items():
             (self.dir / b).write_text(text)
@@ -563,9 +550,8 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(proof.exists(), "declined: not run")
         self.assertIn("Not run", r.stdout)
         self.assertIn("click Install", r.stdout)
-        self.assertEqual(self.upd("--update", stdin="").returncode, 0)       # a pipe that ends: also a no
+        self.assertEqual(self.upd("--update", stdin="").returncode, 0)
         self.assertFalse(proof.exists())
-        # changed again, consent given
         self.site.publish("0.9.1", dict(MOD_V2, **{"gml/B.gml": b"function b() { return 1; }\n"}))
         r = self.upd("--update", stdin="y\n")
         self.assertEqual(r.returncode, 0, r.stdout)
@@ -603,7 +589,6 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((self.dir / "momi-cli.path").read_text().strip(), str(p))
         self.assertEqual(self.upd("--momi-cli", "none").returncode, 0)
         self.assertFalse((self.dir / "momi-cli.path").exists())
-        # a saved path that is not a -cli program is not run
         (self.dir / "momi-cli.path").write_text(str(bad) + "\n")
         self.site.publish("0.9.1", dict(MOD_V2, **{"gml/B.gml": b"x\n"}))
         proof.unlink(missing_ok=True)
@@ -644,28 +629,25 @@ class UpdateTests(unittest.TestCase):
 
     def test_result_file_needs_momi_then_done_with_standing_permission(self):
         p, proof = self.cli()
-        self.upd("--momi-cli", str(p))                                  # remembered, but no standing permission
+        self.upd("--momi-cli", str(p))
         self.site.publish("0.9.0", MOD_V2)
-        r, f = self.result(stdin="y\n")                                 # an answer on stdin is never read
+        r, f = self.result(stdin="y\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((f["state"], f["version"], f["error"]), ("needs_momi", "0.9.0", "0"), f)
         self.assertIn("Install in MOMI", f["message"])
         self.assertFalse(proof.exists())
         self.assertTrue((self.dir / "momi-pending").exists())
         self.assertEqual((self.mod / "gml/A.gml").read_bytes(), MOD_V2["gml/A.gml"])
-        # standing permission, but the caller forbids it (the game is open)
         r, f = self.result(extra={"MISTRIMULTI_NO_MOMI": "1"})
         self.upd("--momi-cli", str(p), "--always")
         r, f = self.result(extra={"MISTRIMULTI_NO_MOMI": "1"})
         self.assertEqual(f["state"], "needs_momi", f)
         self.assertFalse(proof.exists())
-        # standing permission: the pending step runs although the files are current
         r, f = self.result()
         self.assertEqual((r.returncode, f["state"], f["error"]), (0, "done", "0"), (r.stdout, f))
         self.assertTrue(proof.exists())
         self.assertIn("exit_on_complete=true", proof.read_text())
         self.assertFalse((self.dir / "momi-pending").exists())
-        # nothing new now
         r, f = self.result()
         self.assertEqual((r.returncode, f["state"]), (0, "done"), f)
         self.assertIn("up to date", f["message"])
@@ -707,9 +689,6 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((r.returncode, f["state"], f["error"]), (13, "failed", "13"), f)
 
     def test_result_file_when_the_mod_files_were_not_updated(self):
-        """The game's Update button: when the mod files could not be updated (another mod in their folder, or no game folder found),
-        the answer is not "done", which the game shows as "Installed. Restart the game"; the game shows the message (90 characters at
-        most) and offers the button again. Nothing is changed, as on Windows: the programs belong with the mod."""
         self.site.publish("0.9.0", MOD_V2)
         (self.mod / "manifest.toml").write_text('name = "SomethingElse"\n')
         before = self.snapshot()
@@ -725,7 +704,6 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("game folder was not found", f["message"])
         self.assertLessEqual(len(f["message"]), 90, f["message"])
         self.assertEqual(tree(self.dir), before, "the programs were changed without the mod")
-        # Without --result (a person reads the note) the programs are still updated, as before.
         r = self.upd("--update")
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn("0.9.0", (self.dir / "mistrimulti-launcher").read_text())
@@ -789,7 +767,6 @@ class UpdateTests(unittest.TestCase):
             self.assertFalse((md / "update.json").exists(), label)
             self.assertLess(time.time() - t, 15, label)
         self.assertFalse(list(md.glob("*.tmp")))
-        # a missing folder is not created and not an error
         self.assertEqual(self.upd("--daily", str(self.tmp / "nope")).returncode, 0)
         self.assertFalse((self.tmp / "nope").exists())
 

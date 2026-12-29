@@ -1,3 +1,5 @@
+// Start-up and main loop
+
 function __mistrimulti_runtime() {
     if (global[$ "__mistrimulti"] == undefined) {
         global.__mistrimulti = {
@@ -19,14 +21,11 @@ function __mistrimulti_runtime() {
     return global.__mistrimulti;
 }
 
-// The mod's data folder (control.json, bridges, menu, worlds). mmapi_mod_data_dir follows the game's CONFIG_DIRECTORY, which
-// the multiplayer save space moves to <config>/multiplayer, so the folder is read once at load, before any switch, and kept.
 function mistrimulti_data_dir() {
     if (global[$ "__mistrimulti_data_dir"] == undefined) global.__mistrimulti_data_dir = mmapi_mod_data_dir("mistrimulti");
     return global.__mistrimulti_data_dir;
 }
 
-// A diagnostic line for the real-game tests, at most 30 per key and session, so the log stays small.
 function mistrimulti_trace(key, text, limit = 30) {
     if (global[$ "__mistrimulti_trace"] == undefined) global.__mistrimulti_trace = {};
     var n = global.__mistrimulti_trace[$ key] ?? 0;
@@ -53,7 +52,6 @@ function mistrimulti_initialize() {
     if (!is_real(cfg[$ "id"]) || cfg.id < 0 || cfg.id > 7 || floor(cfg.id) != cfg.id) { __mistrimulti_init_stop("control.json has an invalid player id"); return; }
     if ((cfg.mode == "host") != (cfg.id == 0)) { __mistrimulti_init_stop("mode " + string(cfg.mode) + " does not match player id " + string(cfg.id)); return; }
     if (!is_string(cfg[$ "epoch"]) || !is_string(cfg[$ "bridge"])) { __mistrimulti_init_stop("control.json has no epoch or bridge"); return; }
-    // Bridge paths are confined to this mod's own data folder.
     var native_root = mistrimulti_data_dir() + "/bridge_";
     var root = string_replace_all(native_root, "\\", "/");
     var bridge = string_replace_all(cfg.bridge, "\\", "/");
@@ -65,7 +63,6 @@ function mistrimulti_initialize() {
     r.mode = cfg.mode;
     r.bridge = native_root + string(cfg.id);
     directory_create(r.bridge);
-    // How the player entered this world (MistriMultiSaveSpace.gml): New Game asks for a new character, Load Game continues one.
     r.character_entry = __mistrimulti_savespace()[$ "entry"] == "new" ? "new" : "load";
     mistrimulti_identity_initialize(cfg);
     mistrimulti_trust_initialize();
@@ -74,7 +71,6 @@ function mistrimulti_initialize() {
     mistrimulti_register_events();
     r.enabled = true;
     r.boot_stage = "ready";
-    // Register diagnostics only when the MMAPI debug agent is enabled.
     var debug_cfg = mmapi_config_load("mmapi");
     global.__mistrimulti_debug_on = debug_cfg[$ "debug_enabled"] == true;
     if (global.__mistrimulti_debug_on) {
@@ -112,8 +108,6 @@ function mistrimulti_initialize() {
     mmapi_log_flush("mistrimulti");
 }
 
-// The runtime outlives a world session (title screen, then another world in the same game process). What was heard from the
-// helper before must not count now: an old host frame would be taken for the host, and the real one for a restarted host.
 function mistrimulti_forget_session_peers() {
     var r = __mistrimulti_runtime();
     mistrimulti_remove_ghosts();
@@ -126,7 +120,6 @@ function mistrimulti_forget_session_peers() {
     r.status_seen_at = 0;
 }
 
-// Every synced feature registers its event kinds here (see docs/EVENT-LAYER.md).
 function mistrimulti_register_events() {
     mistrimulti_event_register("look", { on_event: mistrimulti_look_event, on_peer: mistrimulti_look_peer });
     mistrimulti_terrain_register_events();
@@ -150,7 +143,6 @@ function mistrimulti_register_events() {
 
 function mistrimulti_room_key() {
     if (!instance_exists(obj_ari) || GRID == undefined) return "";
-    // The inside of a building is named by the building's place, not by the game's own grid number (MistriMultiBuildings.gml).
     return location_id_to_string(CURRENT_LOCATION_ID) + ":" + mistrimulti_room_part(GRID) + mistrimulti_dg_room_suffix();
 }
 
@@ -160,10 +152,8 @@ function mistrimulti_tick() {
         r.tick_seen = true;
         try { mmapi_log_warn("mistrimulti", "Mod tick is running."); mmapi_log_flush("mistrimulti"); } catch (e) {}
     }
-    // The Host / Join menu and the badge's watchdog work on the title screen too, before any multiplayer world exists.
     try { mistrimulti_menu_tick(); mistrimulti_badge_watchdog(); mistrimulti_badge_tick(); mistrimulti_updateui_tick(); mistrimulti_savespace_tick(); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_menu_tick", "mistrimulti", "Multiplayer menu tick failed: " + string(e)); }
-    // Multiplayer starts only after the player picked the multiplayer save space.
     if (!r.initialized && !__mistrimulti_savespace().active) return;
     if (!r.initialized) {
         try { mistrimulti_initialize(); }
@@ -189,8 +179,6 @@ function mistrimulti_tick() {
             }
             r.mask = get_timer() - r.status_seen_at < 3000000 ? clamp(floor(st.mask), 0, 255) : 0;
         } else if (is_struct(st) || get_timer() - r.status_seen_at >= 3000000) {
-            // A stopped helper says so. A file that could not be read this once (the helper replaces it every second) is
-            // not a disconnect: only three seconds of that are, like a heartbeat that stopped.
             r.mask = 0;
         }
     }
@@ -206,17 +194,15 @@ function mistrimulti_tick() {
     mistrimulti_player_data_tick();
     mistrimulti_character_tick();
     mistrimulti_guestsave_tick();
-    mistrimulti_drops_frame(); // every frame: the game's item pickup is checked against the host's claims
-    mistrimulti_dungeon_step(); // every frame: other players' monster projectiles move smoothly (MistriMultiDungeon.gml)
-    mistrimulti_map_tick(); // keeps the other players' markers moving while the map menu is open
-    try { mistrimulti_swing_watch(); } // every frame: a pause of one frame between two swings is seen
+    mistrimulti_drops_frame();
+    mistrimulti_dungeon_step();
+    mistrimulti_map_tick();
+    try { mistrimulti_swing_watch(); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_swing", "mistrimulti", "Swing count failed: " + string(e)); }
-    if (r.ticks mod 3 != 0) return; // 20 Hz bridge; actors animate at the game frame rate.
-    // A room change is settled once the location and the engine room stayed the same for a second: nothing is created
-    // (other players, shared items, farm nodes) while the game is still tearing down the old room or building the new one.
+    if (r.ticks mod 3 != 0) return;
     var room_now = "";
     try { room_now = instance_exists(obj_ari) && GRID != undefined ? mistrimulti_room_key() : ""; } catch (e) {}
-    try { room_now += "@" + string(room); } catch (e) {}    // the engine room, if the mod runtime exposes it
+    try { room_now += "@" + string(room); } catch (e) {}
     if (r[$ "room_seen"] != room_now) {
         mistrimulti_trace("room", "tick " + string(r.ticks) + " [" + string(r[$ "room_seen"]) + "] -> [" + room_now + "] ari " + string(instance_exists(obj_ari)), 500);
         r.room_seen = room_now;
@@ -254,7 +240,7 @@ function mistrimulti_tick() {
         mistrimulti_remove_ghosts();
     }
     var frame = { v: 2, epoch: r.epoch, id: r.id, uid: r.uid, active: active, world: r.world_key };
-    if (r.mode == "host" && is_struct(r[$ "world_opts"])) frame.o = r.world_opts;   // world options for the guests
+    if (r.mode == "host" && is_struct(r[$ "world_opts"])) frame.o = r.world_opts;
     if (active) {
         var ari = instance_find(obj_ari, 0);
         frame.room = mistrimulti_room_key();
@@ -271,8 +257,6 @@ function mistrimulti_tick() {
         frame.name = string(ARI.name);
         mistrimulti_dungeon_frame(frame);
     }
-    // The event layer adds as many queued events as fit within the helper's 16 KB frame. A game takes
-    // part in events only while a world is loaded: on the title screen it would never acknowledge them.
     var in_world = ARI != undefined;
     var text = in_world ? mistrimulti_events_encode(frame) : json_stringify(frame);
     if (string_byte_length(text) > 16384) {
@@ -293,7 +277,6 @@ function mistrimulti_tick() {
     }
 }
 
-// The modifier animation the local player shows (a tool swing), or -1.
 function mistrimulti_local_modifier(ari) {
     for (var i = 0; i < array_length(ari.par.slots); i++) {
         var ma = ari.par.slots[i].modifier.animation_name;
@@ -302,14 +285,6 @@ function mistrimulti_local_modifier(ari) {
     return -1;
 }
 
-// How the local player's character is played, for the others to play it the same way. fz: 1 while its animation stands still:
-// the game stops it in a pausing menu or a window without focus (obj_ari step_begin, but not in a textbox), and during a tool
-// charge or the fishing windup (par_anim_spd 0). bh: 1 while its base animation stays on its last frame instead of starting over
-// (set_base_hold_on_last_frame: the cast rod while waiting for a bite, fainting, a charged hoe). hs: what it holds in its hands
-// (par.held_sprite: an item over its head, the seed bag while sowing, bait), by the name of the game's sprite. mt: the mount it
-// rides, as obj_ari's mount_per_frame draws it: the sprites of its four layers, the LUT and its column, the frame, the shadow and
-// how far the rider sits from its usual place. al: how visible it is, when not fully: blinking after a hit, the teleport
-// (par.alpha), 0 once its end of day began (obj_ari draws nothing then).
 function mistrimulti_local_pose(ari, frame) {
     frame.fz = ari.par_anim_spd == 0 || (non_cutscene_pause() && ANCHOR.get_menu(Menu.Textbox) == undefined) ? 1 : 0;
     frame.bh = ari.par.slots[AnimationSlot.BaseArmLeft].base.end_behavior == PlayerAnimationEndBehavior.HoldLastFrame ? 1 : 0;
@@ -329,14 +304,12 @@ function mistrimulti_local_pose(ari, frame) {
     if (name != "") frame.hs = [name, held.image_index, held.x_offset, held.y_offset, held.flipped_x_offset, held.flips ? 1 : 0];
 }
 
-// The name of one of the game's sprites ("spr_..."), as the others look it up; "" for none.
 function mistrimulti_sprite_name(sprite) {
     if (sprite == undefined) return "";
     var name = asset_to_string(sprite);
     return is_string(name) && string_length(name) <= 64 && string_copy(name, 1, 4) == "spr_" ? name : "";
 }
 
-// Every frame: counts the local player's swings (a modifier that starts), sent as "mn" so the others replay two identical swings.
 function mistrimulti_swing_watch() {
     var r = __mistrimulti_runtime();
     if (!instance_exists(obj_ari)) return;
@@ -346,16 +319,11 @@ function mistrimulti_swing_watch() {
     r.swing_last = ma;
 }
 
-// This game takes part in the world: its room settled, its character exists and is finished (a guest still in the character
-// editor or loading its records is not). The other players' characters are shown only then.
 function mistrimulti_local_active() {
     var r = __mistrimulti_runtime();
     return r.room_settled == true && instance_exists(obj_ari) && ARI != undefined && GRID != undefined && r.player_ready && !r.character_pending;
 }
 
-// NaN is a number to a JSON reader and to is_real, and what a comparison makes of it is the runtime's choice (with IEEE rules it
-// is never below nor above a range, so "refuse when below or above" lets it through): a number from another game that is
-// checked against a range is first refused when it is NaN, the one value that is not equal to itself.
 function mistrimulti_nan(v) {
     return is_real(v) && v != v;
 }
@@ -386,14 +354,10 @@ function mistrimulti_read_peers() {
             r.peer_epoch[i] = p.epoch;
             old = undefined;
         }
-        // This game's own fields (the instance shown for the player, the look its validated events gave), never the sender's: a
-        // frame that brought its own "ghost" (an instance id anyone can guess) would have this game move or destroy that instance
-        // (or every instance of an object), and its own "look" would skip mistrimulti_valid_look.
         p.ghost = is_struct(old) ? old[$ "ghost"] : undefined;
         p.look = is_struct(old) ? old[$ "look"] : undefined;
         var remember = !is_struct(old) || old[$ "name"] != p[$ "name"] || old[$ "uid"] != p[$ "uid"];
         r.peers[i] = p;
-        // Delivers this peer's new events, in order, to the registered handlers.
         mistrimulti_events_receive(i, p);
         if (remember) mistrimulti_remember_peer(i);
         if (p[$ "active"] == true && mistrimulti_local_active()) mistrimulti_update_peer(i); else mistrimulti_hide_peer(i);
@@ -411,7 +375,6 @@ function mistrimulti_look_event(player, look, ctx) {
     return true;
 }
 
-// A game that just joined missed earlier appearance events: send ours again (within a second).
 function mistrimulti_look_peer(slot, joined, stream) {
     if (joined) __mistrimulti_runtime().look_signature = "";
 }
@@ -427,7 +390,6 @@ function mistrimulti_update_look() {
 
 function mistrimulti_save_guard(ctx) {
     var r = __mistrimulti_runtime();
-    // A guest never saves (its character lives on the host) and nobody saves into the solo folder: MistriMultiGuestSave.gml.
     if (mistrimulti_guestsave_blocks(ctx)) return false;
     if (r.enabled && r.mode == "host") {
         mistrimulti_drops_before_save();
@@ -442,7 +404,6 @@ function mistrimulti_new_day(ctx) {
     var r = __mistrimulti_runtime();
     if (r.enabled && r.mode == "host") {
         r.snapshot_pending = true;
-        // The host saves at the end of the day: have every guest send its latest state first.
         mistrimulti_progress_flush_request();
     }
 }
@@ -456,7 +417,6 @@ function mistrimulti_room_changed(ctx) {
 function mistrimulti_show_status() {
     var r = __mistrimulti_runtime();
     if (!r.enabled) {
-        // No multiplayer session yet: say what the badge says and why (the same words are in the log).
         var n = __mistrimulti_netstatus();
         mistrimulti_netstatus_refresh();
         var shown = mistrimulti_status_text().text;
@@ -505,9 +465,6 @@ function mistrimulti_debug_inspect() {
         object_kind: string(global.__mistrimulti_peer_object) };
 }
 
-// The game's mod runtime calls a function given to mmapi_register as a one-off installer, not every frame (in the real
-// game mistrimulti_tick never ran that way, on the title screen or in a world). ui.draw_gui does fire every frame, on the
-// title screen and in a world, so it drives the whole mod: menu, startup, character and every sync feature.
 function mistrimulti_installer() {
     var r = __mistrimulti_runtime();
     if (r[$ "installer_seen"] != undefined) return;
@@ -515,9 +472,6 @@ function mistrimulti_installer() {
     try { mmapi_log_info("mistrimulti", "Installer called (the mod runs from the draw hook)."); mmapi_log_flush("mistrimulti"); } catch (e) {}
 }
 
-// The draw hook fires once per drawn frame, and the game draws as fast as it can (300+ FPS seen), while every timing in
-// the mod counts 60 ticks a second. So the tick runs on a 60 Hz clock: at most two catch-up ticks per drawn frame, and
-// a long stall (loading, a slow frame) is skipped instead of replayed.
 #macro MISTRIMULTI_TICK_US 16667
 function mistrimulti_draw_gui(resize) {
     var r = __mistrimulti_runtime();
@@ -569,13 +523,10 @@ function mistrimulti_register() {
     mistrimulti_guestsave_register_hooks();
     mmapi_hotkey_register(mmapi_hotkey_vk_from_name("F8"), mistrimulti_show_status);
     mmapi_hotkey_register(mmapi_hotkey_vk_from_name("F9"), mistrimulti_drops_give_hotkey);
-    // Host: approve / refuse a player identity that needs approval. Guest: accept a changed host identity.
     mmapi_hotkey_register(mmapi_hotkey_vk_from_name("F7"), mistrimulti_trust_hotkey_approve);
     mmapi_hotkey_register_binding(mmapi_hotkey_binding_from_name("SHIFT+F7"), mistrimulti_trust_hotkey_refuse);
-    // Developer command, host only (docs/DEVTOOLS.md): unlock the mines.
     var unlock_binding = mmapi_hotkey_binding_from_name("CONTROL+F6");
     if (unlock_binding != undefined) mmapi_hotkey_register_binding(unlock_binding, mistrimulti_devtools_hotkey_unlock_mines);
-    // Host: who may place, move and pick up furniture and buildings (docs/SYNC-FURNITURE.md).
     var build_binding = mmapi_hotkey_binding_from_name("SHIFT+F6");
     if (build_binding != undefined) mmapi_hotkey_register_binding(build_binding, mistrimulti_build_hotkey);
     mistrimulti_ranch_register_hooks();

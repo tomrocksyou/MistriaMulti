@@ -1,5 +1,4 @@
 #!/bin/sh
-# Usage: play-linux.sh host CODE | play-linux.sh join HOST_IP PLAYER_ID CODE
 set -eu
 project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mode=${1:-host}
@@ -33,12 +32,10 @@ if [ -z "$data" ]; then
     printf '%s\n' 'Set MISTRIMULTI_DATA_DIR to the actual game configuration folder containing saves.' >&2
     exit 2
 fi
-# Reject paths that cannot be encoded by the control-file writer.
 case "$data" in *'"'*|*'\'*) printf '%s\n' 'Unsupported configuration path.' >&2; exit 2;; esac
 mod_data="$data/mod_data/mistrimulti"
 bridge="$mod_data/bridge_$id"
 mkdir -p "$bridge"
-# Only exact, helper-owned transient filenames in the selected bridge.
 rm -f -- "$bridge/stop.flag" "$bridge/status.json" "$bridge/tx.frame"
 for peer in 0 1 2 3 4 5 6 7; do rm -f -- "$bridge/rx_$peer.json"; done
 epoch=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')

@@ -1,10 +1,4 @@
-"""Opt-in Windows integration test against a running host test world.
-
-Enable MMAPI debug before launching the game. Pass the host's room code.
-This temporarily changes one empty farm tile and restores it in finally.
-It never saves the game. No second game installation is required, but this
-does not replace a two-computer playtest.
-"""
+"""Opt-in Windows integration test against a running host test world."""
 import argparse
 import json
 import os
@@ -69,7 +63,6 @@ class Game:
 
 
 class Peer:
-    """A simulated guest game: a real ASM helper plus the event-layer reference model as its game side."""
 
     KINDS = ('look', 'terrain_snapshot', 'terrain_commit', 'profile_start', 'profile_error', 'profile_saved')
 
@@ -81,9 +74,9 @@ class Peer:
         started = time.monotonic()
         self.layer = EventLayer(self.runtime, timer=lambda: int((time.monotonic() - started) * 1e6) + 1)
         self.layer.mistrimulti_events_initialize()
-        self.events = []          # (kind, data) from the host, in delivery order
-        self.blobs = []           # (kind, text, meta)
-        self.replies = {}         # request id -> result
+        self.events = []
+        self.blobs = []
+        self.replies = {}
         for kind in self.KINDS:
             self.layer.mistrimulti_event_register(kind, Struct(on_event=self.on_event))
         self.layer.mistrimulti_event_register('terrain', Struct(on_result=self.on_event_result, on_reply=self.on_reply))
@@ -117,7 +110,6 @@ class Peer:
             return [data for k, data in self.events if k == kind]
 
     def run(self):
-        """What MistriMultiBoot.gml does at 20 Hz: status once a second, rx files, events, tx.frame."""
         last = None
         while not self.done.wait(.05):
             with self.lock:
@@ -155,13 +147,11 @@ class Peer:
             return self.layer.mistrimulti_event_backlog() == 0 and self.layer.mistrimulti_event_blobs_pending() == 0
 
     def emit(self, kind, data, target=-1):
-        """A plain event, waiting until the host has acknowledged it."""
         with self.lock:
             assert self.layer.mistrimulti_event_emit(kind, data, target)
         wait(self.settled)
 
     def request(self, kind, data):
-        """A host-authoritative request; returns the host's result."""
         with self.lock:
             rid = self.layer.mistrimulti_event_request(kind, data)
         assert rid is not None
@@ -174,7 +164,6 @@ class Peer:
         wait(self.settled, 30)
 
     def partial_blob(self, kind, text, target, meta, size=1000):
-        """Every chunk of a blob except the last: an upload interrupted by a disconnect."""
         with self.lock:
             ev = self.runtime.ev
             blob = ev.next_blob
@@ -240,7 +229,6 @@ def main():
         wait(lambda: bool(game.call('inspect')['ghosts']))
         results.append('Room exit cleanup and room re-entry')
         wait(lambda: bool(peer.received('terrain_snapshot')))
-        # Find an empty host soil/dirt tile from the acknowledged baseline.
         candidates = {(t['x'],t['y']) for d in peer.received('terrain_snapshot') for t in d['tiles']}
         for x, y in sorted(candidates, key=lambda p:(p[0]*8-host['x'])**2+(p[1]*8-host['y'])**2):
             tile = game.call('tile', x, y)
@@ -257,13 +245,12 @@ def main():
         assert peer.request('terrain', {'before':soil,'tiles':[wet]}) == {'tiles': [wet]}
         assert game.call('tile', x, y)['tile']==wet
         results.append('Host soil and watering requests answered with the committed tile')
-        # A stale prediction is answered with the host's tile, which the guest then applies.
         assert peer.request('terrain', {'before':dict(wet,g=initial['dirt'],w=False),'tiles':[original]}) == {'tiles': [wet]}
         assert game.call('tile', x, y)['tile']==wet
         peer.emit('terrain_commit', {'tiles':[original]})
         assert game.call('tile', x, y)['tile']==wet
         peer.move(x=-10000,y=-10000)
-        time.sleep(.3)  # the host validates reach against the position in the newest frame
+        time.sleep(.3)
         assert peer.request('terrain', {'before':wet,'tiles':[original]}) == {'tiles': []}
         assert game.call('tile', x, y)['tile']==wet
         results.append('Conflict correction, host-only commit and reach checks')

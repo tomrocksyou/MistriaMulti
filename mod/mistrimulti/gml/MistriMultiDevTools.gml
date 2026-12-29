@@ -1,21 +1,12 @@
-// Developer commands for testing (docs/DEVTOOLS.md). Host only; nothing here is reachable from the network.
-//
-// Unlock the mines: the game's own alias requirement `OpenedMines` (the requirement its automated story test fulfills before
-// the stone refinery quest) is brought about with the game's own fulfill_requirement, step by step: the cutscenes it needs
-// are marked seen (with their object removals), the world facts it needs are written, the quests it needs are finished.
-// Nothing is paid out. The story sync (MistriMultiStory.gml) then carries the new state to every guest, whose games apply
-// it the way they apply any story step.
+// Test commands
 
-#macro MISTRIMULTI_DEV_DEPTH 6      // how deep nested alias requirements are followed
+#macro MISTRIMULTI_DEV_DEPTH 6
 
 function __mistrimulti_dev_say(text) {
     try { mmapi_log_info("mistrimulti", "devtools: " + text); mmapi_log_flush("mistrimulti"); } catch (e) {}
     try { create_notification(ANCHOR.wrap_for_local(text)); } catch (e) {}
 }
 
-// Collects what a requirement (an array indexed by Requirement id, aliases followed) asks for into `plan`:
-// scenes, facts ([name, value] pairs) and quests are things we can bring about; anything else (items, gold, "or" groups,
-// dates ...) is listed in `skipped` and left alone, so the command can never hand out items or gold.
 function __mistrimulti_dev_collect(req, plan, depth) {
     if (!is_array(req) || depth > MISTRIMULTI_DEV_DEPTH) return;
     for (var i = 0; i < Requirement.LEN; i++) {
@@ -44,8 +35,6 @@ function __mistrimulti_dev_collect(req, plan, depth) {
     }
 }
 
-// Why the command cannot run now, or "" when it can. The host check is the one that matters: a guest must never run this,
-// because a guest's story steps are claims that the host would accept.
 function __mistrimulti_dev_refusal() {
     var r = __mistrimulti_runtime();
     if (!r.enabled || r.mode != "host" || r.id != 0) return "Only the host can use this developer command.";
@@ -57,7 +46,6 @@ function __mistrimulti_dev_refusal() {
     return "";
 }
 
-// Returns { ok, changed, open, skipped, text }. `text` is what the player is told.
 function mistrimulti_devtools_unlock_mines() {
     var out = { ok: false, changed: 0, open: false, skipped: [], text: "" };
     try {
@@ -83,7 +71,7 @@ function mistrimulti_devtools_unlock_mines() {
         }
         out.open = requirements_pass(Requirement.OpenedMines);
         out.ok = out.open;
-        if (out.changed > 0 && CURRENT_LOCATION_ID != LocationId.Dungeon) setup_room();   // the game's own refresh of the room
+        if (out.changed > 0 && CURRENT_LOCATION_ID != LocationId.Dungeon) setup_room();
         if (!out.open) out.text = "The mines still report as locked (" + string(array_length(plan.skipped)) + " parts not handled). See the log.";
         else if (out.changed == 0) out.text = "The mines are already unlocked.";
         else out.text = "Mines unlocked (" + string(out.changed) + " story steps). The other players get it within seconds.";
@@ -101,7 +89,6 @@ function mistrimulti_devtools_unlock_mines() {
     return out;
 }
 
-// CONTROL+F6 (registered in MistriMultiBoot.gml).
 function mistrimulti_devtools_hotkey_unlock_mines() {
     mistrimulti_devtools_unlock_mines();
 }

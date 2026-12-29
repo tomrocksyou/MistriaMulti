@@ -1,12 +1,3 @@
-"""Mutation check for the trust code: each mutation breaks one rule and at least one test must notice.
-
-    python3 tests/mutate_trust.py            # all (about 25 minutes: every assembly mutation is rebuilt and tested)
-    python3 tests/mutate_trust.py cookie     # only mutations whose name contains "cookie"
-
-Breaks one rule at a time in helper/include/{auth,core}.inc, linux/launcher.asm and the GML (a bad tag accepted, the cookie
-or password ignored, a ban or a limit skipped, an identity claimed by another install...), builds a throw-away helper, runs
-the tests that should notice, and restores the file. Exit status 1 if a mutation goes unnoticed. Linux only.
-"""
 import os
 import pathlib
 import subprocess
@@ -19,7 +10,6 @@ LAUNCHER = "linux/launcher.asm"
 TRUST, PLAYERSYNC, EVENTS = ("mod/mistrimulti/gml/MistriMultiTrust.gml", "mod/mistrimulti/gml/MistriMultiPlayerSync.gml",
                              "mod/mistrimulti/gml/MistriMultiEvents.gml")
 
-# (name, file, old text (must occur exactly once), new text, kind, tests that must fail)
 MUTATIONS = [
     ("tag never checked", AUTH, "    mov r8d, TAG\n    call ct_equal\nEND_FN", "    mov r8d, TAG\n    call ct_equal\n    mov eax, 1\nEND_FN",
      "helper", ["test_no_handshake", "test_replay_and_tamper", "test_guest_join"]),
@@ -80,7 +70,6 @@ MUTATIONS = [
 
 
 def isolated(command):
-    """The command inside a private network namespace with loopback up (the launcher tests use fixed ports)."""
     code = ("import fcntl,socket,struct,os,sys;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);"
             "fcntl.ioctl(s,0x8914,struct.pack('16sH14s',b'lo',0x41,b'\\0'*14));os.execvp(sys.argv[1],sys.argv[1:])")
     return ["unshare", "-n", sys.executable, "-c", code] + command
@@ -136,7 +125,6 @@ def main():
         print(("caught   " if caught else "SURVIVED ") + name, flush=True)
         if not caught:
             survived.append(name)
-    # leave the build directory with the real programs again (only GML mutations: nothing was rebuilt)
     if built:
         run(["sh", "scripts/build-linux.sh"])
         run(["sh", "scripts/build-helper.sh"])

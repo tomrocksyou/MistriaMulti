@@ -1,4 +1,4 @@
-; SHA-256 in plain assembly
+; sha256
 
 section .data
 align 16

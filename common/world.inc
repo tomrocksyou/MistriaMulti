@@ -1,4 +1,4 @@
-; Host-world transfer
+; world
 
 extern ioctlsocket, connect, send, recv, closesocket, socket, WSAPoll, WSAStartup, shutdown
 extern VirtualAlloc, VirtualFree, MoveFileExW, DeleteFileW, wsprintfW
@@ -72,11 +72,11 @@ FN wf_recv_exact
     mov r12d, edx
     mov r13d, r8d
     xor r14d, r14d
-    mov r15d, r13d          ; what is left of this wait (r13d again after every arrival)
+    mov r15d, r13d
 .loop:
     cmp r14d, r12d
     jae .ok
-    mov rax, [wf_tick]      ; the launcher's heartbeat must go on while a download blocks its loop (docs/SYNC-MENU.md)
+    mov rax, [wf_tick]
     test rax, rax
     jz .wait
     call rax

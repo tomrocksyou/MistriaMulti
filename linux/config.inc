@@ -1,4 +1,4 @@
-; Linux game paths and launcher.cfg
+; config
 
 section .data
 k_mode db 5,'mode='

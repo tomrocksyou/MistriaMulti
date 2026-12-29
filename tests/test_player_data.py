@@ -1,8 +1,4 @@
-"""Opt-in persistence test against a running host test world with MMAPI debug enabled.
-
-Creates temporary player records and restores any temporary character changes.
-Uses real assembly helpers to test inactive joins, transfers and reconnects.
-"""
+"""Opt-in persistence test against a running host test world with MMAPI debug enabled."""
 import argparse
 import copy
 import json
@@ -38,7 +34,6 @@ def main():
     assert control['mode'] == 'host' and not mask(), 'Disconnect other players before testing.'
     world = status['world']
     baseline = status['profile']
-    # The debug agent limits nested output depth. Read the outfit separately.
     baseline['character']['look'] = game.call('character')['look']
     uid = 'local:' + uuid.uuid4().hex
     uid_b = 'local:' + uuid.uuid4().hex
@@ -62,7 +57,6 @@ def main():
             return peer
 
         def chunks(peer, profile, revision, stop_before_last=False):
-            """Uploads a record as one blob, or every chunk but the last (an interrupted upload)."""
             text = json.dumps(profile, separators=(',', ':'), ensure_ascii=False)
             meta = {'uid':profile['uid'], 'world':world, 'peer_epoch':peer.frame['epoch'], 'revision':revision}
             if stop_before_last:
@@ -103,7 +97,6 @@ def main():
             assert player_file.read_bytes() == before
             result.append('Invalid inventory and wrong-world records cannot overwrite saved progress')
 
-            # A reconnect in another slot still receives the same identity's record.
             first.close()
             peers.remove(first)
             wait(lambda: not (mask() & 2), 16)

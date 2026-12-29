@@ -1,12 +1,3 @@
-"""Mutation check for the launcher side of the Update button (common/updatecore.inc and the Linux platform code in linux/menu.inc).
-
-    python3 tests/mutate_updatelauncher.py            # needs nasm + ld and the built helper / fake game in build/
-
-Breaks one rule at a time in the assembly (a version comparison turned round, a message that is not cleaned, a run while hosting,
-a cancel in the middle of an installation, no time limit, a check every start, a check that ignores the opt-out, ...), assembles
-the launcher into a temporary file, runs the Linux launcher tests that should notice (in a private network namespace) and
-restores the sources. Exit status 1 if a mutation goes unnoticed.
-"""
 import fcntl
 import os
 import pathlib
@@ -21,7 +12,7 @@ if os.environ.get("MM_NETNS") != "1":
     os.environ["MM_NETNS"] = "1"
     os.execvp("unshare", ["unshare", "-n", sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
 _s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-fcntl.ioctl(_s, 0x8914, struct.pack("16sH14s", b"lo", 0x41, b"\0" * 14))      # lo up
+fcntl.ioctl(_s, 0x8914, struct.pack("16sH14s", b"lo", 0x41, b"\0" * 14))
 
 C, L = "common/updatecore.inc", "linux/menu.inc"
 RUN = "test_update_run_ok,test_update_needs_momi_and_failures"
@@ -58,7 +49,7 @@ bad = 0
 try:
     for name, which, old, new, tests in MUTATIONS:
         if sys.argv[1:] and not any(a in name for a in sys.argv[1:]):
-            continue                                   # python3 tests/mutate_updatelauncher.py "opt-out" runs the matching ones
+            continue
         path = ROOT / which
         originals.setdefault(path, path.read_text())
         text = originals[path]

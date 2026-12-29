@@ -1,10 +1,5 @@
-// Singleplayer / multiplayer save spaces.
-//
-// Solo saves live in <config>/saves. Multiplayer worlds live in <config>/multiplayer/saves.
-// The game finds saves through one global (CONFIG_DIRECTORY), so switching spaces = pointing it at
-// the other folder and rebuilding Setup's save list. The title screen always starts in the solo space.
-// New Game and Load Game ask "Singleplayer or Multiplayer?" first. Multiplayer then shows "Host a game / Join a game"
-// (MistriMultiMenu.gml), which asks the launcher (started by Steam) to host or join; nothing has to be set up beforehand.
+// Save folders
+
 function __mistrimulti_savespace() {
     if (global[$ "__mistrimulti_savespace"] == undefined) {
         global.__mistrimulti_savespace = {
@@ -23,10 +18,9 @@ function mistrimulti_savespace_armed() {
     return is_struct(cfg) && cfg[$ "enabled"] == true && (cfg[$ "mode"] == "host" || cfg[$ "mode"] == "join");
 }
 
-// "host", "join" or "" from control.json (written by the launcher for this session)
 function mistrimulti_savespace_mode() {
     var kept = __mistrimulti_savespace();
-    if (kept.active && is_string(kept[$ "mode"]) && kept.mode != "") return kept.mode;   // read before the save folder switch
+    if (kept.active && is_string(kept[$ "mode"]) && kept.mode != "") return kept.mode;
     var control = mistrimulti_data_dir() + "/control.json";
     if (!file_exists(control)) return "";
     var cfg = try_read_json_file(control);
@@ -34,8 +28,6 @@ function mistrimulti_savespace_mode() {
     return is_string(cfg[$ "mode"]) ? cfg.mode : "";
 }
 
-// Rebuilds Setup.load_menu_data from the current save manager. Mirrors the list Setup's create
-// builds for the Load menu, because the game built it before this code could redirect the folder.
 function mistrimulti_savespace_rebuild_menu() {
     Setup.load_menu_data = List();
     var saves = Setup.save_manager.get_saves_ordered();
@@ -55,7 +47,6 @@ function mistrimulti_savespace_rebuild_menu() {
                 header.load_bundle = load_bundle;
                 header.path = path;
                 header.farm_name = string(header.farm_name) + (__mistrimulti_savespace().active ? "  [Multi]" : "  [Single]");
-                // A guest sees its own character of the world in the list, not the host's that the downloaded save holds.
                 if (__mistrimulti_savespace().active && mistrimulti_savespace_mode() == "join") mistrimulti_charcache_apply(header, load_bundle[$ "game_ident"]);
                 Setup.load_menu_data.push(header);
             } catch (e) { fail = true; }
@@ -67,7 +58,6 @@ function mistrimulti_savespace_rebuild_menu() {
     }
 }
 
-// Points the game at the multiplayer or the solo save folder and refreshes its save list.
 function mistrimulti_savespace_set(multiplayer) {
     var s = __mistrimulti_savespace();
     if (s.solo_dir == undefined) s.solo_dir = CONFIG_DIRECTORY;
@@ -80,7 +70,6 @@ function mistrimulti_savespace_set(multiplayer) {
     mmapi_log_flush("mistrimulti");
 }
 
-// Switches space; on failure puts the solo folder back so solo saves are never exposed to a session.
 function mistrimulti_savespace_try_set(multiplayer) {
     var s = __mistrimulti_savespace();
     try { mistrimulti_savespace_set(multiplayer); return true; }
@@ -94,8 +83,6 @@ function mistrimulti_savespace_try_set(multiplayer) {
     }
 }
 
-// The game's choice buttons are 97 px wide, too narrow for long labels (keep them under about 18 characters): use the popup's width.
-// labels (optional): the longest of these texts decides how wide the popup gets (a character's row is longer than the game's 180 px).
 function mistrimulti_widen_choices(mcp, labels = undefined) {
     try {
         if (is_array(labels)) {
@@ -115,16 +102,12 @@ function mistrimulti_widen_choices(mcp, labels = undefined) {
     }
 }
 
-// Text arguments are local keys; pass literal text through mistrimulti_menu_t().
 function mistrimulti_savespace_popup(title_key, body_key) {
     var popup = popup_creator(title_key, body_key);
     popup.create_button("misc_local/cancel");
     popup.spawn();
 }
 
-// True while the Singleplayer / Multiplayer question or the Host / Join flow is really on screen. The flag alone is never trusted: a popup
-// the game closes by itself (Escape, a click outside it) never calls a button, so a flag nobody clears would leave New Game dead until
-// the game is restarted. A flag without a live popup or flow is cleared here (and a flow left without anything on screen is reset).
 function mistrimulti_savespace_choosing_live() {
     var s = __mistrimulti_savespace();
     if (!s.choosing) return false;
@@ -139,7 +122,6 @@ function mistrimulti_savespace_choosing_live() {
     return false;
 }
 
-// kind: "new" continues entering a new game, "load" opens the Load menu.
 function mistrimulti_savespace_choose(kind, arg) {
     var s = __mistrimulti_savespace();
     if (mistrimulti_savespace_choosing_live()) return;
@@ -165,7 +147,6 @@ function mistrimulti_savespace_chosen(kind, multiplayer, arg) {
     s.choose_popup = undefined;
     if (multiplayer && !mistrimulti_game_supported()) { mistrimulti_savespace_popup("mistrimulti/offline_title", "mistrimulti/offline_version_body"); return; }
     if (multiplayer) {
-        // Host a game / Join a game; the flow calls mistrimulti_savespace_enter when the player starts playing.
         try { mistrimulti_menu_begin(kind, arg); }
         catch (e) {
             s.choosing = false;
@@ -174,44 +155,35 @@ function mistrimulti_savespace_chosen(kind, multiplayer, arg) {
         }
         return;
     }
-    mistrimulti_menu_leave_multiplayer();   // a session left from backing out after "Start playing" must not go on
+    mistrimulti_menu_leave_multiplayer();
     if (!mistrimulti_savespace_try_set(false)) return;
     if (kind == "new") s.orig_enter_game(arg);
     else s.orig_transition_to(Menu.Load);
 }
 
-// The player chose to start playing (the launcher hosts, or the host's world was downloaded): switch to the multiplayer saves.
 function mistrimulti_savespace_enter(kind, arg) {
     var s = __mistrimulti_savespace();
-    s.new_world = false;                                   // nothing of a New world that was abandoned carries over
+    s.new_world = false;
     global.__mistrimulti_new_world_options = undefined;
-    // The role of THIS session, from control.json: a session that was left without the title screen (Escape on Continue world, Back
-    // out of the Load menu) kept the multiplayer space on and its own role, and the player may now have taken the other one.
     s.mode = "";
-    var mode_before = mistrimulti_savespace_mode();   // kept for the session
+    var mode_before = mistrimulti_savespace_mode();
     if (!mistrimulti_savespace_try_set(true)) {
         mistrimulti_menu_send("stop", undefined);
         mistrimulti_savespace_popup("mistrimulti/offline_title", "mistrimulti/menu_failed_body");
         return;
     }
     s.mode = mode_before;
-    s.entry = kind;   // "new" (New Game > Multiplayer) or "load" (Load Game > Multiplayer): the character logic reads it for the session
+    s.entry = kind;
     if (kind == "new") mistrimulti_savespace_enter_multiplayer(arg);
     else s.orig_transition_to(Menu.Load);
 }
 
-// The newest world in the multiplayer folder (the host's downloaded world for a guest), or undefined.
 function mistrimulti_savespace_newest_world() {
     var paths = Setup.save_manager.get_saves_ordered();
     if (array_length(paths) == 0) return undefined;
     return Setup.save_manager.manifest.get(paths[0]);
 }
 
-// The newest world of this player's own, for Continue world, or undefined. The folder also holds the worlds of friends this player
-// joined (the launcher downloads a host's world there, and the game lists saves by last_played), so the newest save can be a friend's
-// world, whose save holds the friend's character. Those are the game ids the guest side remembered in characters/worlds.json
-// (MistriMultiCharPicker.gml); they are skipped, except a world this install hosted itself: its own world, which a friend who had
-// downloaded it once hosted while this player joined as a guest. A damaged list skips nothing (the newest world, as before).
 function mistrimulti_savespace_host_world() {
     var joined = {};
     try {
@@ -231,9 +203,6 @@ function mistrimulti_savespace_host_world() {
     return undefined;
 }
 
-// The worlds this install hosted have worlds/<its identity>_<game id>/world.json (MistriMultiPlayerSync.gml writes it each time it
-// hosts one). Returns that path up to the game id, or "" when the identity is not known yet. The identity is the one the session
-// will use (MistriMultiIdentity.gml): the launcher's in control.json, else the local one this install kept; nothing is created here.
 function mistrimulti_savespace_hosted_prefix() {
     try {
         var dir = mistrimulti_data_dir();
@@ -248,8 +217,6 @@ function mistrimulti_savespace_hosted_prefix() {
     return "";
 }
 
-// The downloaded world of this join (its game id, told by the launcher), or the newest one when nothing was told. A guest keeps
-// the worlds of every host it has played with, and the newest of those need not be the one just downloaded.
 function mistrimulti_savespace_joined_world() {
     var id = __mistrimulti_savespace()[$ "joined_world"];
     if (is_real(id) && id > 0) {
@@ -262,10 +229,6 @@ function mistrimulti_savespace_joined_world() {
     return mistrimulti_savespace_newest_world();
 }
 
-// A guest plays the host's world only with the host's game version. The save says which version wrote it (info.version: the
-// host's game when it saved, or when it loaded and patched it). The game refuses a save of a newer version with its "Invalid
-// Save" popup, which names no reason, and patches one of an older version in place and plays it, after which the two games
-// differ (items, villagers, what each side accepts in a record). So the guest is told in plain words and the join ends.
 function mistrimulti_savespace_version_ok(info) {
     var v = is_struct(info) ? info[$ "version"] : undefined;
     var mine = mistrimulti_game_version_text();
@@ -280,11 +243,6 @@ function mistrimulti_savespace_version_ok(info) {
     return false;
 }
 
-// Load Game > Multiplayer as a guest. The game's Load menu lists every multiplayer save as its own entry (each journal save has its
-// own file, Interact.gml; Setup.gml lists them all): older downloads of the host's world and other hosts' worlds too. Only the save
-// just downloaded (the newest save of the world the launcher reported, as New Game's join enters it) is the host's world as it is
-// now: another world was left 2 s later with words about a new world, an older copy was played days behind the host. The player is
-// told which save to pick and stays in the Load menu. Nothing reported (an older launcher): any save, as before.
 function mistrimulti_savespace_hosts_save(load_state) {
     var id = __mistrimulti_savespace()[$ "joined_world"];
     if (!is_real(id) || id <= 0) return true;
@@ -299,8 +257,6 @@ function mistrimulti_savespace_hosts_save(load_state) {
     return false;
 }
 
-// New Game -> Multiplayer. A guest enters the host's world (downloaded by the manager or at game start).
-// A host with an earlier multiplayer world of its own chooses between continuing it and starting a new one.
 function mistrimulti_savespace_enter_multiplayer(new_state) {
     var s = __mistrimulti_savespace();
     var world = undefined;
@@ -328,10 +284,10 @@ function mistrimulti_savespace_host_choice(continue_world, new_state) {
     var s = __mistrimulti_savespace();
     var world = mistrimulti_savespace_host_world();
     if (continue_world && world != undefined) s.orig_enter_game(LoadState.Load(world));
-    else mistrimulti_savespace_later(mistrimulti_world_options_ask, new_state);   // after this popup has closed
+    else mistrimulti_savespace_later(mistrimulti_world_options_ask, new_state);
 }
 
-// ---- New world options (MistriMultiHearts.gml stores and applies them) ------------------------------------------
+// New world options
 
 function mistrimulti_world_options_ask(new_state) {
     mistrimulti_world_options_pending(mistrimulti_world_options_default());
@@ -345,10 +301,9 @@ function mistrimulti_world_options_hearts(choice, new_state) {
     var opts = mistrimulti_world_options_pending() ?? mistrimulti_world_options_default();
     opts.hearts = choice;
     mistrimulti_world_options_pending(opts);
-    mistrimulti_savespace_later(mistrimulti_world_options_ask_build, new_state);   // after this popup has closed
+    mistrimulti_savespace_later(mistrimulti_world_options_ask_build, new_state);
 }
 
-// Who may place, move and pick up furniture and buildings (MistriMultiRanch.gml; the host can change it later with SHIFT+F6).
 function mistrimulti_world_options_ask_build(new_state) {
     var mcp = new MultipleChoicePopup("mistrimulti/opt_build_title");
     mcp.option("mistrimulti/opt_build_all", mistrimulti_world_options_build, ["all", new_state]);
@@ -359,19 +314,17 @@ function mistrimulti_world_options_ask_build(new_state) {
 function mistrimulti_world_options_build(choice, new_state) {
     var s = __mistrimulti_savespace();
     var opts = mistrimulti_world_options_pending() ?? mistrimulti_world_options_default();
-    s.new_world = true;   // the host starts a NEW world: MistriMultiMenu.gml saves it early so friends can join it
+    s.new_world = true;
     opts.build = choice;
     mistrimulti_world_options_pending(opts);
     mmapi_log_info("mistrimulti", "New world options: " + json_stringify(opts));
     s.orig_enter_game(new_state);
 }
 
-// Runs fn(arg) a few frames later, once the popup that asked for it has finished closing.
 function mistrimulti_savespace_later(fn, arg) {
     __mistrimulti_savespace().later = { fn: fn, arg: arg, frames: 12 };
 }
 
-// Every mod tick (the title screen too).
 function mistrimulti_savespace_tick() {
     var s = __mistrimulti_savespace();
     if (s.choosing) mistrimulti_savespace_choosing_live();
@@ -386,11 +339,7 @@ function mistrimulti_savespace_tick() {
     catch (e) { mmapi_log_error("mistrimulti", "New world popup failed: " + string(e)); s.orig_enter_game(l.arg); }
 }
 
-// ---- The title screen's own Multiplayer button ---------------------------------------------------------------------
-// The game builds its title buttons in one closure, so the button is added once they have all faded in: a copy of the game's
-// button between Load Game (or New Game) and Settings, with the column spaced a little tighter so seven buttons take the
-// room of six. Pressing it runs New Game's own button (so the game's checks and the new character's defaults stay the game's)
-// and then goes straight to Host a game / Join a game, without the Singleplayer or Multiplayer question.
+// The title screen's own Multiplayer button
 
 #macro MISTRIMULTI_TITLE_GAP 2
 
@@ -399,7 +348,6 @@ function mistrimulti_title_button_key(node) {
     return is_struct(label) && is_string(label[$ "local_key"]) ? label.local_key : "";
 }
 
-// The title's buttons in order, or undefined while the menu is not ready (still fading in, or another screen).
 function mistrimulti_title_buttons(menu) {
     var root = menu[$ "button_root"];
     if (!is_struct(root) || !is_array(root[$ "children"])) return undefined;
@@ -423,7 +371,7 @@ function mistrimulti_title_mp_pressed() {
     s.direct_mp = true;
     try { function_execute_alt(cb.func, cb.arg_array); }
     catch (e) { mmapi_log_error("mistrimulti", "Multiplayer button failed: " + string(e)); }
-    s.direct_mp = false;   // New Game refused (save slots full): it showed its own popup
+    s.direct_mp = false;
 }
 
 function mistrimulti_title_mp_button_tick() {
@@ -464,7 +412,6 @@ function mistrimulti_title_mp_button_tick() {
     mmapi_log_info("mistrimulti", "Title: Multiplayer button added");
 }
 
-// Wrapper installed over TitleMenu.enter_game. New Game asks first; Continue / Load keep the current space.
 function mistrimulti_title_enter_game(load_state) {
     var s = __mistrimulti_savespace();
     try {
@@ -474,8 +421,6 @@ function mistrimulti_title_enter_game(load_state) {
             return;
         }
         if (load_state.type == LoadStateId.New) { mistrimulti_savespace_choose("new", load_state); return; }
-        // Load Game > Multiplayer as a guest: only the save just downloaded from the host, then the version check of New Game's join
-        // (the Load menu stays, so the space does too).
         if (load_state.type == LoadStateId.Load && s.active && mistrimulti_savespace_mode() == "join" && !mistrimulti_savespace_hosts_save(load_state)) return;
         if (load_state.type == LoadStateId.Load && s.active && mistrimulti_savespace_mode() == "join"
             && !mistrimulti_savespace_version_ok(load_state.loader.load_file("info"))) return;
@@ -483,7 +428,6 @@ function mistrimulti_title_enter_game(load_state) {
     s.orig_enter_game(load_state);
 }
 
-// Wrapper installed over TitleMenu.transition_to. Opening the Load menu asks which worlds to list.
 function mistrimulti_title_transition_to(target) {
     var s = __mistrimulti_savespace();
     try {
@@ -492,7 +436,6 @@ function mistrimulti_title_transition_to(target) {
     s.orig_transition_to(target);
 }
 
-// Fires right after the title menu spawns, before its buttons are built.
 function mistrimulti_menu_opened(ctx) {
     if (ctx.kind != Menu.Title) return;
     var s = __mistrimulti_savespace();
@@ -510,7 +453,6 @@ function mistrimulti_menu_opened(ctx) {
     mmapi_log_flush("mistrimulti");
 }
 
-// Every title entry starts in the solo space; a session that just ended is torn down here.
 function mistrimulti_title_entered(ctx) {
     var s = __mistrimulti_savespace();
     s.choosing = false;
@@ -522,10 +464,10 @@ function mistrimulti_title_entered(ctx) {
     var rt = __mistrimulti_runtime();
     rt.enabled = false;
     rt.initialized = false;
-    try { mistrimulti_menu_title_entered(); }      // stops a host / join that is still running, closes menu screens
+    try { mistrimulti_menu_title_entered(); }
     catch (e) { mmapi_log_error("mistrimulti", "Menu reset failed: " + string(e)); }
     if (s.active) { mistrimulti_savespace_try_set(false); return; }
-    try { mistrimulti_savespace_rebuild_menu(); }   // tag the solo list with [Single]
+    try { mistrimulti_savespace_rebuild_menu(); }
     catch (e) { mmapi_log_error("mistrimulti", "Could not label the solo save list: " + string(e)); }
 }
 
@@ -551,6 +493,6 @@ function mistrimulti_local_missing(value, ctx) {
         case "mistrimulti/offline_version_body": return "The game was updated and MistriaMulti has not been updated for it yet.";
         case "mistrimulti/menu_failed_body": return "The multiplayer menu could not start. Singleplayer is not affected. Details are in the MistriaMulti log.";
     }
-    if (is_string(ctx.key) && string_copy(ctx.key, 1, 14) == "mistrimulti/t/") return mistrimulti_menu_text_for_key(ctx.key);   // texts made by MistriMultiMenu.gml
+    if (is_string(ctx.key) && string_copy(ctx.key, 1, 14) == "mistrimulti/t/") return mistrimulti_menu_text_for_key(ctx.key);
     return undefined;
 }

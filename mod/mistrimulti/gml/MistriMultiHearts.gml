@@ -1,18 +1,7 @@
-// World options chosen when the host starts a new world, and the "shared hearts" option.
-//
-// Options live on the host in worlds/<world key>/options.json (written once, when the world is first hosted; a world
-// hosted before options existed gets the defaults) and reach the guests in the host's frame ("o"). Defaults: every player
-// has their own hearts with each villager.
-//
-// Shared hearts: one friendship value per villager for the whole world. The host's own villagers hold it. A guest's gain
-// (talking, gifts: the game's npc.heart_points filter) is not applied locally; it is asked of the host ("heart_add"),
-// which adds it once and sends every villager's points to everybody ("hearts"). Dating, engagement and marriage stay per
-// player (several players may be with the same villager; MistriMultiProgress.gml). Heart events and romance scenes stay private.
-// A value a guest's game writes itself, past the filter (a heart level set by a scene), is seen as a rise above the host's last
-// value and sent as "at least this much": the host raises to it, never lowers.
+// World options
+
 #macro MISTRIMULTI_HEARTS_MAX_ADD 5000
 
-// build: who may place, move and pick up furniture and decorations and place blueprints ("all", or "host" only; docs/SYNC-FURNITURE.md).
 function mistrimulti_world_options_default() {
     return { v: 1, hearts: "own", build: "all" };
 }
@@ -24,7 +13,6 @@ function mistrimulti_world_options_clean(o) {
     return out;
 }
 
-// Host: change one option of the world being played (stored at once; the guests see it in the next frame).
 function mistrimulti_world_options_set(name, value) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host" || r.world_path == "") return false;
@@ -37,8 +25,6 @@ function mistrimulti_world_options_set(name, value) {
     return true;
 }
 
-// Host: the options of the world just loaded. A new world takes the choices made in the New world popups.
-// The choices made in the New world popups (MistriMultiSaveSpace.gml), until the new world is first hosted.
 function mistrimulti_world_options_pending(set = undefined) {
     if (set != undefined) global.__mistrimulti_new_world_options = set;
     return global[$ "__mistrimulti_new_world_options"];
@@ -69,7 +55,7 @@ function mistrimulti_hearts_shared() {
     return mistrimulti_world_options().hearts == "shared";
 }
 
-// ---- events ---------------------------------------------------------------------------------------------------
+// Events
 
 function mistrimulti_hearts_register_events() {
     mistrimulti_event_register("hearts", { on_event: mistrimulti_hearts_event, on_peer: mistrimulti_hearts_peer });
@@ -82,14 +68,13 @@ function __mistrimulti_hearts() {
     return r.hearts;
 }
 
-// npc.heart_points filter (every heart gain of this game's player). A guest in a shared-hearts world asks the host instead.
 function mistrimulti_hearts_filter(value, npc) {
     var r = __mistrimulti_runtime();
     if (!r.enabled || r.mode != "join" || (r.mask & 1) == 0 || !is_real(value) || value <= 0) return undefined;
     try {
         if (!mistrimulti_hearts_shared()) return undefined;
         var amount = min(value, MISTRIMULTI_HEARTS_MAX_ADD);
-        if (mistrimulti_event_request("heart_add", { n: npc.id, a: amount }) == undefined) return undefined; // queue full: keep it local
+        if (mistrimulti_event_request("heart_add", { n: npc.id, a: amount }) == undefined) return undefined;
         return 0;
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_hearts", "mistrimulti", "Shared hearts failed: " + string(e));
@@ -97,7 +82,6 @@ function mistrimulti_hearts_filter(value, npc) {
     }
 }
 
-// Host: a guest gained hearts.
 function mistrimulti_hearts_request(player, data, ctx) {
     var r = __mistrimulti_runtime();
     var peer = r.peers[player];
@@ -109,16 +93,12 @@ function mistrimulti_hearts_request(player, data, ctx) {
     var npc = NPCS[n];
     var old = npc.heart_level();
     if (s != undefined) {
-        // s != s: NaN, which every range check written as "below or above" lets through (mistrimulti_nan, MistriMultiBoot.gml).
         if (!is_real(s) || s != s || s <= 0 || s > 100000000) return { ok: false };
-        // A scene sets a level of the game's heart table (Npc.set_heart_level): nothing above its last level, which also stops
-        // a villager already there, as a gain does. A scene may step more than one level (break_fire_seal: Caldarus 4 -> 6).
         s = min(s, npc_heart_level_to_points(10));
         if (s <= npc.heart_points) return { ok: true };
         npc.heart_points = s;
     } else {
         if (!is_real(a) || a != a || a <= 0 || a > MISTRIMULTI_HEARTS_MAX_ADD) return { ok: false };
-        // As Npc.add_heart_points: the filter runs before the game's own "already at the last level" check, so the guest asks anyway.
         if (old >= 10) return { ok: true };
         npc.heart_points += a;
     }
@@ -128,7 +108,6 @@ function mistrimulti_hearts_request(player, data, ctx) {
     return { ok: true };
 }
 
-// What the game does after a gain (Npc.add_heart_points), for points this game did not add through it.
 function __mistrimulti_hearts_gained(i, npc, old) {
     try {
         if (npc.heart_level() > old) {
@@ -145,14 +124,13 @@ function mistrimulti_hearts_peer(slot, joined, stream) {
     if (joined) __mistrimulti_hearts().dirty = true;
 }
 
-// Guests: the world's hearts.
 function mistrimulti_hearts_event(player, data, ctx) {
     var r = __mistrimulti_runtime();
     if (player != 0 || r.mode != "join" || !is_struct(data) || !mistrimulti_hearts_shared()) return true;
     var p = data[$ "p"];
     if (!is_array(p) || array_length(p) != NpcId.LEN) return true;
     for (var i = 0; i < NpcId.LEN; i++) if (!is_real(p[i]) || p[i] < 0 || p[i] > 100000000) return true;
-    __mistrimulti_hearts_send_raises();     // before the host's values replace them
+    __mistrimulti_hearts_send_raises();
     var h = __mistrimulti_hearts();
     h.base = p;
     h.key = __mistrimulti_hearts_session();
@@ -167,13 +145,11 @@ function mistrimulti_hearts_event(player, data, ctx) {
     return true;
 }
 
-// The world sessions a guest's copy of the host's values belongs to.
 function __mistrimulti_hearts_session() {
     var ev = __mistrimulti_runtime().ev;
     return ev.stream + "|" + ev.host_stream;
 }
 
-// Guest: values above the host's last ones were written by this game itself.
 function __mistrimulti_hearts_send_raises() {
     var h = __mistrimulti_hearts();
     if (h[$ "key"] != __mistrimulti_hearts_session()) return;
@@ -184,8 +160,6 @@ function __mistrimulti_hearts_send_raises() {
     }
 }
 
-// Host, every bridge tick: send the hearts when they changed (the host's own gifts too) or somebody joined.
-// Guests: send what this game wrote itself.
 function mistrimulti_hearts_tick() {
     var r = __mistrimulti_runtime();
     if (r.mask == 0 || !mistrimulti_hearts_shared()) return;

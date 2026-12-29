@@ -1,13 +1,3 @@
-"""Joining mid-day: a friend joins at 3 pm and must see the live world, not the host's morning save.
-
-    python3 tests/test_midday_join.py [test_name ...]
-
-The joiner's copy of the world is the host's last save (docs/PROTOCOL.md, world transfer). Everything the host (or
-another guest) changed since then reaches it through each system's snapshot on join (`on_peer`). Each test here
-starts the guest from the same "save" as the host, keeps it off the network while the host plays alone (the host's
-mask is 0, the case the per-system tests mostly skip), changes something, then lets the guest join and checks it sees
-the change. Table and gaps: docs/SYNC-GUESTSAVE.md, "Joining mid-day".
-"""
 import sys
 
 from event_sim import World
@@ -24,7 +14,7 @@ def join(world, slot):
     world.net.partition(0, slot, False)
 
 
-# ---- ranch: furniture placed and removed, animals (fixed in this change: removals) --------------------------------
+# Ranch
 
 PICK = 1
 
@@ -35,7 +25,6 @@ def ranch_world(seed, guests):
     for game in world.games.values():
         game.feature = tr.Driver(game)
         f = game.node.fake
-        # The morning save holds a chair, a lamp and a second chair the host will pick up during the day.
         for x, y, o in ((40, 10, O_CHAIR), (44, 10, O_LAMP), (48, 10, O_CHAIR)):
             f.grids[FARM].write_node(x, y, o, 0)
         game.node.interp.builtins["ToolType"] = G(Axe=0, PickAxe=PICK, Shovel=2)
@@ -43,7 +32,6 @@ def ranch_world(seed, guests):
 
 
 def host_pick(world, x, y):
-    """The host swings its pickaxe at furniture (tool.targets), then the game removes it."""
     node = world.games[0].node
     fake = node.fake
     grid = fake.grids[FARM]
@@ -60,8 +48,6 @@ def test_ranch_furniture_and_animals():
     world.net.partition(0, 2)
     world.run(3000)
     host = world.games[0].node.fake
-    # The morning, alone: a lamp placed by hand, a chair from the save picked up, a chair picked up and put back on
-    # the same tile, an animal fed and renamed.
     tr.hold(host, ITEM_LAMP, 1)
     assert tr.use_item(world.games[0].node, ITEM_LAMP, 30, 30) is None
     host.grids[FARM].write_node(30, 30, O_LAMP, 0)
@@ -75,7 +61,6 @@ def test_ranch_furniture_and_animals():
     host.find_animal(1001).name = "Moo"
     host.find_animal(2001).has_eaten = True
     world.run(4000)
-    # 3 pm: guest 1 joins.
     join(world, 1)
     world.run(12000)
     g1 = world.games[1].node.fake
@@ -84,7 +69,6 @@ def test_ranch_furniture_and_animals():
     assert tr.object_at(g1, 48, 10) == O_CHAIR, "picked up and put back on the same tile"
     assert tr.object_at(g1, 44, 10) == O_LAMP
     assert g1.find_animal(1001).name == "Moo" and g1.find_animal(1001).heart_points == 250 and g1.find_animal(2001).has_eaten
-    # While guest 1 watches, the host picks up the lamp from the save: guest 1 sees it go; guest 2 joins later.
     host_pick(world, 44, 10)
     world.run(4000)
     assert tr.object_at(g1, 44, 10) is None, "a live pickup of a save-era object"
@@ -98,7 +82,6 @@ def test_ranch_furniture_and_animals():
 
 
 def test_ranch_ledger_removal_reaches_a_later_save():
-    # A lamp placed this session, saved last night, picked up today: the joiner's save still has it.
     world = ranch_world(302, guests=1)
     world.net.partition(0, 1)
     world.run(3000)
@@ -107,7 +90,7 @@ def test_ranch_ledger_removal_reaches_a_later_save():
     tr.use_item(world.games[0].node, ITEM_LAMP, 20, 30)
     host.grids[FARM].write_node(20, 30, O_LAMP, 0)
     world.run(2000)
-    world.games[1].node.fake.grids[FARM].write_node(20, 30, O_LAMP, 0)     # the guest's (later) save holds it
+    world.games[1].node.fake.grids[FARM].write_node(20, 30, O_LAMP, 0)
     host.erase(host.grids[FARM], host.grids[FARM].try_node_index_for_cell(20, 30))
     world.run(4000)
     join(world, 1)
@@ -117,7 +100,7 @@ def test_ranch_ledger_removal_reaches_a_later_save():
     print("PASS: ranch: a placement of this session removed after the save is removed on the joiner too")
 
 
-# ---- mines: the run (fixed: a refused send at the join is sent again) ---------------------------------------------
+# Mines
 
 def test_mines_run_survives_a_full_queue_at_join():
     world = World(303, {i: td.DungeonNode for i in range(2)})
@@ -147,7 +130,7 @@ def test_mines_run_on_join():
     print("PASS: mines: a joiner gets the host's run")
 
 
-# ---- gold, chests and shipping bins, items on the ground ----------------------------------------------------------
+# Gold, chests and shipping bins, items on the
 
 def test_gold():
     world = tw.make_world(305, guests=1, jitter=20)
@@ -191,18 +174,18 @@ def test_items_on_the_ground():
     print("PASS: items on the ground: an item dropped before a guest joined appears for it")
 
 
-# ---- farm: crops, trees, rocks, forage ----------------------------------------------------------------------------
+# Farm
 
 def test_farm():
     world = tf.setup_world(308, guests=1)
     world.net.partition(0, 1)
     world.run(3000)
     e = world.games[0].node.engine
-    assert e.interact(e.at(0, 2, 6)) is True           # harvested
-    e.remove(0, 8, 16)                                  # a stump gone
-    e.remove(0, 16, 2)                                  # a rock gone
-    e.remove(1, 4, 4)                                   # forage in town gone
-    e.put(0, "turnip", 8, 8, stage=0)                   # planted
+    assert e.interact(e.at(0, 2, 6)) is True
+    e.remove(0, 8, 16)
+    e.remove(0, 16, 2)
+    e.remove(1, 4, 4)
+    e.put(0, "turnip", 8, 8, stage=0)
     world.run(3000)
     join(world, 1)
     world.run(15000)
@@ -210,7 +193,7 @@ def test_farm():
     print("PASS: farm: harvests, plantings and removed trees, rocks and forage reach a joiner")
 
 
-# ---- story and world facts ----------------------------------------------------------------------------------------
+# Story and world facts
 
 def test_story():
     world = ts.make_world(309, guests=1)

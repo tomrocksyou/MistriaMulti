@@ -1,14 +1,3 @@
-"""A small interpreter for the GML subset used by MistriaMulti, for developer tests only.
-
-The game is the only real GML runtime, and it cannot run here. This interpreter parses every mod file
-(a syntax check) and executes the engine-independent ones, such as MistriMultiEvents.gml, so that the
-same simulation tests that check the Python reference model also check the GML source itself.
-
-It is deliberately stricter than GameMaker where GameMaker would fail at runtime or behave in a way that
-is easy to get wrong: reading an unset struct field, adding a string to a number, comparing a string with a
-number, out-of-range array reads, using a non-Boolean/non-number as a condition, and assigning to an
-undeclared variable (which GML would silently store on `self`) are all errors.
-"""
 import json
 import math
 import re
@@ -31,7 +20,7 @@ TOKEN = re.compile(r"""
 
 
 class GmlError(Exception):
-    """A GML runtime error (what the engine would report as a crash)."""
+    pass
 
 
 class GmlSyntaxError(Exception):
@@ -39,7 +28,6 @@ class GmlSyntaxError(Exception):
 
 
 class GStruct(dict):
-    """A GML struct. Plain dict storage; `.field` reads are strict, `[$ "k"]` reads are lenient."""
     __hash__ = object.__hash__
 
     def __eq__(self, other):
@@ -50,10 +38,6 @@ class GStruct(dict):
 
 
 class GInstance(GStruct):
-    """A live game instance as the real runtime hands it to a hook (`self` in an object event): its variables read like a
-    struct's, but it is an engine reference, not a struct and not a number (is_struct, is_real and is_numeric are false,
-    typeof is "ptr", which is what MMAPI's own instance check looks for). Seen in 1.0.9: the MMAPI debug agent's encoder, which tries is_real and is_struct, gives
-    "<unserializable>" for an instance's id and object_index."""
     __hash__ = object.__hash__
 
 
@@ -126,7 +110,7 @@ def unescape(text):
     return "".join(out)
 
 
-# ---- parser --------------------------------------------------------------------------------------------
+# Parser
 
 BINARY = {
     "??": 1, "||": 2, "or": 2, "&&": 3, "and": 3, "|": 4, "^": 5, "&": 6, "==": 7, "!=": 7,
@@ -358,7 +342,7 @@ class Parser:
             if self.at(","):
                 self.next()
         self.expect(")")
-        if self.at(":"):  # constructor inheritance
+        if self.at(":"):
             self.next()
             self.name()
             self.call_args()
@@ -512,7 +496,7 @@ def parse(source, filename="<gml>", macros=None):
     return Parser(tokenize(source, macros), filename).program()
 
 
-# ---- evaluation ----------------------------------------------------------------------------------------
+# Evaluation
 
 class Return(Exception):
     def __init__(self, value):
@@ -535,7 +519,7 @@ class Thrown(Exception):
 class Function:
     def __init__(self, name, params, body, interp):
         self.name, self.params, self.body, self.interp = name, params, body, interp
-        self.bound = None       # the struct `self` means inside it, set by method(struct, fn)
+        self.bound = None
 
     def __call__(self, *args):
         return self.interp.invoke(self, list(args))
@@ -545,10 +529,7 @@ class Function:
 
 
 class Int64(int):
-    """A GameMaker int64. The game makes them with int64(...) (CALENDAR.time, days(), mana after a load) and its compiled enum
-    literals are int64 (requirements_pass tells Requirement.X from an array with is_int64). is_real is false for one and typeof
-    says "int64", as in GameMaker. Python arithmetic gives a plain int back (an int64 with a real is a real in tests); a test
-    that needs an int64 result makes it with Int64(...)."""
+    pass
 
 
 def gml_type(value):
@@ -676,7 +657,6 @@ class Interpreter:
             raise GmlError(f"no GML function {name}")
         return self.invoke(fn, list(args))
 
-    # -- calls ------------------------------------------------------------------------------------------
     def invoke(self, fn, args):
         if len(args) > len(fn.params):
             raise GmlError(f"{fn.name}: {len(args)} arguments for {len(fn.params)} parameters")
@@ -701,7 +681,6 @@ class Interpreter:
             return fn(*args)
         raise GmlError(f"line {line}: {gml_type(fn)} is not callable")
 
-    # -- statements -------------------------------------------------------------------------------------
     def exec(self, node, scope):
         self.steps += 1
         kind = node[0]
@@ -829,7 +808,6 @@ class Interpreter:
         if kind == "name":
             name = target[1]
             if name not in scope:
-                # An engine global (a macro such as MAXIMUM_REACHED_DUNGEON_LEVEL) a test provides as a plain value.
                 if name in self.builtins and not callable(self.builtins[name]):
                     self.builtins[name] = value
                     return
@@ -860,7 +838,6 @@ class Interpreter:
         else:
             raise GmlError(f"line {line}: cannot assign to {kind}")
 
-    # -- expressions ------------------------------------------------------------------------------------
     def eval(self, node, scope):
         kind = node[0]
         if kind == "const":
@@ -967,7 +944,6 @@ class Interpreter:
                 return a + b
             return number(a, where) + number(b, where)
         if op in ("<", "<=", ">", ">="):
-            # The game's runtime has no order for strings: 'bad binary op "a" `is_less` "b"' (seen in 1.0.9, 28 Dec).
             if isinstance(a, str) or isinstance(b, str):
                 raise GmlError(f"{where}: bad binary op: ordering {gml_type(a)} and {gml_type(b)}")
             x, y = number(a, where), number(b, where)
@@ -1006,7 +982,6 @@ class Interpreter:
             return x >> y
         raise GmlError(f"{where}: unsupported operator")
 
-    # -- the engine functions the tested files use --------------------------------------------------------
     def standard_builtins(self):
         def array_length(a):
             if not isinstance(a, list):

@@ -1,11 +1,3 @@
-"""Mutation check for MistriMultiWallet.gml and the shipping-bin parts of MistriMultiContainers.gml: each mutation must make
-at least one wallet test fail.
-
-    python3 tests/mutate_wallet.py
-
-Breaks one rule of the GML at a time (forgiving a debt, letting the pool go negative, accepting any amount, paying a bin twice,
-...), runs the tests that should notice, and restores the files. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys

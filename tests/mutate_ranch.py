@@ -1,10 +1,3 @@
-"""Mutation check for MistriMultiRanch.gml: each mutation must make at least one ranch test fail.
-
-    python3 tests/mutate_ranch.py
-
-Breaks one rule of the GML at a time (charging twice, skipping a refund, accepting any number, ...), runs the tests that
-should notice, and restores the file. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys

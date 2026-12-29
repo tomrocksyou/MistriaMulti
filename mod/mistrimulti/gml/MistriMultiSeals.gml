@@ -1,30 +1,13 @@
-// MistriaMulti seal tablets: the offerings to the seal tablets (SEAL_INVENTORIES, world state in the host's save) belong to the
-// host. Protocol, assumptions and the in-game checklist: docs/SYNC-SEALS.md.
-//
-// A guest's Offer button runs obj_seal_tablet.complete_donation, which this file replaces on the tablet instance the moment the
-// player presses on the tablet (input.take_press). The replacement puts the staged items back into the player's inventory and
-// sends one seal_offer request with a key chosen by the guest. The host takes what each slot still needs, once per key (a ledger
-// committed with the host's save), and answers with what it took and the state of every tablet. The guest pays exactly that, by
-// difference with what it already paid for that key, so an answer that comes twice never charges twice and a host that went back
-// to an older save gives back what it no longer has.
-//
-// Finishing a tablet is level-triggered: while a tablet is full and the host's quest is still at the tablet's donation stage, the
-// host grants `done` to one player at a time (the grant ends when that player leaves, restarts or does not finish within five
-// minutes). That player's game runs the game's own ending: the scene and the quest step, or for the priestess's tablet the quest
-// step and her key at the player's feet. The story package (MistriMultiStory.gml) then shares the step with every game, as it does
-// for any story step. The host's own offerings are the game's own; it only stays out of a tablet another player is finishing.
-//
-// Kinds: seal_offer (request), seal_state (host event, to everybody or to one joining guest), seal_resync (guest -> host).
-// A state is one array per seal: [[item id name, count], ...] in slot order.
+// Seal tablets
 
-#macro MISTRIMULTI_SEALS_ITEMS 8          // distinct items in one offer (the tablet's staging inventory has 4 slots)
+#macro MISTRIMULTI_SEALS_ITEMS 8
 #macro MISTRIMULTI_SEALS_COUNT 999
-#macro MISTRIMULTI_SEALS_LEDGER 512       // host: offers remembered (and committed with the save)
-#macro MISTRIMULTI_SEALS_KEEP 64          // guest: paid offers kept to check against a restarted host
-#macro MISTRIMULTI_SEALS_RETRY 200        // feature ticks (20 Hz): ask the host for its tablets again after 10 s
-#macro MISTRIMULTI_SEALS_PUBLISH 10       // feature ticks between two checks of the host's tablets
-#macro MISTRIMULTI_SEALS_GRANT 6000       // feature ticks (5 min) a player has to finish a tablet
-#macro MISTRIMULTI_SEALS_REFIRE 2400      // feature ticks (2 min) before a player's game may start a tablet's ending again
+#macro MISTRIMULTI_SEALS_LEDGER 512
+#macro MISTRIMULTI_SEALS_KEEP 64
+#macro MISTRIMULTI_SEALS_RETRY 200
+#macro MISTRIMULTI_SEALS_PUBLISH 10
+#macro MISTRIMULTI_SEALS_GRANT 6000
+#macro MISTRIMULTI_SEALS_REFIRE 2400
 
 function __mistrimulti_seals() {
     var r = __mistrimulti_runtime();
@@ -45,12 +28,11 @@ function mistrimulti_seals_debug() {
         known: sl.known, sent: sl.sent, stats: sl.stats };
 }
 
-// ---- registration ----------------------------------------------------------------------------------------------------------
+// Registration
 
 function mistrimulti_seals_register_events() {
     mistrimulti_event_register("seal_offer", { on_request: mistrimulti_seals_request, on_result: mistrimulti_seals_result,
         on_reply: mistrimulti_seals_reply });
-    // on_peer runs once per registered function: it lives on this kind only.
     mistrimulti_event_register("seal_state", { on_event: mistrimulti_seals_state_event, on_peer: mistrimulti_seals_peer });
     mistrimulti_event_register("seal_resync", { on_event: mistrimulti_seals_resync_event });
 }
@@ -61,7 +43,7 @@ function mistrimulti_seals_register_hooks() {
     mmapi_on("save.game_loaded", mistrimulti_seals_game_loaded);
 }
 
-// ---- helpers ---------------------------------------------------------------------------------------------------------------
+// Helpers
 
 function __mistrimulti_seals_on(mode) {
     var r = __mistrimulti_runtime();
@@ -85,7 +67,6 @@ function __mistrimulti_seals_is_tablet(subject) {
     return mistrimulti_is_instance_of(subject, obj_seal_tablet);
 }
 
-// What obj_seal_tablet's create event reads for a seal (the same fiddle and registry calls), without needing the instance.
 function __mistrimulti_seals_info(sl, s) {
     var key = string(s);
     var info = sl.info[$ key];
@@ -97,7 +78,6 @@ function __mistrimulti_seals_info(sl, s) {
     return info;
 }
 
-// obj_seal_tablet.my_recipe: item id (as a string) -> count, from the supplied-items requirement of every task of the quest.
 function __mistrimulti_seals_recipe(info) {
     var quest = QUESTS.get(info.quest);
     var recipe = {};
@@ -111,13 +91,11 @@ function __mistrimulti_seals_recipe(info) {
     return recipe;
 }
 
-// obj_seal_tablet.quest_at_donation_stage, in this game's quest log.
 function __mistrimulti_seals_at_stage(info) {
     var quest = QUEST_LOG.active.get(info.quest);
     return quest != undefined && quest.current_stage == info.stage;
 }
 
-// obj_seal_tablet.can_be_completed(): the tablet holds as many items as the recipe asks for.
 function __mistrimulti_seals_complete(s, recipe) {
     var inv = SEAL_INVENTORIES[s];
     var count = 0;
@@ -128,7 +106,6 @@ function __mistrimulti_seals_complete(s, recipe) {
     return count == total;
 }
 
-// Every tablet: one array per seal of [item id name, count] in slot order.
 function __mistrimulti_seals_state() {
     var out = [];
     for (var s = 0; s < array_length(SEAL_INVENTORIES); s++) {
@@ -143,7 +120,6 @@ function __mistrimulti_seals_state() {
     return out;
 }
 
-// A state received from the network: same number of seals as this game, known items, whole counts, at most one entry a slot.
 function __mistrimulti_seals_state_valid(st) {
     if (!is_array(st) || array_length(st) != array_length(SEAL_INVENTORIES)) return false;
     for (var s = 0; s < array_length(st); s++) {
@@ -158,18 +134,13 @@ function __mistrimulti_seals_state_valid(st) {
     return true;
 }
 
-// The player's inventory takes an item back; what does not fit goes to the ground at the player's feet (as the game's own
-// tablet menu does with what it does not use).
 function __mistrimulti_seals_give(item, n) {
     var left = ARI.inventory.add(item, n);
     for (var i = 0; i < left; i++) drop_item(item, obj_ari.x, obj_ari.y);
 }
 
-// ---- the tablet's Offer button ---------------------------------------------------------------------------------------------
+// The tablet's Offer button
 
-// input.take_press: pressing on a tablet replaces its complete_donation (the Offer button and the final tablet's confirmation
-// both call self.complete_donation(menu)) on the host and the guests. A guest that has not received the host's tablets yet is
-// held, so that the menu shows what the host's tablet still needs. Never in single player.
 function mistrimulti_seals_press(ctx) {
     var r = __mistrimulti_runtime();
     if (!r.enabled || (r.mode != "host" && r.mode != "join")) return undefined;
@@ -192,7 +163,6 @@ function mistrimulti_seals_press(ctx) {
     return undefined;
 }
 
-// The tablet's complete_donation(menu), bound to the tablet.
 function mistrimulti_seals_donation(menu) {
     var tablet = self;
     var r = __mistrimulti_runtime();
@@ -208,7 +178,6 @@ function mistrimulti_seals_donation(menu) {
     __mistrimulti_seals_guest_offer(tablet, menu);
 }
 
-// Host: the game's own offering, unless another player is finishing this tablet (the game would start the ending again).
 function __mistrimulti_seals_host_offer(tablet, menu, orig) {
     var sl = __mistrimulti_seals();
     var s = tablet.seal_id;
@@ -230,7 +199,6 @@ function __mistrimulti_seals_host_offer(tablet, menu, orig) {
     }
 }
 
-// Guest: the staged items go back to the player; the host decides what it takes.
 function __mistrimulti_seals_guest_offer(tablet, menu) {
     var sl = __mistrimulti_seals();
     __mistrimulti_seals_follow(sl);
@@ -268,8 +236,6 @@ function __mistrimulti_seals_guest_offer(tablet, menu) {
     __mistrimulti_seals_ask(sl, offer);
 }
 
-// A record still on its way to the host was taken before the offer: stored after the host's edit of the record, it would undo
-// it. The offer waits for it (the tick asks again); no new record is taken meanwhile (mistrimulti_player_items_unsettled).
 function __mistrimulti_seals_ask(sl, offer) {
     var r = __mistrimulti_runtime();
     if (r[$ "player_revision"] != r[$ "player_saved_revision"]) return false;
@@ -280,9 +246,8 @@ function __mistrimulti_seals_ask(sl, offer) {
     return true;
 }
 
-// ---- host: requests --------------------------------------------------------------------------------------------------------
+// Host
 
-// The player finishing a tablet, or -1. A guest's grant ends when it leaves, its session changes, or after five minutes.
 function __mistrimulti_seals_holder(sl, s) {
     var key = string(s);
     var g = sl.grant[$ key];
@@ -300,7 +265,6 @@ function __mistrimulti_seals_holder(sl, s) {
     return g.slot;
 }
 
-// The tablet is full and the host's quest still waits for it: `from` finishes it unless another player already does.
 function __mistrimulti_seals_decide(sl, s, info, recipe, from) {
     if (!__mistrimulti_seals_at_stage(info) || !__mistrimulti_seals_complete(s, recipe)) return false;
     var holder = __mistrimulti_seals_holder(sl, s);
@@ -325,7 +289,6 @@ function __mistrimulti_seals_offer_valid(data) {
     return true;
 }
 
-// seal_offer on the host, once per request id. `a[i]` is how many of the offer's item i the host took for this key.
 function mistrimulti_seals_request(from, data, ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host" || SEAL_INVENTORIES == undefined) return false;
@@ -335,7 +298,7 @@ function mistrimulti_seals_request(from, data, ctx) {
         sl.stats.rejected++;
         return { ok: false, why: "bad", st: __mistrimulti_seals_publish_state(sl) };
     }
-    var uid = mistrimulti_peer_uid(from);       // the identity bound to this install, not just the one its frame names
+    var uid = mistrimulti_peer_uid(from);
     if (!is_string(uid) || uid == "") return { ok: false, why: "bad", st: __mistrimulti_seals_publish_state(sl) };
     var s = data.s;
     var info = __mistrimulti_seals_info(sl, s);
@@ -343,7 +306,6 @@ function mistrimulti_seals_request(from, data, ctx) {
     var key = uid + "|" + data.k;
     var e = sl.led[$ key];
     if (is_struct(e)) {
-        // Asked again (an answer that did not arrive, or a restarted host checking an offer it saved): same answer, no new take.
         sl.stats.replays++;
         if (e.s != s || array_length(e.a) != array_length(data.it)) return { ok: false, why: "bad", st: __mistrimulti_seals_publish_state(sl) };
         return { ok: true, k: data.k, a: e.a, done: __mistrimulti_seals_decide(sl, s, info, recipe, from),
@@ -374,8 +336,6 @@ function mistrimulti_seals_request(from, data, ctx) {
     }
     if (took > 0) {
         __mistrimulti_seals_remember(sl, key, s, a);
-        // The guest's stored record loses the items now, so a guest whose game dies before its next checkpoint reloads a record
-        // that agrees with the tablet (MistriMultiContainers.gml).
         mistrimulti_ct_record_apply(from, flows);
     }
     return { ok: true, k: data.k, a: a, done: done, st: __mistrimulti_seals_publish_state(sl) };
@@ -390,7 +350,6 @@ function __mistrimulti_seals_remember(sl, key, s, a) {
     }
 }
 
-// The state a result carries goes to every guest: it counts as sent.
 function __mistrimulti_seals_publish_state(sl) {
     var st = __mistrimulti_seals_state();
     sl.sent = json_stringify(st);
@@ -408,7 +367,7 @@ function mistrimulti_seals_resync_event(from, data, ctx) {
     array_push(__mistrimulti_seals().snaps, from);
 }
 
-// ---- guests: state and answers ---------------------------------------------------------------------------------------------
+// Guests
 
 function __mistrimulti_seals_host_stream() {
     var peer = __mistrimulti_runtime().peers[0];
@@ -416,8 +375,6 @@ function __mistrimulti_seals_host_stream() {
     return peer.ev.s;
 }
 
-// A guest follows one host session. A new one may have started from an older save: its tablets are awaited again, and every
-// offer this guest paid for is asked again (the new host answers from its ledger, or takes it again, or gives it back).
 function __mistrimulti_seals_follow(sl) {
     var hs = __mistrimulti_seals_host_stream();
     if (hs == "" || hs == sl.hs) return;
@@ -442,7 +399,6 @@ function __mistrimulti_seals_apply(sl, st) {
     return true;
 }
 
-// This game's tablets become the host's (in place: an open tablet menu keeps showing SEAL_INVENTORIES[seal]).
 function __mistrimulti_seals_mirror(sl) {
     if (sl.known == "") return;
     var want = json_parse(sl.known);
@@ -486,7 +442,6 @@ function mistrimulti_seals_reply(from, result, ctx) {
     var offer = sl.offers[at];
     offer.id = undefined;
     if (ctx.lost || ctx.expired || !is_struct(result)) {
-        // Asked again with the same key: a lost answer once the new host's tablets arrived, an expired one at once.
         offer.ask = true;
         return;
     }
@@ -499,8 +454,6 @@ function mistrimulti_seals_reply(from, result, ctx) {
     __mistrimulti_seals_trim(sl);
 }
 
-// The player pays what the host says it took for this offer, minus what was already paid for it; a host that took less (it
-// restarted from an older save and the slot is now full) gives the difference back.
 function __mistrimulti_seals_settle(sl, offer, result) {
     var r = __mistrimulti_runtime();
     var ok = result[$ "ok"] == true && is_array(result[$ "a"]) && array_length(result.a) == array_length(offer.it);
@@ -525,7 +478,6 @@ function __mistrimulti_seals_settle(sl, offer, result) {
         }
         offer.paid[i] = target;
     }
-    // The host already edited this player's stored record; the next checkpoint should say the same at once.
     if (moved) r.player_last_checkpoint = 0;
     if (short) {
         sl.stats.short++;
@@ -537,7 +489,6 @@ function __mistrimulti_seals_settle(sl, offer, result) {
     if (result[$ "done"] == true) __mistrimulti_seals_finish(sl, offer.s);
 }
 
-// The game's own ending of complete_donation, in the game of the player the host chose, once.
 function __mistrimulti_seals_finish(sl, s) {
     var key = string(s);
     var at = sl.fired[$ key];
@@ -555,7 +506,6 @@ function __mistrimulti_seals_finish(sl, s) {
     }
 }
 
-// Paid offers are kept to be checked against a restarted host; the oldest settled ones go first.
 function __mistrimulti_seals_trim(sl) {
     var i = 0;
     while (array_length(sl.offers) > MISTRIMULTI_SEALS_KEEP && i < array_length(sl.offers)) {
@@ -565,7 +515,7 @@ function __mistrimulti_seals_trim(sl) {
     }
 }
 
-// ---- tick ------------------------------------------------------------------------------------------------------------------
+// Tick
 
 function mistrimulti_seals_tick() {
     var r = __mistrimulti_runtime();
@@ -588,11 +538,9 @@ function __mistrimulti_seals_host_tick(sl) {
         array_delete(sl.snaps, 0, 1);
     }
     if (sl.ticks mod MISTRIMULTI_SEALS_PUBLISH != 0) return;
-    // The host's own offerings (the game's) and anything else that changed the tablets.
     var st = __mistrimulti_seals_state();
     var text = json_stringify(st);
     if (text != sl.sent && mistrimulti_event_emit("seal_state", { st: st })) sl.sent = text;
-    // A grant ends with the donation stage.
     var names = struct_get_names(sl.grant);
     for (var i = 0; i < array_length(names); i++) {
         if (!__mistrimulti_seals_at_stage(__mistrimulti_seals_info(sl, sl.grant[$ names[i]].s))) struct_remove(sl.grant, names[i]);
@@ -613,14 +561,12 @@ function __mistrimulti_seals_guest_tick(sl, r) {
     }
 }
 
-// ---- host save: the ledger -------------------------------------------------------------------------------------------------
+// Host save
 
 function __mistrimulti_seals_commit_path(key) {
     return __mistrimulti_runtime().world_path + "/commits/" + key + ".seals.json";
 }
 
-// save.game_saving (host): the ledger of offers is committed next to the save that holds the tablets it filled, so a host that
-// restarts from this save answers an offer asked again the way it answered it then.
 function mistrimulti_seals_game_saving(ctx) {
     var r = __mistrimulti_runtime();
     if (!r.enabled || r.mode != "host" || r.world_path == "") return;
@@ -641,7 +587,6 @@ function mistrimulti_seals_game_saving(ctx) {
     }
 }
 
-// save.game_loaded: remember which save is coming in; the ledger is restored when the host's world session opens.
 function mistrimulti_seals_game_loaded(ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode == "join") return;

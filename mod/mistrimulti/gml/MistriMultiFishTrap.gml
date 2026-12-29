@@ -1,27 +1,4 @@
-// The fish trap: one per world, owned by the host. Design, assumptions and the in-game checklist: docs/SYNC-FISHTRAP.md.
-//
-// The game keeps the trap in two globals that the host's save holds (FISH_TRAP_TIMESTAMP: the time it was baited, or
-// undefined; FISH_TRAP_RARITY: "common", "uncommon" or "rare"). obj_fish_trap reads them every frame, offers
-// "misc_local/add_bait" while the trap is empty and the held item is a bait, and "misc_local/open" a day after baiting; open
-// rolls the yield with irandom and drops it at the player's feet.
-//
-//   host and single player: the game's own interactions run unchanged. The host's tick publishes the trap to the guests
-//                           whenever it changes, and to each guest that appears.
-//   guest:                  both presses are vetoed (input.take_press) and become one `fishtrap_act` request:
-//     bait  { a: "bait", it: item id }  the host baits its trap (time = the host's clock); the guest's bait is taken only on
-//                                       the host's yes, so a refusal costs nothing. The host also takes the bait out of
-//                                       the guest's stored record at that moment (docs/SYNC-CONTAINERS.md, crash safety),
-//                                       and remembers that press so a guest whose answer expired can ask about it.
-//     paid  { a: "paid", w: bait id }   was that bait press the yes the host remembers? Once; a refusal never was.
-//     open  { a: "open", t: time seen } the host checks the trap is ready and holds that bait, rolls the yield once with its own
-//                                       RNG (the game's own rules, __mistrimulti_ft_roll), empties the trap and answers the
-//                                       yield to this player only once (one reply per request id). The yield is added to the
-//                                       guest's stored record too, and kept as a parcel the guest can claim if the answer
-//                                       itself was lost (`expired`).
-//     claim { a: "claim", w: open id }  hands such a parcel over, once.
-// Every result carries the trap's new state; `fishtrap_state` events carry it on every change. Guests write it into their own
-// globals, so their trap looks and behaves like the host's. A host restart rolls the trap and the guests' records back to the
-// host's save together (docs/SYNC-PROGRESS.md), so a request lost with the old host is simply forgotten.
+// Fish trap
 
 #macro MISTRIMULTI_FT_WAIT_TICKS 600
 #macro MISTRIMULTI_FT_ITEMS 16
@@ -32,22 +9,21 @@ function mistrimulti_fishtrap_register_events() {
     mistrimulti_event_register("fishtrap_state", { on_event: mistrimulti_fishtrap_state_event, on_peer: mistrimulti_fishtrap_peer });
 }
 
-// Per world session (the event stream changes when the game enters a world).
 function __mistrimulti_ft() {
     var r = __mistrimulti_runtime();
     var ft = r[$ "fishtrap"];
     if (!is_struct(ft) || ft.stream != r.ev.stream) {
         ft = { stream: r.ev.stream,
-            pub: undefined,             // host: the state last published { t, r }
-            snaps: array_create(8, false), // host: slots waiting for the state
-            parcels: {},                // host: uid -> { w: open request id, y: yield } until claimed or replaced
-            baits: {},                  // host: uid -> { w: bait request id, it } of the last bait taken, until asked or replaced
-            host_stream: "",            // guest: the host session the state below belongs to
-            synced: false,              // guest: the host's state has arrived for this host session
-            busy: "",                   // guest: the request in flight
+            pub: undefined,
+            snaps: array_create(8, false),
+            parcels: {},
+            baits: {},
+            host_stream: "",
+            synced: false,
+            busy: "",
             busy_until: 0,
-            pending: {},                // guest: request id -> { a, it, t }
-            opened: 0, baited: 0 };     // diagnostics
+            pending: {},
+            opened: 0, baited: 0 };
         r.fishtrap = ft;
     }
     return ft;
@@ -71,7 +47,6 @@ function __mistrimulti_ft_is_trap(subject) {
     return mistrimulti_is_instance_of(subject, obj_fish_trap);
 }
 
-// The game's own enum values (item ids in a rolled yield) are int64, which is_real does not accept; a bool is not a number here.
 function __mistrimulti_ft_number(v) {
     return typeof(v) == "number" || typeof(v) == "int64";
 }
@@ -80,19 +55,16 @@ function __mistrimulti_ft_int(v, lo, hi) {
     return __mistrimulti_ft_number(v) && v == floor(v) && v >= lo && v <= hi;
 }
 
-// The game's bait items and the rarity each one sets (obj_fish_trap, misc_local/add_bait).
 function __mistrimulti_ft_bait_rarity(item_id) {
-    if (!__mistrimulti_ft_number(item_id)) return undefined;     // the held item's id may be an int64
+    if (!__mistrimulti_ft_number(item_id)) return undefined;
     if (item_id == ItemId.FishBaitCommon) return "common";
     if (item_id == ItemId.FishBaitUncommon) return "uncommon";
     if (item_id == ItemId.FishBaitRare) return "rare";
     return undefined;
 }
 
-// ---- the state -----------------------------------------------------------------------------------------------------------
+// The state
 
-// { t: baited at (or -1), r: rarity (or "") } from this game's globals.
-// CALENDAR.time is an int64, so a trap baited in this session holds one: is_real would read it as empty.
 function __mistrimulti_ft_state() {
     var t = FISH_TRAP_TIMESTAMP;
     var rar = FISH_TRAP_RARITY;
@@ -106,7 +78,6 @@ function __mistrimulti_ft_valid_state(s) {
     return s.t >= 0 && s.t == floor(s.t) && (s.r == "common" || s.r == "uncommon" || s.r == "rare");
 }
 
-// Guest: the host's state becomes this game's trap.
 function __mistrimulti_ft_apply(ft, s) {
     if (!__mistrimulti_ft_valid_state(s)) return false;
     if (s.t == -1) {
@@ -120,8 +91,6 @@ function __mistrimulti_ft_apply(ft, s) {
     return true;
 }
 
-// Guest: the host's state belongs to one host session. The first message of a new one throws away what was believed about
-// the old one (its requests come back as `lost`).
 function __mistrimulti_ft_session(ft) {
     var host = __mistrimulti_runtime().peers[0];
     var stream = is_struct(host) && is_struct(host[$ "ev"]) && is_string(host.ev[$ "s"]) ? host.ev.s : "";
@@ -130,15 +99,13 @@ function __mistrimulti_ft_session(ft) {
     ft.synced = false;
 }
 
-// ---- host: the yield ------------------------------------------------------------------------------------------------------
+// Host
 
 function __mistrimulti_ft_pick(list) {
     var n = array_length(list);
     return n == 0 ? undefined : list[irandom(n - 1)];
 }
 
-// The game's open interaction (obj_fish_trap, misc_local/open) without dropping anything: the same lists and the same rolls,
-// returning the item ids. undefined when the game's data offers no fish for this rarity (the game itself would fail there).
 function __mistrimulti_ft_roll(rarity) {
     var item_count = 1;
     var roll = irandom(10);
@@ -200,7 +167,6 @@ function __mistrimulti_ft_roll(rarity) {
         }
         if (bonus != undefined) array_push(out, bonus);
     }
-    // [[item id, count], ...] in the order rolled.
     var groups = [];
     for (var g = 0; g < array_length(out); g++) {
         var found = false;
@@ -226,8 +192,6 @@ function __mistrimulti_ft_valid_yield(y) {
     return true;
 }
 
-// Host: a guest's stored player record follows what its game is about to receive or give up (sign +1 or -1), so a guest whose
-// game restarts before its next checkpoint gets the same inventory back (MistriMultiContainers.gml).
 function __mistrimulti_ft_record(player, groups, sign) {
     try {
         var flows = [];
@@ -240,16 +204,15 @@ function __mistrimulti_ft_record(player, groups, sign) {
     }
 }
 
-// ---- host: requests -------------------------------------------------------------------------------------------------------
+// Host
 
-// Host only, once per request id (the event layer). The result describes the trap after the request.
 function mistrimulti_fishtrap_request(from, data, ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host" || !is_struct(data) || !is_string(data[$ "a"])) return { ok: false, why: "bad" };
-    if (ARI == undefined) return false; // the host's world is not loaded yet: retried later
+    if (ARI == undefined) return false;
     var ft = __mistrimulti_ft();
     var peer = r.peers[from];
-    var uid = mistrimulti_peer_uid(from);       // the identity bound to this install, not just the one its frame names
+    var uid = mistrimulti_peer_uid(from);
     if (from == r.id || !is_struct(peer) || peer[$ "active"] != true || !is_string(uid)) {
         return { ok: false, why: "away", s: __mistrimulti_ft_state() };
     }
@@ -296,9 +259,8 @@ function mistrimulti_fishtrap_request(from, data, ctx) {
     return { ok: false, why: "bad" };
 }
 
-// ---- guest: the presses ---------------------------------------------------------------------------------------------------
+// Guest
 
-// input.take_press: a guest's bait or open press on the trap is dropped (false) and asked of the host instead.
 function mistrimulti_fishtrap_take_press(ctx) {
     if (!__mistrimulti_ft_on("join")) return undefined;
     try {
@@ -308,7 +270,7 @@ function mistrimulti_fishtrap_take_press(ctx) {
         var ft = __mistrimulti_ft();
         __mistrimulti_ft_session(ft);
         var r = __mistrimulti_runtime();
-        if (ft.busy != "" && r.ticks < ft.busy_until) return false; // the press repeats while held: one request
+        if (ft.busy != "" && r.ticks < ft.busy_until) return false;
         if (!ft.synced) {
             __mistrimulti_ft_say("Waiting for the host.");
             return false;
@@ -337,11 +299,8 @@ function mistrimulti_fishtrap_take_press(ctx) {
     return false;
 }
 
-// ---- guest: answers -------------------------------------------------------------------------------------------------------
+// Guest
 
-// Every other guest, every result: the trap as the host has it now. The requester's own answer may be one the host gives again
-// after an outage, with the trap as it was then; the requester has the host's later states (events in the same stream, or the
-// snapshot when it came back), so its own answer's state is not applied.
 function mistrimulti_fishtrap_result(from, result, ctx) {
     if (__mistrimulti_runtime().mode != "join") return true;
     try {
@@ -362,7 +321,6 @@ function __mistrimulti_ft_give(y) {
     } catch (e) { }
 }
 
-// The requester only, once per request id.
 function mistrimulti_fishtrap_reply(from, result, ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode != "join") return true;
@@ -373,10 +331,7 @@ function mistrimulti_fishtrap_reply(from, result, ctx) {
         if (ft.busy == ctx.id) ft.busy = "";
         if (!is_struct(p)) return true;
         if (!is_struct(result)) {
-            // lost: the host restarted. Its world and this player's record go back to its save together; nothing to settle.
             if (ctx[$ "expired"] != true) return true;
-            // expired: handled, but the answer is gone, and it may have been a refusal (the trap baited first). A bait is paid
-            // only if the host says it took that one; an open's yield is claimed from the host's parcel.
             var ask = undefined;
             if (p.a == "bait") ask = { a: "paid", w: ctx.id };
             else if (p.a == "open") ask = { a: "claim", w: ctx.id };
@@ -396,7 +351,6 @@ function mistrimulti_fishtrap_reply(from, result, ctx) {
             return true;
         }
         if (p.a == "bait" || p.a == "paid") {
-            // The bait leaves the inventory only now, on the host's yes.
             var have = ARI.inventory.item_id_quantity(p.it);
             if (have >= 1) ARI.inventory.remove(p.it, 1);
             else __mistrimulti_ft_warn("The bait was no longer in the inventory when the host baited the trap.");
@@ -406,7 +360,7 @@ function mistrimulti_fishtrap_reply(from, result, ctx) {
         } else if (__mistrimulti_ft_valid_yield(result[$ "y"])) {
             __mistrimulti_ft_give(result.y);
         }
-        r.player_last_checkpoint = 0; // the host's record already says so; the next checkpoint should too
+        r.player_last_checkpoint = 0;
     } catch (e) {
         __mistrimulti_ft_warn("A fish trap answer could not be settled: " + string(e));
     }
@@ -425,16 +379,13 @@ function mistrimulti_fishtrap_state_event(from, data, ctx) {
     return true;
 }
 
-// Host: a game that appears (joins, rejoins, restarts) is sent the trap.
 function mistrimulti_fishtrap_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     if (r.mode == "host" && slot > 0 && slot < 8) __mistrimulti_ft().snaps[slot] = joined;
 }
 
-// ---- tick, diagnostics -----------------------------------------------------------------------------------------------------
+// Tick, diagnostics
 
-// Bridge tick (20 Hz) while a world is loaded. Host: publish the trap when it changed (the game's own bait and open included)
-// and to games that appeared. Guest: let a press be retried when the host has not answered for 10 s (a late answer still counts).
 function mistrimulti_fishtrap_tick() {
     var r = __mistrimulti_runtime();
     if (!r.enabled || ARI == undefined) return;

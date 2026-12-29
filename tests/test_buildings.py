@@ -1,14 +1,3 @@
-"""The insides of player buildings (greenhouse, barn) are shared: farm nodes, soil and water, on the event layer.
-
-    python3 tests/test_buildings.py
-
-MistriMultiBuildings.gml, MistriMultiFarm.gml and MistriMultiTerrain.gml run unmodified in tests/gml_subset.py over the
-simulated helpers and lossy network of tests/event_sim.py. The engine stand-in is the one of tests/test_farm_sync.py
-with two dynamic grids added (a greenhouse and a barn), DYNAMIC_GRIDS, get_buildings(), and the soil and water
-arrays of the terrain feature. Each game numbers its dynamic grids on its own: guest 1 uses other `dyn_index`
-values than the host and guest 2, so every test also proves that the buildings are identified by their place.
-docs/SYNC-BUILDINGS.md lists what only the real game can confirm.
-"""
 import random
 
 from event_sim import GmlNode, World
@@ -16,10 +5,9 @@ import gml_subset as gml
 import test_farm_sync as tf
 from test_farm_sync import CAT, OBJ_ID, OBJECTS, PROTOS, S, vec
 
-GH, BARN = 3, 4                                  # the LocationIds of the two interiors
+GH, BARN = 3, 4
 NAMES = ["farm", "town", "dungeon", "greenhouse", "barn"]
 SIDE = {GH: 12, BARN: 10}
-# dyn_index of the greenhouse and the barn in each game: guest 1 disagrees with the host.
 DYN = {0: (0, 1), 1: (4, 2), 2: (0, 1), 3: (0, 1)}
 DIRT, SOIL = 1, 2
 
@@ -34,25 +22,23 @@ def add_object(name, **fields):
 
 add_object("greenhouse_b", player_building_kind=1, location_id=GH)
 add_object("barn_b", player_building_kind=0, location_id=BARN)
-GH_AT, BARN_AT = (4, 2), (8, 2)                  # where the buildings stand on the farm
+GH_AT, BARN_AT = (4, 2), (8, 2)
 GH_REF, BARN_REF = "b4_2", "b8_2"
 
 
 class Void(tf.Grid):
-    """The mines (LocationId 2): never loaded in these tests, so nothing grows or spawns there."""
 
     def write_raw(self, *args):
         return None
 
 
 class BldEngine(tf.Engine):
-    """The farm stand-in plus the insides of two buildings."""
 
     def __init__(self, slot):
         super().__init__(slot)
         farm, town = self.grids
         self.grids = [farm, town, Void(self, 2, 4), tf.Grid(self, GH, SIDE[GH]), tf.Grid(self, BARN, SIDE[BARN])]
-        self.templates = [tf.Grid(self, GH, SIDE[GH]), tf.Grid(self, BARN, SIDE[BARN])]   # GRIDS has an unused grid per interior
+        self.templates = [tf.Grid(self, GH, SIDE[GH]), tf.Grid(self, BARN, SIDE[BARN])]
         self.dyn = DYN[slot]
         self.dynamic = [None] * 8
         for g in self.grids + self.templates:
@@ -68,7 +54,6 @@ class BldEngine(tf.Engine):
         return write_ground
 
     def build(self, which):
-        """The game writes a building on the farm: the node, and its inside under the game's next number."""
         loc, at, name = (GH, GH_AT, "greenhouse_b") if which == "gh" else (BARN, BARN_AT, "barn_b")
         dyn = self.dyn[0 if which == "gh" else 1]
         self.grids[loc].struct["dyn_index"] = dyn
@@ -113,7 +98,6 @@ class BldNode(GmlNode):
 
 
 class BldDriver:
-    """What MistriMultiBoot.gml does each bridge tick for these features, and the room key it puts in the frame."""
 
     def __init__(self, game):
         self.game, self.node = game, game.node
@@ -137,7 +121,6 @@ def populate(e, buildings=("gh", "barn")):
     tf.populate(e)
     for which in buildings:
         e.build(which)
-    # The greenhouse: a soil bed with crops, a sprinkler and a fence. The barn: a fence.
     e.ground(GH, 2, 2, 10, 10, "Soil")
     e.put(GH, "turnip", 2, 2, stage=4, day_count=4)
     e.put(GH, "turnip", 4, 2, stage=2, day_count=2)
@@ -145,11 +128,10 @@ def populate(e, buildings=("gh", "barn")):
     e.put(GH, "sprinkler", 0, 0, cardinal_index=0)
     e.put(GH, "fence", 0, 11, cardinal_index=0)
     e.put(BARN, "fence", 2, 2, cardinal_index=0)
-    e.put(BARN, "chest", 4, 4, cardinal_index=0)       # not ours: must survive untouched
+    e.put(BARN, "chest", 4, 4, cardinal_index=0)
 
 
 def view(game):
-    """Every synchronised node of every grid in this game: (location, x, y) -> (object, GML signature)."""
     return tf.view(game)
 
 
@@ -182,7 +164,6 @@ def tile(game, loc, x, y):
 
 
 def water_with_can(game, loc, x, y):
-    """What the watering can does in the game: the tool.targets hook sees the cell, then the water lands."""
     e = game.node.engine
     item = S(item_id=0, prototype=S(tool_type=tf.TOOL["WateringCan"]))
     targets = [vec(x, y)]
@@ -192,7 +173,7 @@ def water_with_can(game, loc, x, y):
     g["node_terrain_is_watered"][y * g["dims"].x + x] = True
 
 
-# ---- scenarios --------------------------------------------------------------------------------------------------------
+# Scenarios
 
 def test_identity():
     world = setup_world(61)
@@ -208,11 +189,9 @@ def test_identity():
         assert node.call("mistrimulti_room_of_grid", gh) == "greenhouse:b4_2"
         assert node.call("mistrimulti_room_of_grid", node.engine.grids[0].struct) == "farm:undefined"
         assert list(node.call("mistrimulti_building_refs")) == [GH_REF, BARN_REF]
-        # Anything that is not a LocationId or the name of a building of this farm is refused.
         for bad in (None, -1, 99, 2.5, "b1_1", "", "greenhouse", "b4_2" + "x" * 20, ["b4_2"], {}, True):
             assert node.call("mistrimulti_grid_by_ref", bad) is None, bad
         assert node.call("mistrimulti_grid_by_ref", GH) is not gh, "a LocationId must not name the inside of a building"
-        # A grid that is not a building's inside has no name.
         stray = S(location_id=GH, dyn_index=7, dims=vec(2, 2))
         assert node.call("mistrimulti_grid_ref", stray) is None
         assert node.call("mistrimulti_room_part", stray) == "7"
@@ -223,7 +202,6 @@ def test_identity():
 def test_join_and_changes():
     world = setup_world(62, loss=0.05, dup=0.03, jitter=40)
     host, g1, g2 = (world.games[i].node for i in range(3))
-    # The guests loaded an older save: stale and missing crops, an extra fence, a changed sprinkler.
     for guest in (g1, g2):
         guest.engine.at(GH, 2, 2)["stage"] = 1
         guest.engine.remove(GH, 6, 2)
@@ -239,7 +217,6 @@ def test_join_and_changes():
     assert locs[0] == locs[1] == locs[2] == [0, 1, GH_REF, BARN_REF], locs
     digests = [[loc["digest"] for loc in game.node.call("mistrimulti_farm_debug")["locs"]] for game in world.games.values()]
     assert digests[0] == digests[1] == digests[2], digests
-    # The host's own play inside, with the game's own code (nothing special hooks it): harvest, plant, a day of growth.
     host.engine.enter(GH)
     e = host.engine
     assert e.interact(e.at(GH, 2, 2)) is True and e.inventory == {"turnip": 1}
@@ -267,7 +244,6 @@ def test_guest_actions_inside():
     for i in (1, 2, 3):
         world.games[i].node.engine.enter(GH)
         tf.place(world.games[i], 3, 3)
-    # Two guests press harvest on the same ripe turnip: one yield, to one of them (guest 1's grid has another number).
     for guest in (g1, g2):
         assert guest.engine.interact(guest.engine.at(GH, 2, 2)) is True
         assert guest.engine.inventory == {} and guest.engine.at(GH, 2, 2) is not None
@@ -276,19 +252,17 @@ def test_guest_actions_inside():
     assert host.engine.at(GH, 2, 2) is None and g3.engine.at(GH, 2, 2) is None
     assert host.engine.inventory == {} and g3.engine.inventory == {}
     assert_same(world, "harvest inside")
-    # A regrowing crop stays and starts over.
     tf.place(world.games[3], 7, 3)
     assert g3.engine.interact(g3.engine.at(GH, 6, 2)) is True
     world.run(4000)
     assert g3.engine.inventory == {"strawberry": 2}
     assert host.engine.at(GH, 6, 2)["stage"] == 3 and g1.engine.at(GH, 6, 2)["stage"] == 3
     assert_same(world, "regrowing crop")
-    # Edits: guest 1 plants on the soil, charges the sprinkler, puts up a fence; the planting on bare floor is undone.
     tf.place(world.games[1], 9, 5)
     g1.engine.put(GH, "turnip", 8, 4, stage=0)
     g1.engine.at(GH, 0, 0)["essence_supply"] = 4
     g1.engine.put(GH, "fence", 10, 4, cardinal_index=0)
-    g1.engine.put(GH, "turnip", 10, 10, stage=0)           # the floor there is not soil on the host
+    g1.engine.put(GH, "turnip", 10, 10, stage=0)
     host.engine.ground(GH, 10, 10, 12, 12, "RiverBank")
     world.run(5000)
     for game in (host, g2, g3):
@@ -297,19 +271,15 @@ def test_guest_actions_inside():
         assert game.engine.at(GH, 10, 10) is None, game.slot
     assert g1.engine.at(GH, 10, 10) is None and g1.engine.inventory.get("seed_turnip", 0) == 1, g1.engine.inventory
     assert_same(world, "edits inside")
-    # A guest who is not in that building is refused, even if it names it: the room key has to match. (A pick-up or a cut is
-    # reported after it happened, so the host also takes one from a guest that stood there within reach in the last half
-    # minute; here that is longer ago.)
     world.games[2].node.engine.enter(0)
     world.run(500)
-    host.rt["farm"]["tick"] += 700                         # half a minute of the host's farm ticks later
+    host.rt["farm"]["tick"] += 700
     before = host.engine.at(GH, 4, 2)["stage"]
     for ref in (GH_REF, BARN_REF):
         g2.call("mistrimulti_event_request", "farm_act", {"a": "harvest", "l": ref, "x": 4, "y": 2})
         g2.call("mistrimulti_event_request", "farm_act", {"a": "edit", "l": ref, "e": [["c", 0, 11], ["r", 0, 11]]})
     world.run(4000)
     assert host.engine.at(GH, 4, 2)["stage"] == before and host.engine.at(GH, 0, 11) is not None
-    # The host stands in the barn: a guest in the greenhouse cannot act on the barn's fence either.
     g1.call("mistrimulti_event_request", "farm_act", {"a": "edit", "l": BARN_REF, "e": [["r", 2, 2]]})
     world.run(3000)
     assert host.engine.at(BARN, 2, 2) is not None
@@ -322,7 +292,6 @@ def test_guest_actions_inside():
 def test_guest_tools_inside():
     world = setup_world(64, loss=0.05, dup=0.04, jitter=40)
     host, g1, g2 = (world.games[i].node for i in range(3))
-    # A dig site and a rock inside the greenhouse (only the farm has them in the real game; the code path is the same).
     for game in world.games.values():
         game.node.engine.put(GH, "stone", 8, 8, hitpoints=4)
     world.run(5000)
@@ -347,20 +316,15 @@ def test_enter_and_unknown_building():
     world = setup_world(65, loss=0.03, dup=0.02, jitter=30)
     host, g1, g2 = (world.games[i].node for i in range(3))
     world.run(5000)
-    # A guest whose copy drifted while it was outside is repaired as soon as it walks into the greenhouse
-    # (the minute timer is far away): walking in asks the host for the digests.
     g2.engine.at(GH, 4, 2)["stage"] = 4
     g2.engine.put(GH, "fence", 6, 11, cardinal_index=0)
     host.engine.at(GH, 2, 2)["stage"] = 3
-    # Drifted like the guest's own new day leaves it: seen silently (a crop that grows mid-day is a growth spell, reported).
     g2.rt["farm"]["locs"][GH_REF].update(cursor=0, silent=True, seeded=False)
     g2.rt["farm"]["hello"] = False
     world.run(3000)
     g2.engine.enter(GH)
     world.run(3000)
     assert_same(world, "entering")
-    # The host finishes a new building the guests do not have yet: their digests mention a place they cannot find, which
-    # they ignore, and once the building exists in the guest too, the inside converges.
     for game in world.games.values():
         if game.slot != 2:
             continue
@@ -382,7 +346,6 @@ def test_terrain_inside():
     world = setup_world(66, loss=0.05, dup=0.03, jitter=40)
     host, g1, g2 = (world.games[i].node for i in range(3))
     world.run(5000)
-    # The host's greenhouse was watered before the guests joined... (the snapshot of the greenhouse covers it)
     for game in world.games.values():
         assert tile(game, GH, 4, 4) == (SOIL, False)
     host.engine.grids[GH].struct["node_terrain_is_watered"][4 * SIDE[GH] + 4] = True
@@ -390,19 +353,16 @@ def test_terrain_inside():
     world.run(3000)
     assert tile(g1, GH, 4, 4) == (SOIL, True) and tile(g2, GH, 4, 4) == (SOIL, True)
     assert tile(g1, 0, 4, 4)[1] is False, "the farm's tile at the same place was changed"
-    # The host's own watering is noticed by the tool hook and committed.
     host.engine.enter(GH)
     water_with_can(world.games[0], GH, 6, 6)
     world.run(3000)
     assert tile(g1, GH, 6, 6) == (SOIL, True) and tile(g2, GH, 6, 6) == (SOIL, True)
-    # A guest waters the greenhouse with its own can: a request the host validates; the room key must match.
     g1.engine.enter(GH)
     tf.place(world.games[1], 8, 6)
     water_with_can(world.games[1], GH, 8, 6)
     world.run(3000)
     assert tile(world.games[0], GH, 8, 6) == (SOIL, True) and tile(world.games[2], GH, 8, 6) == (SOIL, True)
     assert tile(world.games[0], 0, 8, 6)[1] is False
-    # Out of the building: a guest outside cannot water it, and a forged place changes nothing.
     g2.engine.enter(0)
     tf.place(world.games[2], 8, 8)
     before = tile(world.games[0], GH, 2, 6)
@@ -414,14 +374,12 @@ def test_terrain_inside():
         g1.call("mistrimulti_event_request", "terrain", {"tiles": [wet], "before": dry, "l": bad})
     world.run(3000)
     assert tile(world.games[0], GH, 2, 6) == before == (SOIL, False)
-    # The same soil request on the farm (where guest 2 stands) with a place that is not the farm's.
     farm_wet, farm_dry = {"x": 2, "y": 6, "g": SOIL, "w": True}, {"x": 2, "y": 6, "g": SOIL, "w": False}
     assert tile(world.games[0], 0, 2, 6) == (SOIL, False)
     for bad in (GH, 3.5, True, "farm", 7):
         g2.call("mistrimulti_event_request", "terrain", {"tiles": [farm_wet], "before": farm_dry, "l": bad})
     world.run(3000)
     assert tile(world.games[0], 0, 2, 6) == (SOIL, False) and tile(world.games[2], 0, 2, 6) == (SOIL, False)
-    # A new day dried the greenhouse on the host; the guest that was away still has the water. Walking in refreshes it.
     host.engine.grids[GH].struct["node_terrain_is_watered"][4 * SIDE[GH] + 4] = False
     g2.engine.enter(0)
     world.run(2000)
@@ -429,7 +387,6 @@ def test_terrain_inside():
     g2.engine.enter(GH)
     world.run(4000)
     assert tile(world.games[2], GH, 4, 4) == (SOIL, False), "no snapshot of the greenhouse when walking in"
-    # A guest that re-enters its world gets the greenhouse's soil and water with the farm's.
     g1.engine.grids[GH].struct["node_terrain_is_watered"][6 * SIDE[GH] + 6] = False
     g1.call("mistrimulti_events_reset")
     world.run(8000)
@@ -440,16 +397,12 @@ def test_terrain_inside():
 
 
 def test_greenhouse_sent_again_from_the_start():
-    # A greenhouse's soil and water asked for again while a send of it is under way (a guest joining or re-entering its world
-    # while another one's snapshot is still going out, or walking in again) starts over: merged into the running send, the
-    # tiles already behind it never reached the game that asked.
     world = setup_world(68, loss=0.02, jitter=20)
     host, g1, g2 = (world.games[i].node for i in range(3))
     world.run(5000)
     for slot in (-1, 1):
         for game in (g1, g2):
-            game.engine.grids[GH].struct["node_terrain_is_watered"][4 * SIDE[GH] + 4] = True     # stale: the host's is dry
-        # A send of the greenhouse is under way, already past (4, 4) (tile 14 of 36), and is asked for again.
+            game.engine.grids[GH].struct["node_terrain_is_watered"][4 * SIDE[GH] + 4] = True
         host.rt["terrain_jobs"] = gml.GArray([gml.GStruct(ref=GH_REF, slot=slot, cursor=20)])
         host.call("mistrimulti_terrain_job", host.rt, GH_REF, slot)
         world.run(3000)
@@ -461,13 +414,10 @@ def test_greenhouse_sent_again_from_the_start():
 
 
 def test_rain_spell_inside():
-    # Summon Rain in the greenhouse (Weather.gml is_rain_spell_target): the caster's game waters every dry soil tile of the
-    # greenhouse at once (water_all(GRID)). A guest's rain waters the host's and the other guest's greenhouse; a rain outside
-    # a shared grid (the town) asks for nothing.
     world = setup_world(68, loss=0.05, dup=0.03, jitter=40)
     host, g1, g2 = (world.games[i].node for i in range(3))
 
-    def can_water_node(grid, ni):          # Water.gml, for ground: dry soil (no rugs in these grids)
+    def can_water_node(grid, ni):
         return grid["node_terrain_ground_kind"][ni] == SOIL and not grid["node_terrain_is_watered"][ni]
 
     for game in world.games.values():
@@ -487,7 +437,7 @@ def test_rain_spell_inside():
     g1.engine.enter(1)
     cast(world.games[1], 1)
     world.run(3000)
-    g1.weather["under_spell"] = False                   # Weather.on_room_start
+    g1.weather["under_spell"] = False
     assert all(tile(world.games[i], GH, 4, 4) == (SOIL, False) for i in range(3))
     g1.engine.enter(GH)
     tf.place(world.games[1], 6, 6)
@@ -522,7 +472,6 @@ def test_hostile_input():
         host.call("mistrimulti_event_emit", "farm_digest", {"l": bad, "n": 3, "o": 0, "d": [1, 2, 3]}, 2)
         host.call("mistrimulti_event_emit", "terrain_commit", {"tiles": [{"x": 4, "y": 4, "g": SOIL, "w": True}], "l": bad}, 2)
         host.call("mistrimulti_event_emit", "terrain_snapshot", {"tiles": [{"x": 4, "y": 4, "g": SOIL, "w": True}], "l": bad}, 2)
-    # Valid places with hostile contents.
     for ref in (GH_REF, BARN_REF):
         host.call("mistrimulti_event_emit", "farm_delta", {"l": ref, "n": [["oak", 99, 99, 4, 0, 5, 0, 1, 5], ["house", 2, 2, 0], ["turnip", 3, 3, 0, 0, 0, 0, -1]], "g": [[-1, 0], [1e9, 2]]}, 2)
         host.call("mistrimulti_event_emit", "farm_chunk", {"l": ref, "c": 9999, "n": [], "e": 1}, 2)

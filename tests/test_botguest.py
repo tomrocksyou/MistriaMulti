@@ -1,13 +1,6 @@
 """Offline test of the bot guests (tools/botguest/botguest.py) against a real host helper on loopback.
 
     python tests/test_botguest.py [--helper dist/windows/mistrimulti-helper.exe] [--bots 3]
-
-The host is the real assembly helper in `host` mode on 127.0.0.1 with a Python game on top (the event-layer reference model,
-driven like MistriMultiBoot.gml), answering the bots' requests the way the mod's handlers do (wallet_tx, renown_tx, chest_open,
-sleep) and serving the world download (TCP, mmauth.WorldHost) on a free port. The bots run through the real command line in a
-subprocess. Checked: every bot is admitted (host mask), its frames are valid for the mod's read_peers and it moves, every
-request kind is answered, the world arrives, and each bot leaves cleanly (inactive frame, helper gone, bridge removed, slot
-expired on the host).
 """
 import argparse
 import collections
@@ -28,8 +21,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 
-from event_model import EventLayer, Runtime, Struct  # noqa: E402
-import mmauth  # noqa: E402
+from event_model import EventLayer, Runtime, Struct
+import mmauth
 
 ON_WINDOWS = os.name == "nt"
 ROOM = "a1b2c3d4"
@@ -59,7 +52,7 @@ def pid_alive(pid):
         code = ctypes.c_ulong()
         k.GetExitCodeProcess(handle, ctypes.byref(code))
         k.CloseHandle(handle)
-        return code.value == 259     # STILL_ACTIVE
+        return code.value == 259
     try:
         os.kill(pid, 0)
         return True
@@ -68,7 +61,6 @@ def pid_alive(pid):
 
 
 class HostGame(threading.Thread):
-    """The host's game: the reference event layer plus request handlers shaped like the mod's."""
 
     def __init__(self, bridge):
         super().__init__(daemon=True)
@@ -81,8 +73,8 @@ class HostGame(threading.Thread):
         t0 = time.monotonic()
         self.layer = EventLayer(self.runtime, lambda: int((time.monotonic() - t0) * 1e6) + 1)
         self.layer.mistrimulti_events_initialize()
-        self.requests = collections.defaultdict(collections.Counter)   # slot -> kind -> count
-        self.frames = collections.defaultdict(list)                       # slot -> frames seen (deduplicated)
+        self.requests = collections.defaultdict(collections.Counter)
+        self.frames = collections.defaultdict(list)
         self.invalid = collections.Counter()
         self.joined, self.left = set(), set()
         self.ever_mask = 0
@@ -98,7 +90,6 @@ class HostGame(threading.Thread):
                       "z": 0, "c": 3, "ba": 0, "att": -1, "ma": -1, "name": "TestHost"}
         self.heartbeat, self.heartbeat_at = None, 0.0
 
-    # Handlers (MistriMultiWallet/Renown/Containers/Clock.gml return the same shapes).
     def wallet(self, sender, data, ctx):
         self.requests[sender]["wallet_tx"] += 1
         return {"ok": data == {"d": 0}, "g": 1234, "s": 0}
@@ -122,13 +113,11 @@ class HostGame(threading.Thread):
     def on_peer(self, slot, joined, stream):
         (self.joined if joined else self.left).add(slot)
         if joined:
-            # What the mod sends a guest that just arrived: the clock, the vote and a chest slice (targeted).
             self.layer.mistrimulti_event_emit("clock", {"d": 5, "t": 30000, "r": 1, "m": 1200}, slot)
             self.layer.mistrimulti_event_emit("sleep_vote", {"d": 5, "n": 0, "m": 2, "a": 4}, slot)
             self.layer.mistrimulti_event_emit("chest_snap", {"k": "chest:1", "n": 30, "s": [], "v": 1, "e": True}, slot)
 
     def valid_for_mod(self, p):
-        """mistrimulti_read_peers' checks for an active frame."""
         if p.get("active") is not True:
             return True
         return isinstance(p.get("room"), str) and isinstance(p.get("x"), (int, float)) and isinstance(p.get("y"), (int, float)) \
@@ -169,7 +158,7 @@ class HostGame(threading.Thread):
                                 self.invalid[i] += 1
                     p = parsed[i][1]
                     if p.get("v") != 2 or p.get("id") != i or not self.valid_for_mod(p):
-                        continue       # the mod skips such a frame entirely, events included
+                        continue
                     r.peers[i] = p
                     self.layer.mistrimulti_events_receive(i, p)
                 self.layer.mistrimulti_events_tick()
@@ -185,7 +174,6 @@ class HostGame(threading.Thread):
 
 
 class WorldServer(threading.Thread):
-    """The host launcher's world server (TCP), keyed by the host helper's world_<slot>.key files."""
 
     def __init__(self, bridge):
         super().__init__(daemon=True)
@@ -269,7 +257,7 @@ def main():
         reader = threading.Thread(target=lambda: [lines.append(line.rstrip()) or print("  bot|", line.rstrip(), flush=True)
                                                   for line in bots.stdout], daemon=True)
         reader.start()
-        want = sum(1 << s for s in range(8 - args.bots, 8))     # slots 7, 6, ... are tried first
+        want = sum(1 << s for s in range(8 - args.bots, 8))
         wait(lambda: game.runtime.mask & want == want, 30, f"the host sees {args.bots} bots")
         results.append(f"host helper admitted {args.bots} bots (mask {game.runtime.mask:08b})")
         slots = [s for s in range(1, 8) if want & (1 << s)]
@@ -301,7 +289,6 @@ def main():
         summaries = [line for line in lines if "unanswered" in line]
         assert len(summaries) == args.bots and all("unanswered 0" in line for line in summaries), summaries
         results.append("every bot logged its replies (wallet, renown, chest, sleep) with none unanswered and no errors")
-        # Leaving: the last frame each bot sent was inactive and without a world; helpers gone; bridges removed.
         for s in slots:
             last = game.frames[s][-1]
             assert last["active"] is False and last["world"] == "", last
@@ -315,7 +302,7 @@ def main():
                        "the host saw every slot leave")
     finally:
         if bots is not None and bots.poll() is None:
-            bots.kill()          # a failed run: the job object ends its helpers; remove what it could not clean up
+            bots.kill()
             time.sleep(1)
             for path in re.findall(r"bridge (\S+), uid", "\n".join(lines)):
                 shutil.rmtree(path, ignore_errors=True)

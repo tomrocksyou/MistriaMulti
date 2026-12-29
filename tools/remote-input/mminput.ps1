@@ -1,8 +1,3 @@
-# Testing only: performs input and screenshots in the signed-in desktop session, for driving a second test computer
-# over SSH (an SSH session cannot see or touch the desktop). Run through a scheduled task that runs "only when the user is
-# logged on" (scripts/remote-input.py sets it up). Reads commands, one per line, from cmd.txt next to this file:
-#   click X Y | rclick X Y | move X Y | key NAME [HOLD_MS] | down NAME | up NAME | type TEXT | wait MS | shot FILE | focus TITLE
-# X Y are pixels of the game window's client area (the shot's pixels). Writes done.txt (or error.txt) when finished.
 $ErrorActionPreference = 'Stop'
 $dir = $PSScriptRoot
 Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms @'

@@ -1,6 +1,4 @@
 #!/bin/sh
-# Runs the GML feature suites (no game, no build needed) in a private network namespace: sh scripts/run-features.sh
-# The real-game-scripts part of test_engine_audit.py is skipped (MISTRIA_GML is cleared); test_menu.py runs its GML parts only.
 set -u
 cd "$(dirname "$0")/.."
 if [ -z "${MISTRIMULTI_NETNS:-}" ]; then
@@ -21,7 +19,6 @@ for t in versions containers ranch progress farm_sync wallet dungeon story build
     [ "$r" = FAIL ] && tail -15 "$out"
 done
 rm -f "$out"
-# Optional: GAME_SCRIPTS=<folder with the game's gml> also checks every function, enum and field the mod uses against it.
 if [ -n "${GAME_SCRIPTS:-}" ]; then
     if python3 scripts/audit-gml-ids.py --game "$GAME_SCRIPTS"; then echo "PASS  engine identifiers"; else echo "FAIL  engine identifiers"; rc=1; fi
 fi

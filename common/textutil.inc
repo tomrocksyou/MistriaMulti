@@ -1,4 +1,4 @@
-; Text and number helpers
+; textutil
 
 FN find_bytes
     mov rsi, rcx

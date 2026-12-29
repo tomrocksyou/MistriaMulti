@@ -1,3 +1,5 @@
+// Other players
+
 global.__mistrimulti_peer_object = object_create("obj_mistrimulti_peer", undefined, {
     sprite_index: undefined,
     create: function() {
@@ -11,8 +13,6 @@ global.__mistrimulti_peer_object = object_create("obj_mistrimulti_peer", undefin
         self.par_offset = fiddle_deserialize_vec2(fiddle_get("player").par.offset);
         self.default_par_offset = fiddle_deserialize_vec2(fiddle_get("player").par.offset);
         self.shadow = self.create_renderable(spr_npc_shadow);
-        // The mount of a rider, in the layers obj_ari draws it in (mistrimulti_peer_mount). Their frame is the rider's game's, so
-        // they do not run on by themselves.
         self.mount_main = self.create_renderable();
         self.mount_cosmetics = self.create_renderable();
         self.mount_top = self.create_renderable();
@@ -41,7 +41,6 @@ global.__mistrimulti_peer_object = object_create("obj_mistrimulti_peer", undefin
             self.y = lerp(self.y, self.target_y, 0.35);
         }
         self.depth = get_instance_depth(self.y);
-        // Its game stopped the animation (a menu, a window without focus, a tool charge): one frame, not a walk on the spot.
         if (self.remote_frozen) self.par.animate(0); else self.par.animate();
         self.shadow.x = self.x;
         self.shadow.y = self.y;
@@ -51,7 +50,6 @@ global.__mistrimulti_peer_object = object_create("obj_mistrimulti_peer", undefin
     },
     draw: function(draw_x, draw_y, frame_alpha) {
         try {
-        // frame_alpha controls interpolation; par.alpha is the other game's (1 unless it blinks or hides its player).
         if (global[$ "__mistrimulti_debug_on"] == true) {
             self.draw_count++;
             self.opacity_min = min(self.opacity_min, self.par.alpha);
@@ -89,7 +87,6 @@ function mistrimulti_update_peer(id) {
     if (p.room != mistrimulti_room_key()) { mistrimulti_hide_peer(id); return; }
     var ghost = p[$ "ghost"];
     if (ghost == undefined || !instance_exists(ghost)) {
-        // Dynamically registered objects are not compile-time asset identifiers.
         var kind = global.__mistrimulti_peer_object;
         if (kind == undefined) kind = try_string_to_asset("obj_mistrimulti_peer");
         if (kind == undefined) {
@@ -106,13 +103,9 @@ function mistrimulti_update_peer(id) {
     ghost.target_y = p.y;
     ghost.z = is_real(p[$ "z"]) ? clamp(p.z, -256, 256) : 0;
     if (ghost.par.cardinal != p.c) ghost.par.set_cardinal(p.c);
-    // A base animation that is really a modifier (or the reverse) would land on the other slot and be set again, from frame
-    // 0, on every update: only a genuine base animation goes to the base slot and only a genuine modifier to the modifier slot.
     var modifiers = PLAYER_ANIMATION_DATABASE.modifiers;
     if (ghost.par.base_animation() != p.ba && modifiers[p.ba] == undefined) ghost.par.set_animation(p.ba);
     var modifier = is_real(p[$ "ma"]) && p.ma >= 0 && p.ma < AnimationName.LEN && modifiers[p.ma] != undefined ? p.ma : -1;
-    // mn counts the sender's swings: two identical swings in a row send the same ma in every frame this game reads (the pause
-    // between them is shorter than a frame), so a new count restarts the swing.
     var swing = is_real(p[$ "mn"]) ? p.mn : 0;
     if (ghost.remote_modifier != modifier || (modifier != -1 && ghost[$ "remote_swing"] != swing)) {
         ghost.par.unset_all_modifiers();
@@ -121,13 +114,11 @@ function mistrimulti_update_peer(id) {
     }
     ghost.remote_swing = swing;
     ghost.remote_frozen = p[$ "fz"] == 1;
-    // Its game keeps the last frame (the cast rod, fainting): here too, instead of casting or fainting over and over.
     var hold = p[$ "bh"] == 1;
     if ((ghost[$ "remote_hold"] ?? false) != hold) {
         if (hold) ghost.par.set_base_hold_on_last_frame(); else ghost.par.set_base_loop();
         ghost.remote_hold = hold;
     }
-    // As visible as its own game draws it: blinking after a hit, gone in the teleport and at its end of day.
     var alpha = is_real(p[$ "al"]) ? clamp(p.al, 0, 1) : 1;
     ghost.par.alpha = alpha;
     ghost.shadow.alpha = alpha;
@@ -141,8 +132,6 @@ function mistrimulti_update_peer(id) {
     } else { ghost.par.remove_attachment(); }
 }
 
-// What the other player holds in its hands (an item over its head, the seed bag, bait), drawn in the HeldItem slot as its own game
-// does. Only one of the game's sprites ("spr_..."), with numbers a sprite could have.
 function mistrimulti_peer_held(ghost, hs) {
     var key = is_array(hs) ? json_stringify(hs) : "";
     if ((ghost[$ "remote_held"] ?? "") == key) return;
@@ -156,10 +145,6 @@ function mistrimulti_peer_held(ghost, hs) {
     if (sprite != undefined) ghost.par.set_held_sprite(sprite, hs[1], hs[2], hs[3], hs[4], hs[5] == 1);
 }
 
-// The mount the other player rides, drawn as its own game draws it (obj_ari mount_per_frame): the main sprite and the cosmetics
-// behind the rider, the top sprite and its cosmetics in front, the main and top sprites coloured by the variant's LUT; the rider
-// raised onto its back and the mount's shadow. mt: [base, base cosmetic, top, top cosmetic, LUT, LUT column, frame, shadow,
-// rider x, rider y], sprites by name ("" for none). Anything else: no mount.
 function mistrimulti_peer_mount(ghost, mt) {
     var ok = is_array(mt) && array_length(mt) == 10;
     for (var i = 0; ok && i < 10; i++) {
@@ -199,12 +184,10 @@ function mistrimulti_peer_mount(ghost, mt) {
     ghost.shadow.animation = shadow ?? spr_npc_shadow;
     ghost.par_offset.x = ghost.default_par_offset.x + mt[8];
     ghost.par_offset.y = ghost.default_par_offset.y + mt[9];
-    // A mount that just appeared starts where its rider is, not where the layers were last drawn.
     mistrimulti_peer_mount_place(ghost, !ghost.remote_mounted);
     ghost.remote_mounted = true;
 }
 
-// The mount's layers follow the ghost (which moves smoothly every step) as obj_ari's follow the player.
 function mistrimulti_peer_mount_place(ghost, teleport) {
     var layers = [ghost.mount_main, ghost.mount_cosmetics, ghost.mount_top, ghost.mount_top_cosmetics];
     for (var i = 0; i < 4; i++) {
@@ -216,11 +199,6 @@ function mistrimulti_peer_mount_place(ghost, teleport) {
     }
 }
 
-// A tool name another player sent. Up to 1.0.8 the game keeps a table of tools (`player_attachments`); 1.0.9 removed it and
-// looks a tool up natively when it draws (`tool_get`), skipping names it does not know. So: the table when it exists, else
-// any short name.
-// The tool the local player holds, as sent to the others: up to 1.0.8 `par.attachment` is `{ name, sprites }`, from 1.0.9 it is
-// the name itself. -1 for none.
 function mistrimulti_attachment_name(attachment) {
     if (is_string(attachment)) return attachment;
     if (is_struct(attachment) && is_string(attachment[$ "name"])) return attachment.name;
@@ -235,7 +213,6 @@ function mistrimulti_attachment_known(attachment) {
 }
 
 function mistrimulti_apply_peer_look(ghost, look) {
-    // Clear previous cosmetic slots, including accessories absent from the new outfit.
     for (var i = 0; i < array_length(ghost.applied_look.assets); i++) {
         ghost.par.remove_asset(ghost.applied_look.assets[i].name);
     }

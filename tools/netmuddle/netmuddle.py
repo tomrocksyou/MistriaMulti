@@ -1,28 +1,6 @@
 """Testing only: a UDP proxy that makes a bad connection between a guest and a host.
 
-Put it in front of the host and let the guest join the proxy's address instead of the host's:
-
     python tools/netmuddle/netmuddle.py --listen 127.0.0.2:7777 --to 192.168.68.114:7777 --loss 0.1 --delay 120 --jitter 60
-
-On the guest's computer, 127.0.0.2 is a loopback address the guest can type in "Type an address" (the port is always 7777,
-and the guest's own helper does not take 127.0.0.2:7777). Each guest address gets its own socket toward the host, so several
-guests can share one proxy.
-
-Conditions (each direction separately with --up-* / --down-*; up = guest to host):
-  --loss P        drop each datagram with probability P
-  --dup P         send a second copy with probability P
-  --delay MS      fixed one-way delay
-  --jitter MS     extra random delay 0..MS (this also reorders datagrams)
-  --kbps N        bandwidth cap; datagrams over the cap queue up, and the queue is cut at --queue-ms
-  --outage S:L    no traffic at all from second S for L seconds (repeatable), e.g. --outage 30:12
-  --flap S:L      every S seconds, drop everything for L seconds
-
-The world download is TCP (port 7775 on the same address): it is passed through unchanged (--tcp, repeatable; --tcp 0 for
-none), so a guest can join through the proxy at all. Only the game traffic (UDP) is made bad.
-
-Live changes: while running, the proxy re-reads --control FILE (JSON, the same names with _ for -, e.g.
-{"loss": 0.3, "delay": 400, "down_loss": 0.5, "blackout": true}) whenever it changes; "blackout" cuts everything until set false.
-Every --report seconds it prints one line of counts. Ctrl+C stops it.
 """
 import argparse
 import heapq
@@ -54,7 +32,7 @@ class Direction:
         self.loss = self.dup = 0.0
         self.delay = self.jitter = 0.0
         self.kbps = 0.0
-        self.free_at = 0.0          # when the bandwidth cap lets the next byte out
+        self.free_at = 0.0
         self.counts = {"in": 0, "out": 0, "lost": 0, "dup": 0, "cut": 0, "bytes": 0}
 
     def describe(self):
@@ -70,8 +48,8 @@ class Muddle:
         self.target = addr(args.to)
         self.front = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.front.bind(addr(args.listen))
-        self.backs = {}             # guest address -> socket toward the host
-        self.guest_of = {}          # that socket -> guest address
+        self.backs = {}
+        self.guest_of = {}
         self.queue = []
         self.seq = 0
         self.up, self.down = Direction("up"), Direction("down")
@@ -165,7 +143,7 @@ class Muddle:
                 try:
                     data, source = sock.recvfrom(65536)
                 except OSError:
-                    continue        # Windows reports an ICMP "port unreachable" from an earlier send as a recv error
+                    continue
                 if sock is self.front:
                     self.push(self.up, self.back_for(source), data, self.target, now)
                 else:
@@ -202,7 +180,6 @@ def tcp_pipe(src, dst):
 
 
 def tcp_forward(listen_ip, host_ip, port, ready=None):
-    """Pass TCP connections on listen_ip:port to host_ip:port unchanged (the world download), in background threads."""
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.bind((listen_ip, port))
     server.listen(8)

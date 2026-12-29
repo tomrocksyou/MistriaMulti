@@ -1,14 +1,3 @@
-"""The other players' markers on the Journal map, kept live while the map is open (MistriMultiMapLive.gml).
-
-    python3 tests/test_maplive.py [test_name ...]
-
-MistriMultiMapLive.gml runs unmodified in tests/gml_subset.py. Only the engine is stubbed: `Map` models MapMenu.gml (the tabs, the
-hubs of each page, find_hub_for with the game's own rules, select_location rebuilding every icon and hub node), ANCHOR's list of
-open menus and the sprite nodes the markers are made of. The test drives mistrimulti_map_tick the way the mod tick does (60 times
-a second) and counts how often the map is rebuilt and the peers are looked at, so that "live" and "cheap" are both checked.
-This checks the logic and the wiring; whether the real game draws the markers, and the hook order, is for the in-game
-checklist (docs/SYNC-MAPLIVE.md).
-"""
 import sys
 import types
 from pathlib import Path
@@ -31,15 +20,14 @@ def hub(kind, x, y, ax, ay, locations=()):
 
 def make_hubs():
     return GArray([
-        GArray([hub(POSITION, 100, 100, 10, 10), hub(POSITION, 400, 100, 50, 10)]),         # the farm page: two places
-        GArray([hub(LOCATIONS, 0, 0, 20, 20, [TOWN]), hub(POSITION, 0, 0, 70, 70)]),        # town: one hub for the whole town
+        GArray([hub(POSITION, 100, 100, 10, 10), hub(POSITION, 400, 100, 50, 10)]),
+        GArray([hub(LOCATIONS, 0, 0, 20, 20, [TOWN]), hub(POSITION, 0, 0, 70, 70)]),
         GArray([hub(LOCATIONS, 0, 0, 30, 30, [BEACH])]),
-        None,                                                                                # the dungeon has no page
+        None,
     ])
 
 
 class Sprite:
-    """ANCHOR.sprite(parent): chainable setters that record what the marker looks like."""
 
     def __init__(self, parent):
         self.s = S(sprite=None, x=0, y=0, alpha=1)
@@ -57,7 +45,6 @@ class Sprite:
 
 
 class Map:
-    """MapMenu.gml's menu: select_location rebuilds everything and puts the game's own icon on the first hub."""
 
     def __init__(self, world, start=FARM):
         self.world = world
@@ -75,7 +62,6 @@ class Map:
         self.menu["selected_location_id"] = loc
         for h in self.world.hubs[loc]:
             h["node"] = S(children=GArray())
-        # the game's own icon (Ari) on the first hub
         Sprite(self.world.hubs[loc][0]["node"]).s["set_sprite"](NPC_ICON)
 
     def find_hub_for(self, hubs, lp, queue, shown):
@@ -125,7 +111,6 @@ class MapNode(GmlNode):
     def setup(self):
         self.rt.update(enabled=True, mask=0b111)
 
-    # -- helpers --
     def open_map(self, start=FARM):
         m = Map(self.world, start)
         self.maps.append(m)
@@ -151,7 +136,6 @@ class MapNode(GmlNode):
             self.call("mistrimulti_map_tick")
 
     def markers(self, loc=None):
-        """{hub (asset_x, asset_y): [marker x offsets]} of the player icons on the shown page."""
         out = {}
         for h in self.world.hubs[loc if loc is not None else self.maps[-1].menu["selected_location_id"]]:
             xs = [c["x"] for c in h["node"]["children"] if c["sprite"] == PLAYER_ICON]
@@ -170,23 +154,20 @@ def new_node():
 FIELD, HOUSE = (10, 10), (50, 10)
 
 
-# ---- scenarios --------------------------------------------------------------------------------------------------
+# Scenarios
 
 def test_markers_on_open():
     n = new_node()
-    n.peer(1, x=110, y=90)                          # next to the first hub
-    n.peer(2, x=390, y=100, alpha=1)                # next to the second
+    n.peer(1, x=110, y=90)
+    n.peer(2, x=390, y=100, alpha=1)
     m = n.open_map()
     assert n.markers() == {FIELD: [-5], HOUSE: [-5]}, n.markers()
     icon = [c for c in n.world.hubs[FARM][0]["node"]["children"] if c["sprite"] == PLAYER_ICON][0]
     assert icon["alpha"] == 0.8 and icon["y"] == -16
-    # the game's own icon is still there (the wrapper runs the original first)
     assert any(c["sprite"] == NPC_ICON for c in n.world.hubs[FARM][0]["node"]["children"])
-    # two players on one hub sit side by side
     n.peer(2, x=120, y=100)
     m.menu["select_location"](FARM)
     assert n.markers() == {FIELD: [-5, 6]}, n.markers()
-    # not in the session mask, inactive, ourselves: no marker
     n.rt["mask"] = 0b011
     n.peer(0, x=100, y=100)
     m.menu["select_location"](FARM)
@@ -203,28 +184,23 @@ def test_live_update():
     n.peer(1, x=100, y=100)
     m = n.open_map()
     assert n.markers() == {FIELD: [-5]}
-    # Walking inside one hub: the picture is the same, so the map is not rebuilt.
     base = m.rebuilds
     for i in range(10):
         n.peer(1, x=100 + 12 * i, y=100)
         n.ticks(30)
     assert m.rebuilds == base, "rebuilt for a move that changes nothing"
-    # Crossing to the other hub: the marker follows within half a second.
     n.peer(1, x=400, y=100)
     n.ticks(29)
     assert n.markers() == {FIELD: [-5]}, "updated off the refresh beat"
     n.ticks(1)
     assert n.markers() == {HOUSE: [-5]} and m.rebuilds == base + 1, (n.markers(), m.rebuilds)
-    # And the game's own icon survives the rebuild.
     assert any(c["sprite"] == NPC_ICON for c in n.world.hubs[FARM][0]["node"]["children"])
-    # A second player arrives and leaves.
     n.peer(2, x=100, y=100)
     n.ticks(30)
     assert n.markers() == {FIELD: [-5], HOUSE: [-5]}
     n.peer(2, active=False)
     n.ticks(30)
     assert n.markers() == {HOUSE: [-5]}
-    # The mask drops a player.
     n.rt["mask"] = 0b001
     n.ticks(30)
     assert n.markers() == {}
@@ -237,7 +213,6 @@ def test_other_locations():
     n = new_node()
     n.peer(1, x=100, y=100)
     m = n.open_map(FARM)
-    # The player walks into town: gone from the farm page, shown on the town page.
     n.peer(1, room="town:undefined", x=5, y=5)
     n.ticks(30)
     assert n.markers() == {}, n.markers()
@@ -246,17 +221,14 @@ def test_other_locations():
     base = m.rebuilds
     n.ticks(300)
     assert m.rebuilds == base, "a stable town page was rebuilt"
-    # Then to the dungeon (no page, no hub): nowhere. The page switched by the tab keeps working.
     n.peer(1, room="dungeon:3", x=5, y=5)
     n.ticks(30)
     assert n.markers() == {}
-    # Back on the farm while the town page is shown: appears on the farm page after a tab tap, and the tick keeps the town page right.
     n.peer(1, room="farm:undefined", x=400, y=100)
     n.ticks(30)
     assert n.markers() == {}
     m.menu["select_location"](FARM)
     assert n.markers() == {HOUSE: [-5]}
-    # The beach is its own page.
     n.peer(1, room="beach:undefined", x=1, y=1)
     n.ticks(30)
     assert n.markers() == {}
@@ -270,16 +242,13 @@ def test_other_locations():
 def test_cost():
     n = new_node()
     n.peer(1)
-    # No map open: the tick does nothing at all, however long.
     n.ticks(600)
     assert n.maps == [] and n.rt.get("map_menu") is None
     m = n.open_map()
     base_find, base_rebuild = m.find_calls, m.rebuilds
     n.ticks(600)
-    # 20 looks in 10 seconds, one hub lookup per visible player each; nothing rebuilt.
     assert m.find_calls - base_find == 20, m.find_calls - base_find
     assert m.rebuilds == base_rebuild
-    # Seven players: one lookup each per beat, and a single rebuild when something changed.
     for i in range(1, 8):
         n.peer(i)
     n.rt["mask"] = 0xFF
@@ -301,19 +270,16 @@ def test_closing():
     n.peer(1, x=400)
     n.ticks(120)
     assert m.find_calls == find and n.rt.get("map_menu") is None, "kept working on a closed menu"
-    # Reopening works, the new menu is the one followed; a stale first menu is not.
     m2 = n.open_map()
     assert n.markers() == {HOUSE: [-5]}
     n.peer(1, x=100)
     n.ticks(30)
     assert n.markers() == {FIELD: [-5]} and m.rebuilds == 1
-    # A menu the game is freeing (not yet removed from the list) is dropped as well.
     n.close(m2, "free")
     n.peer(1, x=400)
     before = m2.rebuilds
     n.ticks(60)
     assert m2.rebuilds == before and n.rt.get("map_menu") is None
-    # Opening any other menu changes nothing.
     n.call("mistrimulti_map_opened", S(kind=MENU_OTHER, menu=S(type=MENU_OTHER)))
     assert n.rt.get("map_menu") is None
     print("PASS: closing: the tick stops on a closed or freed menu, reopening follows the new menu, other menus ignored")
@@ -323,7 +289,6 @@ def test_failures():
     n = new_node()
     n.peer(1)
     m = n.open_map()
-    # A rebuild that throws: caught, logged once, the map is left alone from then on.
     m.broken = True
     n.peer(1, x=400)
     n.ticks(30)
@@ -331,7 +296,6 @@ def test_failures():
     m.broken = False
     n.ticks(120)
     assert m.rebuilds == 1
-    # Hostile or odd peer data never reaches the map: wrong types, unknown or out-of-range locations.
     m = n.open_map()
     n.peer(1, room=7)
     n.peer(2, room="nowhere:1")
@@ -344,7 +308,6 @@ def test_failures():
     m.menu["select_location"](FARM)
     n.ticks(60)
     assert n.markers() == {}, n.markers()
-    # The game before the map hubs exist, or the runtime off: no work, no error.
     n.rt["enabled"] = False
     n.peer(1, x=400)
     n.ticks(60)
@@ -363,11 +326,9 @@ def test_failures():
 
 
 def test_wiring():
-    """MistriMultiBoot.gml cannot run here, so its two lines are checked as text."""
     boot = (ROOT / "mod/mistrimulti/gml/MistriMultiBoot.gml").read_text(encoding="utf-8")
     assert 'mmapi_on("ui.menu_opened", mistrimulti_map_opened);' in boot
     tick = boot[boot.index("function mistrimulti_tick()"):boot.index("function mistrimulti_look_event")]
-    # before the 20 Hz gate, so it runs every tick, and only the rate limit inside it decides when to look
     assert tick.index("mistrimulti_map_tick();") < tick.index("if (r.ticks mod 3 != 0) return;")
     manifest = (ROOT / "mod/mistrimulti/manifest.toml").read_text(encoding="utf-8")
     assert '"ui.menu_opened"' in manifest and '"ui.draw_gui"' in manifest

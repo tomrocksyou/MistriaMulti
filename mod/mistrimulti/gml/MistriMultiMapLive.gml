@@ -1,11 +1,6 @@
-// ---- the other players on the map (Journal > Map), kept live while the map is open ---------------------------------
-// MapMenu.select_location places an icon for the player, villagers, the pet and children on the map's hubs; it has no hook
-// for more, and the game only calls it when the menu opens or a tab is tapped. ui.menu_opened (Menu.Map) wraps the menu's
-// select_location so that, after the game's own icons, every other player in the session gets the player icon (slightly
-// transparent) on the hub the game would pick for that position. While the menu stays open, mistrimulti_map_tick (called
-// from the mod tick) looks twice a second at which hub each player is on and calls select_location again only when one
-// changed, so a walking player costs nothing until the player crosses into another hub. Players in a location that the
-// shown page has no hub for are not drawn there (they appear on their own page); the game has no minimap.
+// Players on the map
+
+// The other players on the map
 #macro MISTRIMULTI_MAP_REFRESH_TICKS 30
 
 function mistrimulti_map_opened(ctx) {
@@ -20,13 +15,12 @@ function mistrimulti_map_opened(ctx) {
             mistrimulti_map_add_peers(self.menu);
         });
         r.map_menu = menu;
-        mistrimulti_map_add_peers(menu); // the constructor already showed the first page
+        mistrimulti_map_add_peers(menu);
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_map", "mistrimulti", "Map markers failed: " + string(e));
     }
 }
 
-// The hub of the shown page for each other player the page can show, in player order.
 function mistrimulti_map_peer_hubs(menu) {
     var r = __mistrimulti_runtime();
     var out = [];
@@ -51,7 +45,6 @@ function mistrimulti_map_peer_hubs(menu) {
     return out;
 }
 
-// What the markers look like: the shown page and the hub of each marker. Equal text, equal picture.
 function mistrimulti_map_signature(menu, hubs) {
     var text = string(menu.selected_location_id);
     for (var i = 0; i < array_length(hubs); i++) text += ";" + string(hubs[i].asset_x) + "," + string(hubs[i].asset_y);
@@ -64,7 +57,7 @@ function mistrimulti_map_add_peers(menu) {
     try {
         var hubs = mistrimulti_map_peer_hubs(menu);
         for (var i = 0; i < array_length(hubs); i++) {
-            var slot = 0; // players on the same hub sit side by side
+            var slot = 0;
             for (var j = 0; j < i; j++) if (hubs[j] == hubs[i]) slot++;
             ANCHOR.sprite(hubs[i].node)
                 .set_sprite(spr_ui_generic_icon_npc_small_player)
@@ -78,7 +71,6 @@ function mistrimulti_map_add_peers(menu) {
     }
 }
 
-// Every mod tick (60 Hz): nothing unless a map menu is open, and then work only twice a second.
 function mistrimulti_map_tick() {
     var r = __mistrimulti_runtime();
     var menu = r[$ "map_menu"];
@@ -89,7 +81,7 @@ function mistrimulti_map_tick() {
             return;
         }
         if (mistrimulti_map_signature(menu, mistrimulti_map_peer_hubs(menu)) == r[$ "map_sig"]) return;
-        menu.select_location(menu.selected_location_id); // the wrapper adds the players again
+        menu.select_location(menu.selected_location_id);
     } catch (e) {
         r.map_menu = undefined;
         mmapi_warn_rate_limited("mistrimulti_map", "mistrimulti", "Map markers failed: " + string(e));

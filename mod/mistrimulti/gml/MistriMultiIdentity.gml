@@ -1,4 +1,5 @@
-// Stable identities are strings: a 64-bit Steam ID must never pass through a float.
+// Player identity
+
 function mistrimulti_valid_uid(uid) {
     if (!is_string(uid)) return false;
     var steam = string_copy(uid, 1, 6) == "steam:";
@@ -33,9 +34,6 @@ function mistrimulti_identity_initialize(cfg) {
     r.roster_dirty = false;
 }
 
-// The identity a player acts as, for what is kept per identity (the request board's ledger, a gift meant for someone). A guest's
-// frame only claims its uid: on the host the claim counts while the uid is bound to the install the helper verified for that slot
-// (MistriMultiTrust.gml binds it when the player's record is first handed out). undefined when it does not.
 function mistrimulti_peer_uid(slot) {
     var r = __mistrimulti_runtime();
     if (slot == r.id) return r.uid;

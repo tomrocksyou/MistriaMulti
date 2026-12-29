@@ -1,10 +1,3 @@
-"""Mutation check for MistriMultiDungeon.gml: each mutation must make at least one dungeon test fail.
-
-    python3 tests/mutate_dungeon.py
-
-Breaks one rule of the GML at a time (letting a copy die by itself, paying drops for a remote kill, not seeding the generator,
-...), runs the tests that should notice, and restores the file. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -55,7 +48,7 @@ MUTATIONS = [
      ["test_floor_shared_again_after_an_outage"]),
     ("a floor taken up again is not asked for as a rejoin", '''    d.retry = 0;
     d.rejoin = true;''', '''    d.retry = 0;''', ["test_floor_shared_again_after_an_outage"]),
-    ("a floor taken up again is not held", '''    d.held_at = __mistrimulti_runtime().ticks;   // held until the record is back''', '''    d.errors = d.errors;   //''',
+    ("a floor taken up again is not held", '    d.held_at = __mistrimulti_runtime().ticks;\n    d.retry = 0;', '    d.errors = d.errors;\n    d.retry = 0;',
      ["test_a_floor_taken_up_again_is_held"]),
     ("the room is not remembered when its floor is unshared", '''    if (mistrimulti_dg_in_dungeon()) d.kept = mistrimulti_dg_room_held();''', '''''',
      ["test_what_a_guest_took_alone_in_an_outage_pays_once"]),
@@ -71,7 +64,6 @@ MUTATIONS = [
      ["test_what_a_guest_took_alone_in_an_outage_pays_once"]),
     ("a restarted host does not adopt the run", '''        if (typeof(data[$ "rj"]) == "bool" && data.rj && !d.used && mistrimulti_dg_int(data[$ "seed"], 1, 2147483647)) {''',
      '''        if (false) {''', ["test_host_restart"]),
-    # monster movement, the arena and the special rooms
     ("followers do not move their copies", '''    mon.x = f.fx + (f.tx - f.fx) * a;''', '''    mon.x = mon.x;''', ["test_followers_move_with_the_authority"]),
     ("followers ignore the vertical place", '''    mon.y = f.fy + (f.ty - f.fy) * a;''', '''    mon.y = mon.y;''', ["test_followers_move_with_the_authority"]),
     ("followers keep their own animation", '''            if (mon.sprite_index != sprite) {''', '''            if (false) {''', ["test_followers_move_with_the_authority"]),
@@ -102,7 +94,6 @@ MUTATIONS = [
     ("the host does not count players in special rooms", '''        d.at[from] = { run: d.run, f: f, sp: true };''', '''        d.errors = d.errors;''', ["test_special_rooms_keep_the_run"]),
     ("leaving the mines from a special room is not noticed", '''(DUNGEON_RUNNER == undefined || ARI == undefined) && mistrimulti_dg_leave(d)''',
      '''false''', ["test_special_rooms_keep_the_run"]),
-    # monster projectiles (ghosts) and monsters born on the floor
     ("ghosts are never drawn", '''        var inst = mistrimulti_dg_ghost_new(e[1], e[2], sprite);''', '''        var inst = undefined;''', ["test_projectiles_are_seen_by_everybody"]),
     ("ghosts are not moved between samples", '''            mistrimulti_dg_ghost_move(g.g, at[0], at[1], g.ang);''', '''            d.errors = d.errors;''', ["test_projectiles_are_seen_by_everybody"]),
     ("ghosts keep their first sample", '''    g.x0 = e[1];
@@ -141,7 +132,6 @@ function mistrimulti_dg_shot_fault''', ["test_projectile_failures_stay_contained
     ("a child may take a dead monster's place", ''' || struct_exists(fl.gone, key) || array_length''', ''' || array_length''', ["test_monsters_born_on_the_floor_are_shared"]),
     ("any species can be born", ''' || !struct_exists(mistrimulti_dg_monster_names(d), data.n)) return res;''', ''') return res;''', ["test_monsters_born_on_the_floor_are_shared"]),
     ("an upload the host forgot waits for ever", '''(d.st == "live" || d.st == "found")''', '''d.st == "live"''', ["test_an_upload_the_host_forgot_starts_over"]),
-    # presence, the host's new day, a host whose mines are off, the hold before live
     ("the host's new day starts a run under a guest inside", '''    for (var i = 1; i < 8; i++) if (d.at[i] != undefined) return;
     mistrimulti_dg_new_run(d);''', '''    mistrimulti_dg_new_run(d);''', ["test_new_day_keeps_the_run_of_a_guest_inside"]),
     ("presence sent during a room change is refused", ''' || data.o == "here"''', '''''', ["test_presence_during_room_changes"]),

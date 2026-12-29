@@ -1,17 +1,3 @@
-"""A guest's character per world, the character editor flow and its log (MistriMultiCharacter.gml).
-
-    python3 tests/test_guestchar.py            # about 10 seconds; name tests to run only those
-
-MistriMultiCharacter.gml runs unmodified in tests/gml_subset.py together with the real player-sync, progress and identity files, on
-the event layer, over the simulated helpers and network of tests/event_sim.py. The game is faked as in tests/test_progress.py (its
-engine, file system and record stand-ins are reused); on top of that this file fakes what the editor flow touches: the game's
-character editor (start_character_creation and the menu it returns, with a fade-in that can be stopped), the menu list, popups
-(MultipleChoicePopup), the default look and name. The player-record capture/restore stand-ins carry the character's name and
-look so that the host's file shows which character was stored.
-
-It checks logic and wiring. It does not prove that the real editor opens, is visible or can be finished: docs/PLAYER-DATA.md has
-the in-game checklist, and the "Character editor:" lines in the game's log say what happened.
-"""
 import json
 import re
 import sys
@@ -64,7 +50,6 @@ function mistrimulti_player_restore(data) {
 
 
 class Preset:
-    """The game's PlayerAnimationAssets as far as the character code uses it."""
 
     def __init__(self, tag):
         self.tag = tag
@@ -73,7 +58,6 @@ class Preset:
 
 
 class Menu:
-    """The character editor the game would build: it fades in from alpha 0 unless the test stops the fade."""
 
     def __init__(self, node, preset, callback):
         self.node, self.callback, self.preset = node, callback, preset
@@ -95,7 +79,6 @@ class Menu:
             self.node.menus.remove(self.struct)
 
     def tap_continue(self):
-        """What the game's Continue button does: the callback, then the menu closes."""
         self.node.interp.call_value(self.callback, [], 0)
         self.close()
 
@@ -106,9 +89,9 @@ class CharNode(P.ProgressNode):
     def builtins(self):
         b = super().builtins()
         self.menus, self.mcps, self.editors, self.shows, self.updates = [], [], [], [], 0
-        self.fade = True              # the editor fades in; a test sets it False to keep the editor invisible
-        self.open_fails = 0           # start_character_creation throws this many times
-        self.build_fails = False      # build_obj_ari_par_from throws
+        self.fade = True
+        self.open_fails = 0
+        self.build_fails = False
         self.popups_open = 0
         self.widened, self.writes, self.fail_write_at = [], 0, None
         self.presets = [Preset("host look")]
@@ -138,7 +121,6 @@ class CharNode(P.ProgressNode):
         return b
 
     def save_counted(self, path, text):
-        """Every write goes through here so that a test can let the Nth write of the host fail (a full disk, a crash)."""
         self.writes += 1
         if self.fail_write_at is not None and self.writes == self.fail_write_at:
             raise gml.GmlError("disk full at write " + str(self.writes))
@@ -184,7 +166,6 @@ class CharNode(P.ProgressNode):
         self.rt.update(character_phase="", character_ask=None, character_entry="load", character_menu=None, character_preset=None,
                        character_ready_ticks=0, character_path="data/characters/" + self.rt["uid"].replace(":", "_") + ".json")
 
-    # -- what the tests look at ---------------------------------------------------------------------------------------------------
     def log(self, needle=""):
         return [w for w in self.warnings if isinstance(w, str) and w.startswith("Character editor:") and needle in w]
 
@@ -197,7 +178,6 @@ class CharNode(P.ProgressNode):
 
 
 class Choice:
-    """MultipleChoicePopup: a title and options; tapping one closes the popup and runs its callback."""
 
     def __init__(self, node, title):
         self.node, self.title, self.options, self.open = node, title, [], True
@@ -222,7 +202,6 @@ class Choice:
 
 
 class CharDriver(P.Driver):
-    """P.Driver plus what MistriMultiBoot.gml's tick does for the character: three 60 Hz ticks per 20 Hz step."""
 
     def tick(self, now):
         super().tick(now)
@@ -248,7 +227,6 @@ def make_world(seed, guests=1, **faults):
 
 
 def restart(world, slot, entry):
-    """The game of one player is closed and started again (its files stay), entering through New Game or Load Game."""
     P.ENGINES.pop(slot, None)
     game = world.start(slot)
     game.feature = CharDriver(game)
@@ -265,7 +243,6 @@ def run_until(world, condition, limit_ms, what):
 
 
 def finish(world, guest, name="Alice the second"):
-    """The guest edits the name and taps Continue; the checkpoint reaches the host."""
     run_until(world, lambda: guest.editor is not None and guest.editor.alpha >= 1, 20000, "the editor is shown")
     guest.engine.ari["name"] = name
     guest.editor.tap_continue()
@@ -274,11 +251,9 @@ def finish(world, guest, name="Alice the second"):
 
 
 def first_world(seed, entry="new", **faults):
-    """A host and a guest who joins a world it has no character in, and makes one (named 'Alice the first')."""
     world = make_world(seed, **faults)
     host, alice = world.games[0].node, world.games[1].node
     alice.rt["character_entry"] = entry
-    # This install made another character in another world before: its local file must not decide anything.
     alice.fs.files[alice.rt["character_path"]] = json.dumps({"v": 1, "uid": ALICE, "name": "Old install name", "look": OLD_LOOK})
     run_until(world, lambda: alice.rt["player_ready"], 30000, "the guest's records are in")
     finish(world, alice, "Alice the first")
@@ -294,17 +269,15 @@ def host_file(host, name):
 
 
 def slots(host):
-    """The history on the host: slot number -> the slot file."""
     found = {n: host_file(host, f".h{n}.json") for n in range(1, 6)}
     return {n: f for n, f in found.items() if f is not None}
 
 
 def names_of(host):
-    """The names of the history's characters, newest first."""
     return [f["core"]["data"]["character"]["name"] for f in sorted(slots(host).values(), key=lambda f: -f["seq"])]
 
 
-# ---- tests --------------------------------------------------------------------------------------------------------------------
+# Tests
 
 def test_new_world_starts_fresh():
     for entry in ("new", "load"):
@@ -312,7 +285,6 @@ def test_new_world_starts_fresh():
         host, alice = world.games[0].node, world.games[1].node
         alice.rt["character_entry"] = entry
         alice.fs.files[alice.rt["character_path"]] = json.dumps({"v": 1, "uid": ALICE, "name": "Old install name", "look": OLD_LOOK})
-        # The game loaded the host's save: the guest's ARI starts as the host's character.
         assert alice.engine.ari["name"] == "Host"
         run_until(world, lambda: alice.editor is not None, 30000, f"the editor opens ({entry})")
         editor = alice.editor
@@ -336,7 +308,7 @@ def test_new_world_starts_fresh():
 
 def test_same_world_again_has_no_editor():
     world, host, alice = first_world(2)
-    alice = restart(world, 1, "load")                 # Load Game > Multiplayer
+    alice = restart(world, 1, "load")
     alice.fs.files.pop(alice.rt["character_path"], None)
     run_until(world, lambda: alice.rt["player_ready"], 30000, "the guest is ready again")
     world.run(3000)
@@ -349,13 +321,11 @@ def test_same_world_again_has_no_editor():
 
 def test_new_game_into_a_world_with_a_character_asks():
     world, host, alice = first_world(3)
-    # The old character has something the new one must not inherit.
     path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json"
     record = json.loads(host.fs.files[path])
     record["data"]["sections"]["almanac"]["sold"]["carrot"] = 7
     host.fs.files[path] = json.dumps(record)
     old_core, old_progress = host_file(host, ".json"), host_file(host, ".progress.json")
-    # Keep mine.
     alice = restart(world, 1, "new")
     run_until(world, lambda: alice.question() is not None, 30000, "the question")
     q = alice.question()
@@ -371,7 +341,6 @@ def test_new_game_into_a_world_with_a_character_asks():
     assert alice.state["almanac"]["sold"]["carrot"] == 7, "Keep mine restores everything of the old character"
     assert slots(host) == {} and host_name(host) == "Alice the first"
     assert alice.log("keep the existing") and not alice.log("opening")
-    # New character: the old record stays until the new one is saved, and a copy is kept next to it.
     alice = restart(world, 1, "new")
     run_until(world, lambda: alice.question() is not None, 30000, "the question again")
     alice.question().tap("New character")
@@ -390,7 +359,6 @@ def test_new_game_into_a_world_with_a_character_asks():
     assert new_progress["revision"] == 1 and new_progress["data"]["sections"]["almanac"]["sold"].get("carrot") != 7
     assert alice.state["almanac"]["sold"].get("carrot") != 7, "the new character has none of the old character's progress"
     assert slots(host)[1]["progress"]["data"]["sections"]["almanac"]["sold"]["carrot"] == 7
-    # ... and from now on the new character is the one that comes back.
     alice = restart(world, 1, "load")
     run_until(world, lambda: alice.rt["player_ready"], 30000, "ready")
     world.run(2000)
@@ -400,9 +368,6 @@ def test_new_game_into_a_world_with_a_character_asks():
 
 
 def test_keep_mine_with_a_damaged_record_does_not_start_over():
-    # The guest is asked (its record was readable then) and answers "Keep mine"; by the time the answer arrives the host's
-    # record (and its .bak) cannot be read. "Keep mine" must not turn into "New character": the guest is told the record needs
-    # recovery, no editor opens and nothing on the host is replaced or parked.
     world, host, alice = first_world(30)
     alice = restart(world, 1, "new")
     run_until(world, lambda: alice.question() is not None, 30000, "the question")
@@ -437,7 +402,6 @@ def test_question_closed_without_answer_is_asked_again():
     assert len(alice.mcps) == 2 and alice.log("closed without an answer") and alice.rt["character_pending"] is True
     alice.question().tap("Keep mine")
     run_until(world, lambda: alice.rt["player_ready"], 30000, "restored")
-    # An answer to a question of an earlier session is ignored.
     stale = restart(world, 1, "new")
     run_until(world, lambda: stale.question() is not None, 30000, "question")
     old = stale.question()
@@ -448,7 +412,6 @@ def test_question_closed_without_answer_is_asked_again():
 
 
 def test_guest_loses_the_host_for_a_moment():
-    """Only the host's packets are lost for 13 s: the host never drops the guest, the guest's game starts the handshake over."""
     for entry in ("new", "load"):
         world, host, alice = first_world(31, entry)
         world.net.block(0, 1)
@@ -464,7 +427,6 @@ def test_guest_loses_the_host_for_a_moment():
 
 
 def test_new_character_answer_survives_a_drop():
-    """The guest chose 'New character'; the host's profile_start was queued when the host dropped the guest."""
     world, host, alice = first_world(32)
     alice = restart(world, 1, "new")
     run_until(world, lambda: alice.question() is not None, 30000, "the question")
@@ -486,7 +448,7 @@ def test_new_character_answer_survives_a_drop():
     assert (host.rt["mask"] & 2) == 0, "the host did not drop the guest"
     world.net.partition(1, 0, False)
     world.run(10000)
-    if alice.question() is not None:          # asked again is fine, waiting forever is not
+    if alice.question() is not None:
         alice.question().tap("New character")
     finish(world, alice, "Alice the third")
     assert host_name(host) == "Alice the third" and "Alice the first" in names_of(host)
@@ -500,11 +462,10 @@ def test_editor_closed_without_continue_opens_again():
     run_until(world, lambda: alice.editor is not None, 30000, "the editor")
     run_until(world, lambda: alice.log("shown"), 10000, "shown")
     first = alice.editor
-    first.close()                                    # a menu shutdown, not Continue
+    first.close()
     run_until(world, lambda: alice.editor is not None and alice.editor is not first, 10000, "the editor opens again")
     assert alice.log("closed without Continue") and len(alice.log("opening")) == 2
     assert alice.rt["character_pending"] is True and alice.engine.ari["name"] == "Guest"
-    # The guest does not take part in the world meanwhile: pending withholds presence and checkpoints.
     assert core_file(host, ALICE) is None
     edited = alice.editor.preset
     alice.editor.close()
@@ -518,7 +479,7 @@ def test_editor_closed_without_continue_opens_again():
 def test_invisible_editor_is_shown_and_logged():
     world = make_world(7)
     alice = world.games[1].node
-    alice.fade = False                               # the fade-in never runs
+    alice.fade = False
     run_until(world, lambda: alice.editor is not None, 30000, "the editor")
     world.run(2000)
     assert alice.shows == [] and alice.log("still not visible") == []
@@ -542,7 +503,6 @@ def test_failures_are_logged_and_retried():
     run_until(world, lambda: alice.editor is not None, 40000, "opened after the failures")
     assert len(alice.log("could not be opened")) == 2 and world.clock.ms - start >= 5000, "a failed open waits 5 seconds"
     assert alice.rt["character_pending"] is True
-    # Completing fails: the guest stays pending and the editor comes back.
     alice.build_fails = True
     alice.editor.tap_continue()
     assert alice.log("completing failed") and "no outfit" in alice.log("completing failed")[0]
@@ -551,7 +511,6 @@ def test_failures_are_logged_and_retried():
     alice.build_fails = False
     finish(world, alice)
     assert host_name(host) == "Alice the second"
-    # A step that throws is logged with its reason and the next tick tries again.
     alice.rt["character_owner"] = None
     alice.engine.ari["end_of_day_status"] = 1
     alice.interp.builtins["MIST"] = GStruct(is_running=lambda: (_ for _ in ()).throw(gml.GmlError("mist broke")))
@@ -580,7 +539,6 @@ def test_forged_choices_are_ignored():
     before = (host_file(host, ".json"), host_file(host, ".progress.json"))
     alice = restart(world, 1, "load")
     run_until(world, lambda: alice.rt["player_ready"], 30000, "ready")
-    # A choice without a question, with a wrong world, a wrong identity or a bad value: nothing happens.
     for data in ({"world": WORLD, "uid": ALICE, "keep": 0}, {"world": "w", "uid": ALICE, "keep": 0},
                  {"world": WORLD, "uid": P.BOB, "keep": 0}, {"world": WORLD, "uid": ALICE, "keep": "0"}, {"world": WORLD, "uid": ALICE}):
         alice.call("mistrimulti_event_emit", "profile_choice", data, 0)
@@ -591,10 +549,9 @@ def test_forged_choices_are_ignored():
     print("PASS: a choice that was not asked for, or is malformed or forged, changes nothing on the host")
 
 
-# ---- choosing between the characters of a world (MistriMultiCharPicker.gml) -----------------------------------------------------
+# Choosing between the characters of a world
 
 def new_character(world, name, gold, day):
-    """The guest joins through New Game, answers 'New character' and makes a character."""
     alice = restart(world, 1, "new")
     run_until(world, lambda: alice.question() is not None, 30000, "the question")
     alice.question().tap("New character")
@@ -606,7 +563,6 @@ def new_character(world, name, gold, day):
 
 
 def ask_pick(world):
-    """New Game, 'Keep mine': the question that lists the characters. Returns the guest and that question."""
     alice = restart(world, 1, "new")
     run_until(world, lambda: alice.question() is not None, 30000, "the first question")
     alice.question().tap("Keep mine")
@@ -615,7 +571,6 @@ def ask_pick(world):
 
 
 def three_characters(seed):
-    """A world where the guest has made 'Alice the first', then 'Bea', then 'Cy' (current)."""
     world, host, alice = first_world(seed)
     new_character(world, "Bea", 200, 130)
     new_character(world, "Cy", 300, 160)
@@ -632,13 +587,11 @@ def test_history_keeps_five_generations():
     for n, name in enumerate(["Bea", "Cy", "Di", "Eve", "Fay", "Gus"]):
         new_character(world, name, 100 * (n + 2), 100 + 30 * n)
         assert host_name(host) == name
-    # Seven characters were made: the current one and the five newest earlier ones are kept; the oldest is rotated out.
     assert names_of(host) == ["Fay", "Eve", "Di", "Cy", "Bea"], names_of(host)
     assert sorted(slots(host)) == [1, 2, 3, 4, 5] and "Alice the first" not in names_of(host)
     assert len({f["seq"] for f in slots(host).values()}) == 5
     for f in slots(host).values():
         assert f["progress"]["data"]["sections"] and f["core"]["data"]["character"]["name"]
-    # Listing does not touch the current record.
     before = host_file(host, ".json")
     alice, q = ask_pick(world)
     assert host_file(host, ".json") == before
@@ -678,7 +631,6 @@ def test_no_list_for_a_single_character():
 
 
 def snapshot(host):
-    """Every character the host holds anywhere under players/: name -> the files that hold it."""
     found = {}
     for path, text in host.fs.files.items():
         if "/players/" not in path or text is None:
@@ -701,11 +653,10 @@ def snapshot(host):
 
 def test_pick_an_earlier_character_swaps():
     world, host = three_characters(14)
-    # Each character has progress of its own.
     path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".progress.json"
     record = json.loads(host.fs.files[path])
     record["data"]["sections"]["almanac"]["sold"]["carrot"] = 5
-    host.fs.files[path] = json.dumps(record)                    # Cy's progress
+    host.fs.files[path] = json.dumps(record)
     cy_core, cy_progress = host_file(host, ".json"), host_file(host, ".progress.json")
     first = next(f for f in slots(host).values() if f["core"]["data"]["character"]["name"] == "Alice the first")
     alice, q = ask_pick(world)
@@ -718,15 +669,12 @@ def test_pick_an_earlier_character_swaps():
     assert host_file(host, ".json")["revision"] == first["core"]["revision"]
     assert host_file(host, ".progress.json")["data"] == first["progress"]["data"]
     assert alice.state["almanac"]["sold"].get("carrot") != 5, "the progress of the chosen character, not of the one that was current"
-    # The former current character took the chosen one's place: nothing was lost and nothing is duplicated.
     assert sorted(names_of(host)) == ["Bea", "Cy"], names_of(host)
     swapped = next(f for f in slots(host).values() if f["core"]["data"]["character"]["name"] == "Cy")
     assert swapped["core"] == cy_core and swapped["progress"]["data"] == cy_progress["data"]
-    # The chosen character plays on: the next upload continues its revision.
     alice.engine.ari["gold"] = 777
     world.run(8000)
     assert host_file(host, ".json")["data"]["gold"] == 777 and host_file(host, ".json")["revision"] > first["core"]["revision"]
-    # And back again.
     alice, q = ask_pick(world)
     assert q.options[0][0].startswith("Alice the fi (now)") and q.options[1][0].startswith("Cy") and len(q.options) == 4
     q.tap(q.options[1][0])
@@ -752,7 +700,6 @@ def test_pick_the_current_character():
 
 
 def test_pick_keeps_everything_when_writes_fail():
-    """The host's disk fails at each single step of a swap: no character is ever lost, the guest is told and can try again."""
     outcomes = set()
     for step in range(1, 16):
         world, host, alice = first_world(100 + step)
@@ -766,7 +713,6 @@ def test_pick_keeps_everything_when_writes_fail():
         assert {"Alice the first", "Bea"} <= set(snapshot(host)), (step, snapshot(host))
         if alice.log("host could not load"):
             outcomes.add("failed")
-            # The question starts again from the top; once the disk works the swap can be made.
             run_until(world, lambda: alice.question() is not None and alice.question() is not q, 20000, "asked again")
             alice.question().tap("Keep mine")
             run_until(world, lambda: len(alice.mcps) >= 3 and alice.question() is not None, 30000, "the list again")
@@ -778,7 +724,6 @@ def test_pick_keeps_everything_when_writes_fail():
         world.run(1500)
         assert alice.engine.ari["name"] == "Alice the first", (step, alice.engine.ari["name"])
         assert host_name(host) == "Alice the first" and "Bea" in names_of(host) and set(names_of(host)) <= {"Alice the first", "Bea"}, (step, names_of(host))
-        # Whatever a failed write left behind (a second copy of the current character) is not offered twice.
         alice, q = ask_pick(world)
         assert [o[0][:4] for o in q.options] == ["Alic", "Bea,", "New "], (step, [o[0] for o in q.options])
     assert outcomes == {"failed", "swapped"}, outcomes
@@ -821,12 +766,10 @@ def test_forged_generation_choices():
     alice.call("mistrimulti_event_emit", "profile_choice", {"world": WORLD, "uid": ALICE, "keep": 3, "gen": 1}, 0)
     world.run(1500)
     assert (host_file(host, ".json"), dict(slots(host))) == (before[0], before[2]) and session["asking"] is True
-    # An empty slot: the host refuses and says so.
     empty = next(n for n in range(1, 6) if n not in slots(host))
     alice.call("mistrimulti_event_emit", "profile_choice", {"world": WORLD, "uid": ALICE, "keep": 2, "gen": empty}, 0)
     world.run(1500)
     assert host_file(host, ".json") == before[0] and "could not be loaded" in alice.rt["player_error"]
-    # A damaged slot file is not offered and not loaded.
     path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".h1.json"
     host.fs.files[path] = '{"v": 1, "seq": 9, "core": {"revision": 1, "data": {"v": 1}}}'
     alice2, q2 = ask_pick(world)
@@ -837,7 +780,6 @@ def test_forged_generation_choices():
 def test_unfinished_new_character_is_not_listed_twice():
     world, host, alice = first_world(17)
     new_character(world, "Bea", 200, 130)
-    # The game closes inside the editor; the guest joins again and chooses 'New character' again, twice.
     for _ in range(3):
         alice = restart(world, 1, "new")
         run_until(world, lambda: alice.question() is not None, 30000, "question")
@@ -854,14 +796,11 @@ def test_unfinished_new_character_is_not_listed_twice():
 
 
 def test_same_name_same_day_is_another_character():
-    """Revisions start again for every new character: a second 'Alice' made on the first one's day had the first one's history
-    signature, so it was hidden from the list and 'New character' dropped it as a copy (it was lost)."""
     world, host, alice = first_world(31)
     day = alice.engine.calendar["time"]
     alice = new_character(world, "Alice the first", 999, day)
     first = next(iter(slots(host).values()))
     assert first["core"]["revision"] == host_file(host, ".json")["revision"], "the collision this test is about"
-    # Both characters are offered: the current one does not hide the earlier one with the same name.
     alice, q = ask_pick(world)
     assert len(q.options) == 3 and q.options[0][0].endswith(", 999g") and q.options[1][0].endswith(", 0g"), [o[0] for o in q.options]
     q.tap("New character")
@@ -873,14 +812,10 @@ def test_same_name_same_day_is_another_character():
 
 
 def reachable(host):
-    """Every character the guest can still pick: the current one and the history (not .bak, .swap or the commits)."""
     return sorted([host_name(host)] + names_of(host))
 
 
 def test_host_reload_keeps_characters_changed_after_the_save():
-    """The host saves; the guest then picks an earlier character (or makes a new one); the host quits without saving or crashes and
-    loads that save. The commit put the saved character back as the current one and the character that was current was lost: its
-    only copies were players/<id>.json.bak (gone at the next upload) and commits/discarded.json."""
     world, host = three_characters(41)
     P.save_host(host)
     assert reachable(host) == ["Alice the first", "Bea", "Cy"]
@@ -895,8 +830,6 @@ def test_host_reload_keeps_characters_changed_after_the_save():
     assert host_name(host) == "Cy", "the world is back at the save, and so is the current character"
     assert "Bea" in names_of(host), ("the character chosen after the save is kept in the history", names_of(host))
     seen, count = reachable(host), len(slots(host))
-    # Cy plays on (the record moves ahead of the commit), then loading the same save again (another crash) does not park the
-    # current character once more.
     path = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_") + ".json"
     record = json.loads(host.fs.files[path])
     record["revision"] += 1
@@ -906,7 +839,6 @@ def test_host_reload_keeps_characters_changed_after_the_save():
     P.load_host(host)
     world.run(15000)
     assert reachable(host) == seen and len(slots(host)) == count, (reachable(host), seen, slots(host).keys())
-    # A new character made after the save is kept the same way.
     world, host = three_characters(42)
     P.save_host(host)
     new_character(world, "Dot", 400, 170)
@@ -914,7 +846,6 @@ def test_host_reload_keeps_characters_changed_after_the_save():
     P.load_host(host)
     world.run(15000)
     assert host_name(host) == "Cy" and "Dot" in names_of(host), (host_name(host), names_of(host))
-    # Nothing changed in the history since the save: the reload restores the current character and parks nothing.
     world, host = three_characters(43)
     P.save_host(host)
     before = dict(slots(host))
@@ -928,7 +859,6 @@ def test_host_reload_keeps_characters_changed_after_the_save():
 def test_character_of_version_045_is_in_the_history():
     world, host, alice = first_world(18)
     new_character(world, "Bea", 200, 130)
-    # 0.4.5 kept the one replaced character as .replaced.json: move the history's only entry there.
     slot = host_file(host, ".h1.json")
     base = "data/worlds/" + WORLD + "/players/" + ALICE.replace(":", "_")
     host.fs.files[base + ".replaced.json"] = json.dumps(slot["core"])
@@ -942,7 +872,7 @@ def test_character_of_version_045_is_in_the_history():
     print("PASS: the character that 0.4.5 kept as .replaced.json becomes a generation of the history (the old files are renamed, not deleted)")
 
 
-# ---- the Load Game list (MistriMultiSaveSpace.gml, MistriMultiCharPicker.gml) -----------------------------------------------------
+# The Load Game list
 
 SAVE_SPACE = (GML_DIR / "MistriMultiSaveSpace.gml").read_text(encoding="utf-8")
 
@@ -960,13 +890,12 @@ class Loader:
 
 
 def list_node(world, mode, fail_look=False, game_ident=777):
-    """The title screen's Load Game list, built by mistrimulti_savespace_rebuild_menu with one world in it."""
     alice = world.games[1].node
     deserialized, pushed, removed = [], [], []
 
     def deserialize(preset):
         deserialized.append(preset)
-        if fail_look and "assets" in preset:            # the cached look; the save's own look builds
+        if fail_look and "assets" in preset:
             raise gml.GmlError("unknown asset")
         return GStruct(tag="built from " + str(preset.get("tag", "cache")))
     header = GStruct(name="Ari", farm_name="Farm", preset=GStruct(tag="host look"), playtime=1, stats=GStruct(gold=1))
@@ -991,16 +920,13 @@ def list_node(world, mode, fail_look=False, game_ident=777):
 
 def test_load_list_shows_the_guests_own_character():
     world, host, alice = first_world(19)
-    # After the editor the guest's character of this world is remembered for the Load Game list.
     assert json.loads(alice.fs.files["data/characters/worlds.json"]) == {"v": 1, "worlds": {"777": WORLD}}
     cached = json.loads(alice.fs.files["data/characters/" + WORLD + ".json"])
     assert cached["name"] == "Alice the first" and cached["world"] == WORLD and cached["game"] == "777" and cached["used"] == 45000.5
     assert "assets" in cached["look"]
-    # The list of a guest: its own name and look. The farm name and the rest stay the game's.
     shown = list_node(world, "join")
     assert shown.header["name"] == "Alice the first" and shown.header["preset"]["tag"] == "built from default"
     assert shown.header["farm_name"] == "Farm  [Multi]" and shown.pushed == [shown.header] and not shown.loader.invalid and shown.removed == []
-    # A host's list, the solo list and a world that has no remembered character are the game's.
     for mode, ident in (("host", 777), (None, 777), ("join", 12345)):
         other = list_node(world, mode, game_ident=ident)
         assert other.header["name"] == "Ari" and other.header["preset"]["tag"] == "built from host look" and len(other.deserialized) == 1, (mode, ident)
@@ -1009,18 +935,16 @@ def test_load_list_shows_the_guests_own_character():
 
 def test_load_list_never_breaks_a_save():
     world, host, alice = first_world(20)
-    # A look the game cannot build: the name is still right, the portrait stays, the save is not marked invalid.
     shown = list_node(world, "join", fail_look=True)
     assert shown.header["name"] == "Alice the first" and shown.header["preset"]["tag"] == "built from host look"
     assert not shown.loader.invalid and shown.removed == [] and shown.pushed == [shown.header]
-    # Damaged or foreign cache files change nothing and break nothing.
     path = "data/characters/" + WORLD + ".json"
     for text in ("not json", '{"v": 2}', '{"v": 1, "world": "other", "name": "X"}', json.dumps({"v": 1, "world": WORLD, "name": "x" * 65}),
                  json.dumps({"v": 1, "world": WORLD, "name": 5})):
         alice.fs.files[path] = text
         shown = list_node(world, "join")
         assert shown.header["name"] == "Ari" and not shown.loader.invalid and shown.pushed == [shown.header], text
-    alice.fs.files[path] = json.dumps({"v": 1, "world": WORLD, "name": "Name only"})     # no usable look
+    alice.fs.files[path] = json.dumps({"v": 1, "world": WORLD, "name": "Name only"})
     shown = list_node(world, "join")
     assert shown.header["name"] == "Name only" and shown.header["preset"]["tag"] == "built from host look" and len(shown.deserialized) == 1
     alice.fs.files["data/characters/worlds.json"] = '{"v": 1, "worlds": {"777": 5}}'
@@ -1033,14 +957,12 @@ def test_load_list_never_breaks_a_save():
 def test_character_cache_follows_the_character():
     world, host, alice = first_world(21)
     path = "data/characters/" + WORLD + ".json"
-    # A restore (Load Game) writes it too.
     alice = restart(world, 1, "load")
     alice.fs.files.pop(path)
     alice.fs.files.pop("data/characters/worlds.json")
     run_until(world, lambda: alice.rt["player_ready"], 30000, "ready")
     world.run(1000)
     assert json.loads(alice.fs.files[path])["name"] == "Alice the first" and "data/characters/worlds.json" in alice.fs.files
-    # An unchanged character does not rewrite the files; a changed one does.
     cache = alice.fs.files[path]
     alice.fs.files[path] = cache + " "
     world.run(12000)
@@ -1049,10 +971,8 @@ def test_character_cache_follows_the_character():
     alice.engine.ari["name"] = "Alice renamed"
     world.run(8000)
     assert json.loads(alice.fs.files[path])["name"] == "Alice renamed"
-    # A new character in the same world replaces it.
     alice = new_character(world, "Bea", 200, 130)
     assert json.loads(alice.fs.files[path])["name"] == "Bea"
-    # A guest in the editor has no character yet: nothing is written. The host never writes it.
     fresh = make_world(22)
     node = fresh.games[1].node
     run_until(fresh, lambda: node.editor is not None, 30000, "editor")
@@ -1072,7 +992,7 @@ def test_picker_wiring():
     print("PASS: the picker is wired: summary and swap on the host, the list in the question, the cache in the Load Game list")
 
 
-# ---- the entry path (MistriMultiSaveSpace.gml, MistriMultiBoot.gml) ------------------------------------------------------------
+# The entry path
 
 def test_entry_path():
     save = (GML_DIR / "MistriMultiSaveSpace.gml").read_text(encoding="utf-8")
@@ -1098,7 +1018,6 @@ def test_entry_path():
     interp.builtins["__mistrimulti_runtime"] = lambda: GStruct(enabled=True, initialized=True)
     interp.call("mistrimulti_title_entered", GStruct())
     assert space["entry"] == "" and space["mode"] == "", "a session that ended forgets how it was entered"
-    # The runtime reads the entry once, before the session starts, and sends it with the profile request.
     assert re.search(r'r\.character_entry = __mistrimulti_savespace\(\)\[\$ "entry"\] == "new" \? "new" : "load";', boot)
     sync = (GML_DIR / "MistriMultiPlayerSync.gml").read_text(encoding="utf-8")
     assert 'intent: r[$ "character_entry"] ?? "load"' in sync
@@ -1106,7 +1025,6 @@ def test_entry_path():
 
 
 def test_no_ghosts_while_the_guest_is_not_playing():
-    """The real log showed the host's ghost created, hidden and destroyed on every read while the guest loaded (an editor or records pending)."""
     boot = (GML_DIR / "MistriMultiBoot.gml").read_text(encoding="utf-8")
     peers = []
     files = {"bridge/rx_0.json": json.dumps({"v": 2, "id": 0, "epoch": "e", "active": True, "room": "farm", "x": 1, "y": 1, "c": 0, "ba": 0, "uid": "x"})}
@@ -1128,17 +1046,15 @@ def test_no_ghosts_while_the_guest_is_not_playing():
     print("PASS: the other players' characters are created only once this guest is playing (not while its editor or records are pending)")
 
 
-# ---- connection drops mid-play ------------------------------------------------------------------------------------------------
+# Connection drops mid-play
 
 def drop_host(world, ms=15000):
-    """The network between the host and the guest is cut long enough for the guest's helper to expire the host, then restored."""
     world.net.partition(0, 1)
     world.run(ms)
     world.net.partition(0, 1, False)
 
 
 def settled_after_keep(seed):
-    """A guest who joined through New Game into a world with its character and answered 'Keep mine', now playing."""
     world, host, alice = first_world(seed)
     alice = restart(world, 1, "new")
     run_until(world, lambda: alice.question() is not None, 30000, "the question")
@@ -1149,12 +1065,11 @@ def settled_after_keep(seed):
 
 
 def test_brief_dropout_resumes_silently():
-    """Seen on 0.4.17: a New Game guest who already had its character got 'You have a character here' again after a short drop."""
     for keep in (False, True):
         if keep:
             world, host, alice = settled_after_keep(41)
         else:
-            world, host, alice = first_world(40)       # entry "new", made its character during this session
+            world, host, alice = first_world(40)
             world.run(3000)
         asked, epoch, revision = len(alice.mcps), alice.rt["epoch"], alice.rt["player_revision"]
         logged = len(alice.log("asked whether to keep"))
@@ -1166,7 +1081,6 @@ def test_brief_dropout_resumes_silently():
         assert alice.rt["epoch"] == epoch, "the session was not started over"
         assert alice.rt["character_pending"] is False and alice.rt["character_phase"] == "done" and alice.editor is None
         assert alice.rt["player_revision"] >= revision and alice.engine.ari["name"] == "Alice the first"
-        # Play goes on and is still saved on the host.
         alice.engine.ari["gold"] = 777
         run_until(world, lambda: core_file(host, ALICE)["data"]["gold"] == 777, 20000, "progress after the drop reaches the host")
         assert len(alice.log("asked whether to keep")) == logged, alice.log()
@@ -1175,7 +1089,6 @@ def test_brief_dropout_resumes_silently():
 
 
 def test_dropout_then_host_restart_does_not_ask_again():
-    """A genuinely new host session starts over, but a guest that already has its character in this world is not asked again."""
     for keep in (False, True):
         if keep:
             world, host, alice = settled_after_keep(43)
@@ -1200,12 +1113,11 @@ def test_dropout_then_host_restart_does_not_ask_again():
 
 
 def cut_when(world, condition, what):
-    """Cuts the network at the very moment something happened, so that the answer to it is lost; restored after the slot expired."""
     end = world.clock.ms + 30000
     while not condition():
         assert world.clock.ms < end, "timed out: " + what
         world.run(10)
-    world.net.queue.clear()        # the packets on their way are lost with the connection
+    world.net.queue.clear()
     drop_host(world)
 
 
@@ -1215,7 +1127,6 @@ def sold_on_host(host):
 
 
 def test_saving_goes_on_when_the_drop_hides_an_answer():
-    """The host stored an upload but its 'saved' answer was lost: the guest must not wait for that answer for ever."""
     for what in ("core", "progress"):
         world, host, alice = first_world(44)
         world.run(3000)
@@ -1239,7 +1150,6 @@ def test_saving_goes_on_when_the_drop_hides_an_answer():
 
 
 def test_dropout_during_the_handshake():
-    """The drop hides the host's answer to the guest's first questions: they are asked again, the player is not."""
     for stage in ("core", "progress", "kept", "new"):
         world, host, alice = first_world(45)
         alice.engine.ari["items_sold"] = GArray([0, 0, 3, 0, 0, 0])
@@ -1293,8 +1203,6 @@ def test_dropout_while_the_question_or_editor_is_open():
 
 
 def test_drop_only_the_host_noticed():
-    """The guest's helper keeps hearing the host (parts of frames, never a whole one): the guest never saw a drop, but the host had
-    given up on it, and with it on the answer to the guest's last upload."""
     world, host, alice = first_world(47)
     world.run(3000)
     alice.engine.ari["gold"] = 701
@@ -1302,7 +1210,7 @@ def test_drop_only_the_host_noticed():
     while core_file(host, ALICE)["data"]["gold"] != 701:
         assert world.clock.ms < end
         world.run(10)
-    world.net.queue.clear()                           # the answer is lost
+    world.net.queue.clear()
     world.net.partition(0, 1)
     helper, present = world.net.helpers[1], []
 
@@ -1326,7 +1234,6 @@ def test_drop_only_the_host_noticed():
 
 
 def test_second_answer_changes_nothing():
-    """Both answers to a question asked twice arrive, the second one while the guest plays: it is ignored."""
     world, host, alice = first_world(48)
     world.run(3000)
     old = core_file(host, ALICE)
@@ -1352,7 +1259,7 @@ def test_resume_checks_the_hosts_identity():
     alice.engine.ari["gold"] = 901
     world.run(8000)
     assert core_file(host, ALICE)["data"]["gold"] != 901, "nothing goes to a host whose identity changed"
-    verdict[0] = True                                 # F7
+    verdict[0] = True
     run_until(world, lambda: core_file(host, ALICE)["data"]["gold"] == 901, 20000, "accepted: play goes on and is saved")
     assert alice.question() is None and alice.rt["player_error"] == ""
     no_errors(world)

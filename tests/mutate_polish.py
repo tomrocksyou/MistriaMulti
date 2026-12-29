@@ -1,11 +1,3 @@
-"""Mutation check for the badge and the short popup labels (MistriMultiStatus.gml, MistriMultiHudText.gml, MistriMultiSaveSpace.gml).
-
-    python3 tests/mutate_polish.py
-
-Breaks one rule at a time (a badge that trusts a stale control.json in a world, a badge behind the toolbar, on top of the title
-screen's copyright line, long popup labels, ...), runs the tests that should notice, and restores the files. Exit status 1 if a
-mutation goes unnoticed. The guest-save half of this area is in tests/mutate_guestsave.py.
-"""
 import pathlib
 import subprocess
 import sys
