@@ -11,6 +11,10 @@
 //   guest:  a drained entry that is this player's own gain is sent to the host as a `renown_tx` request (applied exactly once);
 //           the host answers with the pool. The shipping gold and the story quests are NOT sent: the host sells the shared
 //           bins and the host's game pays the mirrored story quest, so those are counted once, from the host.
+// A guest's copy of those two is applied in its own game when its day changes before the host's (`early`), because its end-of-day
+// menu has shown it: the reward must come the same night. The host sends its date with every total (`n`); a total of that date
+// or later holds the host's payment, and the guest's early one is then forgotten. When the host's day changed first, the total
+// holds the payment already (a carrier) and the guest's copy is dropped.
 // Every game then brings its own renown up to the pool the way the game does it itself. What a game has not applied yet
 // (`pool - (renown + carriers)`) is put into its pending list as one "carrier" entry: a gold entry worth exactly the missing
 // renown, marked `mm_carrier`. The end-of-day menu shows it like any gain, the day rollover drains it through the game's own
@@ -18,7 +22,7 @@
 // once, on their own end of day. A carrier is never counted again (the filter recognises it) and never saved: it is stripped
 // before every save and from the progress record and is recomputed from the pool.
 //
-// Kinds: renown_tx (request {d}), renown_state (host event {p}, to everyone or to one joining guest).
+// Kinds: renown_tx (request {d}, result {p, n}), renown_state (host event {p, n}, to everyone or to one joining guest).
 
 #macro MISTRIMULTI_RENOWN_MAX_DELTA 10000000
 #macro MISTRIMULTI_RENOWN_QUEUE 64
@@ -37,7 +41,7 @@ function __mistrimulti_renown() {
     var w = r[$ "renown"];
     if (!is_struct(w) || w.stream != r.ev.stream) {
         w = { stream: r.ev.stream, pool: undefined, dirty: false, snaps: array_create(8, false), known: undefined, queue: [],
-            pending: {}, resync: false, ask: undefined, based: false };
+            pending: {}, resync: false, ask: undefined, based: false, day: undefined, early: 0, early_day: undefined };
         r.renown = w;
     }
     return w;
@@ -58,6 +62,11 @@ function __mistrimulti_renown_amount(d) {
 
 function __mistrimulti_renown_total(p) {
     return is_real(p) && p == floor(p) && p >= 0 && p <= __mistrimulti_renown_max();
+}
+
+// The date (CALENDAR.time is an int64). The game moves it and drains the entries in the same step (new_day_non_grid).
+function __mistrimulti_renown_today() {
+    return real(CALENDAR.time);
 }
 
 // ---- pending entries -----------------------------------------------------------------------------------------------------
@@ -137,7 +146,7 @@ function mistrimulti_renown_tx_request(from, data, ctx) {
     var w = __mistrimulti_renown();
     if (!__mistrimulti_renown_open(w)) return false; // the host's world is not ready: retried on a later tick
     w.pool = __mistrimulti_renown_clamp(w.pool + data.d);
-    return { ok: true, p: w.pool };
+    return { ok: true, p: w.pool, n: __mistrimulti_renown_today() };
 }
 
 // ---- the funnel: player.renown_delta -------------------------------------------------------------------------------------
@@ -157,7 +166,13 @@ function mistrimulti_renown_delta(value, ctx) {
         if (kind == "carrier") return undefined; // already part of the pool
         var d = floor(value);
         if (r.mode == "join") {
-            if (kind == "gold" || kind == "story") return 0; // the host's sale and the host's story payment count
+            if (kind == "gold" || kind == "story") { // the host's sale and the host's story payment count
+                var today = __mistrimulti_renown_today();
+                if (!r.player_ready || w.resync || w.ask != undefined || w.day == undefined || w.day >= today) return 0;
+                w.early += d;
+                w.early_day = today;
+                return undefined;
+            }
             if (d != 0) {
                 d = max(-MISTRIMULTI_RENOWN_MAX_DELTA, min(d, MISTRIMULTI_RENOWN_MAX_DELTA));
                 // A day rollover drains many entries in one frame: those not sent yet travel as one request.
@@ -183,12 +198,12 @@ function mistrimulti_renown_delta(value, ctx) {
 // ---- every game: bring renown up to the pool -------------------------------------------------------------------------------
 
 // What this game's renown should add up to: the pool as the host last said, plus what this guest has applied since and the host
-// has not answered yet. The host's stream is ordered, so the total in any host message includes exactly the answered deltas.
+// has not answered yet or not been paid itself yet (`early`). The host's stream is ordered, so the total in any host message includes exactly the answered deltas.
 function __mistrimulti_renown_target(w) {
     var r = __mistrimulti_runtime();
     if (r.mode == "host") return w.pool;
     if (w.known == undefined) return undefined;
-    var sum = w.known;
+    var sum = w.known + w.early;
     for (var i = 0; i < array_length(w.queue); i++) sum += w.queue[i];
     var ids = struct_get_names(w.pending);
     for (var j = 0; j < array_length(ids); j++) sum += w.pending[$ ids[j]];
@@ -253,7 +268,17 @@ function __mistrimulti_renown_flush(w) {
 }
 
 function __mistrimulti_renown_take(w, result) {
-    if (is_struct(result) && result[$ "ok"] == true && __mistrimulti_renown_total(result[$ "p"])) w.known = result.p;
+    if (is_struct(result) && result[$ "ok"] == true && __mistrimulti_renown_total(result[$ "p"])) __mistrimulti_renown_learn(w, result);
+}
+
+// A total from the host and the host's date.
+function __mistrimulti_renown_learn(w, data) {
+    w.known = data.p;
+    w.day = is_real(data[$ "n"]) ? data.n : undefined;
+    if (w.day != undefined && w.early_day != undefined && w.day >= w.early_day) {
+        w.early = 0;
+        w.early_day = undefined;
+    }
 }
 
 // Every guest: somebody's change (this guest's own answer included, which settles that delta).
@@ -292,7 +317,7 @@ function mistrimulti_renown_state_event(from, data, ctx) {
     try {
         var w = __mistrimulti_renown();
         if (is_struct(data) && __mistrimulti_renown_total(data[$ "p"])) {
-            w.known = data.p;
+            __mistrimulti_renown_learn(w, data);
             __mistrimulti_renown_sync(w);
         }
     } catch (e) {
@@ -323,10 +348,11 @@ function mistrimulti_renown_tick() {
         var w = __mistrimulti_renown();
         if (r.mode == "host") {
             if (!__mistrimulti_renown_open(w)) return;
+            var today = __mistrimulti_renown_today();
             for (var slot = 1; slot < 8; slot++) {
-                if (w.snaps[slot] && mistrimulti_event_emit("renown_state", { p: w.pool }, slot)) w.snaps[slot] = false;
+                if (w.snaps[slot] && mistrimulti_event_emit("renown_state", { p: w.pool, n: today }, slot)) w.snaps[slot] = false;
             }
-            if (w.dirty && (r.mask == 0 || mistrimulti_event_emit("renown_state", { p: w.pool }))) w.dirty = false;
+            if (w.dirty && (r.mask == 0 || mistrimulti_event_emit("renown_state", { p: w.pool, n: today }))) w.dirty = false;
         } else {
             __mistrimulti_renown_flush(w);
         }
@@ -382,6 +408,6 @@ function __mistrimulti_renown_commit_pick(key) {
 
 function mistrimulti_renown_debug() {
     var w = __mistrimulti_renown();
-    return { pool: w.pool, known: w.known, queued: array_length(w.queue), pending: array_length(struct_get_names(w.pending)),
+    return { pool: w.pool, known: w.known, day: w.day, early: w.early, queued: array_length(w.queue), pending: array_length(struct_get_names(w.pending)),
         renown: ARI == undefined ? undefined : ARI.renown, carried: ARI == undefined ? undefined : __mistrimulti_renown_carried() };
 }

@@ -31,7 +31,7 @@ was personal and the guest's own sale of its (drained) copy of the bins was wort
 | Question | Decision |
 | --- | --- |
 | Who owns the total? | The host: `pool`. Every game's `ARI.renown` is brought up to it. |
-| What counts, and where is it counted? | Every renown gain of any player counts **once**. The host's drains all count (its own shipping sale, quests, donations, and the story quests every game pays). A guest's drains count only for what is that player's own: **non-story quests and museum donations**. A guest's copy of the **shipping sale** and of a **story quest** is dropped, because the host sold the shared bins (`docs/SYNC-WALLET.md`) and the host's game pays the mirrored story quest too (`docs/SYNC-STORY.md`). |
+| What counts, and where is it counted? | Every renown gain of any player counts **once**. The host's drains all count (its own shipping sale, quests, donations, and the story quests every game pays). A guest's drains count only for what is that player's own: **non-story quests and museum donations**. A guest's copy of the **shipping sale** and of a **story quest** is never sent (it is applied early or dropped, see Known limitations), because the host sold the shared bins (`docs/SYNC-WALLET.md`) and the host's game pays the mirrored story quest too (`docs/SYNC-STORY.md`). |
 | How does a guest's gain reach the host? | The `player.renown_delta` filter sees each drained entry. A guest's own gain becomes a signed delta, sent as an exactly-once `renown_tx` request. The host adds it to the pool and answers with the pool, broadcast to everyone. Unsent deltas of one rollover travel as one request. |
 | How does every game reach the pool? | **Carriers.** What a game has not applied (`pool - (renown + carriers)`) is put into its pending list as one gold entry worth exactly that renown, marked `mm_carrier` (`Gold(100 * k - 50)` is worth `ceil(0.01 * gold) = k`). The game's own end-of-day menu plays the climb and the level-up popups for it, and the day rollover drains it through `modify_renown`/`set_renown`: the rewards, the rank quests and the MMAPI events all come from the game itself, exactly as for a gain of the player's own. The filter recognises a carrier and applies it as it is, never counting it again. |
 | Rank-up rewards | **Given to each player, once, from their own game** (items go to that player's own renown chest, `RENOWN_REWARD_INVENTORY`, which stays per player). Reason from the data: `set_renown` only ever produces items (`consume_reward`; a `RewardType.Quest` reward yields nothing), the chest is a per-player inventory (the progress record carries it), and the game gives them as the player's level crosses a threshold. There is no reward in this data that is a world unlock; the rank quests are quests, which this mod already handles per player or as shared story quests. Nothing is given to the host on behalf of the others. |
@@ -44,8 +44,8 @@ was personal and the guest's own sale of its (drained) copy of the bins was wort
 
 | Kind | Direction | Data |
 | --- | --- | --- |
-| `renown_tx` (request) | guest -> host | `{ d }`: signed whole number, `|d| <= 10,000,000`. Result `{ ok, p: pool }`, broadcast to everyone (every guest takes `p`). |
-| `renown_state` (event) | host -> everyone, or one joining guest | `{ p }`: sent when the host's own drains change the pool (at the next 20 Hz tick) and as a snapshot from `on_peer`. |
+| `renown_tx` (request) | guest -> host | `{ d }`: signed whole number, `|d| <= 10,000,000`. Result `{ ok, p: pool, n: the host's date }`, broadcast to everyone (every guest takes both). |
+| `renown_state` (event) | host -> everyone, or one joining guest | `{ p, n: the host's date }`: sent when the host's own drains change the pool (at the next 20 Hz tick) and as a snapshot from `on_peer`. |
 
 Every field is validated (`is_real`, whole, range) on both sides; a refused request returns `{ ok: false }`. The pool is capped at what
 the game can hold, `renown_level_total_cost(MAX_RENOWN_LEVEL)`. A guest's expected total is `pool + its own deltas the host has not
@@ -122,11 +122,12 @@ answered yet`, so its own gain is never delivered back to it as a carrier.
   the records).
 - **Timing.** A guest sees the popups and gets the rewards at its own end of day, after the news reached it. Gains that arrive after
   its rollover come the next day. The rewards of a level are given when the player's game applies it, not when the pool reached it.
-- **The guest's own shipping copy still adds to its end-of-day summary and animation** (the game files a gold entry for it): the
-  popup may show a climb that the host's sale will be counted for instead, and the real rank-up comes with the carrier. The entry is
-  dropped at the rollover. The summary of the receipt shows the carrier as renown from gold. **Seen in the real game (0.4.21,
-  28 Dec), for a story quest:** the guest gets "Level Up" and an empty reward chest, and the same "Level Up" with the reward a day
-  later. To be fixed.
+- **A guest's own copy of the shipping sale or of a story quest** is shown in its end-of-day menu. Until 0.4.21 it was always dropped
+  at the rollover, so the reward came a day after its "Level Up" (seen in the real game, 28 Dec). Since 0.4.22 the guest applies it
+  the same night when its day changed before the host's (`early`), and drops it only when the host's total already holds it. The
+  host sends its date with every total to tell the two apart. If the host's sale was smaller than the guest's copy, the guest is
+  ahead by the difference until the total passes it. While the host is lost the copy is still dropped, and the reward can come a
+  day late. Not yet checked in the real game.
 - **A request lost with a host restart is dropped**: the guest keeps what it applied and is ahead of the pool until it passes.
 - **Negative deltas** (another mod) lower the pool and the player who got them; others are not taken back.
 - The pool of a guest that joins a world before `renown_state` arrives (about a second) is unknown: nothing is done until then.

@@ -446,7 +446,7 @@ def test_guest_gains_while_host_lost():
     donate(g1, 10)                                 # 50 renown of its own
     quest(g1, "fetch_1")
     sale(g1, 200)                                  # its copy of the shipping sale: the host's sale counts instead
-    roll(g1)
+    night(g1)
     world.run(2000)
     assert ari(g1)["renown"] == 50 + QUEST_VALUE, ari(g1)["renown"]
     world.net.partition(0, 1, False)
@@ -753,11 +753,145 @@ def test_alone():
     print("PASS: a host with nobody connected behaves exactly like the game's own renown")
 
 
+# ---- whole nights (the date moves with the payments, as in the game's new_day_non_grid) -----------------------------------
+
+def night(game):
+    """One player's day change: CALENDAR.increment_day(), then Ari.on_new_day(), in the same step."""
+    game.node.calendar["time"] = gml.Int64(game.node.calendar["time"] + 86400)
+    return roll(game)
+
+
+def shared_story(world, name):
+    """A finished story quest is paid in every game (docs/SYNC-STORY.md)."""
+    for g in world.games.values():
+        quest(g, name)
+
+
+def shared_sale(world, renown):
+    """The shared bins are sold in every game's end-of-day menu."""
+    for g in world.games.values():
+        sale(g, renown)
+
+
+def test_story_level_up_pays_the_same_night():
+    """Real game, 0.4.21, 28 Dec: a guest's story quest played "Level Up" with an empty chest, and again with the reward a day
+    later, because the guest's day changed before the host's."""
+    for order in ((1, 2, 0), (0, 1, 2), (1, 0, 2)):
+        for what in (shared_story, shared_sale):
+            world = start_world(71, jitter=20)
+            sale(world.games[0], 80)
+            rollover_everyone(world)
+            check_same(world, 80, "before")
+            what(world, "story_a" if what is shared_story else QUEST_VALUE)
+            assert all(popup_levels(g) == 1 for g in world.games.values())
+            for slot in order:
+                g = world.games[slot]
+                night(g)
+                assert g.node.rewards == [1], f"order {order}: game {slot} showed the level-up but got {g.node.rewards}"
+                settle(world, 1500)
+            settle(world)
+            assert [popup_levels(g) for g in world.games.values()] == [0, 0, 0], f"order {order}: the level-up would show again"
+            check_same(world, 80 + QUEST_VALUE, f"same night {order}")
+            for g in world.games.values():
+                night(g)
+            settle(world)
+            check_same(world, 80 + QUEST_VALUE, f"the night after {order}")
+            clean(world, f"same night {order}")
+    print("PASS: a story quest or a sale that levels up pays every player the same night, once, whoever's day changes first")
+
+
+def test_nights_in_any_order():
+    """Many shared nights under loss: payments of all kinds, every order of the players' day changes. Nobody is ever paid more
+    than the world earned, and nobody is behind once everyone has had a quiet night."""
+    for seed, faults in ((72, dict(jitter=30)), (73, dict(loss=0.15, dup=0.15, jitter=60, latency=25))):
+        world = start_world(seed, **faults)
+        rng = random.Random(seed)
+        expected = 0
+        for day in range(25):
+            if rng.random() < 0.6:
+                shared_story(world, f"story_{day}")
+            if rng.random() < 0.6:
+                shared_sale(world, rng.randint(1, 80))
+            for g in world.games.values():
+                donate(g, rng.randint(0, 3))
+            players = list(world.games.values())
+            rng.shuffle(players)
+            for g in players:
+                expected += sum(entry_value(e) for e in g.node.pending["items"] if not e.get("mm_carrier") and counts(g.slot, e))
+            for g in players:
+                night(g)
+                assert ari(g)["renown"] <= expected, f"seed {seed} day {day}: game {g.slot} at {ari(g)['renown']} of {expected}"
+                world.run(rng.choice((0, 50, 400, 2000)))
+            settle(world, 6000)
+            for g in world.games.values():
+                owed = sum(entry_value(e) for e in carriers(g))
+                assert ari(g)["renown"] + owed == expected, (seed, day, g.slot, ari(g)["renown"], owed, expected)
+        for g in world.games.values():
+            night(g)
+        settle(world, 6000)
+        check_same(world, expected, f"nights {seed}")
+        clean(world, f"nights {seed}")
+    print("PASS: 25 nights in any order under loss: every game is exactly at the world's total, never above it")
+
+
+def test_early_payment_edge_cases():
+    # The host's sale was smaller than the guest's copy: the guest keeps what it was shown and later gains fill the difference.
+    world = start_world(74, jitter=20)
+    host, g1, g2 = (world.games[i] for i in range(3))
+    sale(g1, 60)
+    sale(host, 40)
+    night(g1)
+    settle(world)
+    assert ari(g1)["renown"] == 60 and pool(world) == 0          # its copy is never sent to the host
+    night(host)
+    night(g2)
+    settle(world)
+    donate(host, 10)
+    for _ in range(2):
+        for g in world.games.values():
+            night(g)
+        settle(world)
+    assert pool(world) == 90 and ari(g1)["renown"] == 90, (pool(world), ari(g1)["renown"])
+    # A night in which the host is paid nothing also settles the guest's early payment.
+    sale(g1, 5)
+    night(g1)
+    night(host)
+    night(g2)
+    settle(world)
+    donate(host, 2)
+    for _ in range(2):
+        for g in world.games.values():
+            night(g)
+        settle(world)
+    assert pool(world) == 100 and ari(g1)["renown"] == 100, (pool(world), ari(g1)["renown"])
+    check_rewards_once(world, "smaller sale")
+    # Another guest's gain that arrives while the host has not paid yet is owed at once, on top of the early payment.
+    shared_story(world, "story_b")
+    night(g1)
+    donate(g2, 4)
+    night(g2)
+    settle(world)
+    assert [entry_value(e) for e in carriers(g1)] == [20], [entry_value(e) for e in carriers(g1)]
+    night(host)
+    for _ in range(2):
+        for g in world.games.values():
+            night(g)
+        settle(world)
+    check_same(world, 120 + QUEST_VALUE, "gain during an early payment")
+    # A date that is not a number is ignored: the guest falls back to the host's payment.
+    for bad in ("x", None, [1], {"x": 1}):
+        host.node.call("mistrimulti_event_emit", "renown_state", {"p": 150, "n": bad})
+        settle(world, 500)
+    clean(world, "early")
+    print("PASS: early payments: a different sale, a night without pay and a bad date leave nobody behind or paid twice")
+
+
 TESTS = [test_shipping_rank_up_reaches_every_player, test_guest_gain_reaches_host_and_other_guest, test_everyone_gains_at_once,
          test_rank_reached_by_one_player, test_each_kind_is_counted_once, test_exactly_once_under_faults,
          test_guest_away_and_back, test_guest_gains_while_host_lost, test_answer_lost_in_an_outage, test_joining_and_rejoining,
          test_host_restart, test_a_lost_request_is_dropped, test_carrier_does_not_wait_for_the_answer, test_hostile_requests_and_state,
-         test_filter_gating, test_carriers_are_derived_state, test_alone]
+         test_filter_gating, test_carriers_are_derived_state, test_alone,
+         test_story_level_up_pays_the_same_night, test_nights_in_any_order, test_early_payment_edge_cases]
 
 
 def main():
