@@ -1,11 +1,3 @@
-"""Mutation check for the guest character flow: each mutation must make at least one tests/test_guestchar.py test fail.
-
-    python3 tests/mutate_guestchar.py
-
-Breaks one rule of the GML at a time (an editor that starts from the host's character, a record that replaces the editor, a question
-that is never asked, a lost backup, ...), runs the tests that should notice, and restores the files. Exit status 1 if a mutation
-goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -19,14 +11,17 @@ V = "MistriMultiSaveSpace.gml"
 K = "MistriMultiCharPicker.gml"
 
 MUTATIONS = [
+    ("the popup does not know how long its rows are", K, "mistrimulti_widen_choices(mcp, labels);", "mistrimulti_widen_choices(mcp);", ["test_picker_lists_own_characters"]),
+    ("a record's names are ordered with the runtime's own < (0.4.18 to 0.4.20)", K, "mistrimulti_text_before(names[j], names[j - 1])", "names[j] < names[j - 1]",
+     ["test_new_game_into_a_world_with_a_character_asks"]),
     ("the editor starts from the host's character", C, "preset = create_default_player_animation_assets();", "preset = ARI.animation_assets().clone();",
      ["test_new_world_starts_fresh"]),
     ("the name of the host's character is kept", C, "        ARI.name = mistrimulti_character_default_name();\n", "", ["test_new_world_starts_fresh"]),
     ("the host never asks", S, '''var asking = saved != undefined && data[$ "intent"] == "new";''', '''var asking = false;''',
      ["test_new_game_into_a_world_with_a_character_asks"]),
     ("the guest never says it entered through New Game", S, '''
-                intent: r[$ "character_entry"] ?? "load" }, 0)''', ''' }, 0)''', ["test_new_game_into_a_world_with_a_character_asks"]),
-    ("New character restores the old record", S, "    } else if (data.keep == 1 && saved != undefined) {", "    } else if (saved != undefined) {",
+                intent: r[$ "character_entry"] ?? "load", again:''', ''' again:''', ["test_new_game_into_a_world_with_a_character_asks"]),
+    ("New character restores the old record", S, "    } else if (data.keep == 1) {", "    } else if (saved != undefined) {",
      ["test_new_game_into_a_world_with_a_character_asks"]),
     ("the replaced records are not copied aside", S, "        mistrimulti_player_keep_replaced(data.uid);\n", "", ["test_new_game_into_a_world_with_a_character_asks"]),
     ("the new character gets the old progress", P, 'var replaced = core[$ "replaced"] == true;', "var replaced = false;",
@@ -56,14 +51,49 @@ MUTATIONS = [
     ("the entry path is not forgotten", V, '    s.mode = "";\n    s.entry = "";', '    s.mode = "";', ["test_entry_path"]),
     ("the ghost thrash is back", B, 'if (p[$ "active"] == true && mistrimulti_local_active()) mistrimulti_update_peer(i);',
      'if (p[$ "active"] == true && r[$ "room_settled"] == true) mistrimulti_update_peer(i);', ["test_no_ghosts_while_the_guest_is_not_playing"]),
+    ("a host that drops out is forgotten (the 0.4.17 question mid-play)", S,
+     '            r.player_ready = false;\n            r.player_resume = true;\n',
+     '            r.player_ready = false;\n            r.player_resume = true;\n            r.player_host_epoch = "";\n',
+     ["test_brief_dropout_resumes_silently"]),
+    ("the same host session never resumes after a drop", S, "            r.player_ready = true;\n            r.player_error = \"\";", "            r.player_error = \"\";",
+     ["test_brief_dropout_resumes_silently"]),
+    ("an unacknowledged character upload is not sent again after a drop", S, "if (r.player_revision != r.player_saved_revision && !mistrimulti_event_send_blob(",
+     "if (false && !mistrimulti_event_send_blob(", ["test_saving_goes_on_when_the_drop_hides_an_answer"]),
+    ("an unacknowledged progress upload is not sent again after a drop", P,
+     "        return true;\n    }\n    if (r.progress_revision == r.progress_saved_revision) return true;", "        return true;\n    }\n    return true;",
+     ["test_saving_goes_on_when_the_drop_hides_an_answer"]),
+    ("a drop only the host noticed is ignored", S, "on_gap: mistrimulti_player_gap", "on_gap: undefined", ["test_drop_only_the_host_noticed"]),
+    ("a lost first answer is not asked for again", S, "        r.player_again = true;\n", "", ["test_dropout_during_the_handshake"]),
+    ("a lost progress answer is not asked for again", P, "            r.progress_again = true;\n", "", ["test_dropout_during_the_handshake"]),
+    ("a new character asked for again is the old one", S, "fresh = saved == undefined || (prior.replaced && prior.revision == 0);", "fresh = saved == undefined;",
+     ["test_dropout_during_the_handshake"]),
+    ("an answered question is asked again after a drop", S, "asking = saved != undefined && prior.asking;", "", ["test_dropout_during_the_handshake"]),
+    ("the second answer takes a playing guest back", S, '        if (r.progress_core_loaded) return true;\n        if (!mistrimulti_player_restore(profile))', "        if (!mistrimulti_player_restore(profile))",
+     ["test_second_answer_changes_nothing"]),
+    ("the second answer sends a playing guest to the editor", S, '            if (r.progress_core_loaded) return true;\n', "",
+     ["test_second_answer_changes_nothing"]),
+    ("a changed host identity is not noticed after a drop", S, "            if (!r.trust.host_verified) {\n                r.player_ready = false;", "            if (false) {\n                r.player_ready = false;",
+     ["test_resume_checks_the_hosts_identity"]),
+    ("a new host session asks a settled guest again", S, '            if (settled) r.character_entry = "load";\n', "",
+     ["test_dropout_then_host_restart_does_not_ask_again", "test_guest_loses_the_host_for_a_moment"]),
+    ("a lost answer to 'New character' is never asked for again", S, 'if (r[$ "character_phase"] == "ask") return true;',
+     'if (r[$ "character_phase"] == "ask" || r[$ "character_phase"] == "edit") return true;',
+     ["test_new_character_answer_survives_a_drop"]),
     ("the new events are not registered", S, '    mistrimulti_event_register("profile_choice", plain);\n', "", ["test_wiring"]),
-    # The choice between a player's characters in a world, and the Load Game list (MistriMultiCharPicker.gml).
     ("a sixth generation is kept", K, "    return 5;", "    return 6;", ["test_history_keeps_five_generations"]),
     ("a full history rotates out the newest generation", K, "slot = items[array_length(items) - 1].slot;", "slot = items[0].slot;",
      ["test_history_keeps_five_generations"]),
     ("the list is not newest first", K, "items[j].seq > items[j - 1].seq", "items[j].seq < items[j - 1].seq", ["test_history_keeps_five_generations"]),
     ("a character is stored again every time it is replaced", K, "if (slot < 0 && items[i].sig == sig) return true;", "",
      ["test_unfinished_new_character_is_not_listed_twice"]),
+    ("two characters with one name, day and revisions are one", K, '\n        + ":" + mistrimulti_history_canon(core.data);', ";",
+     ["test_same_name_same_day_is_another_character"]),
+    ("the commit does not note the history", P, ", hist: mistrimulti_history_top(uids[i]) };", " };",
+     ["test_host_reload_keeps_characters_changed_after_the_save"]),
+    ("a reload overwrites the character that became current after the save", P,
+     "if (is_real(hist) && mistrimulti_history_top(uids[i]) != hist) {", "if (false) {", ["test_host_reload_keeps_characters_changed_after_the_save"]),
+    ("a reload of the same save parks the current character again", P, "                entry.hist = mistrimulti_history_top(uids[i]);\n", "",
+     ["test_host_reload_keeps_characters_changed_after_the_save"]),
     ("the unfinished copy of the current character is offered", K, "            if (items[i].sig == sig) continue;\n", "",
      ["test_unfinished_new_character_is_not_listed_twice"]),
     ("a swap loses the former current character", K, "try { parked = mistrimulti_history_park(uid, core, progress, slot); } catch (e) {}", "parked = true;",
@@ -90,6 +120,19 @@ MUTATIONS = [
 ]
 
 originals = {}
+NO_RESYNC = (S, 'mistrimulti_event_emit("profile_resync", { peer_epoch: session.epoch }, slot);', "")
+NO_RESUME = (S, 'if (r[$ "player_resume"] == true && !mistrimulti_player_resume()) return;', "if (false) return;")
+HOST_FORGETS = (S, "    if (!joined) {\n        session.dropped = stream;", "    if (false) {\n        session.dropped = stream;")
+ALONE = {
+    'the same host session never resumes after a drop': NO_RESYNC,
+    'an unacknowledged character upload is not sent again after a drop': NO_RESYNC,
+    'an unacknowledged progress upload is not sent again after a drop': NO_RESYNC,
+    'a drop only the host noticed is ignored': NO_RESYNC,
+    'a lost first answer is not asked for again': HOST_FORGETS,
+    'a lost progress answer is not asked for again': HOST_FORGETS,
+    "a lost answer to 'New character' is never asked for again": NO_RESUME,
+}
+
 bad = 0
 try:
     for name, which, old, new, tests in MUTATIONS:
@@ -100,9 +143,25 @@ try:
             print("MISSING PATTERN:", name)
             bad += 1
             continue
-        path.write_text(text.replace(old, new, 1))
+        if name not in ALONE:
+            path.write_text(text.replace(old, new, 1))
+        else:
+            other, a, b = ALONE[name]
+            side = ROOT / "mod/mistrimulti/gml" / other
+            originals.setdefault(side, side.read_text())
+            now = side.read_text()
+            assert a in now, (name, a)
+            side.write_text(now.replace(a, b, 1))
+            if subprocess.run([sys.executable, "test_guestchar.py"] + tests, cwd=ROOT / "tests", capture_output=True, timeout=900).returncode:
+                print("FAILS WITHOUT THE MUTATION:", name, flush=True)
+                bad += 1
+            now = path.read_text()
+            assert old in now, (name, old)
+            path.write_text(now.replace(old, new, 1))
         out = subprocess.run([sys.executable, "test_guestchar.py"] + tests, cwd=ROOT / "tests", capture_output=True, text=True, timeout=900)
         path.write_text(text)
+        if name in ALONE:
+            side.write_text(originals[side])
         caught = out.returncode != 0
         print(("caught " if caught else "NOT CAUGHT ") + name, flush=True)
         bad += 0 if caught else 1

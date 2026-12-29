@@ -1,19 +1,3 @@
-"""Containers (chests), world items and gifts on the event layer, running their real GML.
-
-    python3 tests/test_containers.py
-
-MistriMultiContainers.gml and MistriMultiDrops.gml run unmodified in tests/gml_subset.py on top of
-MistriMultiEvents.gml, over the simulated helpers and lossy network of tests/event_sim.py. Only the engine is
-stubbed here: inventories and slots (with the `updates` counter the menus watch), chest nodes, obj_item instances
-with the pickup fields the game uses, the player's inventory, and the host's stored player records.
-
-The properties checked are about items: nothing is duplicated or lost when two players act at once, when packets are
-lost, duplicated or reordered, when a guest disappears in the middle of a transaction, when the host restarts, and when
-a guest's game dies before its next checkpoint. Every scenario ends by counting each kind of item in every place it can
-be (chests on the host, every player's inventory, the host's stored records, the world item table, private items on
-the ground) and comparing with the start. This checks the logic and the wiring; it does not replace the game
-(docs/SYNC-CONTAINERS.md lists what has to be checked there).
-"""
 import json
 import math
 import random
@@ -23,14 +7,14 @@ from event_sim import GmlNode, World
 import gml_subset as gml
 from test_event_features import FeatureNode
 
-NAMES = ["apple", "bread", "sword", "coin", "potion"]
-CAP = {"apple": 99, "bread": 99, "sword": 1, "coin": 999, "potion": 20}
-SIZE = 6            # slots per chest
+NAMES = ["apple", "bread", "sword", "coin", "potion", "bee"]
+CAP = {"apple": 99, "bread": 99, "sword": 1, "coin": 999, "potion": 20, "bee": 99}
+TAGS = {"apple": ("bugs",), "bread": ("bugs", "bee"), "bee": ("bee",)}
+SIZE = 6
 ROOM = "farm:undefined"
 
 
 def item_json(name, infusion=None):
-    """What LiveItem.serialize() returns (the nine fields, in the game's order)."""
     return {"item_id": name, "inner_item": None, "gold_to_gain": None, "cosmetic": None, "animal_cosmetic": None,
             "infusion": infusion, "auto_use": False, "pet_cosmetic_set_name": None, "date_photo": None}
 
@@ -41,7 +25,7 @@ def make_item(name, infusion=None):
     item["name"] = name
     item["infusion"] = infusion
     item["auto_use"] = False
-    item["prototype"] = gml.GStruct(max_stack=CAP[name])
+    item["prototype"] = gml.GStruct(max_stack=CAP[name], tags=gml.GStruct(contains=lambda tag: tag in TAGS.get(name, ())))
     item["serialize"] = lambda: gml.from_json(item_json(name, infusion))
     item["partial_eq"] = lambda other: other["item_id"] == item["item_id"] and other["infusion"] == infusion
     item["clone"] = lambda: make_item(name, infusion)
@@ -53,16 +37,16 @@ def live_from_json(data):
 
 
 class Inv:
-    """The part of the game's Inventory / InventorySlot that the sync code and the menus use."""
 
     def __init__(self, size):
         self.struct = gml.GStruct(maximum_item_counts=gml.GArray([None] * len(NAMES)))
         self.slots = [self.make_slot(i) for i in range(size)]
         self.struct["size"] = lambda: len(self.slots)
         self.struct["slot"] = lambda i: self.slots[int(i)]
+        self.struct["total_items"] = lambda: sum(s["count"] for s in self.slots)
 
     def make_slot(self, index):
-        slot = gml.GStruct(item=None, count=0, updates=0, required_tags=gml.GArray(), index=index)
+        slot = gml.GStruct(item=None, count=0, updates=0, required_tags=gml.GArray(), index=index, one_slot=False)
 
         def add(item, count=1):
             if slot["item"] is None:
@@ -80,14 +64,14 @@ class Inv:
         def room(item):
             if slot["count"] != 0 and not slot["item"]["partial_eq"](item):
                 return 0
+            if slot["one_slot"]:
+                return 1 if slot["count"] == 0 else 0
             return max(item["prototype"]["max_stack"] - slot["count"], 0)
 
         slot["add"], slot["remove"], slot["room_for_item"] = add, remove, room
         return slot
 
-    # -- what the menus do (one movement at a time, like the real ones) --------------------------------------
     def add(self, item, count):
-        """The game's Inventory.add: fill matching stacks first, then empty slots. Returns what did not fit."""
         left = count
         for want_empty in (False, True):
             for slot in self.slots:
@@ -109,24 +93,25 @@ class Inv:
         return {s["index"]: (s["item"]["name"], s["item"]["infusion"], s["count"]) for s in self.slots if s["count"] > 0}
 
 
-class Inst(gml.GStruct):
-    """An obj_item instance (or the player's object)."""
+class Inst(gml.GInstance):
+    pass
 
 
 class ContainerNode(FeatureNode):
-    """FeatureNode plus the engine slice of the chest and world item code."""
     extra_files = FeatureNode.extra_files + ("MistriMultiContainers.gml", "MistriMultiDrops.gml")
 
     def builtins(self):
         out = super().builtins()
-        self.chests = {}                  # key -> node struct
+        self.chests = {}
         self.chest_list = []
         self.player = Inv(8)
-        self.instances = {}               # uid -> Inst (obj_item)
+        self.lf = Inv(SIZE)
+        self.instances = {}
         self.next_uid = 1
         self.notes = []
+        self.menus = {}
         self.overflow = []
-        self.lost = []                    # grid.lost_items pushes
+        self.lost = []
         self.seeds = []
         self.used = []
         self.ari = Inst(uid=0, x=80, y=80)
@@ -170,7 +155,8 @@ class ContainerNode(FeatureNode):
             "ARI": ari, "obj_ari": self.ari, "obj_item": "obj_item", "GRID": grid,
             "GRIDS": gml.GArray([grid]), "STORAGE_NODES": gml.GStruct(count=lambda: len(self.chest_list),
                                                                        get=lambda i: self.chest_list[int(i)]),
-            "ANCHOR": gml.GStruct(get_menu=lambda t: None, wrap_for_local=lambda s: s), "Menu": gml.GStruct(Storage=1),
+            "ANCHOR": gml.GStruct(get_menu=lambda t: self.menus.get(int(t)), wrap_for_local=lambda s: s),
+            "Menu": gml.GStruct(Storage=1, Crafting=2),
             "deserialize_live_item": live_from_json, "try_string_to_item_id": lambda s: NAMES.index(s) if s in NAMES else None,
             "is_nullish": lambda v: v is None, "abs": abs, "round": lambda v: int(math.floor(v + 0.5)),
             "instance_exists": lambda x: x is self.ari or (isinstance(x, Inst) and x["uid"] in self.instances),
@@ -179,6 +165,7 @@ class ContainerNode(FeatureNode):
             "irandom_range": lambda a, b: self.rng.randint(int(a), int(b)),
             "random_set_seed": lambda s: self.seeds.append(("seed", s)), "randomize": lambda: self.seeds.append(("random",)),
             "create_notification": lambda text: self.notes.append(text), "mistrimulti_room_key": lambda: ROOM,
+            "LOST_AND_FOUND": self.lf.struct, "LocationId": gml.GStruct(Farm=0, Town=1, Dungeon=2, LEN=3),
         })
         return out
 
@@ -190,11 +177,8 @@ class ContainerNode(FeatureNode):
         self.rt.update(enabled=True, player_last_checkpoint=1, uid=f"uid-{self.slot}")
         self.interp.functions["__mistrimulti_dr_instances"] = lambda: gml.GArray(self.instances.values())
 
-    # -- test-side engine helpers ---------------------------------------------------------------------------
-    def add_chest(self, key_xy, contents, bin=False, inside=False):
-        """A chest node at a position; contents: {slot: (name, count)}. inside: in the barn at (64, 52), which guest 1
-        numbers differently from the others (dynamic grids are numbered by each game)."""
-        inv = Inv(SIZE)
+    def add_chest(self, key_xy, contents, bin=False, inside=False, machine=False):
+        inv = Inv(4 if machine else SIZE)
         for i, (name, count) in contents.items():
             inv.slots[i]["add"](make_item(name), count)
         for s in inv.slots:
@@ -202,8 +186,28 @@ class ContainerNode(FeatureNode):
         grid = gml.GStruct(location_id=0, dyn_index=None, parent_node=None)
         if inside:
             grid = self.dyn_grids[5 if self.slot == 1 else 0] if self.dyn_grids else self.add_building(64, 52, 5 if self.slot == 1 else 0)
-        node = gml.GStruct(prototype=gml.GStruct(interaction_chest=gml.GStruct(shipping_bin=bin)), inventory=inv.struct,
-                           top_left_x=key_xy[0], top_left_y=key_xy[1], parent_grid=grid)
+        proto = (gml.GStruct(interaction_chest=None, factory=gml.GStruct(inventory_size=4, legal_tags=gml.GArray(["bugs"]),
+                                                                         illegal_tags=gml.GArray(["bee"]))) if machine
+                 else gml.GStruct(interaction_chest=gml.GStruct(shipping_bin=bin)))
+        node = gml.GStruct(prototype=proto, inventory=inv.struct, top_left_x=key_xy[0], top_left_y=key_xy[1], parent_grid=grid)
+        node["inv"] = inv
+        self.chests[key_xy] = node
+        self.chest_list.append(node)
+        return inv
+
+    def add_machine(self, key_xy, contents=None, size=4):
+        inv = Inv(size)
+        for s in inv.slots:
+            s["one_slot"] = True
+        for i, name in (contents or {}).items():
+            inv.slots[i]["add"](make_item(name), 1)
+        for s in inv.slots:
+            s["updates"] = 0
+        grid = gml.GStruct(location_id=0, dyn_index=None, parent_node=None)
+        factory = gml.GStruct(inventory_size=size, legal_tags=gml.GArray(["bee"]), illegal_tags=gml.GArray())
+        node = gml.GStruct(prototype=gml.GStruct(interaction_chest=None, factory=factory),
+                           inventory=inv.struct, top_left_x=key_xy[0], top_left_y=key_xy[1], parent_grid=grid,
+                           production_request=None, production_tier=None, day_count=0, renderer=None)
         node["inv"] = inv
         self.chests[key_xy] = node
         self.chest_list.append(node)
@@ -213,22 +217,18 @@ class ContainerNode(FeatureNode):
         return self.chests[key_xy]["inv"]
 
     def drop(self, name, n, x=80, y=80, thrown=False):
-        """The game drops n of an item on the ground here (what drop_item does)."""
         inst = self.interp.builtins["instance_create_layer"](x, y, "Instances", "obj_item")
         inst["setup"](self.interp.builtins["ListFromArray"]([make_item(name) for _ in range(n)]))
         inst["thrown_by_ari"] = thrown
         return inst
 
     def leave_room(self):
-        """The player walks out (Game's room end): the game stores every loose item of the room as a lost item of its
-        grid (store_loose_items_as_lost: x, y and the instance's own items list) and the instances go with the room."""
         for inst in list(self.instances.values()):
             self.grid["lost_items"]["push"](gml.GStruct(x=inst["x"], y=inst["y"], items=inst["items"]))
         self.instances.clear()
-        self.grid["dyn_index"] = 9          # standing in a building: items are not shared there
+        self.grid["dyn_index"] = 9
 
     def enter_room(self):
-        """The player walks back in: the grid restores its lost items as new resting instances (restore_lost_items)."""
         self.grid["dyn_index"] = None
         for e in list(self.lost):
             inst = self.interp.builtins["instance_create_layer"](e["x"], e["y"], "Instances", "obj_item")
@@ -237,11 +237,9 @@ class ContainerNode(FeatureNode):
         self.lost.clear()
 
     def chase(self, inst):
-        """The player's magnet reaches the item: the game starts picking it up."""
         inst["kill_timer"], inst["kill_target"] = 5, self.ari
 
     def game_step(self):
-        """What obj_item.step does with kill_timer, per 20 Hz tick (three frames)."""
         for inst in list(self.instances.values()):
             if inst["kill_timer"] == -1 or inst["kill_target"] is not self.ari:
                 continue
@@ -256,12 +254,23 @@ class ContainerNode(FeatureNode):
         return self.player.total(name)
 
     def held(self, index=0):
-        """Select a player inventory slot as the held item."""
         self.ari_struct["held_item_index"] = index
 
 
+class TrustedContainerNode(ContainerNode):
+    extra_files = ContainerNode.extra_files + ("MistriMultiTrust.gml",)
+
+    def builtins(self):
+        out = super().builtins()
+        self.files = {}
+        out.update({"file_exists": lambda p: p in self.files,
+                    "try_read_json_file": lambda p: gml.from_json(json.loads(self.files[p])) if p in self.files else None,
+                    "mistrimulti_data_dir": lambda: "mod", "save_text_file": lambda p, t: self.files.__setitem__(p, t),
+                    "file_rename": lambda a, b: self.files.__setitem__(b, self.files.pop(a)), "mmapi_log_info": lambda *a: None})
+        return out
+
+
 class Driver:
-    """What MistriMultiBoot.gml's tick does for these features, plus the peer fields the host validates."""
 
     def __init__(self, game, room=ROOM, x=80, y=80):
         self.game, self.node = game, game.node
@@ -282,9 +291,8 @@ class Driver:
         node.game_step()
 
 
-def make_world(seed, guests=2, chests=None, inside=None, **faults):
-    """chests: {(x, y): {slot: (name, count)}}, the same on every game; inside: the same for chests in a barn. Returns the world."""
-    world = World(seed, {i: ContainerNode for i in range(guests + 1)}, **faults)
+def make_world(seed, guests=2, chests=None, inside=None, node=ContainerNode, **faults):
+    world = World(seed, {i: node for i in range(guests + 1)}, **faults)
     for game in world.games.values():
         game.feature = Driver(game)
         for xy, contents in (chests or {}).items():
@@ -292,7 +300,6 @@ def make_world(seed, guests=2, chests=None, inside=None, **faults):
         for xy, contents in (inside or {}).items():
             game.node.add_chest(xy, contents, inside=True)
     for slot in range(1, guests + 1):
-        # The host's view of the guests' player sessions (the stored records belong to them).
         host = world.games[0].node
         host.rt["player_sessions"][slot] = gml.GStruct(uid=f"uid-{slot}", epoch="e", revision=0)
     return world
@@ -303,7 +310,6 @@ def settle(world, ms=4000):
 
 
 def store_record(world, slot, inventory):
-    """The host's stored record of a guest: {name: count} laid out one stack per slot."""
     host = world.games[0].node
     slots = []
     for name, count in inventory.items():
@@ -314,7 +320,6 @@ def store_record(world, slot, inventory):
 
 
 def record_totals(world):
-    """Item totals in the host's stored guest records."""
     totals = {}
     host = world.games[0].node
     for uid, rec in host.store.items():
@@ -344,7 +349,6 @@ def table_units(world, name):
 
 
 def private_units(world, name, slot=None):
-    """Items on the ground that only their dropper's game knows (not published): the rest are puppets of the table."""
     total = 0
     for game in world.games.values():
         if slot is not None and game.slot != slot:
@@ -364,11 +368,10 @@ def player_total(world, name, slots=None):
 
 
 def conserved(world, name, expected, label):
-    """The count of one item over every place it can be at rest. Puppets and replicas are copies and not counted."""
     parts = {
         "chests": host_chest_total(world, name),
         "players": player_total(world, name),
-        "records": 0,       # records mirror inventories (compared separately where they matter)
+        "records": 0,
         "table": table_units(world, name),
         "private": private_units(world, name),
     }
@@ -378,7 +381,6 @@ def conserved(world, name, expected, label):
 
 
 def converged(world, label):
-    """Every guest's chest replicas equal the host's chests, slot by slot."""
     host = world.games[0].node
     for game in world.games.values():
         if game.slot == 0:
@@ -395,10 +397,9 @@ def clean(world, label):
         assert game.warnings == [], (label, game.slot, game.warnings[:4])
 
 
-# ---- the menus -----------------------------------------------------------------------------------------------------
+# The menus
 
 def ui_take(game, xy, index, n):
-    """The player moves n items from a chest slot to their inventory (storage menu)."""
     chest = game.node.inv(xy).slots[index]
     item = chest["item"]
     n = min(n, chest["count"])
@@ -407,8 +408,14 @@ def ui_take(game, xy, index, n):
     return n
 
 
+def craft(game, uses, makes):
+    game.node.menus[2] = gml.GStruct(name="crafting")
+    for xy, index, n in uses:
+        game.node.inv(xy).slots[index]["remove"](n)
+    assert game.node.player.add(make_item(makes[0]), makes[1]) == 0
+
+
 def ui_put(game, xy, index, name, n):
-    """The player moves n items from their inventory into a chest slot."""
     left = n
     for slot in game.node.player.slots:
         if left and slot["item"] is not None and slot["item"]["name"] == name:
@@ -424,9 +431,9 @@ def new_item_total(world, name):
             + private_units(world, name))
 
 
-# ---- scenarios ---------------------------------------------------------------------------------------------------
+# Scenarios
 
-A = (10, 10)    # chest positions
+A = (10, 10)
 B = (20, 10)
 
 
@@ -434,18 +441,15 @@ def test_basic():
     world = make_world(1, chests={A: {0: ("apple", 10), 1: ("bread", 4)}}, loss=0.05, jitter=30)
     host, g1, g2 = (world.games[i].node for i in range(3))
     settle(world, 4000)
-    # A guest takes part of a stack; the host chest and the other guest's replica follow.
     ui_take(world.games[1], A, 0, 4)
     settle(world)
     assert host.inv(A).contents()[0] == ("apple", None, 6) and g2.inv(A).contents()[0] == ("apple", None, 6)
     assert g1.player.total("apple") == 4
-    # Putting an item in, into an empty slot and onto an existing stack.
     ui_put(world.games[1], A, 3, "apple", 1)
     ui_put(world.games[1], A, 0, "apple", 2)
     settle(world)
     assert host.inv(A).contents() == {0: ("apple", None, 8), 1: ("bread", None, 4), 3: ("apple", None, 1)}, host.inv(A).contents()
     converged(world, "basic")
-    # The host's own menu: a plain edit that every guest follows.
     host.inv(A).slots[1]["remove"](4)
     host.inv(A).slots[5]["add"](make_item("potion"), 3)
     settle(world)
@@ -457,7 +461,6 @@ def test_basic():
 
 
 def test_simultaneous_takes():
-    # Two guests take 7 from a stack of 10 in the same instant: exactly one succeeds, the other is corrected.
     for first in (1, 2):
         world = make_world(2 + first, chests={A: {0: ("apple", 10)}}, loss=0.1, dup=0.1, jitter=40)
         settle(world, 4000)
@@ -471,7 +474,6 @@ def test_simultaneous_takes():
         converged(world, "simultaneous")
         conserved(world, "apple", 10, "simultaneous")
         clean(world, "simultaneous")
-    # Smaller takes both fit: the second request merges instead of failing.
     world = make_world(9, chests={A: {0: ("apple", 10)}}, loss=0.1, jitter=40)
     settle(world, 4000)
     ui_take(world.games[1], A, 0, 4)
@@ -481,7 +483,6 @@ def test_simultaneous_takes():
     assert world.games[1].node.player.total("apple") == 4 and world.games[2].node.player.total("apple") == 4
     converged(world, "merge")
     clean(world, "merge")
-    # A take and a put on the same stack at the same time.
     world = make_world(10, chests={A: {0: ("apple", 10)}}, jitter=40)
     settle(world, 4000)
     world.games[2].node.player.slots[0]["add"](make_item("apple"), 5)
@@ -496,32 +497,28 @@ def test_simultaneous_takes():
 
 
 IN = (4, 4)
-IN_ROOM = "farm:b64_52"      # the room key of players in the barn (the stand-in names every location "farm")
+IN_ROOM = "farm:b64_52"
 
 
 def test_chest_inside_a_building():
     world = make_world(41, chests={A: {0: ("apple", 5)}}, inside={IN: {0: ("apple", 10), 1: ("bread", 4)}}, loss=0.05, jitter=30)
     host, g1, g2 = (world.games[i].node for i in range(3))
     settle(world, 4000)
-    # The barn is numbered differently in guest 1, yet the chest has the same key in every game.
     assert g1.dyn_grids and list(g1.dyn_grids) == [5] and list(host.dyn_grids) == [0]
     keys = [sorted(n.rt["ct"]["keys"]) for n in (host, g1, g2)]
-    assert keys[0] == keys[1] == keys[2] == ["0:10,10", "0:b64_52/4,4"], keys
-    # Guest 1 is in the barn and takes from the chest; the host and guest 2 follow.
+    assert keys[0] == keys[1] == keys[2] == ["0:10,10", "0:b64_52/4,4", "1:lost_and_found"], keys
     world.games[1].feature.room = IN_ROOM
     ui_take(world.games[1], IN, 0, 4)
     settle(world)
     assert host.inv(IN).contents()[0] == ("apple", None, 6) and g2.inv(IN).contents()[0] == ("apple", None, 6)
     assert g1.player.total("apple") == 4
-    # Guest 2 is not in the barn: its take is refused, and it gives the items back.
     ui_take(world.games[2], IN, 1, 3)
     settle(world)
     assert host.inv(IN).contents()[1] == ("bread", None, 4) and g2.player.total("bread") == 0, (host.inv(IN).contents(), g2.player.total("bread"))
     converged(world, "inside")
     conserved(world, "apple", 15, "inside")
     clean(world, "inside")
-    # A guest that joins late gets the chest of the barn with the others.
-    g2.inv(IN).slots[0]["add"](make_item("apple"), 1)      # a stale replica
+    g2.inv(IN).slots[0]["add"](make_item("apple"), 1)
     g2.inv(IN).slots[0]["updates"] = 0
     g2.call("mistrimulti_events_reset")
     settle(world, 6000)
@@ -531,18 +528,16 @@ def test_chest_inside_a_building():
 
 
 def test_unsynced_replica_is_corrected():
-    # A guest whose replica is stale (the chest changed after its copy of the world) edits it before the host's
-    # snapshot arrives: the host refuses what no longer fits, and the guest gives the items back.
     world = make_world(11, chests={A: {0: ("apple", 3)}}, jitter=30)
     for slot in (1, 2):
         inv = world.games[slot].node.inv(A)
-        inv.slots[0]["add"](make_item("apple"), 5)       # 8 in its old copy, 3 on the host
+        inv.slots[0]["add"](make_item("apple"), 5)
         inv.slots[0]["updates"] = 0
-    world.net.block(0, 1)                                 # nothing from the host reaches guest 1 yet
+    world.net.block(0, 1)
     world.run(1000)
     ui_take(world.games[1], A, 0, 8)
     world.run(1500)
-    assert world.games[1].node.player.total("apple") == 8      # still believing it
+    assert world.games[1].node.player.total("apple") == 8
     world.net.block(0, 1, False)
     settle(world, 6000)
     assert world.games[1].node.player.total("apple") == 0, world.games[1].node.player.total("apple")
@@ -554,8 +549,6 @@ def test_unsynced_replica_is_corrected():
 
 
 def test_edit_undone_before_it_could_be_sent():
-    # The same stale guest takes the stack and puts it back before any request could be made (the host's session is not
-    # known yet): the snapshot that skipped the slot meanwhile is asked for again, and the guest shows the host's chest.
     world = make_world(12, chests={A: {0: ("apple", 3)}}, jitter=30)
     inv = world.games[1].node.inv(A)
     inv.slots[0]["add"](make_item("apple"), 5)
@@ -578,7 +571,6 @@ def test_edit_undone_before_it_could_be_sent():
 
 
 def test_exact_conservation_under_faults():
-    # Random takes and puts by both guests; the totals must match exactly at the end.
     for seed in (31, 32, 33, 34):
         rng = random.Random(seed)
         world = make_world(seed, chests={A: {0: ("apple", 20), 1: ("bread", 10)}, B: {2: ("potion", 5)}},
@@ -621,26 +613,25 @@ def test_hostile_requests():
     before = host.inv(A).contents()
     good = item_json("apple")
     cases = [
-        {"k": A_KEY, "t": [good], "o": [[0, 0, 99, -1, 0]]},                      # more than the slot holds
-        {"k": A_KEY, "t": [good], "o": [[0, 0, -1, -1, 0]]},                      # negative count
-        {"k": A_KEY, "t": [good], "o": [[0, 0, 1, -1, 0], [0, 0, 1, -1, 0]]},     # the same slot twice
-        {"k": A_KEY, "t": [good], "o": [[SIZE, -1, 0, 0, 1]]},                    # slot out of range
-        {"k": A_KEY, "t": [good], "o": [[1, -1, 0, 3, 1]]},                       # item index out of range
-        {"k": A_KEY, "t": [dict(good, item_id="nonsense")], "o": [[1, -1, 0, 0, 1]]},   # unknown item
-        {"k": A_KEY, "t": [dict(good, auto_use=True)], "o": [[1, -1, 0, 0, 1]]},         # an item that uses itself
-        {"k": A_KEY, "t": [dict(good, infusion=["x"])], "o": [[1, -1, 0, 0, 1]]},        # wrong field type
-        {"k": A_KEY, "t": [good], "o": [[1, -1, 0, 0, 100]]},                     # more than a stack holds
-        {"k": A_KEY, "t": [good], "o": [[1, -1, 0, 0, 1.5]]},                     # not an integer
-        {"k": A_KEY, "t": [good], "o": []},                                       # nothing
-        {"k": A_KEY, "t": "x", "o": "y"},                                         # not arrays
-        {"k": "9:9,9", "t": [good], "o": [[1, -1, 0, 0, 1]]},                     # unknown chest
-        {"k": 5, "t": [], "o": []},                                               # key not a string
-        {"t": [], "o": []},                                                        # no key
+        {"k": A_KEY, "t": [good], "o": [[0, 0, 99, -1, 0]]},
+        {"k": A_KEY, "t": [good], "o": [[0, 0, -1, -1, 0]]},
+        {"k": A_KEY, "t": [good], "o": [[0, 0, 1, -1, 0], [0, 0, 1, -1, 0]]},
+        {"k": A_KEY, "t": [good], "o": [[SIZE, -1, 0, 0, 1]]},
+        {"k": A_KEY, "t": [good], "o": [[1, -1, 0, 3, 1]]},
+        {"k": A_KEY, "t": [dict(good, item_id="nonsense")], "o": [[1, -1, 0, 0, 1]]},
+        {"k": A_KEY, "t": [dict(good, auto_use=True)], "o": [[1, -1, 0, 0, 1]]},
+        {"k": A_KEY, "t": [dict(good, infusion=["x"])], "o": [[1, -1, 0, 0, 1]]},
+        {"k": A_KEY, "t": [good], "o": [[1, -1, 0, 0, 100]]},
+        {"k": A_KEY, "t": [good], "o": [[1, -1, 0, 0, 1.5]]},
+        {"k": A_KEY, "t": [good], "o": []},
+        {"k": A_KEY, "t": "x", "o": "y"},
+        {"k": "9:9,9", "t": [good], "o": [[1, -1, 0, 0, 1]]},
+        {"k": 5, "t": [], "o": []},
+        {"t": [], "o": []},
     ]
     for data in cases:
         g1.call("mistrimulti_event_request", "chest_tx", {"x": [data]})
         world.run(500)
-    # Whole-request shapes, and a request whose first part is fine and second part is not: nothing may change.
     fine = {"k": A_KEY, "t": [good], "o": [[0, 0, 1, -1, 0]]}
     for data in ({"x": []}, {"x": "x"}, {"x": [fine] * 9}, {"x": [fine, fine]}, {"x": [fine, {"k": B_KEY, "t": [good], "o": [[0, 0, 1, -1, 0]]}]}, {}):
         g1.call("mistrimulti_event_request", "chest_tx", data)
@@ -652,7 +643,6 @@ def test_hostile_requests():
     world.run(3000)
     assert host.inv(A).contents() == before, host.inv(A).contents()
     assert table_units(world, "apple") == 0 and table_units(world, "bread") == 0
-    # The one that is valid in shape but not true: a guest cannot take from a chest in another room.
     world.games[1].feature.room = "town:undefined"
     world.run(500)
     g1.call("mistrimulti_event_request", "chest_tx", {"x": [{"k": A_KEY, "t": [good], "o": [[0, 0, 1, -1, 0]]}]})
@@ -668,12 +658,11 @@ B_KEY = "0:20,10"
 
 
 def test_guest_disappears_mid_transaction():
-    # The guest's packets stop right after its menu moved the items; it comes back (same game) within its stream's life.
-    for gap_ms in (3000, 14000):    # shorter and longer than the 10 s the helper waits before it forgets a player
+    for gap_ms in (3000, 14000):
         world = make_world(50 + gap_ms // 1000, chests={A: {0: ("apple", 10)}}, jitter=20)
         settle(world, 4000)
         ui_take(world.games[1], A, 0, 6)
-        world.run(60)       # the request is queued at the guest, not yet at the host
+        world.run(60)
         world.net.partition(0, 1)
         world.run(gap_ms)
         world.net.partition(0, 1, False)
@@ -686,37 +675,110 @@ def test_guest_disappears_mid_transaction():
 
 
 def test_guest_crash_mid_transaction_records():
-    # The guest's game dies after its menu moved items and the host applied the request, before the guest's next
-    # checkpoint. Its stored record already says so: reloading it neither loses nor duplicates the items.
     world = make_world(60, chests={A: {0: ("apple", 10)}}, jitter=20)
     host = world.games[0].node
-    store_record(world, 1, {"apple": 5, "bread": 2})          # the last checkpoint
+    store_record(world, 1, {"apple": 5, "bread": 2})
     settle(world, 4000)
     world.games[1].node.player.slots[0]["add"](make_item("apple"), 5)
     world.games[1].node.player.slots[1]["add"](make_item("bread"), 2)
-    ui_take(world.games[1], A, 0, 4)                            # +4 apples, the record does not know yet
-    ui_put(world.games[1], A, 1, "bread", 2)                    # -2 bread
+    ui_take(world.games[1], A, 0, 4)
+    ui_put(world.games[1], A, 1, "bread", 2)
     settle(world, 3000)
     assert host_chest_total(world, "apple") == 6 and host_chest_total(world, "bread") == 2
     stored = record_totals(world)
-    assert stored == {"apple": 9}, stored                       # the record followed the transfers
-    # The crash: the guest's inventory is whatever the record says when it comes back.
+    assert stored == {"apple": 9}, stored
     assert stored["apple"] + host_chest_total(world, "apple") == 15 and stored.get("bread", 0) + host_chest_total(world, "bread") == 2
-    # Without a crash the next checkpoint (the live inventory) replaces the record and says the same.
     live = {n: world.games[1].node.player.total(n) for n in ("apple", "bread")}
     assert live["apple"] == 9 and live["bread"] == 0
     clean(world, "crash")
     print("PASS: guest crash before its checkpoint: the stored record already matches the chest (no loss, no duplicate)")
 
 
+def checkpointing(world, slot):
+    host, guest = world.games[0].node, world.games[slot].node
+    for game in world.games.values():
+        game.node.interp.call("mistrimulti_player_register_events")
+
+    def capture():
+        slots = [{"required_tags": [], "item": item_json(s["item"]["name"]) if s["count"] else None, "count": s["count"]}
+                 for s in guest.player.slots]
+        return guest.data({"v": 1, "uid": guest.rt["uid"], "world": guest.rt["world_key"], "inventory": slots})
+    guest.interp.builtins["mistrimulti_player_capture"] = capture
+    guest.interp.builtins["mistrimulti_player_items_unsettled"] = lambda: False
+    guest.interp.functions["mistrimulti_charcache_remember"] = lambda: None
+    guest.rt.update(player_ready=True, character_pending=False, player_revision=0, player_saved_revision=0, player_signature="")
+    host.rt["player_sessions"][slot] = gml.GStruct(uid=guest.rt["uid"], epoch=guest.rt["epoch"], revision=0)
+
+    def checkpoint():
+        guest.interp.call("mistrimulti_player_checkpoint")
+    return checkpoint
+
+
+def test_a_record_the_host_edited_after_a_checkpoint_is_sent_again():
+    world = make_world(65, guests=1, chests={A: {0: ("apple", 10)}}, jitter=20)
+    g1 = world.games[1].node
+    checkpoint = checkpointing(world, 1)
+    settle(world, 4000)
+    g1.player.slots[0]["add"](make_item("bread"), 20)
+    checkpoint()
+    settle(world, 2000)
+    assert record_totals(world) == {"bread": 20}, record_totals(world)
+    g1.player.slots[0]["remove"](5)
+    g1.drop("bread", 5, 100, 100, thrown=True)
+    world.run(300)
+    checkpoint()
+    settle(world, 4000)
+    assert table_units(world, "bread") == 5
+    checkpoint()
+    settle(world, 3000)
+    checkpoint()
+    settle(world, 3000)
+    assert record_totals(world).get("bread", 0) == g1.player.total("bread") == 15, (record_totals(world), "a throw")
+    ui_take(world.games[1], A, 0, 4)
+    checkpoint()
+    settle(world, 3000)
+    checkpoint()
+    settle(world, 3000)
+    checkpoint()
+    settle(world, 3000)
+    assert host_chest_total(world, "apple") == 6
+    assert record_totals(world).get("apple", 0) == g1.player.total("apple") == 4, (record_totals(world), "a take")
+    clean(world, "record edited after a checkpoint")
+    print("PASS: a record the host edited after the guest's checkpoint already had the change is sent again: no loss, no double")
+
+
+def test_the_lost_and_found_is_one_box():
+    world = make_world(66, jitter=20)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    for node in (host, g1, g2):
+        node.lf.slots[0]["add"](make_item("potion"), 3)
+        node.lf.slots[1]["add"](make_item("bread"), 2)
+        for s in node.lf.slots:
+            s["updates"] = 0
+    settle(world, 4000)
+    host.lf.slots[0]["remove"](3)
+    host.player.add(make_item("potion"), 3)
+    settle(world, 3000)
+    for node in (g1, g2):
+        assert node.lf.contents() == host.lf.contents(), (node.lf.contents(), host.lf.contents())
+    chest = g1.lf.slots[1]
+    chest["remove"](2)
+    g1.player.add(make_item("bread"), 2)
+    settle(world, 3000)
+    assert host.lf.contents() == {} and g2.lf.contents() == {}, (host.lf.contents(), g2.lf.contents())
+    assert player_total(world, "potion") + host.lf.total("potion") == 3, "potions taken twice"
+    assert player_total(world, "bread") + host.lf.total("bread") == 2, "bread taken twice"
+    clean(world, "lost and found")
+    print("PASS: the Lost and Found is one box: a guest sees the host's contents and a take leaves it for everybody")
+
+
 def test_host_restart():
     world = make_world(70, chests={A: {0: ("apple", 10)}}, jitter=20)
     settle(world, 4000)
-    # The request is on its way when the host restarts; it must be reported lost and never apply on the new host.
     ui_take(world.games[1], A, 0, 6)
     world.net.block(1, 0)
     world.run(80)
-    world.start(0)           # the host game restarts from its save: ten apples in the chest
+    world.start(0)
     world.games[0].feature = Driver(world.games[0])
     world.games[0].node.add_chest(A, {0: ("apple", 10)})
     world.games[0].node.rt["player_sessions"][1] = gml.GStruct(uid="uid-1", epoch="e", revision=0)
@@ -728,7 +790,6 @@ def test_host_restart():
     assert world.games[1].node.player.total("apple") == 0, "the lost request must be undone"
     converged(world, "restart")
     conserved(world, "apple", 10, "restart")
-    # The new host works normally.
     ui_take(world.games[2], A, 0, 3)
     settle(world, 4000)
     assert host.inv(A).contents()[0] == ("apple", None, 7)
@@ -743,10 +804,8 @@ def clean_ignoring_lost(world):
 
 
 def test_snapshot_on_join_and_open():
-    # A guest that joins late receives every chest; opening a chest refreshes it.
     world = make_world(80, guests=2, chests={A: {0: ("apple", 10)}, B: {1: ("bread", 3)}}, jitter=20)
     host = world.games[0].node
-    # Both guests have older copies of the world (empty chests).
     for slot in (1, 2):
         for xy in (A, B):
             inv = world.games[slot].node.inv(xy)
@@ -756,19 +815,16 @@ def test_snapshot_on_join_and_open():
     settle(world, 6000)
     converged(world, "snapshot")
     assert world.games[2].node.inv(B).contents() == {1: ("bread", None, 3)}
-    # The host changes a chest while a guest is away from the network, then it comes back.
     world.net.partition(0, 2)
     host.inv(A).slots[0]["remove"](4)
     world.run(2000)
     world.net.partition(0, 2, False)
     settle(world, 14000)
     converged(world, "rejoin")
-    # Opening (object.interact) asks again, and does not disturb a correct replica.
     g1 = world.games[1].node
     g1.interp.call("mistrimulti_containers_interact", g1.chests[A])
     settle(world, 3000)
     converged(world, "open")
-    # A different game session of a guest gets everything again.
     world.games[1].node.call("mistrimulti_events_reset")
     for xy in (A, B):
         for s in world.games[1].node.inv(xy).slots:
@@ -782,19 +838,16 @@ def test_snapshot_on_join_and_open():
 
 
 def test_item_drop_and_claim():
-    # A guest drops items; after two seconds they are shared. Two players reach them at the same moment: one gets them.
     world = make_world(90, jitter=30, loss=0.05)
     settle(world, 4000)
     g1, g2, host = (world.games[i].node for i in (1, 2, 0))
     inst = g1.drop("apple", 5, 100, 100, thrown=False)
     world.run(500)
     assert table_units(world, "apple") == 0, "a drop stays private for a moment"
-    # The dropper picks private items up without any traffic.
     world.run(2500)
     assert table_units(world, "apple") == 5
     puppets = [len(game.node.instances) for game in world.games.values()]
     assert puppets == [1, 1, 1], puppets
-    # Both guests (and the host) reach it at once.
     for node in (g1, g2, host):
         node.chase(next(iter(node.instances.values())))
     settle(world, 4000)
@@ -804,12 +857,38 @@ def test_item_drop_and_claim():
     assert table_units(world, "apple") == 0
     conserved(world, "apple", 5, "claim")
     clean(world, "claim")
-    # Private pickup: the dropper takes it back at once.
     g2.drop("bread", 2)
     g2.chase(next(iter(g2.instances.values())))
     world.run(300)
     assert g2.player.total("bread") == 2 and table_units(world, "bread") == 0
     print("PASS: world items: published after 2 s, mirrored to every player, claimed by exactly one, private pickups need no traffic")
+
+
+def test_items_a_scene_drops_stay_with_each_viewer():
+    world = make_world(91, jitter=30, loss=0.05)
+    settle(world, 4000)
+    host, g1 = (world.games[i].node for i in (0, 1))
+    for node in (host, g1):
+        node.scene = True
+        node.interp.builtins["MIST"] = gml.GStruct(is_running=lambda node=node: node.scene)
+    world.run(600)
+    host.drop("sword", 1, 120, 120)
+    g1.drop("sword", 1, 120, 120)
+    world.run(600)
+    for node in (host, g1):
+        node.scene = False
+    late = g1.drop("sword", 1, 130, 120)
+    world.run(4000)
+    assert table_units(world, "sword") == 0, "a scene's item was shared"
+    assert len(host.instances) == 1 and len(g1.instances) == 2, (len(host.instances), len(g1.instances))
+    assert len(world.games[2].node.instances) == 0, "a player who did not watch got a copy"
+    g1.chase(late)
+    world.run(300)
+    assert g1.player.total("sword") == 1
+    g1.drop("potion", 2, 100, 100)
+    world.run(3500)
+    assert table_units(world, "potion") == 2
+    print("PASS: world items: what a cutscene drops stays with each viewer (no copy per viewer in the world), later drops are shared")
 
 
 def test_claim_races_under_faults():
@@ -835,6 +914,139 @@ def test_claim_races_under_faults():
     print("PASS: 5 randomised pickup races under 12% loss/duplication: every item reaches exactly one player")
 
 
+def test_a_guest_away_keeps_one_copy_of_its_drops():
+    for seed, pending, claimed in ((95, False, False), (96, True, False), (97, False, True), (98, True, True)):
+        world = make_world(seed, jitter=20)
+        settle(world, 4000)
+        host, g1 = world.games[0].node, world.games[1].node
+        g1.drop("apple", 5, 100, 100)
+        if pending:
+            for _ in range(400):
+                world.run(10)
+                if g1.rt["dr"]["pending"]:
+                    break
+            assert g1.rt["dr"]["pending"] == 1
+            world.run(100)
+        else:
+            world.run(3500)
+        world.net.partition(0, 1)
+        world.run(13000)
+        if claimed:
+            host.chase(next(iter(host.instances.values())))
+            world.run(1000)
+            assert host.player.total("apple") == 5
+        world.net.partition(0, 1, False)
+        settle(world, 15000)
+        left = 0 if claimed else 5
+        assert table_units(world, "apple") == left, (seed, table_units(world, "apple"))
+        counts = [len(game.node.instances) for game in world.games.values()]
+        assert counts == [left // 5] * 3, (seed, counts)
+        conserved(world, "apple", 5, f"away {seed}")
+        if not claimed:
+            g1.chase(next(iter(g1.instances.values())))
+            settle(world, 4000)
+            assert g1.player.total("apple") == 5 and table_units(world, "apple") == 0
+            assert [len(game.node.instances) for game in world.games.values()] == [0, 0, 0]
+            conserved(world, "apple", 5, f"away claim {seed}")
+    print("PASS: a guest cut off and back keeps one copy of its drops (published, unanswered, or claimed meanwhile)")
+
+
+def test_an_expired_drop_answer_after_leaving_the_room_keeps_one_copy():
+    world = make_world(99, guests=1, jitter=20)
+    settle(world, 4000)
+    host, g1 = world.games[0].node, world.games[1].node
+    g1.drop("apple", 3, 100, 100)
+    world.run(1500)
+    world.net.block(0, 1)
+    for _ in range(400):
+        world.run(10)
+        if g1.rt["dr"]["pending"]:
+            break
+    assert g1.rt["dr"]["pending"] == 1
+    world.run(300)
+    assert table_units(world, "apple") == 3
+    rid = list(g1.rt["dr"]["rids"].keys())[0]
+    g1.leave_room()
+    world.run(300)
+    g1.interp.call("__mistrimulti_ev_result_in", 0, gml.GStruct(k="item_drop", i=rid, f=1, x=True), True)
+    world.net.block(0, 1, False)
+    settle(world, 3000)
+    g1.enter_room()
+    settle(world, 5000)
+    assert table_units(world, "apple") + private_units(world, "apple") == 3, (table_units(world, "apple"), private_units(world, "apple"))
+    conserved(world, "apple", 3, "expired")
+    clean(world, "expired")
+    print("PASS: an expired drop answer after the dropper left the room leaves one copy (the game's lost item is forgotten)")
+
+
+def instance_of(node, name):
+    return next(inst for inst in node.instances.values() if inst["items"]["get"](0)["name"] == name)
+
+
+def expire_claim(node):
+    claims = list(node.rt["dr"]["claims"].keys())
+    assert len(claims) == 1, claims
+    node.interp.call("__mistrimulti_ev_result_in", 0, gml.GStruct(k="item_claim", i=claims[0], f=node.slot, x=True), True)
+    return claims[0]
+
+
+def test_an_expired_claim_answer_still_gives_the_items():
+    world = make_world(100, guests=2, jitter=20)
+    settle(world, 4000)
+    host, g1 = world.games[0].node, world.games[1].node
+    host.drop("apple", 5, 100, 100)
+    host.drop("bread", 2, 90, 100)
+    host.drop("coin", 3, 110, 100)
+    world.run(3500)
+    assert table_units(world, "apple") == 5 and table_units(world, "bread") == 2 and table_units(world, "coin") == 3
+    world.net.block(0, 1)
+    g1.chase(instance_of(g1, "apple"))
+    world.run(500)
+    assert table_units(world, "apple") == 0, "the host did not grant the claim"
+    rid = expire_claim(g1)
+    world.net.block(0, 1, False)
+    settle(world, 4000)
+    assert g1.player.total("apple") == 5, ("the granted items never reached the player", g1.player.total("apple"))
+    assert len(g1.instances) == 2
+    conserved(world, "apple", 5, "expired grant")
+    g1.call("mistrimulti_event_request", "item_claim", {"w": rid})
+    settle(world, 2000)
+    assert g1.player.total("apple") == 5, ("a grant was given twice", g1.player.total("apple"))
+    g1.chase(instance_of(g1, "coin"))
+    settle(world, 2000)
+    assert g1.player.total("coin") == 3
+    world.net.block(0, 1)
+    host.chase(instance_of(host, "bread"))
+    world.run(300)
+    assert host.player.total("bread") == 2
+    g1.chase(instance_of(g1, "bread"))
+    world.run(500)
+    expire_claim(g1)
+    world.net.block(0, 1, False)
+    settle(world, 4000)
+    assert g1.player.total("bread") == 0, ("a refused claim gave the items", g1.player.total("bread"))
+    conserved(world, "bread", 2, "expired refusal")
+    conserved(world, "coin", 3, "expired refusal")
+    assert all(len(game.node.instances) == 0 for game in world.games.values())
+    clean(world, "expired claim")
+    print("PASS: a claim whose answer expired: a grant still reaches the player once, a refusal gives nothing")
+
+
+def test_a_thrown_shared_item_is_not_taken_by_a_chest():
+    world = make_world(99, chests={A: {}}, jitter=20)
+    settle(world, 4000)
+    host, g1 = world.games[0].node, world.games[1].node
+    inst = g1.drop("apple", 5, 100, 100, thrown=True)
+    world.run(4000)
+    assert table_units(world, "apple") == 5
+    if inst["thrown_by_ari"] and inst["kill_timer"] == -1:
+        g1.inv(A).slots[0]["add"](make_item("apple"), 5)
+        g1.instances.pop(inst["uid"])
+    settle(world, 4000)
+    conserved(world, "apple", 5, "thrown")
+    print("PASS: a shared item that was thrown does not slide into a chest and stay in the table too")
+
+
 def test_day_change_and_lost_items():
     world = make_world(100, jitter=20)
     settle(world, 4000)
@@ -846,7 +1058,6 @@ def test_day_change_and_lost_items():
     assert all(len(game.node.instances) == 2 for game in world.games.values())
     host.interp.call("mistrimulti_drops_new_day", gml.GStruct(total_days=2))
     settle(world, 3000)
-    # Everything left the table; the host's world keeps the items as lost items of their location; no puppets remain.
     assert table_units(world, "apple") == 0 and table_units(world, "bread") == 0
     assert all(len(game.node.instances) == 0 for game in world.games.values())
     kept = {}
@@ -861,7 +1072,6 @@ def test_day_change_and_lost_items():
 
 
 def lost_units(world, name):
-    """Items waiting in the grids' lost items (they come back when their player walks into the room again)."""
     total = 0
     for game in world.games.values():
         for e in game.node.lost:
@@ -871,8 +1081,6 @@ def lost_units(world, name):
 
 
 def test_leaving_and_entering_a_room_keeps_one_copy():
-    # The game stores every loose item when a player leaves a room and creates them again when the player comes back.
-    # Shared items (puppets and the dropper's own) must come back as the same entry, never as a new drop.
     world = make_world(101, jitter=20, loss=0.05)
     settle(world, 4000)
     host, g1, g2 = (world.games[i].node for i in (0, 1, 2))
@@ -893,7 +1101,6 @@ def test_leaving_and_entering_a_room_keeps_one_copy():
             assert lost_units(world, "apple") == 0 and lost_units(world, "bread") == 0
     conserved(world, "apple", 3, "rooms")
     conserved(world, "bread", 2, "rooms")
-    # Picked up while a player was away: it does not come back when that player returns.
     g2.leave_room()
     world.run(500)
     host.chase(next(i for i in host.instances.values() if i["items"]["first"]()["name"] == "apple"))
@@ -903,7 +1110,6 @@ def test_leaving_and_entering_a_room_keeps_one_copy():
     assert table_units(world, "apple") == 0 and host.player.total("apple") == 3
     assert [len(game.node.instances) for game in world.games.values()] == [1, 1, 1]
     conserved(world, "apple", 3, "away")
-    # A day passes while a guest is out of the room: the host keeps the items (its lost items), the guest no copy.
     g1.leave_room()
     world.run(300)
     host.interp.call("mistrimulti_drops_new_day", gml.GStruct(total_days=2))
@@ -918,9 +1124,6 @@ def test_leaving_and_entering_a_room_keeps_one_copy():
 
 
 def test_items_inside_a_building_are_shared():
-    # Found in the game: products dropped in a barn and anything put down there stayed on that player's screen only, because
-    # the insides of barns, coops and greenhouses were not shared at all. They are, under the building's name (the games
-    # number the inside differently).
     world = make_world(102, jitter=20, loss=0.05)
     host, g1, g2 = (world.games[i].node for i in (0, 1, 2))
     barns = {}
@@ -945,13 +1148,11 @@ def test_items_inside_a_building_are_shared():
     assert [e["loc"] for e in table.values()] == ["b64_52"], [e["loc"] for e in table.values()]
     assert table_units(world, "apple") == 3
     assert len(host.instances) == 1 and len(g2.instances) == 0, (len(host.instances), len(g2.instances))
-    # The host picks it up in the barn: one player gets it, once.
     host.chase(next(iter(host.instances.values())))
     settle(world, 3000)
     assert host.player.total("apple") == 3 and table_units(world, "apple") == 0
     assert [len(game.node.instances) for game in world.games.values()] == [0, 0, 0]
     conserved(world, "apple", 3, "barn")
-    # Guest 2 is outside: it does not see what lies in the barn, and it cannot take it; walking in, it does.
     host.drop("bread", 2, 120, 100)
     settle(world, 4000)
     assert len(g1.instances) == 1 and len(g2.instances) == 0
@@ -967,17 +1168,14 @@ def test_items_inside_a_building_are_shared():
 
 
 def test_the_hosts_lost_items_are_not_made_again_by_a_guest():
-    # Found in the game: a guest's world is the host's download, with the host's lost items in it. Both games made those items
-    # again when they came into the room, and both published them: the farm had two of everything the host had left there.
     world = make_world(103, jitter=20, loss=0.05)
     host, g1, g2 = (world.games[i].node for i in (0, 1, 2))
     settle(world, 4000)
     left = lambda: gml.GStruct(x=150, y=90, items=host.interp.builtins["ListFromArray"]([make_item("bread") for _ in range(4)]))
     for node in (host, g1, g2):
         node.leave_room()
-        node.lost.append(left())          # the saved world, and the same in each guest's download
+        node.lost.append(left())
     world.run(300)
-    # The grids are made after the save is read (found in the game): the guest forgets the lost items on its next tick.
     grids = [game.node.interp.builtins["GRIDS"] for game in world.games.values()]
     for game in world.games.values():
         game.node.interp.builtins["GRIDS"] = None
@@ -988,7 +1186,7 @@ def test_the_hosts_lost_items_are_not_made_again_by_a_guest():
         game.node.interp.builtins["GRIDS"] = g
     world.run(300)
     assert len(g1.lost) == 0 and len(g2.lost) == 0
-    assert len(host.lost) == 1                  # the host keeps its own
+    assert len(host.lost) == 1
     for node in (g1, g2, host):
         node.enter_room()
     settle(world, 5000)
@@ -1014,14 +1212,12 @@ def test_gift():
     assert g1.player.total("potion") == 0
     settle(world, 4000)
     assert table_units(world, "potion") == 4
-    assert record_totals(world).get("potion", 0) == 0, record_totals(world)     # the stored record followed
-    # Only the recipient can take it.
+    assert record_totals(world).get("potion", 0) == 0, record_totals(world)
     g2.chase(next(iter(g2.instances.values())))
     g1.chase(next(iter(g1.instances.values())))
     settle(world, 4000)
     assert g2.player.total("potion") == 4 and g1.player.total("potion") == 0
     conserved(world, "potion", 4, "gift")
-    # A refused gift (nobody to receive it) comes back.
     g1.player.slots[0]["add"](make_item("potion"), 2)
     world.games[2].feature.room = "town:undefined"
     world.run(1500)
@@ -1030,18 +1226,86 @@ def test_gift():
     print("PASS: gift: leaves the giver, waits as an item only the recipient can claim; refused gifts stay put")
 
 
+def test_gift_needs_the_bound_install():
+    world = make_world(111, guests=3, jitter=20)
+    settle(world, 4000)
+    host, g1, g2, g3 = (world.games[i].node for i in (0, 1, 2, 3))
+    host.rt["trust_bound"] = lambda slot, uid: uid == f"uid-{int(slot)}"
+    g1.player.slots[0]["add"](make_item("potion"), 4)
+    store_record(world, 1, {"potion": 4})
+    world.games[2].feature.x, world.games[2].feature.y = 100, 80
+    world.run(1500)
+    assert g1.interp.call("mistrimulti_drops_give", 2) is True
+    settle(world, 4000)
+    assert table_units(world, "potion") == 4
+    g3.rt["uid"] = "uid-2"
+    world.run(1500)
+    wid = int(list(host.rt["dr"]["ids"])[0])
+    g3.call("mistrimulti_event_request", "item_claim", {"id": wid})
+    settle(world, 4000)
+    assert g3.player.total("potion") == 0, "an impostor took another player's gift"
+    assert table_units(world, "potion") == 4
+    g2.chase(next(iter(g2.instances.values())))
+    settle(world, 4000)
+    assert g2.player.total("potion") == 4
+    conserved(world, "potion", 4, "impostor")
+    print("PASS: a guest that claims another player's uid cannot take a gift meant for that player")
+
+
+def test_record_edits_need_the_bound_install():
+    world = make_world(112, chests={A: {0: ("apple", 2)}}, jitter=20)
+    host = world.games[0].node
+    store_record(world, 2, {"bread": 3})
+    settle(world, 4000)
+    host.rt["trust_bound"] = lambda slot, uid: int(slot) != 2
+    world.games[2].node.player.slots[1]["add"](make_item("bread"), 3)
+    ui_put(world.games[2], A, 1, "bread", 3)
+    settle(world, 3000)
+    assert host_chest_total(world, "bread") == 3
+    assert record_totals(world) == {"bread": 3}, ("another install emptied a player's stored record", record_totals(world))
+    print("PASS: a slot whose install is not bound to the player its snapshot names does not edit that player's stored record")
+
+
+def test_gift_is_not_claimed_under_another_identity():
+    world = make_world(111, guests=3, node=TrustedContainerNode, jitter=20, loss=0.05)
+    host, g1, g2, g3 = (world.games[i].node for i in range(4))
+    host.rt["bridge"] = "bridge"
+    host.interp.call("mistrimulti_trust_initialize")
+    for slot in (1, 2, 3):
+        fp = "abc"[slot - 1] * 32
+        host.files["bridge/auth_%d.json" % slot] = json.dumps({"fp": fp, "gen": 1, "state": 1, "reject": 0})
+        host.rt["trust"]["bound"]["uid-%d" % slot] = gml.GStruct(fp=fp, name="")
+    g3.rt["uid"] = g2.rt["uid"]
+    settle(world, 4000)
+    g1.player.slots[0]["add"](make_item("potion"), 4)
+    store_record(world, 1, {"potion": 4})
+    world.games[2].feature.x, world.games[2].feature.y = 100, 80
+    world.run(1500)
+    assert g1.interp.call("mistrimulti_drops_give", 2) is True
+    settle(world, 4000)
+    assert table_units(world, "potion") == 4
+    g3.chase(next(iter(g3.instances.values())))
+    settle(world, 4000)
+    assert g3.player.total("potion") == 0 and table_units(world, "potion") == 4, (
+        "a gift was claimed under another player's identity", g3.player.total("potion"), table_units(world, "potion"))
+    g2.chase(next(iter(g2.instances.values())))
+    settle(world, 4000)
+    assert g2.player.total("potion") == 4 and table_units(world, "potion") == 0
+    conserved(world, "potion", 4, "gift identity")
+    clean(world, "gift identity")
+    print("PASS: a gift is claimed only by its recipient's verified install, not by a guest naming the recipient's identity")
+
+
 def test_shipping_bins_are_shared():
-    # Bins are host-owned like chests: any player puts items in or takes them back. At the end of the day the HOST sells
-    # them once (the proceeds go to the shared wallet, tests/test_wallet.py); a guest's own sale of its copy pays nothing.
     world = make_world(130, jitter=20)
     C = (30, 10)
     for game in world.games.values():
-        game.node.add_chest(C, {0: ("apple", 5)}, bin=True)      # the host's items, also in each guest's copy of the save
+        game.node.add_chest(C, {0: ("apple", 5)}, bin=True)
     for game in world.games.values():
         if game.slot:
             for s in game.node.inv(C).slots:
                 s["remove"](s["count"]) if s["count"] else None
-                s["updates"] = 0                                   # a guest's older copy of the world
+                s["updates"] = 0
     settle(world, 4000)
     host, g1, g2 = (world.games[i].node for i in range(3))
     assert g1.inv(C).contents() == {0: ("apple", None, 5)} and g2.inv(C).contents() == {0: ("apple", None, 5)}
@@ -1051,13 +1315,109 @@ def test_shipping_bins_are_shared():
     settle(world, 4000)
     want = {0: ("apple", None, 5), 1: ("bread", None, 3), 2: ("potion", None, 1)}
     assert host.inv(C).contents() == want and g1.inv(C).contents() == want and g2.inv(C).contents() == want
-    ui_take(world.games[2], C, 1, 2)                                # a guest takes some of another player's items back
+    ui_take(world.games[2], C, 1, 2)
     settle(world, 4000)
     assert host.inv(C).contents()[1] == ("bread", None, 1) and g1.inv(C).contents()[1] == ("bread", None, 1)
     assert g2.player.total("bread") == 2
     converged(world, "bins")
     clean(world, "bins")
     print("PASS: shipping bins are host-owned and synced like chests: any player puts in and takes back")
+
+
+def test_terrarium_contents_are_shared():
+    world = make_world(131, jitter=20)
+    M = (40, 10)
+    for game in world.games.values():
+        game.node.add_chest(M, {}, machine=True)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    g1.player.slots[0]["add"](make_item("apple"), 4)
+    settle(world, 3000)
+    for i in range(4):
+        ui_put(world.games[1], M, i, "apple", 1)
+    settle(world, 4000)
+    assert host.inv(M).total("apple") == 4, ("the host's terrarium did not receive the guest's bugs", host.inv(M).contents())
+    assert g2.inv(M).total("apple") == 4, g2.inv(M).contents()
+    conserved(world, "apple", 4, "machine")
+    ui_take(world.games[0], M, 2, 1)
+    settle(world, 3000)
+    converged(world, "machine")
+    assert g1.inv(M).total("apple") == 3
+    conserved(world, "apple", 4, "machine after take")
+    for name in ("sword", "bread"):
+        assert g2.player.add(make_item(name), 1) == 0
+        ui_put(world.games[2], M, 2, name, 1)
+        settle(world, 3000)
+        assert host.inv(M).slots[2]["count"] == 0 and g2.player.total(name) == 1, (name, host.inv(M).contents())
+    converged(world, "machine refusals")
+    clean(world, "machine")
+    print("PASS: apiaries and terrariums are host-owned like chests: what a guest puts in is in the host's machine")
+
+
+def test_crafting_takes_from_a_chest_elsewhere():
+    world = make_world(141, chests={A: {0: ("apple", 10)}}, loss=0.05, jitter=30)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    settle(world, 4000)
+    world.games[1].feature.room = "town:undefined"
+    ui_take(world.games[1], A, 0, 2)
+    settle(world, 5000)
+    assert host.inv(A).contents() == {0: ("apple", None, 10)} and g1.player.total("apple") == 0
+    converged(world, "take from afar")
+    clean(world, "take from afar")
+    craft(world.games[1], [(A, 0, 4)], ("bread", 1))
+    settle(world, 5000)
+    assert g1.player.total("bread") == 1
+    assert host.inv(A).contents() == {0: ("apple", None, 6)}, f"the ingredients came back into the chest: {host.inv(A).contents()}"
+    converged(world, "crafting from afar")
+    conserved(world, "apple", 6, "crafting from afar")
+    clean(world, "crafting from afar")
+    print("PASS: crafting on a guest takes its ingredients from a chest in another place once; a menu take from afar is refused")
+
+
+M = (40, 4)
+
+
+def test_machine_contents_are_shared():
+    world = make_world(140, loss=0.05, jitter=30)
+    for game in world.games.values():
+        game.node.add_machine(M)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    g1.player.slots[0]["add"](make_item("bee"), 4)
+    settle(world, 4000)
+    for i in range(4):
+        ui_put(world.games[1], M, i, "bee", 1)
+    settle(world, 5000)
+    assert host.inv(M).total("bee") == 4, f"the bees guest 1 put in its apiary never reached the host's: {host.inv(M).contents()}"
+    converged(world, "machine")
+    conserved(world, "bee", 4, "machine")
+    host.inv(M).slots[2]["remove"](1)
+    host.player.slots[0]["add"](make_item("bee"), 1)
+    settle(world, 4000)
+    assert g2.inv(M).total("bee") == 3 and g1.inv(M).total("bee") == 3
+    converged(world, "machine, host edit")
+    conserved(world, "bee", 4, "machine, host edit")
+    clean(world, "machine")
+    print("PASS: a machine's contents are the host's: a guest's bees reach the host's apiary, every player sees them")
+
+
+def test_machine_forgets_its_request_when_not_full():
+    world = make_world(142, loss=0.05, jitter=30)
+    for game in world.games.values():
+        game.node.add_machine(M, {0: "bee", 1: "bee", 2: "bee", 3: "bee"})
+        game.node.chests[M]["production_request"] = 7
+        game.node.chests[M]["production_tier"] = 1
+    host = world.games[0].node
+    settle(world, 4000)
+    assert host.chests[M]["production_request"] == 7, "test bug: the request is gone before anybody touched the machine"
+    ui_take(world.games[1], M, 3, 1)
+    settle(world, 5000)
+    assert host.inv(M).total("bee") == 3, f"the guest's take never reached the host: {host.inv(M).contents()}"
+    node = host.chests[M]
+    assert node["production_request"] is None and node["production_tier"] is None, \
+        f"the host's machine still asks for an item with 3 bees in it: {node['production_request']}, tier {node['production_tier']}"
+    converged(world, "machine request")
+    conserved(world, "bee", 4, "machine request")
+    clean(world, "machine request")
+    print("PASS: a machine a guest leaves not full forgets what it asked for on the host, as the game does when its menu closes")
 
 
 def test_loot_seed():
@@ -1070,13 +1430,11 @@ def test_loot_seed():
         node.interp.call("mistrimulti_drops_treasure", gml.GStruct(x=64, y=96))
         node.interp.call("mistrimulti_drops_rock", gml.GStruct(result="rock", destroyed=True, burn=False, effect_override=None,
                                                                node=gml.GStruct(top_left_x=4, top_left_y=6)))
-        # chips and burns do not seed
         node.interp.call("mistrimulti_drops_rock", gml.GStruct(result="rock", destroyed=False, burn=False, effect_override=None,
                                                                node=gml.GStruct(top_left_x=4, top_left_y=6)))
     assert host.seeds[0] == g1.seeds[0] and host.seeds[1] == g1.seeds[1] and host.seeds[0] != host.seeds[1] and len(host.seeds) == 2
     world.run(500)
-    assert host.seeds.count(("random",)) == 1     # the game's own randomness resumes a few frames later
-    # A new day gives a new seed to everybody.
+    assert host.seeds.count(("random",)) == 1
     before = host.rt["dr"]["seed"]
     host.interp.call("mistrimulti_drops_new_day", gml.GStruct(total_days=2))
     settle(world, 3000)
@@ -1084,8 +1442,28 @@ def test_loot_seed():
     print("PASS: loot seed: every game seeds a roll from the host's seed and the source, restores randomness, new seed each day")
 
 
+def test_loot_seed_names_the_floor():
+    world = make_world(121, jitter=20)
+    settle(world, 4000)
+    host = world.games[0].node
+    seeds = {}
+    for key in ("Dungeon:main:r7f3", "Dungeon:main:r7f4"):
+        host.interp.builtins["mistrimulti_room_key"] = lambda key=key: key
+        host.seeds.clear()
+        host.interp.call("mistrimulti_drops_treasure", gml.GStruct(x=64, y=96))
+        host.interp.call("mistrimulti_drops_rock", gml.GStruct(result="rock", destroyed=True, burn=False, effect_override=None,
+                                                               node=gml.GStruct(top_left_x=4, top_left_y=6)))
+        seeds[key] = [s for s in host.seeds if s[0] == "seed"]
+    host.interp.builtins["mistrimulti_room_key"] = lambda: ROOM
+    a, b = seeds.values()
+    assert len(a) == 2 and len(b) == 2, seeds
+    assert a[0] != b[0], "the same chest cell on another floor rolls the same loot"
+    assert a[1] != b[1], "the same rock cell on another floor rolls the same drops"
+    print("PASS: loot seed: the same cell on another mine floor rolls other loot")
+
+
 def main():
-    if len(sys.argv) > 1:                     # python3 tests/test_containers.py test_basic test_gift
+    if len(sys.argv) > 1:
         for name in sys.argv[1:]:
             globals()[name]()
         return
@@ -1097,17 +1475,32 @@ def main():
     test_hostile_requests()
     test_guest_disappears_mid_transaction()
     test_guest_crash_mid_transaction_records()
+    test_a_record_the_host_edited_after_a_checkpoint_is_sent_again()
+    test_the_lost_and_found_is_one_box()
     test_host_restart()
     test_snapshot_on_join_and_open()
     test_item_drop_and_claim()
+    test_items_a_scene_drops_stay_with_each_viewer()
     test_claim_races_under_faults()
+    test_a_guest_away_keeps_one_copy_of_its_drops()
+    test_an_expired_drop_answer_after_leaving_the_room_keeps_one_copy()
+    test_an_expired_claim_answer_still_gives_the_items()
+    test_a_thrown_shared_item_is_not_taken_by_a_chest()
     test_day_change_and_lost_items()
     test_leaving_and_entering_a_room_keeps_one_copy()
     test_items_inside_a_building_are_shared()
     test_the_hosts_lost_items_are_not_made_again_by_a_guest()
     test_gift()
+    test_gift_needs_the_bound_install()
+    test_record_edits_need_the_bound_install()
+    test_gift_is_not_claimed_under_another_identity()
     test_shipping_bins_are_shared()
+    test_machine_contents_are_shared()
+    test_terrarium_contents_are_shared()
+    test_machine_forgets_its_request_when_not_full()
+    test_crafting_takes_from_a_chest_elsewhere()
     test_loot_seed()
+    test_loot_seed_names_the_floor()
     test_exact_conservation_under_faults()
     print("all container tests passed")
 

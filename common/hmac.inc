@@ -1,4 +1,4 @@
-; HMAC-SHA256
+; hmac
 
 HMAC_MAX equ 256
 

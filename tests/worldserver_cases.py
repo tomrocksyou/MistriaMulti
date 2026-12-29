@@ -1,10 +1,3 @@
-"""Shared cases for the launcher's world server (TCP 7775), used by tests/test_launcher.py (Windows launcher under Wine) and
-tests/test_launcher_linux.py (native). The launcher releases the world only to a client that proves the key of a join session
-the host's helper authenticated (the file <bridge>/world_<slot>.key); everything else gets a refusal and not one byte of the world.
-
-The tests play both the helper (they write the key files) and the client (tests/mmauth.py holds the reference protocol).
-The real helper-to-launcher link is covered end to end by tests/test_menu.py and test_guest_refreshes_world.
-"""
 import hashlib
 import os
 import socket
@@ -16,8 +9,6 @@ ADDRESS = ("127.0.0.1", 7775)
 
 
 def talk(slot, key, request=None, proof=None, send_proof=True, mutate=None, timeout=15):
-    """The client side by hand. Returns (challenge, answer, cnonce, proof_sent): answer = everything the host sent after the
-    proof (or after the request when no proof is sent) until it closed the connection, None if it could not connect."""
     try:
         sock = socket.create_connection(ADDRESS, timeout=timeout)
     except OSError:
@@ -53,7 +44,6 @@ def talk(slot, key, request=None, proof=None, send_proof=True, mutate=None, time
 
 
 def probe(timeout=10):
-    """Is the world server up? Sends an old-style request and returns the answer (a version-1 refusal, 112 bytes), or b""."""
     try:
         sock = socket.create_connection(ADDRESS, timeout=timeout)
     except OSError:
@@ -73,19 +63,16 @@ def download(slot, key):
 
 
 def is_world(answer, wk, slot, cnonce, hnonce, body):
-    """True if `answer` is a correctly signed status-0 reply followed by exactly `body`."""
     return (len(answer) == 144 + len(body) and answer[:4] == b"MSWR" and answer[4] == 2 and answer[5] == 0
             and answer[144:] == body
             and answer[112:144] == mmauth.world_reply_tag(wk, slot, cnonce, hnonce, answer[:112]))
 
 
 def refused(answer):
-    """A refusal: exactly one 144-byte header, status 3, nothing else (no tag, no file bytes)."""
     return answer is not None and len(answer) == 144 and answer[:5] == b"MSWR\x02" and answer[5] == 3 and answer[112:] == bytes(32)
 
 
 def prepare(mp, bridge, linux):
-    """Saves for the host to serve and the session keys the helper would hold for guests 2 and 6 -> (world bytes, wk2, wk6)."""
     mp.mkdir(parents=True, exist_ok=True)
     old = os.urandom(50_000)
     new = os.urandom(200_000)
@@ -99,7 +86,6 @@ def prepare(mp, bridge, linux):
     if linux:
         (mp / "game-9-7.sav").mkdir()
         os.utime(mp / "game-9-7.sav", (1_700_000_300, 1_700_000_300))
-    # what the helper does when it authenticates guests 2 and 6: one session key each
     sk2, sk6 = os.urandom(32), os.urandom(32)
     wk2, wk6 = mmauth.world_key(sk2), mmauth.world_key(sk6)
     (bridge / "world_2.key").write_bytes(wk2)
@@ -118,8 +104,6 @@ def must_refuse(label, slot, key, **kw):
 
 
 def check_server(mp, bridge, wait_for, linux):
-    """The launcher is hosting (its bridge folder is `bridge`, its saves folder `mp`). Runs the quick server cases (a game
-    started with --slow lives 12 seconds; the cases that wait for a timeout are in check_server_slow)."""
     new, wk2, wk6 = prepare(mp, bridge, linux)
     assert wait_for(lambda: served(new, wk2), 10), "the world server never served an authenticated client"
     challenge, answer, cnonce = download(2, wk2)
@@ -133,7 +117,7 @@ def check_server(mp, bridge, wait_for, linux):
     assert is_world(answer6, wk6, 6, cnonce6, challenge6[16:32], new), "a second joined player gets the world with its own key"
     print("world server: newest valid save is sent to a client that proved its session key (two players, two keys), reply signed, look-alikes ignored")
 
-    # ---- credentials: wrong, missing, someone else's, malformed -> nothing ----
+    # Credentials
     must_refuse("wrong key", 2, os.urandom(32))
     must_refuse("another player's key", 2, wk6)
     must_refuse("right key, wrong slot", 6, wk2)
@@ -154,7 +138,7 @@ def check_server(mp, bridge, wait_for, linux):
     must_refuse("a flipped last tag bit", 2, wk2, mutate=lambda p: p[:47] + bytes([p[47] ^ 0x80]))
     print("world server: wrong, foreign, missing, zero, short and malformed credentials get a refusal and not one byte of the world")
 
-    # ---- replay: a recorded exchange is useless on a new connection ----
+    # Replay
     challenge, answer, cn, proof = talk(2, wk2)
     assert is_world(answer, wk2, 2, cn, challenge[16:32], new)
     recorded_request = mmauth.world_request(2, cn)
@@ -164,7 +148,7 @@ def check_server(mp, bridge, wait_for, linux):
     assert refused(answer)
     print("world server: replaying a recorded request and proof is refused (fresh host nonce per connection)")
 
-    # ---- nothing before the proof ----
+    # Nothing before the proof
     sock = socket.create_connection(ADDRESS, timeout=10)
     sock.sendall(mmauth.world_request(2, os.urandom(16)))
     got = mmauth.recv_exact(sock, 32)
@@ -178,7 +162,7 @@ def check_server(mp, bridge, wait_for, linux):
     sock.close()
     print("world server: only the challenge is sent before the proof")
 
-    # ---- old and malformed clients ----
+    # Old and malformed clients
     t0 = time.time()
     old_style = None
     sock = socket.create_connection(ADDRESS, timeout=10)
@@ -196,34 +180,33 @@ def check_server(mp, bridge, wait_for, linux):
     assert old_style[12:48] == bytes(36)
     print("world server: an old (unauthenticated, version 1) request is refused at once with a version-1 status-3 header and no world data")
 
-    # a well-formed request, a proof with the wrong magic or version
     for mangle in (lambda p: b"XXXX" + p[4:], lambda p: p[:4] + b"\x01" + p[5:], lambda p: p[:4] + b"\x03" + p[5:]):
         must_refuse("a proof with the wrong magic or version", 2, wk2, mutate=mangle)
     assert served(new, wk2)
     print("world server: wrong magic or version in the proof is refused; the server keeps serving")
 
-    # ---- the helper rotates the key (the guest rejoined): the old key stops working ----
+    # The helper rotates the key
     wk2b = mmauth.world_key(os.urandom(32))
     (bridge / "world_2.key").write_bytes(wk2b)
     must_refuse("the previous session's key", 2, wk2)
     challenge, answer, cn = download(2, wk2b)
     assert is_world(answer, wk2b, 2, cn, challenge[16:32], new)
-    (bridge / "world_2.key").write_bytes(bytes(32))                                       # the guest left
+    (bridge / "world_2.key").write_bytes(bytes(32))
     must_refuse("a session that ended", 2, wk2b)
     (bridge / "world_2.key").write_bytes(wk2)
     print("world server: a rotated or ended session key stops working at once")
 
-    # ---- a client that hangs up, a client that is silent ----
+    # A client that hangs up, a client that is silent
     if linux:
         for _ in range(3):
             quitter = socket.socket()
             quitter.connect(ADDRESS)
-            quitter.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")   # reset instead of a clean close
+            quitter.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
             quitter.sendall(mmauth.world_request(2, os.urandom(16)))
             quitter.close()
         time.sleep(0.5)
         assert served(new, wk2), "the world server died after a client reset the connection"
-    # ---- nothing to give: a signed status 1, after the proof ----
+    # Nothing to give
     for f in mp.iterdir():
         if f.is_dir():
             f.rmdir()
@@ -237,11 +220,10 @@ def check_server(mp, bridge, wait_for, linux):
 
 
 class JoinedHost:
-    """A scripted host in front of a real guest helper: answers the UDP join handshake (tests/mmauth.py) on `port` and then
-    serves the world over TCP 7775 to the one client that proves the session key, exactly as the real host would."""
 
-    def __init__(self, port, data, name=b"game-77-autosave.sav", code=0x4D495354, password=b""):
+    def __init__(self, port, data, name=b"game-77-autosave.sav", code=0x4D495354, password=b"", delay=0.0, pace=0.0):
         import threading
+        self.delay, self.pace = delay, pace
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.bind(("127.0.0.1", port))
         self.tcp = socket.socket()
@@ -266,7 +248,11 @@ class JoinedHost:
 
     def run_udp(self):
         self.udp.settimeout(0.3)
+        beat, seq, guest = 0.0, 0, None
         while not self.stop:
+            if guest and self.sk and time.monotonic() - beat > 0.5:
+                beat, seq = time.monotonic(), seq + 1
+                self.udp.sendto(mmauth.data_packet(self.sk, 1, 0, seq, self.host.code, b'{"active":false}'), guest)
             try:
                 packet, source = self.udp.recvfrom(4096)
             except OSError:
@@ -280,7 +266,7 @@ class JoinedHost:
                 if reply:
                     self.udp.sendto(reply, source)
                 if slot is not None:
-                    self.slot, self.sk = slot, self.host.sessions[source][1]
+                    self.slot, self.sk, guest = slot, self.host.sessions[source][1], source
 
     def run_tcp(self):
         self.tcp.settimeout(0.3)
@@ -294,10 +280,14 @@ class JoinedHost:
                 try:
                     if self.sk is None:
                         continue
+                    time.sleep(self.delay)
                     host = mmauth.WorldHost(conn, mmauth.world_key(self.sk), slots=[self.slot])
                     if host.handshake():
                         host.reply(mmauth.world_header(0, self.data, name=self.name))
-                        conn.sendall(self.data)
+                        step = max(1, len(self.data) // 40) if self.pace else len(self.data)
+                        for at in range(0, len(self.data), step):
+                            conn.sendall(self.data[at:at + step])
+                            time.sleep(self.pace / 40)
                         self.served += 1
                     else:
                         host.refuse()
@@ -314,10 +304,8 @@ class JoinedHost:
 
 
 def check_server_slow(mp, bridge, wait_for, linux):
-    """The cases that wait for the server's 3 second read timeouts, in a second hosting session."""
     new, wk2, wk6 = prepare(mp, bridge, linux)
     assert wait_for(lambda: served(new, wk2), 10), "the world server never served an authenticated client"
-    # a proof that never comes, or comes cut short: the host gives up on the connection, sends nothing, and serves the next client
     sock = socket.create_connection(ADDRESS, timeout=10)
     sock.sendall(mmauth.world_request(2, os.urandom(16)))
     mmauth.recv_exact(sock, 32)
@@ -342,7 +330,6 @@ def check_server_slow(mp, bridge, wait_for, linux):
 
 
 def check_server_junk(mp, bridge, wait_for, linux):
-    """Truncated and wrong requests (each waits for the server's 3 second read timeout), in a third hosting session."""
     new, wk2, wk6 = prepare(mp, bridge, linux)
     assert wait_for(lambda: served(new, wk2), 10), "the world server never served an authenticated client"
     def silent_ok(payload):
@@ -364,7 +351,7 @@ def check_server_junk(mp, bridge, wait_for, linux):
     assert silent_ok(b"MSWQ\x09" + b"\x00" * 11) == b""
     assert silent_ok(b"XXXX\x02" + b"\x00" * 11) == b""
     assert silent_ok(b"short") == b""
-    assert silent_ok(b"MSWQ\x02" + b"\x02" + b"\x00" * 10 + b"junk") == b""      # a truncated version-2 request
+    assert silent_ok(b"MSWQ\x02" + b"\x02" + b"\x00" * 10 + b"junk") == b""
     wrong = bytearray(mmauth.world_request(2, os.urandom(16)))
     assert silent_ok(bytes(wrong[:20])) == b""
     assert served(new, wk2)
@@ -372,13 +359,11 @@ def check_server_junk(mp, bridge, wait_for, linux):
 
 
 class KeyFileWorldServer:
-    """A world server in front of a REAL host helper: it holds no key of its own and reads `<bridge>/world_<slot>.key` that the
-    helper wrote for each authenticated guest, exactly as the real launcher does."""
 
     def __init__(self, bridge, data, name=b"game-77-autosave.sav", status=0, info_flags=0, host_world=0):
         import threading
         self.bridge, self.data, self.name = bridge, data, name
-        self.status, self.info_flags, self.host_world = status, info_flags, host_world      # what the header says (the world info extension)
+        self.status, self.info_flags, self.host_world = status, info_flags, host_world
         self.tcp = socket.socket()
         self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.tcp.bind(ADDRESS)
@@ -427,7 +412,6 @@ class KeyFileWorldServer:
 
 
 def query_flags(port=7776):
-    """The discovery answer's flags byte of the host on this computer, or None."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(1.0)
     try:
@@ -441,13 +425,9 @@ def query_flags(port=7776):
 
 
 def check_world_info(mp, bridge, note, wait_for, linux):
-    """The world info extension (docs/PROTOCOL.md, "World info"): `note` is the host's menu/world.txt, written by the mod. Without it the
-    server behaves as before (newest save, no info). With it only that world's saves count, the signed header names the world and says
-    whether it is saved (byte 6, u32 at 44), a world that was never saved gets a signed status 4, and discovery says the same in flags
-    bits 2 and 3."""
-    new, wk2, wk6 = prepare(mp, bridge, linux)                      # game-1 (older), game-2 (newest), look-alikes
+    new, wk2, wk6 = prepare(mp, bridge, linux)
     (mp / "game-1-5.sav").write_bytes(b"one-five " * 50)
-    os.utime(mp / "game-1-5.sav", (1_700_000_050, 1_700_000_050))   # a manual save of world 1, newer than its autosave
+    os.utime(mp / "game-1-5.sav", (1_700_000_050, 1_700_000_050))
 
     def header():
         challenge, answer, cnonce = download(2, wk2)
@@ -463,7 +443,7 @@ def check_world_info(mp, bridge, note, wait_for, linux):
     status, flags, hid, name, body = header()
     assert (status, flags, hid, name, body) == (0, 3, 1, b"game-1-5.sav", b"one-five " * 50), (status, flags, hid, name)
     assert wait_for(lambda: query_flags() == 12, 5), ("discovery: a named, saved world is flags 4 + 8", query_flags())
-    note.write_text("id=424242\n")                                   # the host plays a world it never saved
+    note.write_text("id=424242\n")
     assert wait_for(lambda: header()[:3] == (4, 1, 424242), 5), header()[:3]
     status, flags, hid, name, body = header()
     assert body == b"" and name == b"", "an unsaved world sends no file, not even someone else's"

@@ -1,4 +1,4 @@
-; Linux platform layer
+; linux
 
 bits 64
 default rel

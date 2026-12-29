@@ -1,4 +1,3 @@
-// Probe D3: list global variable names (game state).
 function mmprobe_globals_tick() {
     if (global[$ "__mmprobe_globals"] == undefined) global.__mmprobe_globals = { ticks: 0 };
     var r = global.__mmprobe_globals;

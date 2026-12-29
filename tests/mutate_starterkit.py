@@ -1,11 +1,3 @@
-"""Mutation check for the starter kit: each mutation must make at least one tests/test_starterkit.py test fail.
-
-    python3 tests/mutate_starterkit.py
-
-Breaks one rule of the GML at a time (a kit that is never given, given twice, given to an old character, given before the defaults
-wipe the ledger, a ledger that is not carried, ...), runs the tests that should notice, and restores the files. Exit status 1 if a
-mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -16,10 +8,11 @@ P = "MistriMultiProgress.gml"
 D = "MistriMultiPlayerData.gml"
 
 NEW = ["test_new_guest_gets_the_kit"]
+TOOLS = ["test_tools_of_the_past_are_the_new_characters"]
 
 MUTATIONS = [
     ("the kit is never given", P, "        try { mistrimulti_story_kit_grant(); }", "        try { var skipped = 1; }", NEW),
-    ("a new character does not raise the flag", D, "    r.kit_owed = true;    //", "    r.kit_owed = false;    //", NEW + ["test_wiring"]),
+    ("a new character does not raise the flag", D, '    r.kit_owed = true;', '    r.kit_owed = false;', NEW + ["test_wiring"]),
     ("the flag is never cleared (every progress start gives the kit)", P, "        r.kit_owed = false;\n        try { mistrimulti_story_kit_grant(); }",
      "        try { mistrimulti_story_kit_grant(); }", ["test_records_without_a_kit_are_left_alone", "test_wiring"]),
     ("an old character with a core record only gets the kit", P, '    if (r[$ "kit_owed"] == true) {', "    if (true) {",
@@ -44,6 +37,10 @@ MUTATIONS = [
      ["test_later_day_and_other_worlds"]),
     ("a failing gift breaks the progress start", S, '        } catch (e) {\n            __mistrimulti_story_warn("The starter kit of scene', '        } catch (e) {\n            throw e;\n            __mistrimulti_story_warn("The starter kit of scene',
      ["test_failures_are_contained"]),
+    ("the tools of a past scene are not given", S, "        __mistrimulti_story_scene_tools(seen[i], CUTSCENES.get(seen[i]));\n", "", TOOLS),
+    ("every item of a past scene is given", S, "            if (__mistrimulti_story_is_tool(c.given_items[i].item_id)) array_push(tools", "            array_push(tools", TOOLS),
+    ("the first day's tools are given a second time", S, " || given[$ seen[i]] == true) continue;", ") continue;", TOOLS),
+    ("a tool that cannot be given breaks the start", S, '        __mistrimulti_story_warn("The tools of scene', '        throw e;\n        __mistrimulti_story_warn("The tools of scene', TOOLS),
     ("the tutorial popup is shown while the editor is open", S, " || !r.player_ready || r.character_pending) return;", " || !r.player_ready) return;",
      ["test_tutorial_after_the_editor"]),
     ("the tutorial popup is shown again and again", S, "    array_delete(list, 0, 1);\n", "", ["test_tutorial_after_the_editor"]),

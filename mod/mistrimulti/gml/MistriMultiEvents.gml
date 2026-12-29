@@ -1,18 +1,4 @@
-// MistriaMulti event layer: batched, ordered, acknowledged events between game instances, blobs larger
-// than one bridge frame, and host-authoritative requests. Design and feature guide: docs/EVENT-LAYER.md.
-//
-// tests/event_model.py is the executable specification; every function below mirrors the Python method
-// of the same name (internal __mistrimulti_ev_x <-> _ev_x). Change both together. The tests run this file
-// through tests/gml_subset.py as well as the Python model.
-//
-// Public API (other files call only these):
-//   mistrimulti_event_register(kind, handlers)       handlers: { on_event, on_request, on_result, on_reply,
-//                                                     on_blob, on_peer, on_gap }, each function(a, b, c)
-//   mistrimulti_event_emit(kind, data, target)       ordered reliable event; target -1 = everyone
-//   mistrimulti_event_request(kind, data)            host-authoritative request; returns its id or undefined
-//   mistrimulti_event_send_blob(kind, text, target, meta)   a string up to 256 KB, delivered whole or not at all
-//   mistrimulti_event_can_emit(count) / _backlog() / _blobs_pending() / _requests_pending()
-// Boot calls mistrimulti_events_initialize/reset/receive/tick/encode/reliable.
+// Event messages
 
 #macro MISTRIMULTI_EV_FRAME_LIMIT 16384
 #macro MISTRIMULTI_EV_FRAME_MARGIN 256
@@ -30,9 +16,28 @@
 #macro MISTRIMULTI_EV_DONE_BYTES 65536
 #macro MISTRIMULTI_EV_REQ_STREAMS 16
 #macro MISTRIMULTI_EV_ACK_HOT_TICKS 90
+#macro MISTRIMULTI_EV_STALL_TICKS 900
 #macro MISTRIMULTI_EV_FNV_OFFSET 2166136261
 
-// ---- lifecycle ---------------------------------------------------------------------------------------
+// Lifecycle
+
+function mistrimulti_is_instance_of(subject, asset) {
+    if (subject == undefined || is_string(subject) || is_array(subject) || typeof(subject) == "bool") return false;
+    try { return subject.object_index == asset; }
+    catch (e) { return false; }
+}
+
+function mistrimulti_text_before(a, b) {
+    var na = string_length(a);
+    var nb = string_length(b);
+    var n = min(na, nb);
+    for (var i = 1; i <= n; i++) {
+        var ca = string_char_at(a, i);
+        var cb = string_char_at(b, i);
+        if (ca != cb) return ord(ca) < ord(cb);
+    }
+    return na < nb;
+}
 
 function mistrimulti_events_initialize() {
     var r = __mistrimulti_runtime();
@@ -40,7 +45,6 @@ function mistrimulti_events_initialize() {
     mistrimulti_events_reset();
 }
 
-// A new stream: everything queued or half-received belongs to the previous world session.
 function mistrimulti_events_reset() {
     var r = __mistrimulti_runtime();
     var ev = r.ev;
@@ -59,6 +63,7 @@ function mistrimulti_events_reset() {
     ev.pending_ids = [];
     ev.next_request = 1;
     ev.resend = false;
+    ev.resend_n = 0;
     ev.local = [];
     ev.req = {};
     ev.req_order = [];
@@ -66,6 +71,9 @@ function mistrimulti_events_reset() {
     ev.errors = 0;
     ev.stalls = 0;
     ev.gaps = 0;
+    ev.ack_seen = array_create(8, 0);
+    ev.ack_at = array_create(8, 0);
+    ev.lag = array_create(8, false);
 }
 
 function mistrimulti_event_register(kind, handlers) {
@@ -77,7 +85,7 @@ function mistrimulti_event_register(kind, handlers) {
     return true;
 }
 
-// ---- sending -----------------------------------------------------------------------------------------
+// Sending
 
 function mistrimulti_event_emit(kind, data, target = -1) {
     if (!__mistrimulti_ev_valid_kind(kind) || !__mistrimulti_ev_valid_target(target)) return false;
@@ -96,9 +104,6 @@ function mistrimulti_event_request(kind, data) {
         array_push(ev.local, json_parse(json_stringify(d)));
     } else {
         if (array_length(ev.pending_ids) >= MISTRIMULTI_EV_PENDING_LIMIT) return undefined;
-        // A request is bound to the host session it is made in. Until this guest has seen the host's stream it
-        // could not say which session that is, and a request without it would also be applied by a later host
-        // session (exactly-once across a host restart).
         var host = __mistrimulti_ev_stream_of(0);
         if (host == "" || host != ev.host_stream) return undefined;
         if (!__mistrimulti_ev_push("~q", d, 0, host)) return undefined;
@@ -142,7 +147,7 @@ function mistrimulti_event_requests_pending() {
     return array_length(ev.pending_ids) + array_length(ev.local);
 }
 
-// ---- bridge tick -------------------------------------------------------------------------------------
+// Bridge tick
 
 function mistrimulti_events_receive(slot, frame) {
     var r = __mistrimulti_runtime();
@@ -150,24 +155,23 @@ function mistrimulti_events_receive(slot, frame) {
     var e = is_struct(frame) ? frame[$ "ev"] : undefined;
     if (slot == r.id || !__mistrimulti_ev_valid(e)) return;
     var rx = ev.rx[slot];
-    // The host's abuse limits for guests (MistriMultiTrust.gml); absent elsewhere, so a guest never throttles the host.
     var gate = r[$ "trust_gate"];
     if (rx.s != e.s) {
-        // A guest that keeps announcing new streams is ignored (each one re-runs every on_peer snapshot).
         if (gate != undefined && !gate(slot, undefined)) return;
-        // First contact or a restarted sender: start at its oldest unacknowledged event.
         rx.s = e.s;
         rx.x = e.b;
         rx.blob = undefined;
         ev.ack_hot = r.ticks + MISTRIMULTI_EV_ACK_HOT_TICKS;
     } else if (e.b > rx.x) {
-        // The sender retired events this game never received (it was away).
         var expected = rx.x;
         rx.x = e.b;
         rx.blob = undefined;
         ev.gaps++;
         ev.ack_hot = r.ticks + MISTRIMULTI_EV_ACK_HOT_TICKS;
-        if (slot == 0 && r.id != 0) ev.resend = true;
+        if (slot == 0 && r.id != 0) {
+            ev.resend = true;
+            ev.resend_n = 0;
+        }
         __mistrimulti_ev_notify("on_gap", slot, e.b, expected);
     }
     var q = e.q;
@@ -176,7 +180,6 @@ function mistrimulti_events_receive(slot, frame) {
         if (!is_struct(item) || !is_real(item[$ "s"]) || item.s != e.b + i || !is_string(item[$ "k"])) break;
         if (item.s < rx.x) continue;
         if (item.s > rx.x) break;
-        // Over its rate: wait, the event stays unacknowledged and the sender keeps it queued.
         if (gate != undefined && !gate(slot, item)) {
             ev.stalls++;
             break;
@@ -192,6 +195,7 @@ function mistrimulti_events_receive(slot, frame) {
 
 function mistrimulti_events_tick() {
     var ev = __mistrimulti_runtime().ev;
+    __mistrimulti_ev_lag();
     __mistrimulti_ev_peers();
     __mistrimulti_ev_retire();
     if (ev.resend) __mistrimulti_ev_resend_pending();
@@ -235,7 +239,6 @@ function mistrimulti_events_encode(frame) {
     return text;
 }
 
-// While true the helper re-sends the frame every 100 ms instead of once a second.
 function mistrimulti_events_reliable() {
     var r = __mistrimulti_runtime();
     return array_length(r.ev.out) > 0 || r.ticks < r.ev.ack_hot;
@@ -250,7 +253,7 @@ function mistrimulti_events_debug() {
         errors: ev.errors, stalls: ev.stalls, gaps: ev.gaps, acks: acks };
 }
 
-// ---- internals ---------------------------------------------------------------------------------------
+// Internals
 
 function __mistrimulti_ev_valid_kind(kind) {
     return is_string(kind) && string_length(kind) >= 1 && string_length(kind) <= 32 && string_char_at(kind, 1) != "~";
@@ -272,7 +275,7 @@ function __mistrimulti_ev_valid(e) {
 
 function __mistrimulti_ev_live(slot) {
     var r = __mistrimulti_runtime();
-    if (slot == r.id || (r.mask & (1 << slot)) == 0) return false;
+    if (slot == r.id || (r.mask & (1 << slot)) == 0 || r.ev.lag[slot]) return false;
     var f = r.peers[slot];
     return is_struct(f) && __mistrimulti_ev_valid(f[$ "ev"]);
 }
@@ -293,7 +296,6 @@ function __mistrimulti_ev_push(kind, data, target, ts) {
         return false;
     }
     if (array_length(ev.out) >= MISTRIMULTI_EV_QUEUE_EVENTS || ev.out_bytes + size > MISTRIMULTI_EV_QUEUE_BYTES) return false;
-    // Queue a parsed copy: later changes to the caller's struct must not change a sent event.
     array_push(ev.out, json_parse(text));
     array_push(ev.sizes, size);
     ev.out_bytes += size;
@@ -307,7 +309,6 @@ function __mistrimulti_ev_error(text) {
     mmapi_warn_rate_limited("mistrimulti_events", "mistrimulti", text);
 }
 
-// A failing handler must not stall its stream forever; the event counts as handled.
 function __mistrimulti_ev_invoke(fn, a, b, c) {
     try {
         return fn(a, b, c);
@@ -356,7 +357,6 @@ function __mistrimulti_ev_request_in(sender, d) {
     var ctx = { kind: d.k, id: d.i, from: sender, mine: sender == r.id, lost: false, expired: false };
     var rec = ev.req[$ stream];
     if (is_struct(rec) && d.n <= rec.high) {
-        // Already applied: never apply twice, but give the requester its answer again.
         if (sender != r.id) {
             var res = { k: d.k, i: d.i, f: sender };
             var old = rec.results[$ d.i];
@@ -384,7 +384,6 @@ function __mistrimulti_ev_request_in(sender, d) {
     return true;
 }
 
-// Per requester stream: the completed-request watermark (exactly-once) and its newest results.
 function __mistrimulti_ev_remember(stream, n, rid, result) {
     var ev = __mistrimulti_runtime().ev;
     var rec = ev.req[$ stream];
@@ -401,8 +400,14 @@ function __mistrimulti_ev_remember(stream, n, rid, result) {
     }
     array_push(ev.req_order, stream);
     if (array_length(ev.req_order) > MISTRIMULTI_EV_REQ_STREAMS) {
-        struct_remove(ev.req, ev.req_order[0]);
-        array_delete(ev.req_order, 0, 1);
+        var drop = 0;
+        for (; drop < array_length(ev.req_order) - 1; drop++) {
+            var current = ev.req_order[drop] == ev.stream;
+            for (var p = 0; p < 8 && !current; p++) current = ev.rx[p].s == ev.req_order[drop];
+            if (!current) break;
+        }
+        struct_remove(ev.req, ev.req_order[drop]);
+        array_delete(ev.req_order, drop, 1);
     }
     var size = string_byte_length(json_stringify(result));
     rec.high = n;
@@ -522,7 +527,6 @@ function __mistrimulti_ev_peers() {
         }
         var old = ev.peer_stream[p];
         if (s == old) continue;
-        // A stream the host's limits refused (mistrimulti_events_receive ignored it) is not announced either.
         if (s != "" && r[$ "trust_gate"] != undefined && ev.rx[p].s != s) continue;
         ev.peer_stream[p] = s;
         if (old != "") __mistrimulti_ev_notify("on_peer", p, false, old);
@@ -530,7 +534,6 @@ function __mistrimulti_ev_peers() {
     }
 }
 
-// The host restarted: it cannot know whether these requests were applied before its restart.
 function __mistrimulti_ev_fail_pending() {
     var r = __mistrimulti_runtime();
     var ev = r.ev;
@@ -549,9 +552,64 @@ function __mistrimulti_ev_fail_pending() {
 function __mistrimulti_ev_resend_pending() {
     var ev = __mistrimulti_runtime().ev;
     for (var i = 0; i < array_length(ev.pending_ids); i++) {
-        if (!__mistrimulti_ev_push("~q", ev.pending[$ ev.pending_ids[i]], 0, ev.host_stream)) return;
+        var p = ev.pending[$ ev.pending_ids[i]];
+        if (p.n <= ev.resend_n) continue;
+        if (!__mistrimulti_ev_push("~q", p, 0, ev.host_stream)) return;
+        ev.resend_n = p.n;
     }
     ev.resend = false;
+}
+
+function __mistrimulti_ev_ack_of(slot) {
+    var r = __mistrimulti_runtime();
+    var f = r.peers[slot];
+    var e = is_struct(f) ? f[$ "ev"] : undefined;
+    if (!__mistrimulti_ev_valid(e) || !is_string(e.c[r.id]) || e.c[r.id] != r.ev.stream || !is_real(e.a[r.id])) return 0;
+    return e.a[r.id];
+}
+
+function __mistrimulti_ev_lag() {
+    var r = __mistrimulti_runtime();
+    var ev = r.ev;
+    for (var p = 0; p < 8; p++) {
+        if (p == r.id || (p == 0 && r.id != 0)) continue;
+        var f = r.peers[p];
+        if ((r.mask & (1 << p)) == 0 || !is_struct(f) || !__mistrimulti_ev_valid(f[$ "ev"])) {
+            ev.lag[p] = false;
+            ev.ack_at[p] = r.ticks;
+            ev.ack_seen[p] = 0;
+            continue;
+        }
+        var ack = __mistrimulti_ev_ack_of(p);
+        if (ev.lag[p]) {
+            var base = array_length(ev.out) > 0 ? ev.out[0].s : ev.next;
+            if (is_string(f.ev.c[r.id]) && f.ev.c[r.id] == ev.stream && ack >= base - 1) {
+                ev.lag[p] = false;
+                ev.ack_at[p] = r.ticks;
+                ev.ack_seen[p] = ack;
+            }
+            continue;
+        }
+        var low = ev.next - 1;
+        for (var k = 0; k < 8; k++) {
+            if (k != p && __mistrimulti_ev_live(k)) low = min(low, __mistrimulti_ev_ack_of(k));
+        }
+        var holding = ack <= low && (r.id == 0 || ack < __mistrimulti_ev_ack_of(0));
+        if (ack >= ev.ack_seen[p] || !holding) {
+            ev.ack_seen[p] = ev.next - 1;
+            ev.ack_at[p] = r.ticks;
+            continue;
+        }
+        if (r.ticks - ev.ack_at[p] < MISTRIMULTI_EV_STALL_TICKS) continue;
+        var blocking = array_length(ev.out) >= MISTRIMULTI_EV_QUEUE_EVENTS * 3 / 4
+            || ev.out_bytes >= MISTRIMULTI_EV_QUEUE_BYTES * 3 / 4;
+        if (!blocking && ev.out_bytes >= MISTRIMULTI_EV_WINDOW_BYTES) {
+            for (var o = 0; o < 8; o++) {
+                if (o != p && __mistrimulti_ev_live(o) && __mistrimulti_ev_ack_of(o) > ack) blocking = true;
+            }
+        }
+        if (blocking) ev.lag[p] = true;
+    }
 }
 
 function __mistrimulti_ev_retire() {
@@ -586,7 +644,6 @@ function __mistrimulti_ev_pump_local() {
     }
 }
 
-// FNV-1a over UTF-8 bytes, continued from h. h * 16777619 == (h << 24) + h * 403 keeps doubles exact.
 function __mistrimulti_ev_hash(h, text) {
     var size = string_byte_length(text);
     if (size == 0) return h;

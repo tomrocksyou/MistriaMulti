@@ -1,20 +1,5 @@
-// In-game Multiplayer menu: "Host a game" / "Join a game" (docs/SYNC-MENU.md).
-//
-// A mod cannot start programs or open sockets, so the launcher (started by Steam, see the README) does the work. This file only
-// shows the choices and talks to the launcher through two small files in <mod data>/menu/, the same file bridge the game and the
-// helper already use:
-//   cmd.txt      we write "seq=N / cmd=host|join|scan|stop / host= / port= / password= / room=" lines (atomically); the
-//                launcher deletes the file when it has read it and answers each new seq once
-//   status.json  the launcher writes it about once a second: heartbeat, the last seq it applied, state, err code, this
-//                computer's addresses, the hosts its last scan found and, after a join, which world the host plays (hw/hf) and which
-//                one was downloaded (dw). We only read it.
-//   world.txt    a host's note to its launcher: "id=<Game.unique_identifier>", written once the world is loaded (docs/SYNC-MENU.md,
-//                "Which world does a guest get?"). The launcher serves THAT world's newest save and says whether one exists.
-// Screens (all of them the game's own popups): [Singleplayer / Multiplayer] -> [Host a game / Join a game]
-//   host: [Start hosting / Set a password] -> "starting..." -> addresses to give to friends -> [Start playing]
-//   join: "looking for hosts..." -> [host list / Type an address / Refresh] -> (password, room code) -> "connecting...",
-//         "downloading the world..." -> the world opens.  Every failure is shown in plain words with a way back.
-// Nothing here runs in singleplayer. Every failure of the popups themselves is caught: the game continues, the cause is logged.
+// Host and join menu
+
 function __mistrimulti_menu() {
     if (global[$ "__mistrimulti_menu"] == undefined) {
         global.__mistrimulti_menu = {
@@ -26,7 +11,7 @@ function __mistrimulti_menu() {
     return global.__mistrimulti_menu;
 }
 
-// ---------------------------------------------------------------- the launcher's status file
+// The launcher's status file
 
 function mistrimulti_menu_dir() { return mistrimulti_data_dir() + "/menu"; }
 
@@ -51,6 +36,17 @@ function mistrimulti_menu_valid_ip(text) {
     return parts == 4 && digits > 0;
 }
 
+function mistrimulti_menu_plain_ip(text) {
+    var out = "";
+    var value = 0;
+    for (var i = 1; i <= string_length(text); i++) {
+        var c = ord(string_char_at(text, i));
+        if (c == 46) { out += string(value) + "."; value = 0; }
+        else value = value * 10 + (c - 48);
+    }
+    return out + string(value);
+}
+
 function mistrimulti_menu_valid_room(text) {
     if (!is_string(text) || string_length(text) != 8) return false;
     for (var i = 1; i <= 8; i++) {
@@ -60,7 +56,6 @@ function mistrimulti_menu_valid_room(text) {
     return true;
 }
 
-// A password is 1 to 64 printable ASCII characters without spaces (the same rule as the launcher and the helper).
 function mistrimulti_menu_valid_password(text) {
     if (!is_string(text) || string_length(text) < 1 || string_length(text) > 64) return false;
     for (var i = 1; i <= string_length(text); i++) {
@@ -70,7 +65,6 @@ function mistrimulti_menu_valid_password(text) {
     return true;
 }
 
-// Copies a status.json into a struct of known-good fields, or returns undefined. The file is local but nothing is trusted.
 function mistrimulti_menu_clean(raw) {
     if (!is_struct(raw) || raw[$ "v"] != 1) return undefined;
     if (!is_real(raw[$ "hb"]) || !is_real(raw[$ "seq"]) || !is_string(raw[$ "state"]) || !is_real(raw[$ "err"])) return undefined;
@@ -78,7 +72,7 @@ function mistrimulti_menu_clean(raw) {
         hb: raw.hb, seq: raw.seq, state: raw.state, err: raw.err, session: "none", helper: raw[$ "helper"] == 1,
         scan: is_real(raw[$ "scan"]) ? raw.scan : 0, port: is_real(raw[$ "port"]) ? raw.port : 7777, addrs: [], hosts: [],
         hw: is_real(raw[$ "hw"]) ? floor(raw.hw) : 0, hf: is_real(raw[$ "hf"]) ? floor(raw.hf) : 0, dw: is_real(raw[$ "dw"]) ? floor(raw.dw) : 0,
-        upd: mistrimulti_update_fields(raw),      // the release check and the update program's progress (MistriMultiUpdateUI.gml)
+        upd: mistrimulti_update_fields(raw),
     };
     if (is_string(raw[$ "session"])) st.session = raw.session;
     if (is_array(raw[$ "addrs"])) {
@@ -99,9 +93,6 @@ function mistrimulti_menu_clean(raw) {
     return st;
 }
 
-// Reads status.json (the caller decides how often). Keeps the last good status when one read fails: on Windows a file that is
-// being replaced can be unreadable for a moment. m.alive: the launcher's heartbeat moved lately (it can be busy for a while
-// scanning or downloading, so those states are given more time).
 function mistrimulti_menu_poll() {
     var m = __mistrimulti_menu();
     var path = mistrimulti_menu_dir() + "/status.json";
@@ -123,20 +114,13 @@ function mistrimulti_menu_poll() {
     m.why = m.alive ? "" : (st.state == "stopped" ? "the launcher has ended" : "the launcher's heartbeat stopped");
 }
 
-// Queues a command for the launcher and returns its sequence number. fields: struct of strings (already validated).
-// Commands go out one at a time, in order: a new cmd.txt is written only after the launcher has consumed (deleted) the last one,
-// so a "stop" right after a "join" cannot replace it (and a rename onto an existing file is never needed).
 function mistrimulti_menu_send(cmd, fields) {
     var m = __mistrimulti_menu();
-    // A new host or join gets a new player slot and bridge from the launcher (control.json). The mod read the last one when that
-    // session began, and only the title screen's entry forgets it: a second join from the title (the host restarted, or the
-    // player backed out of the save list) kept the old slot and talked to a helper that was gone. Read it again at the next tick.
     if (cmd == "host" || cmd == "join") {
         var rt = __mistrimulti_runtime();
         rt.enabled = false;
         rt.initialized = false;
     }
-    // The first number is spread by the clock, so a command can never look like one the launcher already answered.
     if (m.seq == 0) m.seq = floor(get_timer() / 1000000) mod 90000 + 1;
     m.seq++;
     var text = "seq=" + string(m.seq) + "\ncmd=" + cmd + "\n";
@@ -149,7 +133,6 @@ function mistrimulti_menu_send(cmd, fields) {
     return m.seq;
 }
 
-// Writes the oldest queued command if the launcher has taken the previous one. A write that fails is dropped and logged.
 function mistrimulti_menu_flush() {
     var m = __mistrimulti_menu();
     if (array_length(m.outbox) == 0) return;
@@ -166,7 +149,7 @@ function mistrimulti_menu_flush() {
     }
 }
 
-// ---------------------------------------------------------------- words
+// Words
 
 function mistrimulti_menu_error_text(code) {
     switch (code) {
@@ -174,6 +157,8 @@ function mistrimulti_menu_error_text(code) {
         case 2: return "The network helper could not start. Another program (or a second copy of the game) may be using the multiplayer port. Close it and try again. Details: helper.log in the MistriaMulti data folder.";
         case 3: return "That address or setting is not valid. An address looks like 100.101.102.103.";
         case 4: return "The host did not answer. Check the address, that the host is playing and chose Host a game, and that you are on the same network or on Tailscale. On the host, Windows Firewall must allow mistrimulti-helper. If your host uses a room code, ask for it.";
+        case 8: return "The MistriaMulti launcher did not answer, so hosting did not start. Close the game and start it again from Steam, then choose Host a game again. If it keeps happening, Windows Firewall or an antivirus may be blocking mistrimulti-launcher or mistrimulti-helper.";
+        case 9: return "The MistriaMulti launcher on this computer stopped answering. Close the game and start it again from Steam, then choose Join a game again. If it keeps happening, Windows Firewall or an antivirus may be blocking mistrimulti-launcher or mistrimulti-helper.";
         case 5: return "That password cannot be used. It must be 1 to 64 letters, digits or punctuation marks, without spaces.";
         case 6: return "MistriaMulti could not write its settings file.";
         case 7: return "Searching for hosts is not available on this computer. Choose Type an address instead.";
@@ -195,7 +180,6 @@ function mistrimulti_menu_error_text(code) {
     return "Something went wrong (code " + string(code) + "). Try again.";
 }
 
-// Why Multiplayer is not available right now, in plain words, or "" when the launcher answers and its helper exists.
 function mistrimulti_menu_unavailable() {
     var m = __mistrimulti_menu();
     if (m.status == undefined) return "MistriaMulti is not running. Start the game from Steam with the MistriaMulti launch option (the installer sets it; see the README).";
@@ -204,8 +188,6 @@ function mistrimulti_menu_unavailable() {
     return "";
 }
 
-// Text for the game's popups. The game looks keys up with local_get, so every text gets its own key ("mistrimulti/t/N") and
-// mistrimulti_local_missing hands it back; a popup that is already on screen can never change when a later text is made.
 function mistrimulti_menu_t(text) {
     var m = __mistrimulti_menu();
     m.text_n++;
@@ -220,28 +202,26 @@ function mistrimulti_menu_text_for_key(key) {
     return m.texts[$ key];
 }
 
-// ---------------------------------------------------------------- the flow
+// The flow
 
 function mistrimulti_menu_log(text) {
     try { mmapi_log_info("mistrimulti", "Menu: " + text); mmapi_log_flush("mistrimulti"); } catch (e) {}
 }
 
 function mistrimulti_menu_close_popup(popup) {
-    if (popup == undefined || popup[$ "close_requested"] == true) return;     // already closing (Escape): the game closes a popup once
+    if (popup == undefined || popup[$ "close_requested"] == true) return;
     try { popup.close(); } catch (e) { mmapi_log_error("mistrimulti", "Menu: closing a popup failed: " + string(e)); }
 }
 
-// Is the flow really on screen (or about to be)? A flow whose popup the game closed by itself, with nothing coming, is a dead one.
 function mistrimulti_menu_flow_alive() {
     var f = __mistrimulti_menu().flow;
     if (f == undefined) return false;
-    if (f.next != "" || f.pause > 0 || f.stage == "input") return true;     // a closed text box is handled by the tick (back to the list)
+    if (f.next != "" || f.pause > 0 || f.stage == "input") return true;
     if (f.popup != undefined && f.popup[$ "close_requested"] != true) return true;
     if (f.input != undefined && f.input[$ "close_requested"] != true) return true;
     return false;
 }
 
-// Closes whatever is on screen and drops the flow. stop: also tell the launcher to stop hosting / joining.
 function mistrimulti_menu_reset(stop) {
     var m = __mistrimulti_menu();
     var f = m.flow;
@@ -256,11 +236,9 @@ function mistrimulti_menu_reset(stop) {
     }
 }
 
-// Starts the flow once the player chose Multiplayer. kind: "new" or "load" (what the player was doing), arg: the game's own
-// argument for it (the new-game state).
 function mistrimulti_menu_begin(kind, arg) {
     var m = __mistrimulti_menu();
-    if (m.flow != undefined) mistrimulti_menu_reset(true);      // a flow that was left behind: close its popups, stop its session
+    if (m.flow != undefined) mistrimulti_menu_reset(true);
     mistrimulti_menu_poll();
     var why = mistrimulti_menu_unavailable();
     if (why != "") {
@@ -271,13 +249,12 @@ function mistrimulti_menu_begin(kind, arg) {
     m.flow = {
         kind: kind, arg: arg, role: "", stage: "", next: "", next_arg: "", pause: 0, since: get_timer(), seq: 0, popup: undefined,
         input: undefined, input_kind: "", input_got: false, input_closed: 0, hosts: [], pass: "", room: "", ip: "", port: 7777,
-        scan_before: 0, wait_text: "", err: 0, note: "", idle: 0,
+        scan_before: 0, wait_text: "", err: 0, note: "", idle: 0, slot_tries: 0,
     };
     __mistrimulti_savespace().choosing = true;
     mistrimulti_menu_ui("choose");
 }
 
-// Shows the screen "name" now. Every builder is guarded: a failure resets the flow and the game goes on.
 function mistrimulti_menu_ui(name) {
     var m = __mistrimulti_menu();
     var f = m.flow;
@@ -300,7 +277,6 @@ function mistrimulti_menu_ui(name) {
     }
 }
 
-// Shows a screen after the previous popup had time to close (its closing animation must finish first).
 function mistrimulti_menu_show_later(name, close_old) {
     var f = __mistrimulti_menu().flow;
     if (f == undefined) return;
@@ -349,8 +325,6 @@ function mistrimulti_menu_address_lines(st) {
     return text;
 }
 
-// The game's popup puts its two buttons 40 px either side of the centre whatever their width, so two long labels overlap
-// ("Stop hosting" / "Start playing"). Space them by their own widths instead, 8 px apart.
 function mistrimulti_menu_space_buttons(popup) {
     try {
         var a = popup.buttons.first();
@@ -368,8 +342,6 @@ function mistrimulti_menu_space_buttons(popup) {
     }
 }
 
-// The network helper starts while these waits show. The first time, Windows asks whether mistrimulti-helper.exe may use the
-// network, and a player who presses Cancel (or never sees the box behind a full-screen game) cannot host, and may not be found.
 #macro MISTRIMULTI_FIREWALL_HINT "\n\nIf Windows asks whether mistrimulti-helper may use the network, choose Allow."
 
 function mistrimulti_menu_ui_hosting() {
@@ -388,7 +360,7 @@ function mistrimulti_menu_ui_hosting() {
 function mistrimulti_menu_host_label(h) {
     var text = h.name == "" ? h.ip : (h.name + "  " + h.ip);
     if ((h.flags & 2) != 0) text += "  [password]";
-    if ((h.flags & 4) != 0 && (h.flags & 8) == 0) text += "  [new world, not saved]";     // the host named the world it plays; nothing is saved for it
+    if ((h.flags & 4) != 0 && (h.flags & 8) == 0) text += "  [new world, not saved]";
     return text;
 }
 
@@ -419,7 +391,6 @@ function mistrimulti_menu_ui_error() {
     f.popup = popup.spawn();
 }
 
-// Text entry with the game's own text box. kind: "ip", "password", "room", "host_pass".
 function mistrimulti_menu_ui_input() {
     var f = __mistrimulti_menu().flow;
     var kind = f.input_kind;
@@ -433,8 +404,7 @@ function mistrimulti_menu_ui_input() {
     f.input = text_input_popup(mistrimulti_menu_t(title), "", 110, mistrimulti_menu_input_done, [kind]);
 }
 
-// ---- button callbacks (each one is wrapped: a failure never reaches the game)
-// The game closes a popup before it runs the callback of its button, so the popup must not be closed a second time.
+// Button callbacks
 function mistrimulti_menu_popup_gone() {
     var f = __mistrimulti_menu().flow;
     if (f != undefined) f.popup = undefined;
@@ -458,8 +428,6 @@ function mistrimulti_menu_back() {
     } catch (e) { mistrimulti_menu_reset(true); }
 }
 
-// Does the launcher have (or is it starting) a session that a cancel must end? A screen that only chooses never started one; the
-// status file is asked as well, so a session that is running for any other reason is stopped too.
 function mistrimulti_menu_session_running(f) {
     var m = __mistrimulti_menu();
     if (f != undefined && f.stage != "choose" && f.stage != "host" && f.stage != "list" && f.stage != "input") return true;
@@ -468,8 +436,6 @@ function mistrimulti_menu_session_running(f) {
     return st.session != "none" || st.state == "hosting" || st.state == "joining" || st.state == "downloading" || st.state == "ready";
 }
 
-// Every way out of the flow (Cancel, Close, Escape, a click outside the popup, the title screen coming back) ends here: nothing of the
-// flow stays behind (popups, text box, choosing flag), and a session that was started is stopped.
 function mistrimulti_menu_cancel() {
     var stop = true;
     try {
@@ -523,11 +489,16 @@ function mistrimulti_menu_join(ip, port) {
     var f = __mistrimulti_menu().flow;
     f.ip = ip;
     f.port = port;
-    var fields = { host: ip, port: string(port) };
+    f.slot_tries = 0;
+    mistrimulti_menu_join_send(f);
+    mistrimulti_menu_wait("Connecting to " + ip + "..." + MISTRIMULTI_FIREWALL_HINT, "wait_join");
+}
+
+function mistrimulti_menu_join_send(f) {
+    var fields = { host: f.ip, port: string(f.port) };
     if (f.pass != "") fields.password = f.pass;
     if (f.room != "") fields.room = f.room;
     f.seq = mistrimulti_menu_send("join", fields);
-    mistrimulti_menu_wait("Connecting to " + ip + "..." + MISTRIMULTI_FIREWALL_HINT, "wait_join");
 }
 
 function mistrimulti_menu_pick_host(index) {
@@ -545,16 +516,16 @@ function mistrimulti_menu_pick_host(index) {
     } catch (e) { mmapi_log_error("mistrimulti", "Menu host pick failed: " + string(e)); mistrimulti_menu_reset(true); }
 }
 
-// The text box was confirmed. kind says which question it answered.
 function mistrimulti_menu_input_done(text, kind) {
     try {
         var f = __mistrimulti_menu().flow;
         if (f == undefined) return;
         f.input_got = true;
         f.input = undefined;
-        if (kind == "ip" || kind == "room") text = string_replace_all(text, " ", "");     // a password is taken exactly as typed
+        if (kind == "ip" || kind == "room") text = string_replace_all(text, " ", "");
         if (kind == "ip") {
             if (!mistrimulti_menu_valid_ip(text)) { f.err = 3; mistrimulti_menu_show_later("error", false); return; }
+            text = mistrimulti_menu_plain_ip(text);
             f.ip = text;
             f.port = 7777;
             f.pass = "";
@@ -579,20 +550,18 @@ function mistrimulti_menu_input_done(text, kind) {
     } catch (e) { mmapi_log_error("mistrimulti", "Menu input failed: " + string(e)); mistrimulti_menu_reset(true); }
 }
 
-// "Try again" on the error screen: back to the screen that fits the failure.
 function mistrimulti_menu_retry() {
     try {
         var f = mistrimulti_menu_popup_gone();
         if (f == undefined) return;
         if (f.err == 26 || f.err == 21) { f.input_kind = "password"; mistrimulti_menu_show_later("input", false); return; }
-        if ((f.err == 48 || f.err == 49) && f.role == "join" && mistrimulti_menu_valid_ip(f.ip)) { mistrimulti_menu_join(f.ip, f.port); return; }   // press Join again
+        if ((f.err == 48 || f.err == 49 || f.err == 23) && f.role == "join" && mistrimulti_menu_valid_ip(f.ip)) { mistrimulti_menu_join(f.ip, f.port); return; }
         if (f.role == "host") { mistrimulti_menu_show_later("host", false); return; }
         if (f.err == 3 || f.err == 5) { f.input_kind = f.input_kind == "" ? "ip" : f.input_kind; mistrimulti_menu_show_later("input", false); return; }
         mistrimulti_menu_scan();
     } catch (e) { mistrimulti_menu_reset(true); }
 }
 
-// "Start playing": the launcher already hosts (or the world was downloaded); enter the multiplayer world.
 function mistrimulti_menu_play() {
     try {
         var m = __mistrimulti_menu();
@@ -609,7 +578,7 @@ function mistrimulti_menu_play() {
     }
 }
 
-// ---------------------------------------------------------------- per-frame work
+// Per-frame work
 
 function mistrimulti_menu_fail(code) {
     var f = __mistrimulti_menu().flow;
@@ -618,7 +587,6 @@ function mistrimulti_menu_fail(code) {
     f.stage = "error_pending";
 }
 
-// Called every frame (cheap). Polls the launcher's status and moves the flow along.
 function mistrimulti_menu_tick() {
     var m = __mistrimulti_menu();
     m.frames++;
@@ -635,18 +603,15 @@ function mistrimulti_menu_tick() {
         if (f.pause > 0) { f.pause--; return; }
         if (f.next != "") { mistrimulti_menu_ui(f.next); return; }
         var now = get_timer();
-        // A popup the game closed by itself (Escape, a click outside it) never calls a button: that is a Cancel.
         if (f.stage != "input" && f.popup != undefined && f.popup[$ "close_requested"] == true) {
             mistrimulti_menu_log("a popup was dismissed on screen " + f.stage + ": cancelled");
             mistrimulti_menu_cancel();
             return;
         }
-        // Nothing on screen, nothing coming, and still a flow for 3 seconds: something went wrong. Never leave the player stuck.
         if (f.popup == undefined && f.input == undefined) {
             f.idle++;
             if (f.idle > 180) { mistrimulti_menu_log("the flow had nothing on screen (" + f.stage + "): reset"); mistrimulti_menu_reset(true); return; }
         } else f.idle = 0;
-        // The player closed the text box without confirming: back to where he was.
         if (f.stage == "input" && !f.input_got && f.input != undefined && f.input[$ "close_requested"] == true) {
             f.input_closed++;
             if (f.input_closed > 20) {
@@ -655,15 +620,14 @@ function mistrimulti_menu_tick() {
             }
             return;
         }
-        // Waiting screens
         if (f.stage != "wait_host" && f.stage != "wait_scan" && f.stage != "wait_join") return;
         var st = m.status;
         if (st == undefined || !m.alive) {
-            if (now - f.since > 6000000) { mistrimulti_menu_log("launcher gone: " + m.why); mistrimulti_menu_fail(4); }
+            if (now - f.since > 6000000) { mistrimulti_menu_log("launcher gone: " + m.why); mistrimulti_menu_fail(f.stage == "wait_host" ? 8 : 9); }
             return;
         }
         if (st.seq != f.seq) {
-            if (now - f.since > 8000000) { mistrimulti_menu_log("launcher did not answer command " + string(f.seq)); mistrimulti_menu_fail(4); }
+            if (now - f.since > 8000000) { mistrimulti_menu_log("launcher did not answer command " + string(f.seq)); mistrimulti_menu_fail(f.stage == "wait_host" ? 8 : 9); }
             return;
         }
         if (f.stage == "wait_host") {
@@ -684,13 +648,13 @@ function mistrimulti_menu_tick() {
                 mistrimulti_menu_show_later("wait", true);
                 f.stage = "wait_join";
             } else if (st.state == "ready") {
-                // The world that arrived must be the world the host plays now (both are game ids; 0 = not told: an older launcher or host).
                 if (st.hw != 0 && st.dw != 0 && st.hw != st.dw) {
                     mistrimulti_menu_log("joined " + f.ip + " but the host plays world " + string(st.hw) + " and world " + string(st.dw) + " arrived");
                     try { mistrimulti_menu_send("stop", undefined); } catch (e) { mmapi_log_error("mistrimulti", "Menu: stop failed: " + string(e)); }
                     mistrimulti_menu_fail(49);
                     return;
                 }
+                __mistrimulti_savespace().joined_world = st.dw;
                 mistrimulti_menu_log("joined " + f.ip + ", world downloaded (host world " + string(st.hw) + ", downloaded " + string(st.dw) + ")");
                 mistrimulti_menu_close_popup(f.popup);
                 f.popup = undefined;
@@ -698,6 +662,13 @@ function mistrimulti_menu_tick() {
                 f.pause = 12;
                 f.next = "play";
             } else if (st.state == "error") {
+                if (st.err == 23 && f.slot_tries < 6) {
+                    f.slot_tries++;
+                    mistrimulti_menu_log("player number in use on " + f.ip + ": trying another one (" + string(f.slot_tries) + ")");
+                    f.since = now;
+                    mistrimulti_menu_join_send(f);
+                    return;
+                }
                 if (st.err == 26 || st.err == 21) f.input_kind = "password";
                 mistrimulti_menu_fail(st.err);
             } else if (now - f.since > 90000000) {
@@ -710,23 +681,31 @@ function mistrimulti_menu_tick() {
     }
 }
 
-// The title screen is back (or the game started): a session that is still running is stopped, so nobody stays connected.
+function mistrimulti_menu_leave_multiplayer() {
+    var rt = __mistrimulti_runtime();
+    rt.enabled = false;
+    rt.initialized = false;
+    try {
+        mistrimulti_menu_poll();
+        if (mistrimulti_menu_session_running(undefined)) mistrimulti_menu_send("stop", undefined);
+    } catch (e) { mmapi_log_error("mistrimulti", "Menu: stop failed: " + string(e)); }
+}
+
 function mistrimulti_menu_title_entered() {
     var m = __mistrimulti_menu();
-    m.published = "";                       // the launcher deletes the note when the session stops; the next world publishes its own
+    m.published = "";
     m.save_tried = false;
     m.save_since = 0;
     m.save_told = false;
     if (m.flow != undefined) mistrimulti_menu_reset(false);
     mistrimulti_menu_poll();
-    if (m.status != undefined && m.alive && m.status.session != "none") {
+    if (m.status != undefined && m.status.state != "stopped" && m.status.session != "none") {
         try { mistrimulti_menu_send("stop", undefined); } catch (e) { mmapi_log_error("mistrimulti", "Menu: stop failed: " + string(e)); }
     }
 }
 
-// ---------------------------------------------------------------- which world is the host playing? (docs/SYNC-MENU.md)
+// Which world is the host playing?
 
-// "<digits>" of a world key ("<identity>_<Game.unique_identifier>"): what follows the last underscore, or "".
 function mistrimulti_world_key_id(key) {
     if (!is_string(key)) return "";
     for (var i = string_length(key); i >= 1; i--) {
@@ -735,9 +714,6 @@ function mistrimulti_world_key_id(key) {
     return "";
 }
 
-// Every tick. Host: tell the launcher which world is being played (once per world), and save a NEW world early so guests can join it.
-// Guest: note whether the host plays another world than the one this game loaded (r.world_mismatch; MistriMultiGuestSave.gml and
-// MistriMultiPlayerSync.gml act on it).
 function mistrimulti_menu_world_tick() {
     var r = __mistrimulti_runtime();
     var m = __mistrimulti_menu();
@@ -762,8 +738,6 @@ function mistrimulti_menu_world_tick() {
     if (m.published == key) mistrimulti_menu_early_save(r, m);
 }
 
-// Guest: the host's world key ends in the host's Game.unique_identifier; this game loaded a world with its own. They differ when the
-// host plays another world than the downloaded one (for example a new world that was never saved). Never hand a character to such a host.
 function mistrimulti_menu_guest_world_check(r) {
     var host = r.peers[0];
     r.world_mismatch = false;
@@ -776,8 +750,6 @@ function mistrimulti_menu_guest_world_check(r) {
     }
 }
 
-// A host that starts a NEW world has no save of it, so a friend could not join it. Once the new world is loaded and the player is in
-// control (at home, no cutscene, no popup), save it the way the journal does (the game's own save, through its own guards), then say so.
 function mistrimulti_menu_early_save(r, m) {
     if (__mistrimulti_savespace()[$ "new_world"] != true || m.save_tried) return;
     var now = get_timer();
@@ -799,7 +771,6 @@ function mistrimulti_menu_early_save(r, m) {
     LOAD_SEQUENCE.start("misc_local/saving", mistrimulti_menu_early_save_run, [], FADE_SPEED_TRANSITION);
 }
 
-// Runs inside the game's loading sequence (the same one the journal's save uses). Always finishes the sequence.
 function mistrimulti_menu_early_save_run() {
     var done = false;
     try {

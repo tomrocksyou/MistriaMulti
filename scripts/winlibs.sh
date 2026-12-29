@@ -1,6 +1,4 @@
 #!/bin/sh
-# Generates import libraries (no Windows SDK needed) so Windows assembly can be linked on Linux.
-# Usage: winlibs.sh <outdir>   Entries are "dll fn fn ..." lines below.
 set -eu
 out=$1
 mkdir -p "$out"

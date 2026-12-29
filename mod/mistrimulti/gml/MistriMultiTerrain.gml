@@ -1,13 +1,12 @@
-// Soil and water are shared on the farm and inside buildings (the greenhouse). A tile always travels with the ref of
-// its grid, "l" (MistriMultiBuildings.gml); a message without one means the farm, as it always did.
+// Soil and water
+
 function mistrimulti_terrain_grid(ref) {
     if (GRIDS == undefined) return undefined;
     if (ref == undefined) ref = LocationId.Farm;
     if (is_string(ref)) return mistrimulti_grid_by_ref(ref);
-    return is_real(ref) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;
+    return (is_real(ref) || is_int64(ref)) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;
 }
 
-// The grid the player is in, if soil and water are shared there, and its ref.
 function mistrimulti_terrain_here() {
     if (GRID == undefined) return undefined;
     var ref = GRID.dyn_index == undefined ? (CURRENT_LOCATION_ID == LocationId.Farm ? LocationId.Farm : undefined) : mistrimulti_grid_ref(GRID);
@@ -56,13 +55,12 @@ function mistrimulti_tool_targets(value, ctx) {
 function mistrimulti_watch_changes() {
     var r = __mistrimulti_runtime();
     var here = mistrimulti_terrain_here();
-    // A watch belongs to the grid it was made in: leaving the room (or entering another) drops it.
+    mistrimulti_terrain_rain_watch(r, here);
     if (here == undefined || r[$ "watch_grid"] != GRID) { r.watches = []; r.watch_grid = GRID; return; }
     for (var i = array_length(r.watches)-1; i >= 0; i--) {
         var watch = r.watches[i];
         var after = mistrimulti_terrain_tile(GRID, watch.x, watch.y);
         if (after != undefined && (after.g != watch.before.g || after.w != watch.before.w)) {
-            // The host's own change is authoritative; a guest's is a request the host validates.
             var data = { tiles: [after], before: watch.before };
             if (is_string(here.ref)) data.l = here.ref;
             var sent = r.mode == "host" ? mistrimulti_event_emit("terrain_commit", data)
@@ -91,11 +89,10 @@ function mistrimulti_valid_tile(tile, grid) {
 function mistrimulti_apply_terrain(tile, ref = undefined) {
     var r = __mistrimulti_runtime();
     if (GRIDS == undefined) return false;
-    var farm = mistrimulti_terrain_grid(ref);     // the farm, or the inside of a building
+    var farm = mistrimulti_terrain_grid(ref);
     if (farm == undefined || !mistrimulti_valid_tile(tile, farm)) return false;
     var ni = farm.node_index_for_cell(tile.x, tile.y);
     if (farm.node_terrain_kind[ni] != TerrainKind.Ground) return false;
-    // Watering is safe around crops; turning occupied cells back to dirt is not.
     if (farm.node_object_id[ni] != undefined && tile.g == GroundKind.Dirt) return false;
     r.apply_depth++;
     try {
@@ -112,14 +109,68 @@ function mistrimulti_apply_terrain(tile, ref = undefined) {
     return true;
 }
 
-// Event kinds: "terrain" (guest request, host result), "terrain_commit" (host change), "terrain_snapshot".
+function mistrimulti_terrain_rain_watch(r, here) {
+    var spell = false;
+    try { spell = WEATHER.under_spell == true; } catch (e) {}
+    if (!spell) { r.rain_done = false; return; }
+    if (r[$ "rain_done"] == true || here == undefined) return;
+    var ref = is_string(here.ref) ? here.ref : undefined;
+    if (r.mode == "host") {
+        mistrimulti_terrain_job(r, ref, -1);
+        r.rain_done = true;
+    } else {
+        r.rain_done = mistrimulti_event_request("terrain_rain", ref == undefined ? {} : { l: ref }) != undefined;
+    }
+}
+
 function mistrimulti_terrain_register_events() {
     mistrimulti_event_register("terrain", { on_request: mistrimulti_terrain_request, on_result: mistrimulti_terrain_event });
     mistrimulti_event_register("terrain_commit", { on_event: mistrimulti_terrain_event, on_peer: mistrimulti_terrain_peer });
     mistrimulti_event_register("terrain_snapshot", { on_event: mistrimulti_terrain_event });
+    mistrimulti_event_register("terrain_rain", { on_request: mistrimulti_terrain_rain });
+    mistrimulti_event_register("terrain_hello", { on_request: mistrimulti_terrain_hello });
 }
 
-// Host only, once per request id. The result (the tile as the host now has it) goes to every guest.
+function mistrimulti_terrain_resync() {
+    var r = __mistrimulti_runtime();
+    var day = total_days();
+    if (r.mode == "join" && r[$ "terrain_day"] != undefined && r.terrain_day != day
+        && mistrimulti_event_request("terrain_hello", {}) == undefined) return;
+    r.terrain_day = day;
+}
+
+function mistrimulti_terrain_rain(player, data, ctx) {
+    var r = __mistrimulti_runtime();
+    var peer = r.peers[player];
+    if (player == r.id || !is_struct(peer) || peer[$ "active"] != true || !is_struct(data) || GRIDS == undefined) return {};
+    var ref = data[$ "l"];
+    if (ref != undefined && !is_string(ref)) return {};
+    var grid = mistrimulti_terrain_grid(ref);
+    if (grid == undefined || peer.room != mistrimulti_room_of_grid(grid)) return {};
+    var width = grid.dims.x div 2;
+    var count = width * (grid.dims.y div 2);
+    for (var i = 0; i < count; i++) {
+        var x = (i mod width) * 2;
+        var y = (i div width) * 2;
+        var tile = mistrimulti_terrain_tile(grid, x, y);
+        if (tile != undefined && tile.g == GroundKind.Soil && !tile.w && can_water_node(grid, grid.node_index_for_cell(x, y))) {
+            mistrimulti_apply_terrain({ x: x, y: y, g: GroundKind.Soil, w: true }, ref);
+        }
+    }
+    mistrimulti_terrain_job(r, ref, -1);
+    return {};
+}
+
+function mistrimulti_terrain_hello(player, data, ctx) {
+    var r = __mistrimulti_runtime();
+    var peer = r.peers[player];
+    if (player == r.id || !is_struct(peer) || peer[$ "active"] != true) return {};
+    mistrimulti_terrain_job(r, undefined, player);
+    var houses = mistrimulti_terrain_greenhouses();
+    for (var h = 0; h < array_length(houses); h++) mistrimulti_terrain_job(r, mistrimulti_building_ref(houses[h]), player);
+    return {};
+}
+
 function mistrimulti_terrain_request(player, data, ctx) {
     var r = __mistrimulti_runtime();
     var none = { tiles: [] };
@@ -132,13 +183,12 @@ function mistrimulti_terrain_request(player, data, ctx) {
     var tile = data.tiles[0];
     var before = data[$ "before"];
     if (!mistrimulti_valid_tile(tile, farm) || !mistrimulti_valid_tile(before, farm)) { mistrimulti_trace("terrain_req", "refused: invalid tile " + json_stringify(data)); return none; }
-    if (peer.room != mistrimulti_room_of_grid(farm)) { mistrimulti_trace("terrain_req", "refused: guest room " + string(peer.room)); return none; }
-    if (point_distance(peer.x, peer.y, tile.x*8, tile.y*8) > 256) { mistrimulti_trace("terrain_req", "refused: too far " + string(peer.x) + "," + string(peer.y) + " tile " + string(tile.x) + "," + string(tile.y)); return none; }
+    var near = peer.room == mistrimulti_room_of_grid(farm) && point_distance(peer.x, peer.y, tile.x*8, tile.y*8) <= 256;
+    if (!near) mistrimulti_trace("terrain_req", "refused: guest at " + string(peer.room) + " " + string(peer.x) + "," + string(peer.y) + " tile " + string(tile.x) + "," + string(tile.y));
     var current = mistrimulti_terrain_tile(farm, tile.x, tile.y);
     if (current == undefined) { mistrimulti_trace("terrain_req", "refused: no ground at " + string(tile.x) + "," + string(tile.y)); return none; }
-    // Conflicting predictions are corrected to the existing host state.
     var applied = false;
-    if (current.g == before.g && current.w == before.w) applied = mistrimulti_apply_terrain(tile, ref);
+    if (near && current.g == before.g && current.w == before.w) applied = mistrimulti_apply_terrain(tile, ref);
     mistrimulti_trace("terrain_req", "host " + json_stringify(current) + " guest before " + json_stringify(before) + " after " + json_stringify(tile) + (applied ? " applied" : " NOT applied"));
     var committed = mistrimulti_terrain_tile(farm, tile.x, tile.y);
     if (committed == undefined) return none;
@@ -147,7 +197,6 @@ function mistrimulti_terrain_request(player, data, ctx) {
     return res;
 }
 
-// Guests apply the host's commits, snapshots and request results.
 function mistrimulti_terrain_event(player, data, ctx) {
     var r = __mistrimulti_runtime();
     var host = r.peers[0];
@@ -159,13 +208,11 @@ function mistrimulti_terrain_event(player, data, ctx) {
     return true;
 }
 
-// A game that just joined (or re-entered the world) gets the current soil and water of the farm and the greenhouses.
 function mistrimulti_terrain_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     if (joined && r.mode == "host") r.snapshot_pending = true;
 }
 
-// The greenhouses (the insides of buildings that have soil): soil and water are shared there like on the farm.
 function mistrimulti_terrain_greenhouses() {
     var out = [];
     var all = mistrimulti_buildings();
@@ -175,19 +222,21 @@ function mistrimulti_terrain_greenhouses() {
     return out;
 }
 
-// slot: one guest, or -1 for everyone.
 function mistrimulti_terrain_job(r, ref, slot) {
     var jobs = r[$ "terrain_jobs"];
     if (!is_array(jobs)) {
         jobs = [];
         r.terrain_jobs = jobs;
     }
-    for (var i = 0; i < array_length(jobs); i++) if (jobs[i].ref == ref && jobs[i].slot == slot) return;
+    for (var i = 0; i < array_length(jobs); i++) {
+        if (jobs[i].ref == ref && jobs[i].slot == slot) {
+            jobs[i].cursor = 0;
+            return;
+        }
+    }
     if (array_length(jobs) < 32) array_push(jobs, { ref: ref, slot: slot, cursor: 0 });
 }
 
-// A guest that walks into a greenhouse is sent its soil and water, which may have changed (a sleep, a sprinkler)
-// since it last saw them.
 function mistrimulti_terrain_rooms(r) {
     var seen = r[$ "terrain_room"];
     if (!is_array(seen)) {
@@ -207,7 +256,6 @@ function mistrimulti_terrain_rooms(r) {
     }
 }
 
-// Sends the next slice of a grid's soil and water (at most 128 candidates per bridge tick); returns the new cursor, or -1 when done.
 function mistrimulti_terrain_send(grid, cursor, ref, slot) {
     var tiles = [];
     var width = grid.dims.x div 2;

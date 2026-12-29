@@ -1,10 +1,4 @@
-// A guest's characters in one world (docs/PLAYER-DATA.md, "Choosing between your characters").
-//
-// Host: the character a guest replaces with "New character" is kept as a generation next to the current record, up to five per
-// identity per world, in fixed slot files (players/<identity>.h1.json .. .h5.json). A full history reuses the slot of the oldest
-// generation, so nothing has to be deleted. Choosing an earlier character swaps it with the current one; nothing is lost on the way.
-// Guest: the question after "Keep mine", and a small per-world cache of the guest's own character that the Load Game list shows
-// instead of the host's character (the list reads the downloaded world's save header, which holds the host's character).
+// Character choice
 
 function mistrimulti_history_limit() {
     return 5;
@@ -24,18 +18,38 @@ function mistrimulti_history_write(path, value) {
     file_rename(path + ".tmp", path);
 }
 
-// What a list needs to show a character without opening its records.
 function mistrimulti_history_meta(core) {
     var c = core.data;
     return { name: string(c.character.name), day: string(c.day), gold: c.stats.gold };
 }
 
-// Two copies of one character have the same signature; the character changes whenever it uploads.
 function mistrimulti_history_sig(core, progress) {
-    return string(core.revision) + ":" + string(progress == undefined ? -1 : progress.revision) + ":" + string(core.data.day) + ":" + string(core.data.character.name);
+    return string(core.revision) + ":" + string(progress == undefined ? -1 : progress.revision) + ":" + string(core.data.day) + ":" + string(core.data.character.name)
+        + ":" + mistrimulti_history_canon(core.data);
 }
 
-// A slot file that holds a complete, valid character of this identity in this world, or undefined.
+function mistrimulti_history_canon(v) {
+    if (is_struct(v)) {
+        var names = struct_get_names(v);
+        for (var i = 1; i < array_length(names); i++) {
+            for (var j = i; j > 0 && mistrimulti_text_before(names[j], names[j - 1]); j--) {
+                var held = names[j];
+                names[j] = names[j - 1];
+                names[j - 1] = held;
+            }
+        }
+        var text = "{";
+        for (var i = 0; i < array_length(names); i++) text += (i > 0 ? "," : "") + json_stringify([names[i]]) + ":" + mistrimulti_history_canon(v[$ names[i]]);
+        return text + "}";
+    }
+    if (is_array(v)) {
+        var text = "[";
+        for (var i = 0; i < array_length(v); i++) text += (i > 0 ? "," : "") + mistrimulti_history_canon(v[i]);
+        return text + "]";
+    }
+    return json_stringify([v]);
+}
+
 function mistrimulti_history_check(file, uid, world) {
     if (!is_struct(file) || file[$ "v"] != 1 || !is_real(file[$ "seq"]) || !is_struct(file[$ "core"])) return undefined;
     var core = file.core;
@@ -49,7 +63,6 @@ function mistrimulti_history_check(file, uid, world) {
     return { slot: 0, seq: file.seq, core: core, progress: progress, meta: mistrimulti_history_meta(core), sig: mistrimulti_history_sig(core, progress) };
 }
 
-// The valid generations of an identity, newest first.
 function mistrimulti_history_read(uid) {
     var r = __mistrimulti_runtime();
     var items = [];
@@ -71,8 +84,17 @@ function mistrimulti_history_read(uid) {
     return items;
 }
 
-// Puts a character into the history: into `slot`, or (slot < 0) into a free slot, else over the oldest generation.
-// A character that is already in the history (same signature) is not stored twice.
+function mistrimulti_history_top(uid) {
+    var top = 0;
+    for (var slot = 1; slot <= mistrimulti_history_limit(); slot++) {
+        var path = mistrimulti_history_path(uid, slot);
+        if (!file_exists(path)) continue;
+        var file = try_read_json_file(path);
+        if (is_struct(file) && is_real(file[$ "seq"])) top = max(top, file.seq);
+    }
+    return top;
+}
+
 function mistrimulti_history_park(uid, core, progress, slot) {
     var items = mistrimulti_history_read(uid);
     var sig = mistrimulti_history_sig(core, progress);
@@ -93,7 +115,6 @@ function mistrimulti_history_park(uid, core, progress, slot) {
     return true;
 }
 
-// 0.4.5 kept one replaced character as players/<identity>.replaced.json (+ .progress.replaced.json): it becomes a generation.
 function mistrimulti_history_import_legacy(uid) {
     var r = __mistrimulti_runtime();
     var base = mistrimulti_history_base(uid);
@@ -112,7 +133,6 @@ function mistrimulti_history_import_legacy(uid) {
     if (file_exists(progress_path)) file_rename(progress_path, progress_path + ".imported");
 }
 
-// The guest chose "New character": the current character is kept in the history. The current records stay where they are.
 function mistrimulti_history_demote(uid) {
     try {
         mistrimulti_history_import_legacy(uid);
@@ -125,7 +145,6 @@ function mistrimulti_history_demote(uid) {
     }
 }
 
-// What the guest is shown: the current character first (id 0), then the earlier ones newest first (id = slot).
 function mistrimulti_history_summary(uid, current) {
     var list = [];
     try {
@@ -135,7 +154,6 @@ function mistrimulti_history_summary(uid, current) {
         array_push(list, { id: 0, name: meta.name, day: meta.day, gold: meta.gold });
         var items = mistrimulti_history_read(uid);
         for (var i = 0; i < array_length(items); i++) {
-            // The copy of a character that is still the current one (the guest left the editor unfinished) is not offered twice.
             if (items[i].sig == sig) continue;
             array_push(list, { id: items[i].slot, name: items[i].meta.name, day: items[i].meta.day, gold: items[i].meta.gold });
         }
@@ -145,9 +163,6 @@ function mistrimulti_history_summary(uid, current) {
     return list;
 }
 
-// Makes the character in `slot` the current one and puts the current one in its place. Returns false when nothing changed.
-// Order: a copy of the current character in players/<identity>.swap.json, the chosen records over the current ones (each write is
-// a temporary file and a rename, the old record stays as .bak), then the former current character into the chosen slot.
 function mistrimulti_history_swap(uid, slot) {
     var r = __mistrimulti_runtime();
     try {
@@ -158,7 +173,6 @@ function mistrimulti_history_swap(uid, slot) {
         if (item == undefined || core == undefined) return false;
         var progress = mistrimulti_progress_load(uid);
         mistrimulti_history_write(mistrimulti_history_base(uid) + ".swap.json", { v: 1, core: core, progress: progress });
-        // The one-partner rule applies to a character that comes back like to any record the host stores.
         mistrimulti_romance_arbitrate(uid, item.core.data);
         if (!mistrimulti_player_store(uid, item.core.revision, item.core.data)) return false;
         var chosen = item.progress != undefined ? item.progress
@@ -167,7 +181,6 @@ function mistrimulti_history_swap(uid, slot) {
             mistrimulti_player_store(uid, core.revision, core.data);
             return false;
         }
-        // The chosen slot could not be written: any other slot will do (the chosen character's copy there is the current one now).
         var parked = false;
         try { parked = mistrimulti_history_park(uid, core, progress, slot); } catch (e) {}
         if (!parked) {
@@ -181,9 +194,8 @@ function mistrimulti_history_swap(uid, slot) {
     }
 }
 
-// ---- guest: the question ------------------------------------------------------------------------------------------------------
+// Guest
 
-// The host's list, checked: at most six entries, a name, a day and a gold amount each. Never trusted further than that.
 function mistrimulti_charpicker_clean(list) {
     var out = [];
     if (!is_array(list)) return out;
@@ -197,7 +209,6 @@ function mistrimulti_charpicker_clean(list) {
     return out;
 }
 
-// "Spring 5, Y2" from a calendar time, with the game's own calendar functions.
 function mistrimulti_charpicker_when(day) {
     try {
         var time = real(day);
@@ -208,13 +219,11 @@ function mistrimulti_charpicker_when(day) {
     }
 }
 
-// One row of the question: name (the names are cut so that a row stays short), when it was last played, gold.
 function mistrimulti_charpicker_label(c) {
     var name = string_copy(c.name, 1, 12);
     return name + (c.id == 0 ? " (now)" : "") + ", " + mistrimulti_charpicker_when(c.day) + ", " + string(c.gold) + "g";
 }
 
-// "Keep mine": a guest with earlier characters in this world chooses one of them; with none, the answer is final.
 function mistrimulti_charpicker_keep(epoch) {
     var r = __mistrimulti_runtime();
     var ask = r.character_ask;
@@ -226,22 +235,21 @@ function mistrimulti_charpicker_keep(epoch) {
     mistrimulti_character_log("keep: choosing between " + string(array_length(list)) + " characters of this world.");
 }
 
-// The characters of this player in this world and "New character" last. At most 1 + 5 + 1 = 7 options: the same as the join
-// menu's list of hosts (4 hosts + 3), which the game shows in the same popup.
 function mistrimulti_charpicker_ask(r, ask) {
     var list = r[$ "character_chars"] ?? [];
     var mcp = new MultipleChoicePopup(mistrimulti_menu_t("Your characters here"));
+    var labels = [];
     for (var i = 0; i < array_length(list); i++) {
-        mcp.option(mistrimulti_menu_t(mistrimulti_charpicker_label(list[i])), mistrimulti_character_chosen, [list[i].id == 0 ? 1 : 2, ask.epoch, list[i].id]);
+        array_push(labels, mistrimulti_charpicker_label(list[i]));
+        mcp.option(mistrimulti_menu_t(labels[i]), mistrimulti_character_chosen, [list[i].id == 0 ? 1 : 2, ask.epoch, list[i].id]);
     }
     mcp.option(mistrimulti_menu_t("New character"), mistrimulti_character_chosen, [0, ask.epoch, 0]);
-    mistrimulti_widen_choices(mcp);
+    mistrimulti_widen_choices(mcp, labels);
     ask.popup = mcp;
     ask.gone = 0;
     mistrimulti_character_log("asked which of the " + string(array_length(list)) + " characters to continue with, or a new one.");
 }
 
-// The host could not load the character that was chosen: the guest is asked again from the start.
 function mistrimulti_charpicker_failed(r) {
     var ask = r[$ "character_ask"];
     if (!is_struct(ask) || ask.choice != 2 || r.character_phase != "keep") return;
@@ -250,14 +258,12 @@ function mistrimulti_charpicker_failed(r) {
     mistrimulti_character_log("the host could not load that character; asking again.");
 }
 
-// ---- guest: the Load Game list -------------------------------------------------------------------------------------------------
+// Guest
 
 function mistrimulti_charcache_dir() {
     return mistrimulti_data_dir() + "/characters";
 }
 
-// Remembers this guest's character in this world for the Load Game list: characters/<world>.json, and the map from the game's
-// world number (the one in the save's file name) to the world: characters/worlds.json. Written only when something changed.
 function mistrimulti_charcache_remember() {
     var r = __mistrimulti_runtime();
     try {
@@ -279,9 +285,6 @@ function mistrimulti_charcache_remember() {
     }
 }
 
-// Called while the Load Game list is built, for a guest: puts this guest's own character into the header of the world's entry.
-// Never throws (the caller would take a failure for a damaged save). The name is set first and alone, so a look the game cannot
-// build still leaves the right name.
 function mistrimulti_charcache_apply(header, game_ident) {
     try {
         var index_path = mistrimulti_charcache_dir() + "/worlds.json";

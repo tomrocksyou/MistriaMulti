@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Fails on 64-bit address expressions that mix a data label with a register, e.g. [table+rcx] or [buf+8+rcx].
-
-With `default rel` NASM cannot make those RIP-relative, so it emits a 32-bit absolute address. That is wrong for a
-64-bit Windows image (the program crashes). Load the label with LEA first: lea r8,[table] / mov al,[r8+rcx].
-`name_len equ ...` constants are fine and are ignored.
-"""
 import glob
 import re
 import sys

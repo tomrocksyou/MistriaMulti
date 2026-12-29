@@ -1,10 +1,4 @@
 #!/bin/sh
-# Testing only. Drive the second test computer's desktop over SSH:
-#   lap.sh setup                       copy mminput.ps1 and create the logged-on-user task
-#   lap.sh do 'click 10 20' 'key e'    run input lines in the desktop session (see mminput.ps1)
-#   lap.sh shot [out.png]              screenshot of the game window, copied here
-#   lap.sh ps 'Get-Process'            run PowerShell over SSH (not in the desktop)
-# LAPTOP=user@host and LAPTOP_KEY=path override the defaults.
 HOST=${LAPTOP:-192.168.68.118}
 KEY=${LAPTOP_KEY:-$HOME/.ssh/asmen_laptop}
 SSH="ssh -i $KEY -o BatchMode=yes -o LogLevel=ERROR $HOST"

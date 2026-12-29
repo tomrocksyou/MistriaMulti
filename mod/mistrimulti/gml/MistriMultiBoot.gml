@@ -1,3 +1,5 @@
+// Start-up and main loop
+
 function __mistrimulti_runtime() {
     if (global[$ "__mistrimulti"] == undefined) {
         global.__mistrimulti = {
@@ -19,14 +21,11 @@ function __mistrimulti_runtime() {
     return global.__mistrimulti;
 }
 
-// The mod's data folder (control.json, bridges, menu, worlds). mmapi_mod_data_dir follows the game's CONFIG_DIRECTORY, which
-// the multiplayer save space moves to <config>/multiplayer, so the folder is read once at load, before any switch, and kept.
 function mistrimulti_data_dir() {
     if (global[$ "__mistrimulti_data_dir"] == undefined) global.__mistrimulti_data_dir = mmapi_mod_data_dir("mistrimulti");
     return global.__mistrimulti_data_dir;
 }
 
-// A diagnostic line for the real-game tests, at most 30 per key and session, so the log stays small.
 function mistrimulti_trace(key, text, limit = 30) {
     if (global[$ "__mistrimulti_trace"] == undefined) global.__mistrimulti_trace = {};
     var n = global.__mistrimulti_trace[$ key] ?? 0;
@@ -53,18 +52,17 @@ function mistrimulti_initialize() {
     if (!is_real(cfg[$ "id"]) || cfg.id < 0 || cfg.id > 7 || floor(cfg.id) != cfg.id) { __mistrimulti_init_stop("control.json has an invalid player id"); return; }
     if ((cfg.mode == "host") != (cfg.id == 0)) { __mistrimulti_init_stop("mode " + string(cfg.mode) + " does not match player id " + string(cfg.id)); return; }
     if (!is_string(cfg[$ "epoch"]) || !is_string(cfg[$ "bridge"])) { __mistrimulti_init_stop("control.json has no epoch or bridge"); return; }
-    // Bridge paths are confined to this mod's own data folder.
     var native_root = mistrimulti_data_dir() + "/bridge_";
     var root = string_replace_all(native_root, "\\", "/");
     var bridge = string_replace_all(cfg.bridge, "\\", "/");
     if (string_lower(bridge) != string_lower(root + string(cfg.id))) { __mistrimulti_init_stop("bridge path [" + bridge + "] differs from the expected [" + root + string(cfg.id) + "]"); return; }
     r.boot_stage = "bridge directory";
+    mistrimulti_forget_session_peers();
     r.id = cfg.id;
     r.epoch = cfg.epoch;
     r.mode = cfg.mode;
     r.bridge = native_root + string(cfg.id);
     directory_create(r.bridge);
-    // How the player entered this world (MistriMultiSaveSpace.gml): New Game asks for a new character, Load Game continues one.
     r.character_entry = __mistrimulti_savespace()[$ "entry"] == "new" ? "new" : "load";
     mistrimulti_identity_initialize(cfg);
     mistrimulti_trust_initialize();
@@ -73,7 +71,6 @@ function mistrimulti_initialize() {
     mistrimulti_register_events();
     r.enabled = true;
     r.boot_stage = "ready";
-    // Register diagnostics only when the MMAPI debug agent is enabled.
     var debug_cfg = mmapi_config_load("mmapi");
     global.__mistrimulti_debug_on = debug_cfg[$ "debug_enabled"] == true;
     if (global.__mistrimulti_debug_on) {
@@ -94,20 +91,35 @@ function mistrimulti_initialize() {
         mmapi_debug_register_fn("mistrimulti.containers", mistrimulti_containers_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.drops", mistrimulti_drops_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.ranch", mistrimulti_ranch_debug, { mod_name: "mistrimulti" });
+        mmapi_debug_register_fn("mistrimulti.fishtrap", mistrimulti_fishtrap_debug, { mod_name: "mistrimulti" });
+        mmapi_debug_register_fn("mistrimulti.museum", mistrimulti_museum_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.guestsave", mistrimulti_guestsave_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.import_character", mistrimulti_guestsave_import, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.wallet", mistrimulti_wallet_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.renown", mistrimulti_renown_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.dungeon", mistrimulti_dungeon_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.story", mistrimulti_story_debug, { mod_name: "mistrimulti" });
+        mmapi_debug_register_fn("mistrimulti.seals", mistrimulti_seals_debug, { mod_name: "mistrimulti" });
+        mmapi_debug_register_fn("mistrimulti.requests", mistrimulti_requests_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.trust", mistrimulti_trust_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.unlock_mines", mistrimulti_devtools_unlock_mines, { mod_name: "mistrimulti" });
     }
-    mmapi_log_info("mistrimulti", "MistriaMulti 0.4.12 loaded: " + r.mode);
+    mmapi_log_info("mistrimulti", "MistriaMulti 0.4.26 loaded: " + r.mode);
     mmapi_log_flush("mistrimulti");
 }
 
-// Every synced feature registers its event kinds here (see docs/EVENT-LAYER.md).
+function mistrimulti_forget_session_peers() {
+    var r = __mistrimulti_runtime();
+    mistrimulti_remove_ghosts();
+    r.peers = array_create(8, undefined);
+    r.peer_epoch = array_create(8, "");
+    r.mask = 0;
+    r.last_mask = 0;
+    r.status = undefined;
+    r.status_heartbeat = -1;
+    r.status_seen_at = 0;
+}
+
 function mistrimulti_register_events() {
     mistrimulti_event_register("look", { on_event: mistrimulti_look_event, on_peer: mistrimulti_look_peer });
     mistrimulti_terrain_register_events();
@@ -118,16 +130,19 @@ function mistrimulti_register_events() {
     mistrimulti_containers_register_events();
     mistrimulti_drops_register_events();
     mistrimulti_ranch_register_events();
+    mistrimulti_fishtrap_register_events();
+    mistrimulti_museum_register_events();
     mistrimulti_dungeon_register_events();
     mistrimulti_progress_register_events();
     mistrimulti_wallet_register_events();
     mistrimulti_renown_register_events();
     mistrimulti_story_register_events();
+    mistrimulti_seals_register_events();
+    mistrimulti_requests_register_events();
 }
 
 function mistrimulti_room_key() {
     if (!instance_exists(obj_ari) || GRID == undefined) return "";
-    // The inside of a building is named by the building's place, not by the game's own grid number (MistriMultiBuildings.gml).
     return location_id_to_string(CURRENT_LOCATION_ID) + ":" + mistrimulti_room_part(GRID) + mistrimulti_dg_room_suffix();
 }
 
@@ -137,10 +152,8 @@ function mistrimulti_tick() {
         r.tick_seen = true;
         try { mmapi_log_warn("mistrimulti", "Mod tick is running."); mmapi_log_flush("mistrimulti"); } catch (e) {}
     }
-    // The Host / Join menu and the badge's watchdog work on the title screen too, before any multiplayer world exists.
     try { mistrimulti_menu_tick(); mistrimulti_badge_watchdog(); mistrimulti_badge_tick(); mistrimulti_updateui_tick(); mistrimulti_savespace_tick(); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_menu_tick", "mistrimulti", "Multiplayer menu tick failed: " + string(e)); }
-    // Multiplayer starts only after the player picked the multiplayer save space.
     if (!r.initialized && !__mistrimulti_savespace().active) return;
     if (!r.initialized) {
         try { mistrimulti_initialize(); }
@@ -157,17 +170,17 @@ function mistrimulti_tick() {
     if (r.ticks mod 60 == 1) {
         mistrimulti_flush_roster();
         var status_path = r.bridge + "/status.json";
-        if (file_exists(status_path)) {
-            var st = try_read_json_file(status_path);
-            if (is_struct(st) && st[$ "running"] == true && is_real(st[$ "mask"]) && is_real(st[$ "heartbeat"])) {
-                r.status = st;
-                if (st.heartbeat != r.status_heartbeat) {
-                    r.status_heartbeat = st.heartbeat;
-                    r.status_seen_at = get_timer();
-                }
-                r.mask = get_timer() - r.status_seen_at < 3000000 ? clamp(floor(st.mask), 0, 255) : 0;
-            } else { r.mask = 0; }
-        } else { r.mask = 0; }
+        var st = file_exists(status_path) ? try_read_json_file(status_path) : undefined;
+        if (is_struct(st) && st[$ "running"] == true && is_real(st[$ "mask"]) && is_real(st[$ "heartbeat"])) {
+            r.status = st;
+            if (st.heartbeat != r.status_heartbeat) {
+                r.status_heartbeat = st.heartbeat;
+                r.status_seen_at = get_timer();
+            }
+            r.mask = get_timer() - r.status_seen_at < 3000000 ? clamp(floor(st.mask), 0, 255) : 0;
+        } else if (is_struct(st) || get_timer() - r.status_seen_at >= 3000000) {
+            r.mask = 0;
+        }
     }
     if (r.ticks mod 900 == 1) {
         try {
@@ -181,14 +194,15 @@ function mistrimulti_tick() {
     mistrimulti_player_data_tick();
     mistrimulti_character_tick();
     mistrimulti_guestsave_tick();
-    mistrimulti_drops_frame(); // every frame: the game's item pickup is checked against the host's claims
-    mistrimulti_map_tick(); // keeps the other players' markers moving while the map menu is open
-    if (r.ticks mod 3 != 0) return; // 20 Hz bridge; actors animate at the game frame rate.
-    // A room change is settled once the location and the engine room stayed the same for a second: nothing is created
-    // (other players, shared items, farm nodes) while the game is still tearing down the old room or building the new one.
+    mistrimulti_drops_frame();
+    mistrimulti_dungeon_step();
+    mistrimulti_map_tick();
+    try { mistrimulti_swing_watch(); }
+    catch (e) { mmapi_warn_rate_limited("mistrimulti_swing", "mistrimulti", "Swing count failed: " + string(e)); }
+    if (r.ticks mod 3 != 0) return;
     var room_now = "";
     try { room_now = instance_exists(obj_ari) && GRID != undefined ? mistrimulti_room_key() : ""; } catch (e) {}
-    try { room_now += "@" + string(room); } catch (e) {}    // the engine room, if the mod runtime exposes it
+    try { room_now += "@" + string(room); } catch (e) {}
     if (r[$ "room_seen"] != room_now) {
         mistrimulti_trace("room", "tick " + string(r.ticks) + " [" + string(r[$ "room_seen"]) + "] -> [" + room_now + "] ari " + string(instance_exists(obj_ari)), 500);
         r.room_seen = room_now;
@@ -204,6 +218,7 @@ function mistrimulti_tick() {
     var active = mistrimulti_local_active();
     if (active) {
         mistrimulti_watch_changes();
+        mistrimulti_terrain_resync();
         if (r.ticks mod 60 == 0 || r.mask != r.last_mask) mistrimulti_update_look();
         if (r.mode == "host" && (r.mask & ~r.last_mask) != 0) r.snapshot_pending = true;
         r.last_mask = r.mask;
@@ -211,17 +226,21 @@ function mistrimulti_tick() {
         mistrimulti_containers_tick();
         mistrimulti_drops_tick();
         mistrimulti_ranch_tick();
+        mistrimulti_fishtrap_tick();
+        mistrimulti_museum_tick();
         mistrimulti_dungeon_tick();
         mistrimulti_farm_tick();
         mistrimulti_wallet_tick();
         mistrimulti_renown_tick();
         mistrimulti_hearts_tick();
         mistrimulti_story_tick();
+        mistrimulti_seals_tick();
+        mistrimulti_requests_tick();
     } else {
         mistrimulti_remove_ghosts();
     }
     var frame = { v: 2, epoch: r.epoch, id: r.id, uid: r.uid, active: active, world: r.world_key };
-    if (r.mode == "host" && is_struct(r[$ "world_opts"])) frame.o = r.world_opts;   // world options for the guests
+    if (r.mode == "host" && is_struct(r[$ "world_opts"])) frame.o = r.world_opts;
     if (active) {
         var ari = instance_find(obj_ari, 0);
         frame.room = mistrimulti_room_key();
@@ -231,16 +250,13 @@ function mistrimulti_tick() {
         frame.c = ari.cardinal;
         frame.ba = ari.par.base_animation() ?? AnimationName.Idle;
         frame.att = mistrimulti_attachment_name(ari.par.attachment);
-        frame.ma = -1;
-        for (var i = 0; i < array_length(ari.par.slots); i++) {
-            var ma = ari.par.slots[i].modifier.animation_name;
-            if (ma != undefined) { frame.ma = ma; break; }
-        }
+        frame.ma = mistrimulti_local_modifier(ari);
+        frame.mn = r[$ "swing_n"] ?? 0;
+        try { mistrimulti_local_pose(ari, frame); }
+        catch (e) { mmapi_warn_rate_limited("mistrimulti_pose", "mistrimulti", "Pose failed: " + string(e)); }
         frame.name = string(ARI.name);
         mistrimulti_dungeon_frame(frame);
     }
-    // The event layer adds as many queued events as fit within the helper's 16 KB frame. A game takes
-    // part in events only while a world is loaded: on the title screen it would never acknowledge them.
     var in_world = ARI != undefined;
     var text = in_world ? mistrimulti_events_encode(frame) : json_stringify(frame);
     if (string_byte_length(text) > 16384) {
@@ -261,11 +277,55 @@ function mistrimulti_tick() {
     }
 }
 
-// This game takes part in the world: its room settled, its character exists and is finished (a guest still in the character
-// editor or loading its records is not). The other players' characters are shown only then.
+function mistrimulti_local_modifier(ari) {
+    for (var i = 0; i < array_length(ari.par.slots); i++) {
+        var ma = ari.par.slots[i].modifier.animation_name;
+        if (ma != undefined) return ma;
+    }
+    return -1;
+}
+
+function mistrimulti_local_pose(ari, frame) {
+    frame.fz = ari.par_anim_spd == 0 || (non_cutscene_pause() && ANCHOR.get_menu(Menu.Textbox) == undefined) ? 1 : 0;
+    frame.bh = ari.par.slots[AnimationSlot.BaseArmLeft].base.end_behavior == PlayerAnimationEndBehavior.HoldLastFrame ? 1 : 0;
+    var alpha = ARI.end_of_day_sequence == true ? 0 : round(ari.par.alpha * 20) / 20;
+    if (alpha != 1) frame.al = alpha;
+    if (ari.is_mounted()) {
+        var sprites = ARI.mount.active_sprites();
+        frame.mt = [mistrimulti_sprite_name(sprites.base_sprite), mistrimulti_sprite_name(sprites.base_cosmetic),
+            mistrimulti_sprite_name(sprites.top_sprite), mistrimulti_sprite_name(sprites.top_cosmetic),
+            mistrimulti_sprite_name(sprites.lut == undefined ? undefined : sprites.lut_texture), real(sprites.lut_index ?? 0),
+            ari.mount_main.animation_frame, mistrimulti_sprite_name(sprites.shadow),
+            ari.par_offset.x - ari.default_par_offset.x, ari.par_offset.y - ari.default_par_offset.y];
+    }
+    var held = ari.par[$ "held_sprite"];
+    if (held == undefined) return;
+    var name = mistrimulti_sprite_name(held.sprite_index);
+    if (name != "") frame.hs = [name, held.image_index, held.x_offset, held.y_offset, held.flipped_x_offset, held.flips ? 1 : 0];
+}
+
+function mistrimulti_sprite_name(sprite) {
+    if (sprite == undefined) return "";
+    var name = asset_to_string(sprite);
+    return is_string(name) && string_length(name) <= 64 && string_copy(name, 1, 4) == "spr_" ? name : "";
+}
+
+function mistrimulti_swing_watch() {
+    var r = __mistrimulti_runtime();
+    if (!instance_exists(obj_ari)) return;
+    var ma = mistrimulti_local_modifier(instance_find(obj_ari, 0));
+    var last = r[$ "swing_last"] ?? -1;
+    if (ma != -1 && ma != last) r.swing_n = ((r[$ "swing_n"] ?? 0) + 1) mod 1000000;
+    r.swing_last = ma;
+}
+
 function mistrimulti_local_active() {
     var r = __mistrimulti_runtime();
     return r.room_settled == true && instance_exists(obj_ari) && ARI != undefined && GRID != undefined && r.player_ready && !r.character_pending;
+}
+
+function mistrimulti_nan(v) {
+    return is_real(v) && v != v;
 }
 
 function mistrimulti_read_peers() {
@@ -283,9 +343,9 @@ function mistrimulti_read_peers() {
         if (!is_struct(p)) { mistrimulti_hide_peer(i); continue; }
         if (p[$ "v"] != 2 || p[$ "id"] != i || !is_string(p[$ "epoch"])) continue;
         if (p[$ "active"] == true) {
-            if (!is_string(p[$ "room"]) || !is_real(p[$ "x"]) || !is_real(p[$ "y"])) continue;
-            if (!is_real(p[$ "c"]) || p.c < 0 || p.c >= Cardinal.LEN) continue;
-            if (!is_real(p[$ "ba"]) || p.ba < 0 || p.ba >= AnimationName.LEN) continue;
+            if (!is_string(p[$ "room"]) || !is_real(p[$ "x"]) || !is_real(p[$ "y"]) || !is_real(p[$ "c"]) || !is_real(p[$ "ba"])) continue;
+            if (mistrimulti_nan(p.x) || mistrimulti_nan(p.y) || mistrimulti_nan(p.c) || mistrimulti_nan(p.ba)) continue;
+            if (p.c < 0 || p.c >= Cardinal.LEN || p.ba < 0 || p.ba >= AnimationName.LEN) continue;
             if (abs(p.x) > 100000 || abs(p.y) > 100000) continue;
         }
         var old = r.peers[i];
@@ -294,13 +354,10 @@ function mistrimulti_read_peers() {
             r.peer_epoch[i] = p.epoch;
             old = undefined;
         }
-        if (is_struct(old)) {
-            p.ghost = old[$ "ghost"];
-            p.look = old[$ "look"];
-        }
+        p.ghost = is_struct(old) ? old[$ "ghost"] : undefined;
+        p.look = is_struct(old) ? old[$ "look"] : undefined;
         var remember = !is_struct(old) || old[$ "name"] != p[$ "name"] || old[$ "uid"] != p[$ "uid"];
         r.peers[i] = p;
-        // Delivers this peer's new events, in order, to the registered handlers.
         mistrimulti_events_receive(i, p);
         if (remember) mistrimulti_remember_peer(i);
         if (p[$ "active"] == true && mistrimulti_local_active()) mistrimulti_update_peer(i); else mistrimulti_hide_peer(i);
@@ -318,7 +375,6 @@ function mistrimulti_look_event(player, look, ctx) {
     return true;
 }
 
-// A game that just joined missed earlier appearance events: send ours again (within a second).
 function mistrimulti_look_peer(slot, joined, stream) {
     if (joined) __mistrimulti_runtime().look_signature = "";
 }
@@ -334,7 +390,6 @@ function mistrimulti_update_look() {
 
 function mistrimulti_save_guard(ctx) {
     var r = __mistrimulti_runtime();
-    // A guest never saves (its character lives on the host) and nobody saves into the solo folder: MistriMultiGuestSave.gml.
     if (mistrimulti_guestsave_blocks(ctx)) return false;
     if (r.enabled && r.mode == "host") {
         mistrimulti_drops_before_save();
@@ -349,7 +404,6 @@ function mistrimulti_new_day(ctx) {
     var r = __mistrimulti_runtime();
     if (r.enabled && r.mode == "host") {
         r.snapshot_pending = true;
-        // The host saves at the end of the day: have every guest send its latest state first.
         mistrimulti_progress_flush_request();
     }
 }
@@ -363,7 +417,6 @@ function mistrimulti_room_changed(ctx) {
 function mistrimulti_show_status() {
     var r = __mistrimulti_runtime();
     if (!r.enabled) {
-        // No multiplayer session yet: say what the badge says and why (the same words are in the log).
         var n = __mistrimulti_netstatus();
         mistrimulti_netstatus_refresh();
         var shown = mistrimulti_status_text().text;
@@ -379,6 +432,8 @@ function mistrimulti_show_status() {
     if (r.mode == "join" && r.player_revision > r.player_saved_revision) text += " | Saving player progress";
     var trust = mistrimulti_trust_status_text();
     if (trust != "") text += " | " + trust;
+    var build = mistrimulti_build_status_text();
+    if (build != "") text += " | " + build;
     text += mistrimulti_update_note();
     create_notification(ANCHOR.wrap_for_local(text));
 }
@@ -410,9 +465,6 @@ function mistrimulti_debug_inspect() {
         object_kind: string(global.__mistrimulti_peer_object) };
 }
 
-// The game's mod runtime calls a function given to mmapi_register as a one-off installer, not every frame (in the real
-// game mistrimulti_tick never ran that way, on the title screen or in a world). ui.draw_gui does fire every frame, on the
-// title screen and in a world, so it drives the whole mod: menu, startup, character and every sync feature.
 function mistrimulti_installer() {
     var r = __mistrimulti_runtime();
     if (r[$ "installer_seen"] != undefined) return;
@@ -420,9 +472,6 @@ function mistrimulti_installer() {
     try { mmapi_log_info("mistrimulti", "Installer called (the mod runs from the draw hook)."); mmapi_log_flush("mistrimulti"); } catch (e) {}
 }
 
-// The draw hook fires once per drawn frame, and the game draws as fast as it can (300+ FPS seen), while every timing in
-// the mod counts 60 ticks a second. So the tick runs on a 60 Hz clock: at most two catch-up ticks per drawn frame, and
-// a long stall (loading, a slow frame) is skipped instead of replayed.
 #macro MISTRIMULTI_TICK_US 16667
 function mistrimulti_draw_gui(resize) {
     var r = __mistrimulti_runtime();
@@ -474,15 +523,19 @@ function mistrimulti_register() {
     mistrimulti_guestsave_register_hooks();
     mmapi_hotkey_register(mmapi_hotkey_vk_from_name("F8"), mistrimulti_show_status);
     mmapi_hotkey_register(mmapi_hotkey_vk_from_name("F9"), mistrimulti_drops_give_hotkey);
-    // Host: approve / refuse a player identity that needs approval. Guest: accept a changed host identity.
     mmapi_hotkey_register(mmapi_hotkey_vk_from_name("F7"), mistrimulti_trust_hotkey_approve);
     mmapi_hotkey_register_binding(mmapi_hotkey_binding_from_name("SHIFT+F7"), mistrimulti_trust_hotkey_refuse);
-    // Developer command, host only (docs/DEVTOOLS.md): unlock the mines.
     var unlock_binding = mmapi_hotkey_binding_from_name("CONTROL+F6");
     if (unlock_binding != undefined) mmapi_hotkey_register_binding(unlock_binding, mistrimulti_devtools_hotkey_unlock_mines);
+    var build_binding = mmapi_hotkey_binding_from_name("SHIFT+F6");
+    if (build_binding != undefined) mmapi_hotkey_register_binding(build_binding, mistrimulti_build_hotkey);
     mistrimulti_ranch_register_hooks();
+    mmapi_guard("input.take_press", mistrimulti_fishtrap_take_press);
+    mistrimulti_museum_register_hooks();
     mistrimulti_dungeon_register_hooks();
+    mistrimulti_seals_register_hooks();
+    mistrimulti_requests_register_hooks();
 }
 
-mmapi_mod_declare("mistrimulti", "0.4.12");
+mmapi_mod_declare("mistrimulti", "0.4.26");
 mistrimulti_register();

@@ -7,10 +7,6 @@
     python scripts/mmdev.py path ARI.modify_gold 100      # any receiver.method
     python scripts/mmdev.py watch ARI.gold CLOCK.time      # read values
     python scripts/mmdev.py fns                            # the registered debug functions
-
-The agent reads <config>/mod_data/mmapi/control.json and writes state.json beside it. A multiplayer world moves the game's
-config folder to <config>/multiplayer, so the folder whose state.json was written last is used. Arguments that parse as JSON
-(numbers, true, null, [...]) are sent as such, anything else as a string. Prints the call's result as JSON.
 """
 import json
 import os
@@ -24,7 +20,6 @@ DIRS = (os.path.join(BASE, "mod_data", "mmapi"), os.path.join(BASE, "multiplayer
 
 
 def agent_dir():
-    """The folder whose state.json was written last (for reads that send nothing)."""
     best, when = None, -1
     for d in DIRS:
         st = os.path.join(d, "state.json")
@@ -55,8 +50,6 @@ def arg(v):
 
 
 def send(commands, watch=None, timeout=10.0):
-    """Writes the same control.json in both config folders (the game reads only the one of the moment, and on a first run in
-    a world no state.json exists yet to tell which), then waits for the state.json that applied it."""
     rev = 0
     for d in DIRS:
         for name in ("state.json", "control.json"):
@@ -71,7 +64,7 @@ def send(commands, watch=None, timeout=10.0):
         ctl_path = os.path.join(d, "control.json")
         old = read_json(ctl_path) if os.path.exists(ctl_path) else {}
         ctl = {"watch_paths": watch if watch is not None else old.get("watch_paths", []), "breakpoints": old.get("breakpoints", []),
-               "emit": True, "rev": rev, "commands": commands}   # MMAPI 0.19 writes state.json only while asked to
+               "emit": True, "rev": rev, "commands": commands}
         with open(ctl_path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(ctl, f)
         os.replace(ctl_path + ".tmp", ctl_path)
@@ -80,7 +73,7 @@ def send(commands, watch=None, timeout=10.0):
         for d in DIRS:
             st = os.path.join(d, "state.json")
             if os.path.exists(st) and int(read_json(st).get("applied_rev", 0) or 0) >= rev:
-                time.sleep(0.25)   # the call result is in the next emit
+                time.sleep(0.25)
                 return read_json(st)
         time.sleep(0.1)
     sys.exit("the game did not apply rev %d within %.0f s (paused, unfocused or in a menu?)" % (rev, timeout))

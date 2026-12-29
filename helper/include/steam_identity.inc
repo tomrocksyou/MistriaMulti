@@ -1,4 +1,4 @@
-; Steam identity reader
+; steam identity
 
 section .data
 steam_init_name db 'SteamAPI_InitFlat',0

@@ -1,16 +1,3 @@
-"""The migrated features (farm terrain, player records) on the event layer, running their real GML.
-
-    python3 tests/test_event_features.py
-
-MistriMultiTerrain.gml, MistriMultiPlayerSync.gml, MistriMultiIdentity.gml and MistriMultiProgress.gml run unmodified in
-tests/gml_subset.py on top of MistriMultiEvents.gml, over the simulated helpers and network of
-tests/event_sim.py. Only the engine is stubbed: a small farm grid, and the player-record storage and
-validation functions of MistriMultiPlayerData.gml (which need the real game). This checks the handler
-wiring, the request/result flow and the record transfer; it does not replace testing in the game.
-
-MistriMultiClock.gml runs the same way (ClockNode): the game's clock, bed, pass-out and end-of-day flow are
-simulated frame by frame (see docs/SYNC-CLOCK.md).
-"""
 import json
 
 from event_sim import GmlNode, World
@@ -22,7 +9,6 @@ SIZE = 40
 
 
 class Grid:
-    """The fields and methods of the game's farm grid that MistriMultiTerrain.gml uses."""
 
     def __init__(self):
         cells = SIZE * SIZE
@@ -31,7 +17,7 @@ class Grid:
             node_terrain_kind=gml.GArray([GROUND] * cells),
             node_terrain_ground_kind=gml.GArray([DIRT] * cells),
             node_terrain_is_watered=gml.GArray([False] * cells),
-            node_object_id=gml.GArray([None] * cells),
+            node_object_id=gml.GArray([None] * cells), node_rug_id=gml.GArray([None] * cells),
             node_index_for_cell=lambda x, y: int(y) * SIZE + int(x),
             write_ground=self.write_ground, update_tilemap_for_node=lambda x, y: None)
 
@@ -54,13 +40,15 @@ class FeatureNode(GmlNode):
 
     def builtins(self):
         self.grid = Grid()
-        self.store = {}            # uid -> {"revision", "data"} (host's player records)
-        self.dings = []            # heart level-up animations shown
-        self.reports = []          # report_hearts calls
+        self.store = {}
+        self.dings = []
+        self.reports = []
         self.calls = []
+        self.achievements = []
+        self.most_liked = 0
         mist = gml.GStruct(is_running=lambda: False)
-        self.buildings = []        # the farm's buildings that have an inside (tests that need them add some)
-        self.dyn_grids = {}        # dyn_index -> the inside's grid
+        self.buildings = []
+        self.dyn_grids = {}
         return {
             "GRIDS": gml.GArray([self.grid.struct]), "LocationId": gml.GStruct(Farm=0, Dungeon=2, LEN=3),
             "DYNAMIC_GRIDS": gml.GStruct(get=lambda i: self.dyn_grids.get(int(i)), count=lambda: max(self.dyn_grids, default=-1) + 1),
@@ -80,13 +68,16 @@ class FeatureNode(GmlNode):
             "mistrimulti_player_capture": lambda: gml.GStruct(captured=True),
             "mistrimulti_player_fresh": self.player_fresh,
             "NPCS": gml.GArray([self.make_npc(i) for i in range(NPCS_LEN)]), "NpcId": gml.GStruct(LEN=NPCS_LEN),
+            "npc_heart_level_to_points": lambda level: int(level) * 100,
             "Menu": gml.GStruct(Dingaling=7),
+            "Requirement": gml.GStruct(ReachedHeartLevel=5),
+            "refresh_achievements": lambda f: self.achievements.append(list(f)),
+            "T2R": gml.GStruct(write_most_liked_npc=self.count_most_liked),
             "ANCHOR": gml.GStruct(get_menu=lambda m: gml.GStruct(
                 create_heart_dingaling=lambda i, old: self.dings.append((i, old)))),
         }
 
     def add_building(self, x, y, dyn, kind=0):
-        """A building on the farm with its inside, a dynamic grid under this game's own number."""
         inside = gml.GStruct(location_id=0, dyn_index=dyn, dims=gml.GStruct(x=SIZE, y=SIZE))
         building = gml.GStruct(top_left_x=x, top_left_y=y, dyn_index=dyn,
                                prototype=gml.GStruct(player_building_kind=kind, location_id=0))
@@ -94,9 +85,13 @@ class FeatureNode(GmlNode):
         self.dyn_grids[dyn] = inside
         return inside
 
+    def count_most_liked(self):
+        self.most_liked += 1
+
     def make_npc(self, i):
         npc = gml.GStruct(id=i, heart_points=0)
-        npc["heart_level"] = lambda: int(npc["heart_points"] // 100)
+        npc["heart_level"] = lambda: npc["heart_points"] if npc["heart_points"] != npc["heart_points"] \
+            else min(int(npc["heart_points"] // 100), 10)
         npc["report_hearts"] = lambda: self.reports.append(i)
         return npc
 
@@ -117,7 +112,6 @@ class FeatureNode(GmlNode):
 
 
 class Driver:
-    """What MistriMultiBoot.gml's tick does for these features, plus the peer fields features validate."""
 
     def __init__(self, game, room="farm:undefined", x=80, y=80):
         self.game, self.node = game, game.node
@@ -150,30 +144,25 @@ def test_terrain():
     world = make_world(21, loss=0.05, jitter=40)
     host, guest, other = (world.games[i].node for i in range(3))
     world.run(4000)
-    # Host commits reach every guest; the snapshot sent when a game joins covers earlier changes.
     host.grid.write_ground(4, 4, SOIL)
     host.grid.water(host.grid.struct, 4, 4, True)
     host.call("mistrimulti_event_emit", "terrain_commit", {"tiles": [{"x": 4, "y": 4, "g": SOIL, "w": True}]})
     world.run(3000)
     assert guest.grid.tile(4, 4) == (SOIL, True) and other.grid.tile(4, 4) == (SOIL, True)
-    # A guest's hoe: a request the host validates and applies once; every guest applies the result.
     dirt = {"x": 10, "y": 10, "g": DIRT, "w": False}
     soil = dict(dirt, g=SOIL)
     rid = request(guest, {"tiles": [soil], "before": dirt})
     assert rid is not None
     world.run(3000)
     assert host.grid.tile(10, 10) == (SOIL, False) and other.grid.tile(10, 10) == (SOIL, False)
-    # A conflicting prediction is corrected to the host's state; an out-of-reach request changes nothing.
     request(other, {"tiles": [dict(dirt, w=True)], "before": dirt})
     far = {"x": 30, "y": 30, "g": DIRT, "w": False}
     world.games[2].feature.x = -5000
     request(other, {"tiles": [dict(far, g=SOIL)], "before": far})
-    # A guest cannot commit for the host.
     other.call("mistrimulti_event_emit", "terrain_commit", {"tiles": [dict(far, g=SOIL)]})
     world.run(3000)
     assert host.grid.tile(10, 10) == (SOIL, False) and other.grid.tile(10, 10) == (SOIL, False)
     assert host.grid.tile(30, 30) == (DIRT, False) and guest.grid.tile(30, 30) == (DIRT, False)
-    # A guest that re-enters its world gets a fresh snapshot of the host's farm.
     guest.grid.write_ground(4, 4, DIRT)
     guest.call("mistrimulti_events_reset")
     world.run(6000)
@@ -185,36 +174,113 @@ def test_terrain():
           "out-of-reach and guest commits rejected, snapshot on (re)join")
 
 
+def test_terrain_refused_late():
+    world = make_world(23)
+    host, guest, other = (world.games[i].node for i in range(3))
+    world.run(4000)
+    for n in (host, guest, other):
+        n.grid.write_ground(12, 12, SOIL)
+    dry = {"x": 12, "y": 12, "g": SOIL, "w": False}
+    for where in ("far", "room"):
+        guest.grid.water(guest.grid.struct, 12, 12, True)
+        assert request(guest, {"tiles": [dict(dry, w=True)], "before": dry}) is not None
+        if where == "far":
+            world.games[1].feature.x = -5000
+        else:
+            world.games[1].feature.room = "town:undefined"
+        world.run(4000)
+        assert host.grid.tile(12, 12) == (SOIL, False) and guest.grid.tile(12, 12) == (SOIL, False), (where, guest.grid.tile(12, 12))
+        world.games[1].feature.x, world.games[1].feature.room = 80, "farm:undefined"
+        world.run(2000)
+    print("PASS: terrain: a late request refused for distance or room puts the guest's tile back to the host's")
+
+
+# Summon Rain
+
+def can_water_node(grid, ni):
+    return (grid["node_terrain_kind"][ni] == GROUND and grid["node_terrain_ground_kind"][ni] == SOIL
+            and not grid["node_terrain_is_watered"][ni] and grid["node_rug_id"][ni] is None)
+
+
+def cast_summon_rain(node):
+    grid = node.grid.struct
+    node.weather["under_spell"] = True
+    for y in range(0, SIZE, 2):
+        for x in range(0, SIZE, 2):
+            if can_water_node(grid, y * SIZE + x):
+                node.grid.water(grid, x, y, True)
+
+
+class RainNode(FeatureNode):
+    def builtins(self):
+        out = super().builtins()
+        self.weather = gml.GStruct(under_spell=False, spell_timer=None)
+        out.update(GRID=self.grid.struct, WEATHER=self.weather, can_water_node=can_water_node)
+        return out
+
+
+class RainDriver(Driver):
+
+    def tick(self, now):
+        self.node.interp.call("mistrimulti_watch_changes")
+        super().tick(now)
+
+
+def test_rain_spell_waters_every_copy():
+    world = World(24, {i: RainNode for i in range(3)}, loss=0.05, jitter=40)
+    for game in world.games.values():
+        game.feature = RainDriver(game)
+    host, guest, other = (world.games[i].node for i in range(3))
+    world.run(4000)
+    for n in (host, guest, other):
+        for x in (12, 14, 16):
+            n.grid.write_ground(x, 12, SOIL)
+        n.grid.struct["node_rug_id"][12 * SIZE + 16] = 5
+    cast_summon_rain(guest)
+    world.run(6000)
+    for n in (host, other):
+        assert n.grid.tile(12, 12) == (SOIL, True) and n.grid.tile(14, 12) == (SOIL, True), \
+            (n.slot, "the guest's rain did not water this farm (no growth overnight on the host)", n.grid.tile(12, 12))
+        assert n.grid.tile(16, 12) == (SOIL, False), (n.slot, "a tile under a rug was watered")
+        assert n.grid.tile(10, 10) == (DIRT, False)
+    for n in (host, guest, other):
+        n.grid.write_ground(20, 20, SOIL)
+    guest.weather["under_spell"] = False
+    cast_summon_rain(host)
+    world.run(8000)
+    for n in (guest, other):
+        assert n.grid.tile(20, 20) == (SOIL, True), (n.slot, "the host's rain did not reach this farm", n.grid.tile(20, 20))
+    for game in world.games.values():
+        debug = game.node.call("mistrimulti_events_debug")
+        assert debug["errors"] == 0 and debug["backlog"] == 0, (game.slot, debug, game.warnings[:3])
+    print("PASS: terrain: Summon Rain cast by a guest waters the host's and every guest's farm; the host's rain reaches the guests")
+
+
 def test_player_records():
     world = make_world(22, loss=0.05, jitter=40)
     host, guest, other = (world.games[i].node for i in range(3))
     world.run(4000)
     uid = guest.rt["uid"]
-    # A new player: the host has no record, so the guest starts fresh.
     assert guest.call("mistrimulti_event_emit", "profile_request", {"world": "world_1", "uid": uid}, 0)
     world.run(3000)
     assert guest.calls == [("fresh",)] and guest.rt["player_error"] == "", guest.rt["player_error"]
-    # An exact multi-chunk record upload, stored once and confirmed.
     profile = {"v": 1, "uid": uid, "world": "world_1", "inventory": ["item 日本 " + "x" * 90] * 600}
     guest.rt["player_revision"] = 1
     assert guest.interp.call("mistrimulti_player_send", "profile_update", 0, guest.rt["epoch"], 1, guest.data(profile))
     world.run(8000)
     assert host.store[uid] == {"revision": 1, "data": profile}
     assert guest.rt["player_saved_revision"] == 1
-    # The same identity in another slot is refused while the first is connected.
     other.rt["uid"] = uid
     world.run(1500)
     other.call("mistrimulti_event_emit", "profile_request", {"world": "world_1", "uid": uid}, 0)
     world.run(3000)
     assert other.rt["player_error"] == "This player identity is already connected.", other.rt["player_error"]
-    # Re-entering the world: the host sends the saved record back, and the guest restores it.
     guest.interp.call("mistrimulti_player_reset_session")
     guest.rt["player_request"] = ""
     world.run(2000)
     guest.call("mistrimulti_event_emit", "profile_request", {"world": "world_1", "uid": uid}, 0)
     world.run(8000)
     assert ("restore", profile) in guest.calls and guest.rt["player_revision"] == 1, guest.calls[-1:]
-    # A revision that skips ahead is ignored; nothing replaces the saved record.
     guest.interp.call("mistrimulti_player_send", "profile_update", 0, guest.rt["epoch"], 5, guest.data(dict(profile, x=1)))
     world.run(5000)
     assert host.store[uid]["revision"] == 1
@@ -225,21 +291,73 @@ def test_player_records():
           "refused, record restored after re-entry, out-of-order revision ignored")
 
 
-# ---- clock, weather and the all-player sleep vote (MistriMultiClock.gml) ----------------------------------
+def test_player_record_answers_survive_a_drop():
+    world = make_world(23, guests=1)
+    host, guest = world.games[0].node, world.games[1].node
+
+    def until(condition, label):
+        for _ in range(1000):
+            if condition():
+                return
+            world.run(10)
+        raise AssertionError(label)
+
+    def outage():
+        world.net.block(1, 0)
+        world.run(13000)
+        assert (host.rt["mask"] & 2) == 0, "the host did not drop the guest"
+        assert (guest.rt["mask"] & 1) == 0
+        guest.rt["player_ready"] = False
+        world.net.partition(1, 0, False)
+        world.run(10000)
+
+    world.run(4000)
+    uid = guest.rt["uid"]
+    guest.rt["player_request"] = guest.rt["epoch"]
+    assert guest.call("mistrimulti_event_emit", "profile_request", {"world": "world_1", "uid": uid}, 0)
+    world.run(3000)
+    assert guest.calls == [("fresh",)]
+    guest.rt["progress_core_loaded"] = guest.rt["progress_loaded"] = True
+    profile = {"v": 1, "uid": uid, "world": "world_1", "n": 1}
+    guest.rt["player_revision"] = 1
+    guest.rt["player_signature"] = json.dumps(profile)
+    assert guest.interp.call("mistrimulti_player_send", "profile_update", 0, guest.rt["epoch"], 1, guest.data(profile))
+    world.net.block(0, 1)
+    until(lambda: uid in host.store, "the upload did not arrive")
+    outage()
+    assert guest.rt["player_saved_revision"] == 1, "the confirmation is lost for good: the guest never checkpoints again"
+    assert guest.rt["player_ready"] is True, "the guest never checkpoints again: it stayed not ready"
+    guest.interp.call("mistrimulti_player_reset_session")
+    guest.rt["player_request"] = ""
+    guest.rt["player_signature"] = ""
+    guest.rt["player_ready"] = False
+    world.run(3000)
+    world.net.block(0, 1)
+    guest.rt["player_request"] = guest.rt["epoch"]
+    assert guest.call("mistrimulti_event_emit", "profile_request", {"world": "world_1", "uid": uid}, 0)
+    until(lambda: host.rt["player_sessions"][1] is not None and host.rt["player_sessions"][1]["epoch"] == guest.rt["epoch"],
+          "the request did not arrive")
+    assert not any(c[0] == "restore" for c in guest.calls)
+    outage()
+    assert ("restore", profile) in guest.calls, "the record is lost for good: the guest waits forever"
+    print("PASS: player records: a confirmation or record retired while the host had dropped the guest is repeated")
+
+
+# Clock, weather and the all-player sleep vote
 
 HOUR = 3600
 DAWN, LAST = 6 * HOUR, 26 * HOUR
 EOD_MENU = 7
+PLAYER_DUMMY = 9
 BED = {"object_id": 1, "prototype": {"bed_kind": 0}, "top_left_x": 4, "top_left_y": 4}
 
 
 class Popup:
-    """The PopupMenu calls the clock file makes: create_button, spawn, close, close_callback."""
 
     def __init__(self, node, title):
         self.node, self.title, self.buttons, self.open = node, title, [], False
         self.struct = gml.GStruct(create_button=self.create_button, spawn=self.spawn, close=self.close,
-                                  close_callback=None)
+                                  close_callback=None, close_requested=False)
 
     def create_button(self, label, callback=None, args=None):
         self.buttons.append((label, callback, args))
@@ -259,7 +377,7 @@ class Popup:
     def tap(self, label):
         for name, callback, args in self.buttons:
             if name == label:
-                self.close()                     # the game closes a popup before running the button
+                self.close()
                 if callback is not None:
                     self.node.interp.call_value(callback, list(args or []), 0)
                 return
@@ -267,24 +385,19 @@ class Popup:
 
 
 class ClockNode(GmlNode):
-    """MistriMultiClock.gml with the game's clock, calendar, weather, bed, pass-out and end-of-day flow stubbed.
-
-    The end of day follows the game: end_day() -> (end-of-day menu) -> the player taps Next Day after
-    `next_day_delay` ms -> menu.end_sequence() -> new_day() (calendar +1, a new Clock at 6 am, the host saves)
-    -> wake up 300 ms later.
-    """
     extra_files = ("MistriMultiClock.gml", "MistriMultiHudText.gml")
 
     def builtins(self):
-        self.minutes = 5                     # real minutes per game day (the game's default is 15)
-        self.day = 0                         # days since the start; total_days() = day + 1
-        self.menu_open = False               # a pausing menu (inventory...)
+        self.minutes = 5
+        self.day = 0
+        self.menu_open = False
         self.popups, self.actions, self.new_days, self.notes, self.scenes, self.jumps = [], [], [], [], [], []
         self.saves, self.passouts, self.now, self.next_day_delay = 0, 0, 0, 400
         self.eod, self.ending, self.mist = None, False, False
+        self.player_state = 0
         self.hud = FakeAnchor(extras=dict(popup_is_open=lambda: bool(self.popups),
                                           get_menu=lambda kind: self.eod if kind == EOD_MENU else None))
-        self.history = []                    # (day, time) after every frame
+        self.history = []
         self.ari = gml.GStruct(name="test", end_of_day_status=None, end_of_day_sequence=False,
                                used_object_today=gml.GArray([False] * 8), last_bed_used=None)
         self.weather = gml.GStruct(forecast=gml.GArray([0] * 28), weather=0, under_spell=False,
@@ -295,7 +408,9 @@ class ClockNode(GmlNode):
             "ARI": self.ari, "CLOCK": self.clock, "WEATHER": self.weather, "Weather": gml.GStruct(LEN=4),
             "CALENDAR": gml.GStruct(day=lambda: self.day % 28), "total_days": lambda: self.day + 1,
             "MINUTES_PER_DAY": self.minutes,
-            "game_paused": self.paused, "instance_exists": lambda o: True, "obj_ari": "obj_ari",
+            "game_paused": self.paused, "instance_exists": lambda o: True,
+            "obj_ari": gml.GStruct(fsm=gml.GStruct(current_state_id=lambda: self.player_state)),
+            "PlayerState": gml.GStruct(Default=0, Dummy=PLAYER_DUMMY),
             "par_NPC": "par_NPC", "instance_number": lambda o: 0, "instance_find": no, "npc_id_to_string": str,
             "MIST": gml.GStruct(is_running=lambda: self.mist, request_scene=self.request_scene,
                                 blackboard=gml.GStruct(insert=no)),
@@ -314,7 +429,6 @@ class ClockNode(GmlNode):
         self.rt.update(enabled=True, clock=None, snapshot_pending=False)
         self.hud.interp = self.interp
 
-    # -- the game ------------------------------------------------------------------------------------------
     def gspf(self):
         return 86400 / (self.minutes * 60 * 60)
 
@@ -385,7 +499,7 @@ class ClockNode(GmlNode):
         self.weather["weather"] = self.weather["forecast"][self.day % 28]
         self.call("mistrimulti_clock_new_day", {"total_days": self.day + 1})
         if self.slot == 0:
-            self.saves += 1                   # guests' saves are vetoed by mistrimulti_save_guard
+            self.saves += 1
         self.later(300, self.wake)
 
     def wake(self):
@@ -407,11 +521,10 @@ class ClockNode(GmlNode):
             clock["side_buffer"] -= int(clock["side_buffer"])
         if clock["time"] >= LAST and self.ari["end_of_day_status"] is None and not self.paused() \
                 and not clock["time_stopped"] and not self.ending:
-            self.pass_out()                   # obj_ari.should_faint
+            self.pass_out()
         self.history.append((self.day, clock["time"]))
-        self.call("mistrimulti_clock_draw", 1)      # the ui.draw_gui hook
+        self.call("mistrimulti_clock_draw", 1)
 
-    # -- test helpers --------------------------------------------------------------------------------------
     def popup(self, title):
         return next((p for p in self.popups if p.title == title), None)
 
@@ -429,7 +542,6 @@ class ClockNode(GmlNode):
         return list(self.interp.call("mistrimulti_clock_lines"))
 
     def overlay(self):
-        """What the player sees of the sleep overlay: the visible coloured text nodes (outline copies left out)."""
         return [(n["text"], n["layer"]) for n in self.hud.nodes
                 if not n["freed"] and not n["stale"] and n["alpha"] == 1 and n["z"] == 900]
 
@@ -450,7 +562,7 @@ class ClockDriver:
         node.actions = [a for a in node.actions if a[0] > now]
         for _t, fn in due:
             fn()
-        for _ in range(3):                    # 60 frames per second, 20 bridge ticks per second
+        for _ in range(3):
             node.step_frame()
 
 
@@ -473,7 +585,6 @@ def nodes(world):
 
 
 def check_days(world, days, label):
-    """Every game ended each day exactly once and in order; only the host saved, once per day."""
     for node in nodes(world):
         assert node.new_days == days, (label, node.slot, node.new_days)
         assert node.day + 1 == days[-1] if days else True
@@ -508,12 +619,11 @@ def test_clock_sync():
     host, guest, slow = nodes(world)
     attach_warnings(world)
     host.configure(time=9 * HOUR)
-    guest.configure(time=DAWN)                     # joined from the host's save: 6 am
-    slow.configure(time=DAWN, minutes=10)          # a different day-length setting of its own
+    guest.configure(time=DAWN)
+    slow.configure(time=DAWN, minutes=10)
     host.weather["forecast"] = gml.GArray([1, 2, 3] + [0] * 25)
     host.weather["weather"] = 1
     world.run(4000)
-    # Far behind: one jump to world time, then both follow the host's clock closely and smoothly.
     assert guest.jumps and slow.jumps, (guest.jumps, slow.jumps)
     worst = 0
     for _ in range(40):
@@ -521,7 +631,6 @@ def test_clock_sync():
         worst = max(worst, spread(world))
     assert worst < 150, f"clocks drifted {worst} game seconds apart"
     assert guest.weather["forecast"][2] == 3 and guest.weather["weather"] == 1 and slow.weather["weather"] == 1
-    # A guest in a menu stops (as in the game), then jumps back to world time once (more than 5 game minutes behind).
     jumps = len(guest.jumps)
     guest.menu_open = True
     world.run(2000)
@@ -530,7 +639,6 @@ def test_clock_sync():
     guest.menu_open = False
     world.run(4000)
     assert len(guest.jumps) == jumps + 1 and spread(world) < 150, (guest.jumps, spread(world))
-    # The host in a menu: world time runs on for the guests, and the host catches up afterwards.
     w = host.rt["clock"]["w"]
     host.menu_open = True
     world.run(2000)
@@ -538,7 +646,6 @@ def test_clock_sync():
     host.menu_open = False
     world.run(4000)
     assert spread(world) < 150
-    # Everyone paused: world time stops, as it does in the game.
     for node in nodes(world):
         node.menu_open = True
     world.run(1500)
@@ -547,14 +654,12 @@ def test_clock_sync():
     assert host.rt["clock"]["w"] == w, "world time ran while every player was paused"
     for node in nodes(world):
         node.menu_open = False
-    # A guest whose clock is ahead (a cutscene moved it) waits for world time; it never goes back.
     world.run(2000)
     guest.clock["time"] += 2 * HOUR
     ahead = guest.clock["time"]
     world.run(3000)
     assert ahead <= guest.clock["time"] < ahead + 150, (ahead, guest.clock["time"])
     run_until(world, lambda: spread(world) < 150, 40000, "ahead guest rejoins world time")
-    # Every player jumping forward (a cutscene all of them saw) moves world time too.
     for node in nodes(world):
         node.clock["time"] += HOUR
     w = host.rt["clock"]["w"]
@@ -572,22 +677,18 @@ def test_sleep_vote():
     attach_warnings(world)
     for node in (host, guest, other):
         node.configure(time=20 * HOUR)
-    other.next_day_delay = 2500                   # a player who reads the summary for a while
+    other.next_day_delay = 2500
     world.run(3000)
-    # Early bed: ready, the counter shows it, the day goes on for the others.
     guest.go_to_bed()
     world.run(1500)
     assert guest.state() == "bed" and guest.popup("mistrimulti/sleep_wait_title") is not None
     assert "1/3 sleeping" in host.lines() and "1/3 sleeping" in other.lines(), (host.lines(), other.lines())
-    # ... and on screen as ANCHOR text nodes (HUD layer, under the clock); the sleeper's own black wait screen line is above the fader
     assert ("1/3 sleeping", LAYERS["Hud"]) in host.overlay() and ("1/3 sleeping", LAYERS["Hud"]) in other.overlay(), host.overlay()
     assert ("Waiting for the other players to sleep", LAYERS["AboveFader"]) not in host.overlay()
-    # Cancel: out of bed, not counted any more.
     guest.get_up()
     world.run(1500)
     assert guest.state() == "awake" and host.lines() == [], host.lines()
     assert host.overlay() == [] and other.overlay() == [], (host.overlay(), other.overlay())
-    # Everyone in bed: each game runs the game's own sleep, end of day and new_day exactly once.
     host.go_to_bed()
     guest.go_to_bed()
     world.run(2000)
@@ -595,7 +696,6 @@ def test_sleep_vote():
     other.go_to_bed()
     run_until(world, lambda: all(n.new_days == [2] and n.eod is None for n in nodes(world)), 20000, "all slept")
     assert all(n.overlay() == [] for n in nodes(world)), "the overlay is gone once the day has ended"
-    # a player held on the black end-of-day screen sees the waiting line above the fader, until released
     wait = ("Waiting for the other players to sleep", LAYERS["AboveFader"])
     host.rt["clock"]["holding"] = True
     host.call("mistrimulti_clock_draw", 1)
@@ -604,10 +704,8 @@ def test_sleep_vote():
     host.call("mistrimulti_clock_draw", 1)
     assert host.overlay() == []
     assert all(n.scenes == ["sleep"] for n in nodes(world)), [n.scenes for n in nodes(world)]
-    # The next day runs on the host's clock again, and nobody is counted as sleeping.
     world.run(4000)
     assert spread(world) < 150 and all(n.state() == "awake" and n.lines() == [] for n in nodes(world))
-    # 2 am: whoever is awake passes out (ready); a bed sleeper and the pass-outs end the day together.
     for node in nodes(world):
         node.clock["time"] = LAST - 900
     host.rt["clock"]["w"] = LAST - 900
@@ -632,22 +730,22 @@ def test_sleep_disconnect_and_late_join():
     guest.go_to_bed()
     world.run(1500)
     assert "2/3 sleeping" in host.lines()
-    # A player who disconnects while the others sleep no longer holds the day once it expires.
     world.net.partition(2, 0)
     run_until(world, lambda: host.new_days == [2] and guest.new_days == [2], 30000, "disconnect")
     assert away.new_days == []
-    # Back with the same session: it is a day behind, so it ends its day (once) as soon as it is free.
     away.menu_open = True
     world.net.partition(2, 0, False)
     world.run(4000)
     assert away.new_days == [], "ended the day inside a menu"
     away.menu_open = False
+    away.player_state = PLAYER_DUMMY
+    world.run(4000)
+    assert away.new_days == [] and not away.ending, "ended the day while the game was waking the player"
+    away.player_state = 0
     run_until(world, lambda: away.new_days == [2] and away.eod is None, 20000, "catch up")
-    # Plain words through wrap_for_local: a bare key such as "mistrimulti/day_ended" shows MISSING in the game.
     assert any("ended the day" in note for note in away.notes), away.notes
     assert not any("/" in note for note in away.notes), away.notes
     run_until(world, lambda: spread(world) < 150, 10000, "back on world time")
-    # A late joiner during a vote must sleep too; it arrives at 6 am and jumps to world time.
     host.go_to_bed()
     guest.go_to_bed()
     world.run(1500)
@@ -662,7 +760,7 @@ def test_sleep_disconnect_and_late_join():
     run_until(world, lambda: all(n.new_days[-1:] == [3] and n.eod is None for n in nodes(world)), 20000, "late")
     assert late.new_days == [3] and host.new_days == [2, 3]
     late_days = late.new_days
-    late.new_days = [2, 3]                       # it joined on day 2: compare the rest
+    late.new_days = [2, 3]
     check_days(world, [2, 3], "disconnect")
     late.new_days = late_days
     print("PASS: sleep vote: a disconnected player stops counting, catches up one day once when back and free, "
@@ -676,7 +774,6 @@ def test_sleep_timeout_and_host_restart():
     for node in (host, guest, stuck):
         node.configure(time=LAST - 600)
     world.run(2000)
-    # Stuck in a menu at 2 am: the others pass out; after the timeout the host ends the day anyway.
     stuck.menu_open = True
     run_until(world, lambda: host.eod is not None and guest.eod is not None, 20000, "pass out")
     world.run(10000)
@@ -685,14 +782,13 @@ def test_sleep_timeout_and_host_restart():
     stuck.menu_open = False
     run_until(world, lambda: stuck.new_days == [2] and stuck.eod is None, 20000, "stuck catches up")
     world.run(3000)
-    # Host restart mid-vote: a guest in bed stays ready for the new host; nothing ends twice.
     guest.go_to_bed()
     world.run(2000)
     world.net.helpers[0].alive = False
     del world.net.helpers[0]
     del world.games[0]
     world.run(3000)
-    host = join(world, 0, day=1, time=DAWN)      # the host reloads its save: day 2, 6 am
+    host = join(world, 0, day=1, time=DAWN)
     host.game_warnings = world.games[0].warnings
     world.run(5000)
     assert guest.state() == "bed" and "1/3 sleeping" in host.lines(), host.lines()
@@ -706,6 +802,187 @@ def test_sleep_timeout_and_host_restart():
     check_days(world, [2, 3], "restart")
     print("PASS: sleep vote: the 2 am timeout ends the day for a player stuck in a menu (who then ends it once), "
           "a host restart keeps the guests' sleep state, guest clocks never go back")
+
+
+def test_host_in_menu_until_2am():
+    world = clock_world(35, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=LAST - 3600)
+    world.run(2000)
+    host.menu_open = True
+    run_until(world, lambda: guest.eod is not None, 40000, "guest passes out")
+    host.rt["clock"]["w"] = min(host.rt["clock"]["w"], LAST - 194)
+    run_until(world, lambda: guest.new_days == [2], 80000, "2 am timeout with the host in a menu")
+    host.menu_open = False
+    run_until(world, lambda: host.new_days == [2] and host.eod is None and guest.eod is None, 20000, "host catches up")
+    world.run(3000)
+    check_days(world, [2], "host menu")
+    print("PASS: sleep vote: a host left in a menu cannot hold the day past the 2 am timeout")
+
+def test_early_day_end_stays_personal():
+    for who in (1, 0):
+        world = clock_world(36 + who, guests=2, loss=0.03, jitter=30)
+        players = nodes(world)
+        attach_warnings(world)
+        for node in players:
+            node.configure(time=12 * HOUR)
+        world.run(3000)
+        early = players[who]
+        early.clock["time"] = LAST
+        early.pass_out()
+        world.run(15000)
+        others = [n for n in players if n is not early]
+        assert [n.passouts for n in others] == [0, 0], (who, [(n.passouts, n.clock["time"]) for n in others])
+        assert all(n.clock["time"] < 14 * HOUR for n in others), (who, [n.clock["time"] for n in others])
+        assert players[0].rt["clock"]["w"] < 14 * HOUR, (who, players[0].rt["clock"]["w"])
+        assert all(n.new_days == [] for n in players), "the day ended while others were awake"
+        for node in others:
+            node.go_to_bed()
+        run_until(world, lambda: all(n.new_days == [2] and n.eod is None for n in players), 20000, "all slept")
+        world.run(2000)
+        check_days(world, [2], "early end")
+    print("PASS: sleep vote: one player's early end of day (faint) does not move the world time to 2 am")
+
+
+def test_clock_stall_scenarios():
+    world = clock_world(41, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=LAST - 1800)
+    world.run(2000)
+    guest.menu_open = True
+    run_until(world, lambda: host.eod is not None, 40000, "host passes out")
+    run_until(world, lambda: host.new_days == [2], 80000, "2 am timeout with the guest in a menu")
+    guest.menu_open = False
+    run_until(world, lambda: guest.new_days == [2] and guest.eod is None, 30000, "guest catches up")
+    world.run(3000)
+    check_days(world, [2], "host passes out, guest in menu")
+    world = clock_world(42, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=LAST - 1800)
+    world.run(2000)
+    guest.menu_open = True
+    run_until(world, lambda: host.eod is not None, 40000, "host passes out")
+    world.run(8000)
+    assert host.new_days == []
+    guest.menu_open = False
+    run_until(world, lambda: host.new_days == [2] and guest.new_days == [2] and guest.eod is None, 40000, "early return")
+    world.run(3000)
+    check_days(world, [2], "guest back before timeout")
+    world = clock_world(43, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=LAST - 1800)
+    world.run(2000)
+    host.menu_open = True
+    run_until(world, lambda: guest.eod is not None, 40000, "guest passes out")
+    world.run(1000)
+    world.net.helpers[1].alive = False
+    del world.net.helpers[1]
+    del world.games[1]
+    host.menu_open = False
+    run_until(world, lambda: host.new_days == [2] and host.eod is None, 80000, "host ends the day alone")
+    late = join(world, 1, day=0, time=LAST - 1800)
+    late.game_warnings = world.games[1].warnings
+    run_until(world, lambda: late.new_days == [2] and late.eod is None, 60000, "rejoin after the day ended")
+    world.run(4000)
+    assert spread(world) < 150, spread(world)
+    w, vote = host.rt["clock"]["w"], dict(host.rt["clock"]["vote"])
+    ctx = {"kind": "x", "seq": 1, "to": -1}
+    host.call("mistrimulti_clock_report", 7, {"run": True, "a": True, "d": 2, "t": 90000}, ctx)
+    world.run(3000)
+    assert host.rt["clock"]["w"] < w + 1000 and host.rt["clock"]["vote"]["m"] == vote["m"], (vote, host.rt["clock"]["vote"], w, host.rt["clock"]["w"])
+    host.menu_open = late.menu_open = True
+    world.run(2000)
+    w = host.rt["clock"]["w"]
+    world.run(30000)
+    assert host.rt["clock"]["w"] == w
+    late.menu_open = False
+    world.run(3000)
+    assert host.rt["clock"]["w"] > w
+    host.menu_open = False
+    world.run(6000)
+    assert spread(world) < 150, spread(world)
+    print("PASS: clock stalls: host passes out with the guest in a menu, guest back before/after the timeout, guest "
+          "gone after passing out and rejoining, stale slot report, both in menus")
+
+
+def test_host_frame_drops():
+    world = clock_world(44, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=9 * HOUR)
+    world.run(4000)
+    assert spread(world) < 150, spread(world)
+    for _ in range(20):
+        world.games[0].frozen = True
+        world.run(400)
+        world.games[0].frozen = False
+        world.run(2600)
+    worst = 0
+    for _ in range(20):
+        world.run(250)
+        worst = max(worst, spread(world))
+    assert worst < 150, f"after 20 host room loads the clocks are {worst} game seconds apart " \
+        f"(host {host.clock['time']}, guest {guest.clock['time']})"
+    check_days(world, [], "frame drops")
+    print("PASS: clock: long host frames (room loads) do not put the guests' clocks ahead of the host's")
+
+
+def test_guest_drop_while_host_paused():
+    world = clock_world(45, guests=1, loss=0.03, dup=0.03, jitter=30)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=10 * HOUR)
+    world.run(3000)
+    host.menu_open = True
+    world.run(20000)
+    assert guest.clock["time"] - host.clock["time"] > 5000, (host.clock["time"], guest.clock["time"])
+    world.net.partition(1, 0)
+    world.run(13000)
+    world.net.partition(1, 0, False)
+    world.run(4000)
+    host.menu_open = False
+    start = guest.clock["time"]
+    world.run(8000)
+    assert guest.clock["time"] - start > 1500, f"the guest's clock stood still ({start} -> {guest.clock['time']}, " \
+        f"host {host.clock['time']})"
+    assert spread(world) < 150, (host.clock["time"], guest.clock["time"])
+    check_days(world, [], "guest drop")
+    print("PASS: clock: a guest that drops while the host is paused keeps the world time it had; the host catches up")
+
+
+def test_guest_wakes_with_the_host():
+    world = clock_world(46, guests=2, loss=0.03, dup=0.03, jitter=30)
+    host, guest, other = nodes(world)
+    attach_warnings(world)
+    for node in nodes(world):
+        node.configure(time=20 * HOUR)
+    host.next_day_delay = 8000
+    world.run(3000)
+    guest.go_to_bed()
+    other.go_to_bed()
+    world.run(1500)
+    host.go_to_bed()
+    end = world.clock.ms + 20000
+    while host.new_days != [2]:
+        assert world.clock.ms < end, "the host never started its new day"
+        for node in (guest, other):
+            assert node.new_days == [], f"guest {node.slot} woke into day 2 while the host's world was still on day 1"
+        world.run(100)
+    run_until(world, lambda: all(n.new_days == [2] and n.eod is None for n in nodes(world)), 10000, "all awake")
+    world.run(2000)
+    assert spread(world) < 150, [n.clock["time"] for n in nodes(world)]
+    check_days(world, [2], "host reads its summary")
+    print("PASS: sleep vote: the guests wake into the new day only once the host's world has started it")
 
 
 def test_clock_untrusted_input():
@@ -725,7 +1002,6 @@ def test_clock_untrusted_input():
         host.call("mistrimulti_clock_report", 1, {"run": 1, "a": True, "d": 1, "t": 5}, ctx)
         host.call("mistrimulti_clock_report", 1, {"run": True, "a": True, "d": 1, "t": LAST + 5}, ctx)
     assert dict(guest.rt["clock"]["vote"]) == vote and guest.rt["clock"]["weather"] is None
-    # A vote from another guest (not the host) and a guest forging the host's request slot are ignored.
     guest.call("mistrimulti_clock_vote_event", 2, {"d": 1, "n": 0, "m": 3, "a": 1}, ctx)
     assert dict(guest.rt["clock"]["vote"]) == vote
     result = host.call("mistrimulti_clock_sleep_request", 0, {"d": 1, "s": "eod"}, ctx)
@@ -755,12 +1031,10 @@ class HeartsDriver(Driver):
 
     def tick(self, now):
         super().tick(now)
-        if self.node.rt["mode"] == "host":
-            self.node.interp.call("mistrimulti_hearts_tick")
+        self.node.interp.call("mistrimulti_hearts_tick")
 
 
 def gain(node, npc, amount):
-    """What Npc.add_heart_points does: run the npc.heart_points filter, then add what it returns (undefined: unchanged)."""
     target = node.interp.builtins["NPCS"][npc]
     result = node.call("mistrimulti_hearts_filter", amount, target)
     added = amount if result is None else result
@@ -778,32 +1052,108 @@ def test_shared_hearts():
         game.feature = HeartsDriver(game, {"v": 1, "hearts": "shared"})
     host, guest, other = (world.games[i].node for i in range(3))
     world.run(4000)
-    # A guest's gift is not applied locally: the host adds it once and every game takes the host's value.
     assert gain(guest, 1, 150) == 0 and hearts(guest)[1] == 0
     world.run(3000)
     assert hearts(host)[1] == 150 and hearts(guest)[1] == 150 and hearts(other)[1] == 150, (hearts(host), hearts(guest), hearts(other))
     assert (1, 0) in guest.dings and (1, 0) in other.dings, "a heart level gained shows on every guest"
-    # The host's own gain reaches the guests.
     assert gain(host, 2, 220) is None
     world.run(3000)
     assert hearts(guest)[2] == 220 and hearts(other)[2] == 220
-    # Two guests at once under loss: both gains count, exactly once.
     gain(guest, 0, 100)
     gain(other, 0, 60)
     world.run(4000)
     assert hearts(host)[0] == 160 and hearts(guest)[0] == 160 and hearts(other)[0] == 160, (hearts(host), hearts(guest))
-    # Forged requests change nothing.
     before = hearts(host)
     for bad in ({"n": 9, "a": 10}, {"n": -1, "a": 10}, {"n": 1, "a": -50}, {"n": 1, "a": 999999}, {"n": 1.5, "a": 10}, {"a": 10}):
         guest.call("mistrimulti_event_request", "heart_add", bad)
     world.run(3000)
     assert hearts(host) == before and hearts(guest) == before, (hearts(host), before)
-    # Hostile hearts events from a guest are ignored.
     guest.call("mistrimulti_event_emit", "hearts", {"p": [9999] * NPCS_LEN})
     world.run(2000)
     assert hearts(other) == before and hearts(host) == before
     print("PASS: shared hearts: a guest's gain is applied once by the host and reaches everyone (two at once under loss); "
           "the host's own gains are sent; forged requests and events are ignored")
+
+
+def test_shared_hearts_like_the_game():
+    world = World(33, {i: FeatureNode for i in range(2)}, loss=0.05, jitter=40)
+    for game in world.games.values():
+        game.feature = HeartsDriver(game, {"v": 1, "hearts": "shared"})
+    host, guest = (world.games[i].node for i in range(2))
+    world.run(4000)
+    gain(guest, 1, 150)
+    world.run(3000)
+    assert (1, 0) in host.dings, ("the host sees the level its guest reached", host.dings)
+    assert [5] in host.achievements and [5] in guest.achievements, (host.achievements, guest.achievements)
+    assert host.most_liked > 0 and guest.most_liked > 0, (host.most_liked, guest.most_liked)
+    host.interp.builtins["NPCS"][2]["heart_points"] = 1000
+    world.run(3000)
+    gain(guest, 2, 50)
+    world.run(3000)
+    assert hearts(host)[2] == 1000 and hearts(guest)[2] == 1000, (hearts(host), hearts(guest))
+    print("PASS: shared hearts: a guest's gain stops at the last level, and a level it reaches counts in every game")
+
+
+def test_shared_hearts_set_directly():
+    world = World(33, {i: FeatureNode for i in range(3)}, loss=0.05, jitter=40)
+    for game in world.games.values():
+        game.feature = HeartsDriver(game, {"v": 1, "hearts": "shared"})
+    host, guest, other = (world.games[i].node for i in range(3))
+    world.run(4000)
+    gain(host, 1, 100)
+    world.run(3000)
+    guest.interp.builtins["NPCS"][1]["heart_points"] = 400
+    world.run(4000)
+    assert [hearts(n)[1] for n in (host, guest, other)] == [400] * 3, [hearts(n) for n in (host, guest, other)]
+    guest.interp.builtins["NPCS"][2]["heart_points"] = 300
+    gain(host, 2, 50)
+    world.run(4000)
+    assert [hearts(n)[2] for n in (host, guest, other)] == [300] * 3, [hearts(n) for n in (host, guest, other)]
+    before = hearts(host)
+    for bad in ({"n": 1, "s": -1}, {"n": 1, "s": 10 ** 12}, {"n": 1, "s": "9999"}):
+        guest.call("mistrimulti_event_request", "heart_add", bad)
+    guest.call("mistrimulti_event_request", "heart_add", {"n": 1, "s": 5})
+    world.run(3000)
+    assert hearts(host) == before, (hearts(host), before)
+    print("PASS: shared hearts: a value a guest's game sets directly reaches everyone")
+
+
+def test_shared_hearts_refuse_nan():
+    world = World(34, {i: FeatureNode for i in range(2)}, loss=0.0, jitter=10)
+    for game in world.games.values():
+        game.feature = HeartsDriver(game, {"v": 1, "hearts": "shared"})
+    host, guest = (world.games[i].node for i in range(2))
+    world.run(3000)
+    gain(host, 1, 100)
+    world.run(2000)
+    before = hearts(host)
+    assert hearts(guest) == before, (hearts(guest), before)
+    for bad in ('{"n": 1, "s": NaN}', '{"n": 1, "a": NaN}', '{"n": NaN, "a": 5}'):
+        host.call("mistrimulti_hearts_request", 1, gml.from_json(json.loads(bad)), gml.GStruct(kind="heart_add", id="x", from_=1))
+    world.run(2000)
+    assert hearts(host) == before and hearts(guest) == before, (hearts(host), hearts(guest), before)
+    print("PASS: shared hearts: a heart request naming NaN changes nobody's hearts")
+
+
+def test_shared_hearts_set_stays_in_the_heart_table():
+    world = World(35, {i: FeatureNode for i in range(3)}, loss=0.0, jitter=10)
+    for game in world.games.values():
+        game.feature = HeartsDriver(game, {"v": 1, "hearts": "shared"})
+    host, guest, other = (world.games[i].node for i in range(3))
+    world.run(3000)
+    gain(host, 1, 400)
+    world.run(2000)
+    guest.interp.builtins["NPCS"][1]["heart_points"] = 600
+    world.run(3000)
+    assert [hearts(n)[1] for n in (host, guest, other)] == [600] * 3, [hearts(n) for n in (host, guest, other)]
+    guest.call("mistrimulti_event_request", "heart_add", {"n": 2, "s": 99999999})
+    world.run(3000)
+    assert [hearts(n)[2] for n in (host, guest, other)] == [1000] * 3, (
+        "a set above the heart table was kept", [hearts(n) for n in (host, guest, other)])
+    guest.call("mistrimulti_event_request", "heart_add", {"n": 2, "s": 1500})
+    world.run(3000)
+    assert [hearts(n)[2] for n in (host, guest, other)] == [1000] * 3, [hearts(n) for n in (host, guest, other)]
+    print("PASS: shared hearts: a value a guest's game sets stays within the game's heart table; a scene's bigger step is kept")
 
 
 def test_own_hearts():
@@ -822,11 +1172,24 @@ def test_own_hearts():
 
 if __name__ == "__main__":
     test_terrain()
+    test_terrain_refused_late()
+    test_rain_spell_waters_every_copy()
     test_player_records()
+    test_player_record_answers_survive_a_drop()
     test_clock_sync()
     test_sleep_vote()
     test_sleep_disconnect_and_late_join()
     test_sleep_timeout_and_host_restart()
+    test_host_in_menu_until_2am()
+    test_early_day_end_stays_personal()
+    test_clock_stall_scenarios()
+    test_host_frame_drops()
+    test_guest_drop_while_host_paused()
+    test_guest_wakes_with_the_host()
     test_clock_untrusted_input()
     test_shared_hearts()
+    test_shared_hearts_like_the_game()
+    test_shared_hearts_set_directly()
+    test_shared_hearts_refuse_nan()
+    test_shared_hearts_set_stays_in_the_heart_table()
     test_own_hearts()

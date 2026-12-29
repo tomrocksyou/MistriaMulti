@@ -1,4 +1,5 @@
-// Stable identities are strings: a 64-bit Steam ID must never pass through a float.
+// Player identity
+
 function mistrimulti_valid_uid(uid) {
     if (!is_string(uid)) return false;
     var steam = string_copy(uid, 1, 6) == "steam:";
@@ -31,6 +32,17 @@ function mistrimulti_identity_initialize(cfg) {
     r.character_path = folder + "/" + string_replace_all(r.uid, ":", "_") + ".json";
     r.roster = {};
     r.roster_dirty = false;
+}
+
+function mistrimulti_peer_uid(slot) {
+    var r = __mistrimulti_runtime();
+    if (slot == r.id) return r.uid;
+    var peer = r.peers[slot];
+    var uid = is_struct(peer) ? peer[$ "uid"] : undefined;
+    if (!is_string(uid)) return undefined;
+    var bound = r[$ "trust_bound"];
+    if (bound != undefined && !bound(slot, uid)) return undefined;
+    return uid;
 }
 
 function mistrimulti_remember_peer(player) {

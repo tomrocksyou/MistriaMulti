@@ -1,9 +1,3 @@
-"""Reference implementation of the MistriaMulti join handshake and packet tags (docs/SECURITY.md).
-
-This is the executable specification the assembly helper is tested against, in both roles: `Guest` talks to a
-real host helper, `Host` plays the host for a real guest helper. It must stay byte-compatible with
-helper/include/auth.inc.
-"""
 import hashlib
 import hmac
 import os
@@ -64,7 +58,6 @@ def tag_data(key, direction, plain):
 
 
 def data_packet(key, direction, slot, seq, code, payload, epoch=100, count=None, index=0, total=None, frag=None):
-    """One fragment. `payload` is the whole snapshot unless `frag` (bytes) and `total` are given."""
     total = len(payload) if total is None else total
     frag = payload if frag is None else frag
     count = (total + 1151) // 1152 if count is None else count
@@ -82,7 +75,6 @@ def split_snapshot(key, direction, slot, seq, code, payload, epoch=100):
 
 
 def open_data(key, direction, packet):
-    """Returns the parsed header tuple and payload fragment if the tag is valid, else None."""
     if len(packet) < 40 + TAG + 1:
         return None
     plain, tag = packet[:-TAG], packet[-TAG:]
@@ -92,7 +84,6 @@ def open_data(key, direction, packet):
 
 
 class Guest:
-    """The guest side of the handshake."""
 
     def __init__(self, code, slot, install_key=None, password=b""):
         self.code, self.slot = code, slot
@@ -108,8 +99,6 @@ class Guest:
         return hello(self.code, self.slot, self.cnonce)
 
     def proof(self, challenge, password=None, cookie=None):
-        """Builds the PROOF for a CHALLENGE packet; returns None when it is not one for this guest.
-        `cookie` replaces the host's cookie (a test for a guest that never received one)."""
         if len(challenge) != 64 or challenge[:6] != header(2)[:6] or challenge[48:64] != self.cnonce:
             return None
         flags, window = struct.unpack_from("<II", challenge, 8)
@@ -139,7 +128,6 @@ class Guest:
 
 
 class Host:
-    """The host side, for tests that put a real guest helper in front of a script."""
 
     def __init__(self, code, install_key=None, password=b""):
         self.code = code
@@ -148,8 +136,8 @@ class Host:
         self.password = password
         self.pwk = stretch(password, self.hfp)
         self.secret = os.urandom(32)
-        self.keys = {}          # guest fingerprint -> K
-        self.sessions = {}      # address -> (slot, sk)
+        self.keys = {}
+        self.sessions = {}
 
     def cookie(self, window, addr, slot, cnonce):
         port_ip = struct.pack(">H", addr[1]) + bytes(int(x) for x in addr[0].split("."))
@@ -162,7 +150,6 @@ class Host:
         return out + self.hfp + cnonce
 
     def proof(self, packet, addr, now_ms):
-        """Returns (welcome_packet or reject_packet, slot or None)."""
         code, slot = struct.unpack_from("<II", packet, 8)
         cnonce, window = packet[16:32], struct.unpack_from("<I", packet, 32)[0]
         cookie, fp, reg, tag = packet[36:52], packet[52:68], packet[68:100], packet[100:116]
@@ -187,10 +174,6 @@ class Host:
         wtag = hm(ak, b"MMWELCOME1", cnonce, cookie, struct.pack("<I", slot))[:16]
         return (header(4) + struct.pack("<II", self.code, slot) + wtag + struct.pack("<I", int(new))).ljust(48, b"\0"), slot
 
-
-# ---------------------------------------------------------------------------------------------------------------------
-# World transfer (TCP 7775), docs/PROTOCOL.md. WK = HMAC(SK, "MMWORLD1") is derived from the join session's key, so only a
-# party that completed the join handshake can run the challenge and response that releases the world.
 
 WORLD_REQUEST, WORLD_CHALLENGE, WORLD_PROOF, WORLD_HEADER = 64, 32, 48, 144
 
@@ -220,8 +203,6 @@ def world_proof(wk, slot, cnonce, hnonce):
 
 
 def world_header(status, data=b"", name=b"game-123-autosave.sav", digest=None, length=None, version=2, info_flags=0, host_world=0):
-    """info_flags (byte 6: bit 0 the host named the world it plays now, bit 1 that world is saved) and host_world (u32 at 44: its game id)
-    are the world info extension; hosts that predate it leave both zero."""
     h = bytearray(112)
     h[0:4] = b"MSWR"
     h[4] = version
@@ -249,17 +230,14 @@ def recv_exact(sock, n):
 
 
 class WorldHost:
-    """A host answering one connection: runs the challenge and response the way the launcher does."""
 
     def __init__(self, conn, wk, slots=range(1, 8)):
-        """`wk` is the key, or a function slot -> key (None: that slot has no session)."""
         self.conn, self.wk, self.slots = conn, wk, slots
         self.key_for = wk if callable(wk) else None
         self.request = self.proof = None
         self.slot = self.cnonce = self.hnonce = None
 
     def handshake(self):
-        """True if the client proved the key. Reads nothing beyond the proof; sends the challenge."""
         self.request = recv_exact(self.conn, 16)
         if len(self.request) != 16 or self.request[:4] != b"MSWQ" or self.request[4] != 2:
             return False
@@ -284,7 +262,6 @@ class WorldHost:
 
 
 def world_download(address, wk, slot, timeout=15):
-    """A reference client: returns (header112, body, host_tag_ok), or (None, ...) when the host refused or hung up."""
     import socket
     sock = socket.create_connection(address, timeout=timeout)
     try:

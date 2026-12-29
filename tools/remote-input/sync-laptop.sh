@@ -1,6 +1,4 @@
 #!/bin/sh
-# Testing only: copy this PC's modded assets.zip and the mistrimulti + dev kit mod folders to the second test computer,
-# stop the game there and start it again through the launcher task (lap.sh setup; C:\mmtest\launch.cmd).
 HOST=${LAPTOP:-192.168.68.118}
 KEY=${LAPTOP_KEY:-$HOME/.ssh/asmen_laptop}
 GAME=${GAME_DIR:-D:/SteamLibrary/steamapps/common/Fields of Mistria}

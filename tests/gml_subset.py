@@ -1,14 +1,3 @@
-"""A small interpreter for the GML subset used by MistriaMulti, for developer tests only.
-
-The game is the only real GML runtime, and it cannot run here. This interpreter parses every mod file
-(a syntax check) and executes the engine-independent ones, such as MistriMultiEvents.gml, so that the
-same simulation tests that check the Python reference model also check the GML source itself.
-
-It is deliberately stricter than GameMaker where GameMaker would fail at runtime or behave in a way that
-is easy to get wrong: reading an unset struct field, adding a string to a number, comparing a string with a
-number, out-of-range array reads, using a non-Boolean/non-number as a condition, and assigning to an
-undeclared variable (which GML would silently store on `self`) are all errors.
-"""
 import json
 import math
 import re
@@ -31,7 +20,7 @@ TOKEN = re.compile(r"""
 
 
 class GmlError(Exception):
-    """A GML runtime error (what the engine would report as a crash)."""
+    pass
 
 
 class GmlSyntaxError(Exception):
@@ -39,7 +28,6 @@ class GmlSyntaxError(Exception):
 
 
 class GStruct(dict):
-    """A GML struct. Plain dict storage; `.field` reads are strict, `[$ "k"]` reads are lenient."""
     __hash__ = object.__hash__
 
     def __eq__(self, other):
@@ -47,6 +35,10 @@ class GStruct(dict):
 
     def __ne__(self, other):
         return self is not other
+
+
+class GInstance(GStruct):
+    __hash__ = object.__hash__
 
 
 class GArray(list):
@@ -118,7 +110,7 @@ def unescape(text):
     return "".join(out)
 
 
-# ---- parser --------------------------------------------------------------------------------------------
+# Parser
 
 BINARY = {
     "??": 1, "||": 2, "or": 2, "&&": 3, "and": 3, "|": 4, "^": 5, "&": 6, "==": 7, "!=": 7,
@@ -350,7 +342,7 @@ class Parser:
             if self.at(","):
                 self.next()
         self.expect(")")
-        if self.at(":"):  # constructor inheritance
+        if self.at(":"):
             self.next()
             self.name()
             self.call_args()
@@ -504,7 +496,7 @@ def parse(source, filename="<gml>", macros=None):
     return Parser(tokenize(source, macros), filename).program()
 
 
-# ---- evaluation ----------------------------------------------------------------------------------------
+# Evaluation
 
 class Return(Exception):
     def __init__(self, value):
@@ -527,7 +519,7 @@ class Thrown(Exception):
 class Function:
     def __init__(self, name, params, body, interp):
         self.name, self.params, self.body, self.interp = name, params, body, interp
-        self.bound = None       # the struct `self` means inside it, set by method(struct, fn)
+        self.bound = None
 
     def __call__(self, *args):
         return self.interp.invoke(self, list(args))
@@ -536,17 +528,25 @@ class Function:
         return f"<gml function {self.name}>"
 
 
+class Int64(int):
+    pass
+
+
 def gml_type(value):
     if value is None:
         return "undefined"
     if isinstance(value, bool):
         return "bool"
+    if isinstance(value, Int64):
+        return "int64"
     if isinstance(value, (int, float)):
         return "number"
     if isinstance(value, str):
         return "string"
     if isinstance(value, GArray) or isinstance(value, list):
         return "array"
+    if isinstance(value, GInstance):
+        return "ptr"
     if isinstance(value, GStruct) or isinstance(value, dict):
         return "struct"
     if callable(value):
@@ -564,6 +564,8 @@ def number(value, what):
 
 def to_int(value, what):
     v = number(value, what)
+    if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+        raise GmlError(f"{what}: {gml_string(v)} is not a whole number (an index or count out of range in GameMaker)")
     return int(round(v)) if isinstance(v, float) else v
 
 
@@ -655,7 +657,6 @@ class Interpreter:
             raise GmlError(f"no GML function {name}")
         return self.invoke(fn, list(args))
 
-    # -- calls ------------------------------------------------------------------------------------------
     def invoke(self, fn, args):
         if len(args) > len(fn.params):
             raise GmlError(f"{fn.name}: {len(args)} arguments for {len(fn.params)} parameters")
@@ -680,7 +681,6 @@ class Interpreter:
             return fn(*args)
         raise GmlError(f"line {line}: {gml_type(fn)} is not callable")
 
-    # -- statements -------------------------------------------------------------------------------------
     def exec(self, node, scope):
         self.steps += 1
         kind = node[0]
@@ -808,7 +808,6 @@ class Interpreter:
         if kind == "name":
             name = target[1]
             if name not in scope:
-                # An engine global (a macro such as MAXIMUM_REACHED_DUNGEON_LEVEL) a test provides as a plain value.
                 if name in self.builtins and not callable(self.builtins[name]):
                     self.builtins[name] = value
                     return
@@ -839,7 +838,6 @@ class Interpreter:
         else:
             raise GmlError(f"line {line}: cannot assign to {kind}")
 
-    # -- expressions ------------------------------------------------------------------------------------
     def eval(self, node, scope):
         kind = node[0]
         if kind == "const":
@@ -946,10 +944,9 @@ class Interpreter:
                 return a + b
             return number(a, where) + number(b, where)
         if op in ("<", "<=", ">", ">="):
-            if isinstance(a, str) and isinstance(b, str):
-                x, y = a, b
-            else:
-                x, y = number(a, where), number(b, where)
+            if isinstance(a, str) or isinstance(b, str):
+                raise GmlError(f"{where}: bad binary op: ordering {gml_type(a)} and {gml_type(b)}")
+            x, y = number(a, where), number(b, where)
             return {"<": x < y, "<=": x <= y, ">": x > y, ">=": x >= y}[op]
         if op == "-":
             return number(a, where) - number(b, where)
@@ -985,7 +982,6 @@ class Interpreter:
             return x >> y
         raise GmlError(f"{where}: unsupported operator")
 
-    # -- the engine functions the tested files use --------------------------------------------------------
     def standard_builtins(self):
         def array_length(a):
             if not isinstance(a, list):
@@ -996,6 +992,11 @@ class Interpreter:
             if not isinstance(a, list):
                 raise GmlError("array_push: not an array")
             a.extend(values)
+
+        def array_contains(a, value):
+            if not isinstance(a, list):
+                raise GmlError("array_contains: not an array")
+            return any(type(v) is type(value) and v == value for v in a)
 
         def array_delete(a, index, count):
             if not isinstance(a, list):
@@ -1063,7 +1064,7 @@ class Interpreter:
             return GArray(s.keys())
 
         def is_real(v):
-            return isinstance(v, (int, float)) and not isinstance(v, bool)
+            return isinstance(v, (int, float)) and not isinstance(v, (bool, Int64))
 
         def buffer_create(size, kind, alignment):
             return Buffer(to_int(size, "buffer_create"))
@@ -1103,7 +1104,7 @@ class Interpreter:
             return None
 
         return {
-            "array_length": array_length, "array_push": array_push, "array_delete": array_delete, "array_insert": array_insert,
+            "array_length": array_length, "array_push": array_push, "array_contains": array_contains, "array_delete": array_delete, "array_insert": array_insert,
             "array_pop": array_pop, "array_create": array_create, "method": method,
             "string": gml_string, "string_copy": string_copy, "string_length": string_length,
             "string_byte_length": string_byte_length, "string_char_at": string_char_at,
@@ -1112,10 +1113,12 @@ class Interpreter:
             "string_digits": lambda s: "".join(c for c in s if c.isdigit()),
             "string_replace_all": lambda s, a, b: s.replace(a, b),
             "json_stringify": to_json, "json_parse": json_parse,
-            "is_struct": lambda v: isinstance(v, dict), "is_array": lambda v: isinstance(v, list),
+            "is_struct": lambda v: isinstance(v, dict) and not isinstance(v, GInstance), "is_array": lambda v: isinstance(v, list),
             "is_string": lambda v: isinstance(v, str), "is_real": is_real, "typeof": gml_type,
+            "is_int64": lambda v: isinstance(v, Int64), "int64": lambda v: Int64(math.floor(number(v, "int64"))),
+            "real": lambda v: int(v) if isinstance(v, Int64) else number(v, "real"),
             "struct_exists": struct_exists, "struct_remove": struct_remove, "struct_get_names": struct_get_names,
-            "floor": lambda v: math.floor(number(v, "floor")), "min": lambda *v: min(number(x, "min") for x in v),
+            "floor": lambda v: (lambda x: x if isinstance(x, float) and not math.isfinite(x) else math.floor(x))(number(v, "floor")), "min": lambda *v: min(number(x, "min") for x in v),
             "max": lambda *v: max(number(x, "max") for x in v),
             "buffer_create": buffer_create, "buffer_write": buffer_write, "buffer_seek": buffer_seek,
             "buffer_read": buffer_read, "buffer_delete": no_op,

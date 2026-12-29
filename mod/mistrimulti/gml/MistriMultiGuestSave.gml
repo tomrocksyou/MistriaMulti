@@ -1,17 +1,10 @@
-// Guest saving, leaving and returning. Design, assumptions and checklist: docs/SYNC-GUESTSAVE.md.
-//
-// A guest's game holds the host's world only transiently; the guest's character lives in the host's per-player records
-// (docs/PLAYER-DATA.md, docs/SYNC-PROGRESS.md). So:
-//   - a guest's game never saves: every save is vetoed, and the attempt flushes the character to the host instead;
-//   - nothing is saved when leaving either (the game's own quit does not save): the settings menu opening is the last
-//     moment the mod sees, so it flushes the character then, and a goodbye frame tells everyone else the session ended;
-//   - a guest whose host is gone (closed, restarted, crashed, network down) gets a message and is returned to the title.
-// Nothing here writes into any save folder. The only files are the goodbye frame in the bridge and the character export.
+// Guest saving and rejoining
 
 #macro MISTRIMULTI_GUESTSAVE_GRACE_LOST 20000000
 #macro MISTRIMULTI_GUESTSAVE_GRACE_CLOSED 3000000
 #macro MISTRIMULTI_GUESTSAVE_GRACE_RESTART 2000000
 #macro MISTRIMULTI_GUESTSAVE_WARN 4000000
+#macro MISTRIMULTI_GUESTSAVE_STALL 3000000
 #macro MISTRIMULTI_GUESTSAVE_NOTICE_GAP 5000000
 #macro MISTRIMULTI_GUESTSAVE_RETRY_GAP 3000000
 #macro MISTRIMULTI_GUESTSAVE_RETRIES 10
@@ -21,13 +14,13 @@
 #macro MISTRIMULTI_GUESTSAVE_TEXT "Guests do not save: the host keeps your progress."
 #macro MISTRIMULTI_GUESTSAVE_BUSY "This player identity is already connected."
 
-// State of the current world session (kept on the runtime, dropped at the title screen).
 function __mistrimulti_guestsave() {
     var r = __mistrimulti_runtime();
     if (!is_struct(r[$ "guestsave"])) {
         r.guestsave = {
             in_session: false, leaving: false, reason: "", blocked: 0, notified_at: -1,
             host_epoch: "", host_world: "", state: "ok", state_at: 0, warned: false,
+            checked_at: -1, popup: undefined, exiting: false,
             notice_due: -1, rewrites: 0,
             flush_pending: false, retries: 0, retry_at: 0, exported: "", exported_at: -1, export_now: false, export_error: "",
         };
@@ -35,9 +28,8 @@ function __mistrimulti_guestsave() {
     return r.guestsave;
 }
 
-// ---- saving -------------------------------------------------------------------------------------------------------------------
+// Saving
 
-// A joined game, also when the runtime itself failed to start: the game is still in the host's world copy.
 function mistrimulti_guestsave_is_guest() {
     var r = __mistrimulti_runtime();
     if (r.enabled && r.mode == "join") return true;
@@ -45,7 +37,6 @@ function mistrimulti_guestsave_is_guest() {
     catch (e) { return false; }
 }
 
-// True when the path is inside the SOLO save folder (CONFIG_DIRECTORY was pointed at multiplayer/ when the space was entered).
 function mistrimulti_guestsave_solo_path(path) {
     var s = __mistrimulti_savespace();
     if (!is_string(path) || !is_string(s.solo_dir)) return false;
@@ -54,7 +45,6 @@ function mistrimulti_guestsave_solo_path(path) {
     return string_copy(text, 1, string_length(solo)) == solo;
 }
 
-// game.save_guard: true = veto this save. A guest never saves; nobody in multiplayer ever writes into the solo save folder.
 function mistrimulti_guestsave_blocks(ctx) {
     var r = __mistrimulti_runtime();
     var path = is_struct(ctx) ? ctx[$ "save_path"] : undefined;
@@ -71,10 +61,6 @@ function mistrimulti_guestsave_blocks(ctx) {
     return false;
 }
 
-// The guest tried to save. The game goes on to show its own "Save complete" notice for the vetoed save (create_save_notification
-// runs right after save_game, whatever the guard said): the local.get filter below rewrites that notice into the one line
-// MISTRIMULTI_GUESTSAVE_TEXT, so the guest sees a single, true message. If the game's notice does not appear within a second
-// (the filter never ran), the tick shows the same line itself instead. Here: send the character to the host now, and arm that wait.
 function mistrimulti_guestsave_blocked() {
     var g = __mistrimulti_guestsave();
     g.blocked++;
@@ -90,9 +76,6 @@ function mistrimulti_guestsave_blocked() {
     }
 }
 
-// local.get filter: on a guest the game's "Save complete" text becomes the guest line (the game plays its save sound and icon
-// anyway: nothing in the hooks reaches those, see docs/SYNC-GUESTSAVE.md). The value is returned for every lookup of that key
-// while this game is a guest, so a notice the game builds twice stays consistent.
 function mistrimulti_guestsave_local_get(value, ctx) {
     if (!is_string(ctx) || ctx != "misc_local/save_complete") return undefined;
     try {
@@ -107,7 +90,6 @@ function mistrimulti_guestsave_local_get(value, ctx) {
     }
 }
 
-// Tick: the game's own notice did not show after a vetoed save, so say the line ourselves.
 function mistrimulti_guestsave_notice_tick(g) {
     if (g.notice_due < 0 || get_timer() < g.notice_due) return;
     g.notice_due = -1;
@@ -115,8 +97,6 @@ function mistrimulti_guestsave_notice_tick(g) {
     create_notification(ANCHOR.wrap_for_local(MISTRIMULTI_GUESTSAVE_TEXT));
 }
 
-// Sends the character to the host now instead of at the next checkpoint. An upload sends one record at a time, so while the
-// previous one is not acknowledged yet the flush is repeated by the tick as soon as it is (flush_pending).
 function mistrimulti_guestsave_flush() {
     var r = __mistrimulti_runtime();
     var g = __mistrimulti_guestsave();
@@ -126,14 +106,13 @@ function mistrimulti_guestsave_flush() {
     if (MIST.is_running()) { g.flush_pending = true; return true; }
     mistrimulti_player_checkpoint();
     mistrimulti_progress_checkpoint();
-    g.flush_pending = r.player_revision != r.player_saved_revision || r.progress_revision != r.progress_saved_revision;
+    g.flush_pending = mistrimulti_player_items_unsettled()
+        || r.player_revision != r.player_saved_revision || r.progress_revision != r.progress_saved_revision;
     return true;
 }
 
-// ---- leaving ------------------------------------------------------------------------------------------------------------------
+// Leaving
 
-// ui.menu_opened. The game's quit options (settings: "Return to main menu", "Exit to desktop") do not save and give the mod
-// no hook, so opening the settings menu is the last moment to push the character to the host.
 function mistrimulti_guestsave_menu_opened(ctx) {
     var r = __mistrimulti_runtime();
     if (!r.enabled || r.mode != "join" || ARI == undefined || !is_struct(ctx) || ctx[$ "kind"] != Menu.Settings) return;
@@ -145,8 +124,6 @@ function mistrimulti_guestsave_menu_opened(ctx) {
     }
 }
 
-// game.title_entered: a session ended. Tell the other games with a final frame (the helper otherwise keeps sending our last
-// one, so the host would keep a frozen ghost and the guests would never learn that the host left), then drop session state.
 function mistrimulti_guestsave_title_entered(ctx) {
     var r = __mistrimulti_runtime();
     var was = __mistrimulti_guestsave().in_session;
@@ -162,7 +139,6 @@ function mistrimulti_guestsave_title_entered(ctx) {
     }
 }
 
-// Called every frame from the main tick while the runtime is enabled.
 function mistrimulti_guestsave_tick() {
     var r = __mistrimulti_runtime();
     var g = __mistrimulti_guestsave();
@@ -181,13 +157,12 @@ function mistrimulti_guestsave_tick() {
             mistrimulti_guestsave_retry(g);
             mistrimulti_guestsave_export_tick(g);
         }
+        else mistrimulti_guestsave_host_back(g);
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_guestsave_tick", "mistrimulti", "Guest session check failed: " + string(e));
     }
 }
 
-// Host: a guest that quit to its title screen left a final frame (world ""). Its helper may keep the slot alive for 10 s or
-// more, so forget its record session at once: the same player can come back through another slot without being refused.
 function mistrimulti_guestsave_forget_departed() {
     var r = __mistrimulti_runtime();
     for (var i = 1; i < 8; i++) {
@@ -196,24 +171,12 @@ function mistrimulti_guestsave_forget_departed() {
     }
 }
 
-// Guest: what is the host doing? ok | lost (no frames: closed, crashed or network down) | closed (its final frame) | restarted
-// (a new world session or another world). Each non-ok state is given a short grace period; then the guest is sent to the title.
 function mistrimulti_guestsave_watch_host(g) {
-    var r = __mistrimulti_runtime();
-    var host = r.peers[0];
-    var state = "lost";
-    if ((r.mask & 1) != 0 && is_struct(host) && is_string(host[$ "epoch"]) && is_string(host[$ "world"])) {
-        if (host.world == "") state = "closed";
-        else if (g.host_epoch == "") {
-            g.host_epoch = host.epoch;
-            g.host_world = host.world;
-            state = "ok";
-        } else state = (host.epoch == g.host_epoch && host.world == g.host_world) ? "ok" : "restarted";
-        // The host plays another world than the one this game downloaded (MistriMultiMenu.gml sets r.world_mismatch): never stay in it.
-        if (state != "closed" && r[$ "world_mismatch"] == true) state = "wrongworld";
-    }
-    if (g.host_epoch == "") return;   // the host has never been seen in this session: the guest is simply waiting for it
+    var state = mistrimulti_guestsave_host_state(g);
+    if (g.host_epoch == "") return;
     var now = get_timer();
+    if (g.checked_at >= 0 && now - g.checked_at > MISTRIMULTI_GUESTSAVE_STALL) g.state_at += now - g.checked_at;
+    g.checked_at = now;
     if (state != g.state) {
         g.state = state;
         g.state_at = now;
@@ -229,12 +192,42 @@ function mistrimulti_guestsave_watch_host(g) {
     }
 }
 
-// Guest: a player returning through another slot while the host still counts the old one is refused ("already connected") until
-// the old slot expires (10 s). The handshake asks only once per session, so ask again every few seconds for a while.
+function mistrimulti_guestsave_host_back(g) {
+    if (g.reason != "lost" || g.exiting || g.popup == undefined) return;
+    if (mistrimulti_guestsave_host_state(g) != "ok") return;
+    var popup = g.popup;
+    g.popup = undefined;
+    if (!popup.close_requested) popup.close();
+    g.leaving = false;
+    g.reason = "";
+    g.state = "ok";
+    g.warned = false;
+    g.checked_at = -1;
+    mmapi_log_info("mistrimulti", "The host is back; playing on.");
+    create_notification(ANCHOR.wrap_for_local("The host is back."));
+}
+
+function mistrimulti_guestsave_host_state(g) {
+    var r = __mistrimulti_runtime();
+    var host = r.peers[0];
+    var state = "lost";
+    if ((r.mask & 1) != 0 && is_struct(host) && is_string(host[$ "epoch"]) && is_string(host[$ "world"])) {
+        if (host.world == "") state = "closed";
+        else if (g.host_epoch == "") {
+            g.host_epoch = host.epoch;
+            g.host_world = host.world;
+            state = "ok";
+        } else state = (host.epoch == g.host_epoch && host.world == g.host_world) ? "ok" : "restarted";
+        if (state != "closed" && r[$ "world_mismatch"] == true) state = "wrongworld";
+    }
+    return state;
+}
+
 function mistrimulti_guestsave_retry(g) {
     var r = __mistrimulti_runtime();
     if (r.player_ready) { g.retries = 0; return; }
-    if (r.player_error != MISTRIMULTI_GUESTSAVE_BUSY || g.retries >= MISTRIMULTI_GUESTSAVE_RETRIES) return;
+    if (r.player_error != MISTRIMULTI_GUESTSAVE_BUSY) return;
+    if (g.retries >= MISTRIMULTI_GUESTSAVE_RETRIES) { mistrimulti_player_tell(MISTRIMULTI_GUESTSAVE_BUSY); return; }
     var now = get_timer();
     if (now - g.retry_at < MISTRIMULTI_GUESTSAVE_RETRY_GAP) return;
     g.retry_at = now;
@@ -242,8 +235,6 @@ function mistrimulti_guestsave_retry(g) {
     r.player_request = "";
 }
 
-// The host is gone: say so, then go back to the title like the settings menu's "Return to main menu" does. Nothing is saved:
-// the character is on the host, up to the last checkpoint.
 function mistrimulti_guestsave_leave(reason) {
     var g = __mistrimulti_guestsave();
     if (g.leaving) return;
@@ -256,6 +247,7 @@ function mistrimulti_guestsave_leave(reason) {
             reason == "lost" ? "mistrimulti/guest_lost_body" : (reason == "wrongworld" ? "mistrimulti/guest_wrong_body" : "mistrimulti/guest_closed_body"));
         popup.create_button("misc_local/return_to_main_menu", mistrimulti_guestsave_exit);
         popup.spawn();
+        g.popup = popup;
     } catch (e) {
         mmapi_log_error("mistrimulti", "Could not show the disconnect message: " + string(e));
         mistrimulti_guestsave_exit();
@@ -263,6 +255,7 @@ function mistrimulti_guestsave_leave(reason) {
 }
 
 function mistrimulti_guestsave_exit() {
+    __mistrimulti_guestsave().exiting = true;
     try { SCREEN_FADER.fade_out(FADE_SPEED_TRANSITION, mistrimulti_guestsave_exit_now); }
     catch (e) { mistrimulti_guestsave_exit_now(); }
 }
@@ -272,10 +265,7 @@ function mistrimulti_guestsave_exit_now() {
     catch (e) { mmapi_log_error("mistrimulti", "Returning to the title screen failed: " + string(e)); }
 }
 
-// ---- character export ---------------------------------------------------------------------------------------------------------
-// A guest keeps no copy of the world, but a copy of its CHARACTER: exactly what the host acknowledged, as the two record
-// envelopes the host stores (players/<id>.json and players/<id>.progress.json). It is a backup, and the input of
-// mistrimulti_guestsave_import, which puts the character into a world this player hosts.
+// Character export
 
 function mistrimulti_guestsave_export_dir() {
     return mistrimulti_data_dir() + "/exports";
@@ -285,7 +275,6 @@ function mistrimulti_guestsave_export_name(world_key, uid) {
     return string_replace_all(world_key, ":", "_") + "__" + string_replace_all(uid, ":", "_") + ".json";
 }
 
-// The acknowledged state as an export file, or undefined while an upload is in flight or a section has not been uploaded yet.
 function mistrimulti_guestsave_export_build() {
     var r = __mistrimulti_runtime();
     if (!r.player_ready || !r.progress_loaded || r.player_signature == "" || r.world_key == "") return undefined;
@@ -304,8 +293,6 @@ function mistrimulti_guestsave_export_build() {
             data: { v: MISTRIMULTI_PROGRESS_VERSION, uid: r.uid, world: r.world_key, sections: sections } } };
 }
 
-// Writes the export when the host holds a newer state than the last export: at most once a minute, or at once after the
-// settings menu opened (the guest may be leaving).
 function mistrimulti_guestsave_export_tick(g) {
     var r = __mistrimulti_runtime();
     var stamp = string(r.player_revision) + ":" + string(r.progress_revision);
@@ -330,8 +317,6 @@ function mistrimulti_guestsave_export_tick(g) {
     g.exported = stamp;
 }
 
-// Host, debug console only (mistrimulti.import_character "<file name in the exports folder>"): puts an exported character of
-// THIS identity into the world this game hosts. It replaces the host's own character and progress, like a record restore.
 function mistrimulti_guestsave_import(name) {
     var r = __mistrimulti_runtime();
     if (!r.enabled || r.mode != "host" || !r.player_ready || ARI == undefined) return "Only the host of a loaded world can import a character.";
@@ -347,7 +332,6 @@ function mistrimulti_guestsave_import(name) {
     if (!is_struct(core) || !is_struct(progress)) return "That export is damaged.";
     core.world = r.world_key;
     progress.world = r.world_key;
-    // Validate everything before touching the live character.
     if (!mistrimulti_player_valid(core, r.uid, r.world_key) || !mistrimulti_progress_valid(progress, r.uid, r.world_key)) {
         return "That export does not fit this version of the game.";
     }
@@ -357,7 +341,7 @@ function mistrimulti_guestsave_import(name) {
     return "Character imported. Save the game to keep it.";
 }
 
-// ---- registration, text and diagnostics ---------------------------------------------------------------------------------------
+// Registration, text and diagnostics
 
 function mistrimulti_guestsave_register_hooks() {
     mmapi_on("ui.menu_opened", mistrimulti_guestsave_menu_opened);

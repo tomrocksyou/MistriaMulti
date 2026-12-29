@@ -26,6 +26,7 @@ WSTR s_configure, "--configure"
 WSTR s_direct, "--mistrimulti-direct"
 WSTR s_gameexe, "FieldsOfMistria.exe"
 WSTR e_local, "LOCALAPPDATA"
+WSTR e_loopback, "MISTRIMULTI_TEST_LOOPBACK"
 WSTR f_mod, "%s\FieldsOfMistria\mod_data\mistrimulti"
 WSTR f_saves, "%s\FieldsOfMistria\saves"
 WSTR f_cat, "%s%s"
@@ -128,6 +129,7 @@ disc_from resb 32
 disc_fromlen resd 1
 disc_buf resb 128
 disc_resp resb 64
+disc_envbuf resw 8
 wsadata resb 408
 old_mode resd 1
 old_player resd 1
@@ -1179,8 +1181,20 @@ FN stop_helper
 .d:
 END_FN
 
+FN disc_loopback
+    lea rcx, [e_loopback]
+    lea rdx, [disc_envbuf]
+    mov r8d, 8
+    call GetEnvironmentVariableW
+    test eax, eax
+    jz .d
+    mov dword [disc_from+4], 0x0100007F
+.d:
+END_FN
+
 FN disc_start
     mov qword [disc_sock], 0
+    mov qword [tcp_sock], 0
     cmp dword [cfg_mode], 1
     jne .d
     mov ecx, 0x0202
@@ -1193,7 +1207,7 @@ FN disc_start
     mov r8d, 17
     call socket
     cmp rax, -1
-    je .d
+    je .tcp
     mov rbx, rax
     lea rdi, [disc_from]
     xor eax, eax
@@ -1201,14 +1215,19 @@ FN disc_start
     rep stosb
     mov word [disc_from], 2
     mov word [disc_from+2], 0x601E
+    call disc_loopback
     mov rcx, rbx
     lea rdx, [disc_from]
     mov r8d, 16
     call bind
     test eax, eax
-    jnz .fail
+    jnz .udpfail
     mov [disc_sock], rbx
-    mov qword [tcp_sock], 0
+    jmp .tcp
+.udpfail:
+    mov rcx, rbx
+    call closesocket
+.tcp:
     mov ecx, 2
     mov edx, 1
     mov r8d, 6
@@ -1222,6 +1241,7 @@ FN disc_start
     rep stosb
     mov word [disc_from], 2
     mov word [disc_from+2], WF_PORT_NET
+    call disc_loopback
     mov rcx, r12
     lea rdx, [disc_from]
     mov r8d, 16
@@ -1229,7 +1249,7 @@ FN disc_start
     test eax, eax
     jnz .tcpfail
     mov rcx, r12
-    mov edx, 1
+    mov edx, 8
     call listen
     test eax, eax
     jnz .tcpfail
@@ -1260,10 +1280,6 @@ FN disc_start
     lea rcx, [disc_resp+8]
     lea rdx, [q_len]
     call GetComputerNameA
-    jmp .d
-.fail:
-    mov rcx, rbx
-    call closesocket
 .d:
 END_FN
 
@@ -1458,6 +1474,10 @@ FN disc_serve
     jmp .check
 .have:
     mov rax, [disc_sock]
+    test rax, rax
+    jnz .u
+    mov rax, -1
+.u:
     mov [disc_pfds], rax
     mov word [disc_pfds+8], 0x0100
     mov word [disc_pfds+10], 0

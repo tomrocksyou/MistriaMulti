@@ -1,24 +1,15 @@
-// Host authority, identity binding and abuse limits. Design, threat model and checklist: docs/SECURITY.md.
-//
-// The native helper authenticates every guest (password, per-install key) and publishes the verified install
-// fingerprint of each slot as <bridge>/auth_<slot>.json. Nothing a guest sends in a snapshot or an event is trusted
-// to say who it is: a record (inventory, progress) is keyed by an identity (the uid, a Steam ID or a local id, only a
-// claim) that is bound to ONE install fingerprint the first time it is used. A different install claiming it is
-// refused until the host approves the re-bind (F7), or refuses it for good (Shift+F7, which also bans that install).
-//
-// Everything here is optional for the event layer and the record handshake: the runtime slots r.trust_gate and
-// r.trust_admit are only set when mistrimulti_trust_initialize runs, and the callers check for them.
+// Host checks
+
 #macro MISTRIMULTI_TRUST_PENDING_MAX 8
 #macro MISTRIMULTI_TRUST_BOUND_MAX 256
 #macro MISTRIMULTI_TRUST_PER_INSTALL 4
 #macro MISTRIMULTI_TRUST_DENIED_MAX 64
-// Per guest: sustained events/s, requests/s and blob bytes/s (each with a burst of twice that); new event streams.
 #macro MISTRIMULTI_TRUST_EVENT_RATE 300
 #macro MISTRIMULTI_TRUST_REQUEST_RATE 40
 #macro MISTRIMULTI_TRUST_BLOB_RATE 524288
 #macro MISTRIMULTI_TRUST_STREAM_BURST 6
 
-// ---- validation ---------------------------------------------------------------------------------------
+// Validation
 
 function mistrimulti_trust_valid_fp(fp) {
     if (!is_string(fp) || string_length(fp) != 32) return false;
@@ -39,7 +30,7 @@ function __mistrimulti_trust_notify(text) {
     try { create_notification(ANCHOR.wrap_for_local(text)); } catch (e) { }
 }
 
-// ---- lifecycle ----------------------------------------------------------------------------------------
+// Lifecycle
 
 function mistrimulti_trust_initialize() {
     var r = __mistrimulti_runtime();
@@ -57,8 +48,6 @@ function mistrimulti_trust_initialize() {
     mistrimulti_trust_load();
 }
 
-// trust.json: { v: 1, bound: { uid: { fp, name } }, denied: [ { fp, name } ] }. A damaged file is kept aside and
-// treated as empty: identities that already have a record then need the host's approval (safe, never open).
 function mistrimulti_trust_load() {
     var r = __mistrimulti_runtime();
     var path = __mistrimulti_trust_path();
@@ -99,9 +88,8 @@ function mistrimulti_trust_save() {
     }
 }
 
-// ---- verified install fingerprints (written by the helper) ------------------------------------------
+// Verified install fingerprints
 
-// The helper's verdict for a slot: { fp, gen, state, reject } or undefined. state 1 means authenticated.
 function mistrimulti_trust_slot(slot) {
     var r = __mistrimulti_runtime();
     var path = r.bridge + "/auth_" + string(slot) + ".json";
@@ -112,7 +100,7 @@ function mistrimulti_trust_slot(slot) {
     return auth;
 }
 
-// ---- identity binding (host) ----------------------------------------------------------------------------
+// Identity binding
 
 function __mistrimulti_trust_refuse(message) {
     return { ok: false, message: message };
@@ -126,8 +114,6 @@ function __mistrimulti_trust_installs_of(fp) {
     return count;
 }
 
-// Called by the host before it hands out or accepts a player record. `request` is the guest's profile_request.
-// Returns { ok: true } or { ok: false, message } (the message goes back to the guest).
 function mistrimulti_trust_admit(player, uid, name, request) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host") return { ok: true };
@@ -139,8 +125,6 @@ function mistrimulti_trust_admit(player, uid, name, request) {
         if (bound.fp == fp) return { ok: true };
         return __mistrimulti_trust_pending(player, uid, name, request, fp, "bound");
     }
-    // A record that exists without a binding (made before bindings existed, or a lost trust.json) is claimed only
-    // with the host's approval; a brand new identity is bound on first use.
     var path = mistrimulti_player_path(uid);
     if (file_exists(path) || file_exists(path + ".bak")) return __mistrimulti_trust_pending(player, uid, name, request, fp, "unbound");
     if (array_length(struct_get_names(r.trust.bound)) >= MISTRIMULTI_TRUST_BOUND_MAX
@@ -175,7 +159,6 @@ function __mistrimulti_trust_pending(player, uid, name, request, fp, why) {
     return __mistrimulti_trust_refuse("This player identity needs the host's approval (code " + code + ").");
 }
 
-// F7: approve the oldest open request and let that guest continue.
 function mistrimulti_trust_approve() {
     var r = __mistrimulti_runtime();
     if (!r.enabled) return false;
@@ -197,12 +180,10 @@ function mistrimulti_trust_approve() {
     r.trust.bound[$ item.uid] = { fp: item.fp, name: item.name };
     mistrimulti_trust_save();
     __mistrimulti_trust_notify("Approved " + (item.name != "" ? item.name : item.uid) + " (code " + string_copy(item.fp, 1, 8) + ").");
-    // Run the guest's request again: it now passes and the record is handed over as for any returning player.
     if (is_struct(item.request) && r.player_sessions[item.slot] == undefined) mistrimulti_player_request(item.slot, item.request);
     return true;
 }
 
-// Shift+F7: refuse the oldest open request and ban that install.
 function mistrimulti_trust_refuse() {
     var r = __mistrimulti_runtime();
     if (!r.enabled || r.mode != "host") return false;
@@ -215,7 +196,6 @@ function mistrimulti_trust_refuse() {
     return true;
 }
 
-// Remove a binding (a friend who lost their install and Steam account recovers on a new install).
 function mistrimulti_trust_unbind(uid) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host" || !is_struct(r.trust.bound[$ uid])) return false;
@@ -223,7 +203,6 @@ function mistrimulti_trust_unbind(uid) {
     return mistrimulti_trust_save();
 }
 
-// Is this slot still the install that was admitted for its record? Checked before an upload is stored.
 function mistrimulti_trust_still_bound(player, uid) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host") return true;
@@ -232,7 +211,7 @@ function mistrimulti_trust_still_bound(player, uid) {
     return auth != undefined && auth.state == 1 && is_struct(bound) && bound.fp == auth.fp;
 }
 
-// ---- deny list (the helper re-reads deny.txt every second and removes listed players) -------------------
+// Deny list
 
 function mistrimulti_trust_deny(fp, name) {
     var r = __mistrimulti_runtime();
@@ -241,7 +220,6 @@ function mistrimulti_trust_deny(fp, name) {
     if (array_length(r.trust.denied) >= MISTRIMULTI_TRUST_DENIED_MAX) return false;
     array_push(r.trust.denied, { fp: fp, name: is_string(name) ? string_copy(name, 1, 64) : "" });
     mistrimulti_trust_save();
-    // deny.txt keeps whatever the host wrote by hand; the fingerprint is appended on its own line.
     var path = mistrimulti_data_dir() + "/deny.txt";
     var text = "";
     if (file_exists(path)) {
@@ -260,7 +238,7 @@ function mistrimulti_trust_deny(fp, name) {
     return true;
 }
 
-// ---- abuse limits (host side of the event layer) -----------------------------------------------------
+// Abuse limits
 
 function __mistrimulti_trust_bucket(rate, cap) {
     return { tokens: cap, at: get_timer(), rate: rate, cap: cap };
@@ -284,9 +262,6 @@ function __mistrimulti_trust_limits(slot) {
     return s;
 }
 
-// The event layer asks before it hands a guest's event to a handler (item undefined: the guest announces a new event
-// stream). false makes the layer wait: the event stays unacknowledged, the guest keeps its queue and retries, so
-// nothing is lost and one flooding guest cannot starve the others.
 function mistrimulti_trust_gate(slot, item) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host" || slot == r.id || slot < 0 || slot > 7) return true;
@@ -317,11 +292,8 @@ function mistrimulti_trust_gate(slot, item) {
     return true;
 }
 
-// ---- the guest's view of the host --------------------------------------------------------------------
+// The guest's view of the host
 
-// A guest remembers which host identity belongs to a hosted world. A host that suddenly proves a different identity
-// (a reinstall, or someone else at the same address) is not trusted with the player record until the guest accepts
-// it (F7). Returns true when the record handshake may go ahead.
 function mistrimulti_trust_host_ok() {
     var r = __mistrimulti_runtime();
     if (r.mode != "join") return true;
@@ -358,7 +330,6 @@ function __mistrimulti_trust_write_known(path, known) {
     }
 }
 
-// Guest F7: accept the host's new identity for this world.
 function mistrimulti_trust_accept_host() {
     var r = __mistrimulti_runtime();
     var auth = mistrimulti_trust_slot(0);
@@ -375,14 +346,12 @@ function mistrimulti_trust_accept_host() {
     return true;
 }
 
-// ---- status text ---------------------------------------------------------------------------------------
+// Status text
 
 function mistrimulti_trust_status_text() {
     var r = __mistrimulti_runtime();
     if (!is_struct(r[$ "trust"])) return "";
     if (r.mode == "host") {
-        // Each connected guest with the first eight characters of its install fingerprint: the code to put in deny.txt
-        // (the whole fingerprint is in <bridge>/auth_<slot>.json) and the code shown to a guest who needs approval.
         var text = "";
         for (var i = 1; i < 8; i++) {
             var peer = r.peers[i];
@@ -403,7 +372,7 @@ function mistrimulti_trust_status_text() {
     if (why == 1) return "The host refused the join: wrong or missing password.";
     if (why == 2) return "The host has banned this install.";
     if (why == 3) return "That player slot is in use by someone else.";
-    if (why == 4) return "The host cannot take another identity.";
+    if (why == 4) return "The host's key store is full. The host can close the game and delete trust_keys.txt in mod_data/mistrimulti; friends keep their characters.";
     if (why == 6) return "The host needs a password. Set it in the launcher configuration.";
     return "The host refused the join.";
 }

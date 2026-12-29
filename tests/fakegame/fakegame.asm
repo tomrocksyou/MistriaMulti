@@ -1,4 +1,4 @@
-; Test stand-in for FieldsOfMistria.exe
+; fakegame
 
 bits 64
 default rel

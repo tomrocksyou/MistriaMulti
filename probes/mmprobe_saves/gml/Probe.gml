@@ -1,8 +1,3 @@
-// Probe E: can a mod redirect the game's save folder from the title screen?
-// game.title_entered fires from Setup's create, after the save list is built and before the
-// title menu's own start chain runs. At every title entry this probe reports the save list,
-// points CONFIG_DIRECTORY at an empty folder, rebuilds the save manager, reports, then restores.
-// Only logging is used here (file IO is not safe before the first frame).
 function __mmprobe_saves_runtime() {
     if (global[$ "__mmprobe_saves"] == undefined) global.__mmprobe_saves = { registered_hooks: undefined };
     return global.__mmprobe_saves;

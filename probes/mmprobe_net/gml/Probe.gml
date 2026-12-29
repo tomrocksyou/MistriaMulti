@@ -1,4 +1,3 @@
-// Probe A: do GameMaker sockets work from a mod? Results go to the MMAPI log.
 function mmprobe_net_say(text) { mmapi_log_info("mmprobe_net", text); mmapi_log_flush("mmprobe_net"); }
 
 function mmprobe_net_tick() {

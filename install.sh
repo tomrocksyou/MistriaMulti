@@ -1,25 +1,13 @@
 #!/bin/sh
-# MistriaMulti installer for Linux (Debian/Ubuntu, Steam Deck desktop mode).  Run it once:   ./install.sh
-# After that you only start the game from Steam: hosting and joining are chosen in the game's own Multiplayer menu.
+# MistriaMulti installer for Linux and Steam Deck
 #
-#   ./install.sh               install (safe to run again)
-#   ./install.sh --update      download the latest GitHub release and update the programs and the mod files (safe to run again).
-#                              Then it runs MOMI's command-line installer if you set that up and agree, else it tells you what to click.
-#                              The same thing:  mistrimulti-manager update
-#   ./install.sh --momi-cli PATH [--always]   remember MOMI's command-line program (ModsOfMistriaInstaller-cli-linux) for --update;
-#                              with --always it may also run without a question when an update starts without a terminal; "none" forgets both
-#   ./install.sh --update --result FILE   no questions, for programs (the game's Update button): progress and result as state=/version=/message=/error=
-#                              lines in FILE (docs/RELEASES.md). MOMI's installer runs only with --always set earlier and MISTRIMULTI_NO_MOMI unset.
+#   ./install.sh               install
+#   ./install.sh --update      update to the latest release
+#   ./install.sh --uninstall   uninstall
 #   ./install.sh --dry-run     show what would be done, change nothing
-#   ./install.sh --uninstall   put Steam's settings back and remove the program folder
-#   ./install.sh --yes         allow it to run the one `sudo apt-get install` it may need (nasm, binutils)
-#
-# Environment: MISTRIMULTI_DIR (program folder, default ~/.local/share/mistrimulti),
-#              MISTRIMULTI_APPID (Steam app id, default: found from the game's appmanifest, else 2142790),
-#              MISTRIMULTI_STEAM_RUNNING=1|0 (override the "is Steam running" check),
-#              MISTRIMULTI_RELEASE_BASE (tests only: a web server that mimics the release layout, see docs/RELEASES.md).
-# The game's launcher starts a quiet "mistrimulti-update.sh --daily <mod data folder>" in the background (at most one check a day):
-# it only writes update.json for the in-game badge. A line "check=off" in <mod data folder>/update.cfg turns it off.
+#   ./install.sh --yes         install missing build tools without asking
+#   ./install.sh --momi-cli PATH [--always]   let --update run MOMI for you
+#   ./install.sh --update --result FILE       update without questions
 set -eu
 
 exec 3<&0
@@ -44,7 +32,7 @@ while [ $# -gt 0 ]; do
         --result) [ $# -ge 2 ] || exit 2; RESULT=$2; UPDATE=1; shift ;;
         --always) ALWAYS=1 ;;
         --momi-cli) [ $# -ge 2 ] || { echo "--momi-cli needs a path (or the word none)" >&2; exit 2; }; MOMICLI=$2; shift ;;
-        -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
@@ -62,7 +50,7 @@ note() { printf '  - %s\n' "$*" >> "$SUMMARY"; }
 
 LAUNCH_LINE="\"$DIR/mistrimulti-launcher\" --steam %command%"
 
-# ---------------------------------------------------------------- Steam discovery
+# Steam discovery
 steam_running() {
     case ${MISTRIMULTI_STEAM_RUNNING:-} in 1) return 0 ;; 0) return 1 ;; esac
     for comm in /proc/[0-9]*/comm; do
@@ -73,7 +61,6 @@ steam_running() {
     return 1
 }
 
-# Steam roots (real paths, no duplicates) -> $TMP/roots ; library folders -> $TMP/libs
 find_steam() {
     : > "$TMP/roots"; : > "$TMP/libs"
     for cand in "$HOME/.steam/steam" "$HOME/.steam/debian-installation" "$HOME/.local/share/Steam" \
@@ -91,7 +78,6 @@ find_steam() {
     sort -u "$TMP/libs" > "$TMP/libs.u"
 }
 
-# Sets APPID and GAMEDIR (GAMEDIR empty when the game is not installed in any library).
 find_game() {
     APPID=${MISTRIMULTI_APPID:-$DEFAULT_APPID}
     GAMEDIR=''
@@ -120,11 +106,7 @@ find_game() {
     return 0
 }
 
-# ---------------------------------------------------------------- localconfig.vdf editing
-# vdf_awk get|set FILE : the parser. MM_APPID, MM_WANT (already escaped for vdf) and MM_STATE come from the environment
-# (not -v, which would process backslash escapes).
-# get prints one of: apps-missing | app-missing | no-option | option:<raw value>
-# set writes the edited file to stdout (state: option = replace/clear, no-option = add, app-missing = add the app block).
+# Localconfig.vdf editing
 vdf_awk() {
     MM_MODE=$1 awk '
     function tok(t,   n) { match(t, /^"([^"\\]|\\.)*"/); n = RLENGTH; return substr(t, 2, n - 2) }
@@ -170,7 +152,6 @@ vdf_balanced() {  # same number of { and } lines
     [ "$o" = "$c" ]
 }
 
-# apply_launch_option FILE
 apply_launch_option() {
     f=$1
     want=$(vdf_escape "$LAUNCH_LINE")
@@ -217,7 +198,7 @@ apply_launch_option() {
     EDITED=$((EDITED + 1))
 }
 
-# ---------------------------------------------------------------- uninstall
+# Uninstall
 do_uninstall() {
     find_steam
     find_game
@@ -235,7 +216,6 @@ do_uninstall() {
                 act "restore $f from $backup"
                 [ "$DRY" = 1 ] || { cat "$backup" > "$f"; rm -f "$backup" "$applied"; }
             else
-                # Steam changed the file since we edited it: only take our own launch option out.
                                 want=$(vdf_escape "$LAUNCH_LINE")
                 cur=$(MM_APPID=$APPID MM_WANT=$want vdf_awk get "$f" || true)
                 if [ "$cur" = "option:$want" ]; then
@@ -261,12 +241,7 @@ do_uninstall() {
     say 'Uninstalled.'
 }
 
-# ---------------------------------------------------------------- update from the latest GitHub release
-# Layout and rules (the same as the Windows manager's, docs/RELEASES.md):
-#   <releases>/latest/download/latest.txt     the list: version, SHA-256 of every file, a footer
-#   raw.githubusercontent.com/<repo>/v<version>/mod/mistrimulti/<file>     the mod files (read from the tagged commit)
-#   <releases>/download/v<version>/MistriaMulti-<version>-Linux.tar.gz      the Linux programs (hash in a "#linux-tar" line of the list)
-# Nothing is installed unless the whole list is valid and every downloaded file matched its hash.
+# Update from the latest GitHub release
 if [ -n "${MISTRIMULTI_RELEASE_BASE:-}" ]; then
     URL_LIST=$MISTRIMULTI_RELEASE_BASE/release/latest.txt
     PROTO=''
@@ -277,7 +252,6 @@ fi
 url_mod() { if [ -n "${MISTRIMULTI_RELEASE_BASE:-}" ]; then echo "$MISTRIMULTI_RELEASE_BASE/$2"; else echo "https://raw.githubusercontent.com/$REPO/v$1/$2"; fi; }
 url_tar() { if [ -n "${MISTRIMULTI_RELEASE_BASE:-}" ]; then echo "$MISTRIMULTI_RELEASE_BASE/dl/$2"; else echo "https://github.com/$REPO/releases/download/v$1/$2"; fi; }
 
-# fetch URL OUTFILE MAXBYTES [CONNECT_SECONDS TOTAL_SECONDS]: 0 ok, 1 failed, 2 neither curl nor wget
 fetch() {
     ct=${4:-10} tt=${5:-120}
     rm -f "$2"
@@ -296,10 +270,8 @@ fetch() {
 
 sha_of() { sha256sum "$1" | cut -d' ' -f1; }
 
-# ver_cmp A B -> -1 (A older), 0, 1 (A newer); numbers compared group by group, missing groups are 0
 ver_cmp() { awk -v a="$1" -v b="$2" 'BEGIN { na = split(a, x, "."); nb = split(b, y, "."); for (i = 1; i <= 4; i++) { p = (i <= na) ? x[i] + 0 : 0; q = (i <= nb) ? y[i] + 0 : 0; if (p < q) { print -1; exit } if (p > q) { print 1; exit } } print 0 }'; }
 
-# check_list FILE: validates the whole list. On success: LIST_VERSION, $TMP/modfiles ("<hash> <path under mod/mistrimulti/>"), $TMP/linuxtar ("<hash> <name>", may be empty)
 check_list() {
     f=$1
     [ "$(wc -c < "$f")" -le 30000 ] || return 1
@@ -352,7 +324,6 @@ installed_mod_version() {    # $1 manifest path -> prints the version (digits an
     printf '%s' "$v"
 }
 
-# --daily MODDATA: quiet, at most once a day, short timeouts. Writes MODDATA/update.json for the in-game badge. Never fails loudly.
 do_daily() {
     md=$1
     [ -d "$md" ] || exit 0
@@ -370,7 +341,6 @@ do_daily() {
 
 valid_cli_name() { case $(basename -- "$1") in *-cli*|*-CLI*|*-Cli*) return 0 ;; esac; return 1; }
 
-# --momi-cli PATH|none
 do_momi_cli() {
     if [ "$1" = none ]; then rm -f "$DIR/momi-cli.path" "$DIR/momi-cli.auto"; say "MOMI's command-line program is forgotten. --update will tell you to press Install in MOMI instead."; exit 0; fi
     p=$1
@@ -397,15 +367,12 @@ do_momi_cli() {
     exit 0
 }
 
-# Is MOMI's command-line program set up and still what it was? Sets cli.
 momi_cli_ok() {
     cli=''
     [ -f "$DIR/momi-cli.path" ] && read -r cli < "$DIR/momi-cli.path" || true
     [ -n "$cli" ] && [ -f "$cli" ] && [ ! -L "$cli" ] && [ -x "$cli" ] && valid_cli_name "$cli" && [ -n "$GAMEDIR" ]
 }
 
-# Runs it in the game folder: no arguments (per MOMI's source that installs every mod in the mods folder), EXIT_ON_COMPLETE=true so it
-# does not wait for a key, no input, at most 5 minutes. Output goes to $DIR/momi.log. Sets MOMI_RC (124 = timed out).
 momi_run() {
     MOMI_RC=0
     if command -v timeout >/dev/null 2>&1; then
@@ -415,7 +382,6 @@ momi_run() {
     fi
 }
 
-# The MOMI step: $1 = 1 when the mod files changed. Runs MOMI's command-line installer only if the player chose it and agrees.
 momi_step() {
     if [ "$1" != 1 ]; then say 'MOMI: nothing to do (the mod files did not change).'; return 0; fi
     ran=0
@@ -449,10 +415,8 @@ momi_step() {
     fi
 }
 
-# result file (--result): small key=value lines, replaced atomically
 RES_VER=''
 res() { [ -n "$RESULT" ] || return 0; printf 'state=%s\nversion=%s\nmessage=%s\nerror=%s\n' "$1" "$RES_VER" "$2" "${3:-0}" > "$RESULT.tmp" 2>/dev/null && mv -f "$RESULT.tmp" "$RESULT" 2>/dev/null || true; }
-# a failure: the last thing said is the message; the exit status is the code with --result, else 1
 ec() { res failed "$LASTMSG" "$1"; if [ -n "$RESULT" ]; then exit "$1"; else exit 1; fi; }
 
 do_update() {
@@ -479,21 +443,25 @@ do_update() {
     say "Latest release: $latest"
     res downloading 'Downloading the update.'
 
-    # ---- mod files: download what differs, verify, assemble a complete new folder
-    MODCHANGED=0 MODNOTE=''
+    # Mod files
+    MODCHANGED=0 MODNOTE='' MODFAIL='' NEWER=''
     newmod=$TMP/newmod
     dest=''
     if [ -z "$GAMEDIR" ]; then
         MODNOTE='Game folder not found: the mod files were not updated (use MOMI with the downloaded mod folder).'
+        MODFAIL='The game folder was not found, so nothing was updated.'
     else
         dest=$GAMEDIR/mods/mistrimulti
         have=$(installed_mod_version "$dest/manifest.toml")
         if [ -f "$dest/manifest.toml" ] && ! grep -Eq 'name = "Mistria?Multi"' "$dest/manifest.toml"; then
             MODNOTE="Another mod is in $dest: the mod files were not touched."; dest=''
+            MODFAIL="Another mod is in the game's mods/mistrimulti folder, so nothing was updated."
         elif [ -n "$have" ] && [ "$(ver_cmp "$have" "$latest")" = 1 ]; then
             MODNOTE="The mod installed here ($have) is newer than the published $latest: the mod files were not touched."; dest=''
+            NEWER=$have
         fi
     fi
+    if [ -n "$RESULT" ] && [ -n "$MODFAIL" ]; then say "$MODFAIL"; ec 13; fi
     if [ -n "$dest" ]; then
         mkdir -p "$newmod"
         changed=0
@@ -521,9 +489,11 @@ do_update() {
         MODCOUNT=$changed MODSTALE=$stale
     fi
 
-    # ---- programs: the Linux tar.gz named in the list, verified by hash
-    PROGCHANGED=0 PROGNOTE='' PROGS=''
-    if [ -s "$TMP/linuxtar" ]; then
+    # Programs
+    PROGCHANGED=0 PROGNOTE='' PROGS='' TAR=0
+    if [ -n "$NEWER" ]; then
+        PROGNOTE="The version installed here ($NEWER) is newer than the published $latest: the programs were not touched."
+    elif [ -s "$TMP/linuxtar" ]; then
         read -r thash tname < "$TMP/linuxtar"
         rc=0; fetch "$(url_tar "$latest" "$tname")" "$TMP/linux.tar.gz" 20971520 10 180 || rc=$?
         if [ "$rc" != 0 ]; then say "A download failed ($tname). Nothing was changed."; ec 22; fi
@@ -539,6 +509,7 @@ do_update() {
             f=$TMP/tar/MistriaMulti/$b
             if [ ! -f "$f" ] || [ -L "$f" ] || [ ! -s "$f" ]; then say "$tname does not contain a usable $b. Nothing was changed."; ec 22; fi
         done
+        TAR=1
         for b in $BINS; do
             cmp -s "$TMP/tar/MistriaMulti/$b" "$DIR/$b" 2>/dev/null || { PROGS="$PROGS $b"; PROGCHANGED=$((PROGCHANGED + 1)); }
         done
@@ -546,7 +517,7 @@ do_update() {
         PROGNOTE='This release lists no Linux programs: the programs were not changed.'
     fi
 
-    # ---- apply (everything was downloaded and verified)
+    # Apply
     res installing 'Installing the update.'
     if [ "$DRY" = 1 ]; then
         say "[dry run] would update the programs:${PROGS:- (none)}"
@@ -555,7 +526,7 @@ do_update() {
         for b in $PROGS; do
             cp "$TMP/tar/MistriaMulti/$b" "$DIR/$b.new" && chmod 755 "$DIR/$b.new" && mv -f "$DIR/$b.new" "$DIR/$b"
         done
-        if [ -s "$TMP/linuxtar" ] && ! cmp -s "$TMP/tar/MistriaMulti/install.sh" "$DIR/mistrimulti-update.sh" 2>/dev/null; then
+        if [ "$TAR" = 1 ] && ! cmp -s "$TMP/tar/MistriaMulti/install.sh" "$DIR/mistrimulti-update.sh" 2>/dev/null; then
             cp "$TMP/tar/MistriaMulti/install.sh" "$DIR/mistrimulti-update.sh.new" && chmod 755 "$DIR/mistrimulti-update.sh.new" \
                 && mv -f "$DIR/mistrimulti-update.sh.new" "$DIR/mistrimulti-update.sh"
         fi
@@ -564,7 +535,6 @@ do_update() {
             mkdir -p "$GAMEDIR/mods"
             rm -rf "$dest.new" "$dest.old"
             cp -R "$newmod" "$dest.new"
-            # manifest.toml last in effect: the folder is swapped as a whole, the old one kept until the new one is in place
             if [ -d "$dest" ]; then mv "$dest" "$dest.old"; fi
             if mv "$dest.new" "$dest"; then rm -rf "$dest.old"
             else [ -d "$dest.old" ] && mv "$dest.old" "$dest"; say 'Could not put the new mod files in place; the old ones were put back.'; ec 23; fi
@@ -580,9 +550,6 @@ do_update() {
     elif [ "$MODCHANGED" = 1 ]; then say "Mod files updated in $dest ($MODCOUNT changed, $MODSTALE old file(s) removed)."
     else say 'Mod files: already up to date.'; fi
     if [ -n "$RESULT" ]; then
-        # No questions. The mod files changed (or an earlier update left the marker): MOMI has to rebuild the game's data. Its command-line
-        # installer runs only when the player allowed that without a question (--momi-cli ... --always) and MISTRIMULTI_NO_MOMI is unset
-        # (the caller sets it while the game is open: MOMI rewrites the game's data file). Otherwise the answer is needs_momi.
         if [ -n "$MODNOTE" ]; then res done "$MODNOTE" 0; exit 0; fi
         pend=0
         if [ "$MODCHANGED" = 1 ]; then : > "$DIR/momi-pending"; pend=1; elif [ -f "$DIR/momi-pending" ]; then pend=1; fi
@@ -608,7 +575,7 @@ do_update() {
     exit 0
 }
 
-# ---------------------------------------------------------------- main
+# Main
 if [ -n "$DAILY" ]; then do_daily "$DAILY"; fi
 if [ -n "$MOMICLI" ]; then do_momi_cli "$MOMICLI"; fi
 if [ "$UPDATE" = 1 ]; then do_update; fi
@@ -616,13 +583,11 @@ if [ "$UNINSTALL" = 1 ]; then do_uninstall; exit 0; fi
 
 say "MistriaMulti installer"; [ "$DRY" = 1 ] && say '(dry run: nothing will be changed)'
 
-# 1. program files
 have_all() { for b in $BINS; do [ -f "$1/$b" ] || return 1; done; }
 PROGDIR=''
 for cand in "$SRC" "$SRC/build"; do
     if have_all "$cand"; then PROGDIR=$cand; break; fi
 done
-# A source checkout rebuilds when it can, so old programs from an earlier build are never reused after an update.
 if [ "$PROGDIR" = "$SRC/build" ] && [ -f "$SRC/scripts/build-linux.sh" ] && command -v nasm >/dev/null 2>&1 && command -v ld >/dev/null 2>&1; then
     say 'Rebuilding the programs so they match this version.'
     PROGDIR=''
@@ -649,7 +614,7 @@ else
             say ''
             say "    $APT"
             say ''
-            say '(or run ./install.sh --yes and it will run that command for you; on SteamOS see docs/STEAM-DECK.md)'
+            say '(or run ./install.sh --yes and it will run that command for you; on SteamOS use the ready-made download from the Releases page)'
             [ "$DRY" = 1 ] && say '[dry run] would then build with scripts/build-linux.sh'
             [ "$DRY" = 1 ] || exit 1
         fi
@@ -662,7 +627,6 @@ else
     fi
 fi
 
-# 2. copy into one folder
 act "copy the four programs into $DIR"
 if [ "$DRY" != 1 ]; then
     mkdir -p "$DIR"
@@ -670,7 +634,6 @@ if [ "$DRY" != 1 ]; then
         if [ -f "$DIR/$b" ] && cmp -s "$PROGDIR/$b" "$DIR/$b"; then chmod 755 "$DIR/$b"; continue; fi
         cp "$PROGDIR/$b" "$DIR/$b.new" && chmod 755 "$DIR/$b.new" && mv -f "$DIR/$b.new" "$DIR/$b"
     done
-    # the update script the manager, the launcher (daily check) and the game's Update button run
     if ! cmp -s "$SELF" "$DIR/mistrimulti-update.sh" 2>/dev/null; then
         cp "$SELF" "$DIR/mistrimulti-update.sh.new" && chmod 755 "$DIR/mistrimulti-update.sh.new" && mv -f "$DIR/mistrimulti-update.sh.new" "$DIR/mistrimulti-update.sh"
     fi
@@ -684,7 +647,6 @@ if [ -d "$HOME/.local/bin" ]; then
     fi
 fi
 
-# 3. Steam launch option
 find_steam
 find_game
 printf '%s\n' "$APPID" > "$TMP/appid"
@@ -719,7 +681,6 @@ else
     elif [ "$EDITED" -gt 0 ]; then note "Steam launch option set for $EDITED Steam user(s); original settings backed up (*$BACKUP_SUFFIX)."; fi
 fi
 
-# 4. the mod
 MODSRC=$SRC/mod/mistrimulti
 MODDONE=0
 if [ ! -d "$MODSRC" ]; then
@@ -744,7 +705,6 @@ else
     fi
 fi
 
-# 5. summary
 say ''
 say '=== Done ==='
 cat "$SUMMARY"

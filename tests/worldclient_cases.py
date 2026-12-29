@@ -1,9 +1,3 @@
-"""Shared cases for the world-transfer download client (tests/test_world.py runs the Windows client under Wine,
-tests/test_world_linux.py the Linux one). A fake host plays the server of docs/PROTOCOL.md: challenge, proof check, signed reply.
-
-The client may download only after proving the key of a join session (the file <bridge>/world_<slot>.key that the helper
-writes), and it believes the host only if the host's reply carries a valid tag.
-"""
 import os
 from pathlib import Path
 import shutil
@@ -47,7 +41,7 @@ class FakeHost:
 
     def close(self):
         try:
-            self.sock.shutdown(socket.SHUT_RDWR)   # wakes an accept() nobody connected to (close() alone would not release the port)
+            self.sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
         self.sock.close()
@@ -55,7 +49,6 @@ class FakeHost:
 
 
 def run(make_command, unsafe_names, check_unwritable):
-    """make_command(dest, result, bridge, slot) -> (argv, env) for the client under test."""
     tmp = Path(tempfile.mkdtemp(prefix="worldtest-"))
     try:
         dest = tmp / "dest" / "saves"
@@ -65,7 +58,6 @@ def run(make_command, unsafe_names, check_unwritable):
         data = os.urandom(300_000)
 
         def fetch(dest, handler=None, key=wk, slot=SLOT):
-            """Runs the client against a fake host that holds `wk`; the client's key file holds `key` (None: no file)."""
             result = tmp / "result.txt"
             if result.exists():
                 result.unlink()
@@ -84,7 +76,6 @@ def run(make_command, unsafe_names, check_unwritable):
             return int(result.read_text()), host
 
         def reply(conn, h, status=0, body=None, **fields):
-            """The host's answer after a successful proof: signed header, then the file."""
             body = data if body is None else body
             conn.sendall(mmauth.world_sign(mmauth.world_header(status, body, **fields), h.wk, h.slot, h.cnonce, h.hnonce)
                          + (body if status == 0 else b""))
@@ -132,7 +123,7 @@ def run(make_command, unsafe_names, check_unwritable):
         assert code == 3, code
         print("fetch: no-world, truncated, oversized and empty replies handled")
 
-        # ---- authentication ----
+        # Authentication
         seen = []
 
         def record(conn, h):
@@ -177,7 +168,7 @@ def run(make_command, unsafe_names, check_unwritable):
             code, _ = fetch(dest, forge(tag))
             assert code == 7, (label, code)
 
-        def flipped(conn, h):                         # "no world" edited into "ok, here is a file" after signing
+        def flipped(conn, h):
             h.handshake()
             signed = bytearray(mmauth.world_sign(mmauth.world_header(1), h.wk, h.slot, h.cnonce, h.hnonce))
             signed[5] = 0
@@ -193,7 +184,7 @@ def run(make_command, unsafe_names, check_unwritable):
             h.refuse()
         assert fetch(dest, refusal)[0] == 7
 
-        def old_host(conn, h):                        # an old host: reads 16 bytes, wants version 1, hangs up
+        def old_host(conn, h):
             mmauth.recv_exact(conn, 16)
         t0 = time.time()
         code, _ = fetch(dest, old_host)

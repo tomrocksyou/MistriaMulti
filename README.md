@@ -1,59 +1,83 @@
 # MistriaMulti
 
-A Fields of Mistria multiplayer mod. One person hosts their farm, friends join in, and you play it together.
+⚠ AI WAS USED IN DEVELOPMENT OF THIS MOD
 
-Made for fun to play with friends, so expect the odd bug.
+This is a Fields of Mistria multiplayer port I made for my friends and I, since the other ones I tried were not adequate.
 
-**Early test version.** Two people have played it over Tailscale: movement, clock and sleep, farming, chests, the shipping bin, shared
-gold and town rank, story cutscenes, the mines, characters per world, and leaving and rejoining all worked. Animals and the building
-interiors have not been tried in the real game yet. Bug reports are welcome. Your solo saves are kept separate and backed up before every launch.
+## 1. Install (every player)
 
-Works with Fields of Mistria **1.0.6 and 1.0.8**. Everybody in a game needs the same MistriaMulti version (and the same other mods).
-
-## Setup
-
-You need:
-- Fields of Mistria on Steam
-- [MOMI](https://github.com/Garethp/Mods-of-Mistria-Installer/releases) (the mod installer; game 1.0.9 needs MOMI 0.19 or later)
-- [Tailscale](https://tailscale.com/download), or Radmin VPN, or Hamachi so you and your friends can reach each other (not needed on the same home network)
-
-Then grab the latest download from **Releases** (on the right).
+You need Fields of Mistria on Steam (1.0.6, 1.0.8 or 1.0.9) and [MOMI](https://github.com/Garethp/Mods-of-Mistria-Installer/releases) 0.19 or later, the mod installer.
 
 **Windows**
-1. Unzip `MistriaMulti-<version>-Windows.zip` somewhere you'll keep it, like Documents or your desktop.
-2. With the game closed, run `Install-Mod.bat`.
-3. In MOMI, tick MistriaMulti and click Install.
-4. Open `MistriMulti.exe`, click **Steam setup...**, and paste the line into the game's Launch Options in Steam
-   (right-click the game > Properties).
 
-**Linux / Steam Deck**
-1. Unpack `MistriaMulti-<version>-Linux.tar.gz` (Steam Deck: in Desktop Mode).
-2. Close Steam and run `./install.sh` in that folder.
-3. In MOMI, tick MistriaMulti and click Install. (If MOMI's game picker pre-fills a `.exe` path, clear it and choose the game's normal
-   program instead.)
+1. Download `MistriaMulti-<version>-Windows.zip` from [Releases](https://github.com/tomrocksyou/MistriaMulti/releases/latest).
+2. Unzip it somewhere you will keep it. Don't move the folder afterwards.
+3. Close the game and double-click `Install-Mod.bat`.
+4. Open MOMI, tick **MistriaMulti**, click **Install**.
+5. Open `MistriMulti.exe` and click **Steam setup...** It copies a line.
+6. In Steam: right-click Fields of Mistria > Properties > General > Launch Options. Paste the line there.
 
-**Updating:** close the game, then 
-Windows: open `MistriMulti.exe` and press **Update MistriMulti**; 
-Linux / Steam Deck:
-`./install.sh --update` (or `mistrimulti-manager update`). It downloads the newest release, verifies it and replaces the mod files
-and programs; then press Install in MOMI once more (or let it run MOMI's command-line installer for you after you agreed once).
-Details: [docs/HOW-TO-PLAY.md](docs/HOW-TO-PLAY.md#update), [docs/RELEASES.md](docs/RELEASES.md).
+**Linux / Steam Deck (Desktop Mode)**
 
-## Playing
+1. Download `MistriaMulti-<version>-Linux.tar.gz` from [Releases](https://github.com/tomrocksyou/MistriaMulti/releases/latest) and unpack it.
+2. Close Steam, open a terminal in that folder and run `./install.sh`.
+3. Open MOMI, tick **MistriaMulti**, click **Install**.
 
-Start the game from Steam like normal, then New Game (or Load Game) > **Multiplayer**:
-- **Host a game**: share the address that starts with `100.` with your friends. A new world saves itself once you can move at home, so
-  friends can join straight away. For an older world, friends get your last save.
-- **Join a game**: pick the host from the list or type their address. On **New Game** you make a new character for that world; on
-  **Load Game** you carry on with the character you already have there.
+## 2. Set up Tailscale
 
-Your singleplayer saves stay separate: a guest never brings a solo character in, and multiplayer never touches your solo saves.
-The badge at the bottom right shows whether you're connected.
+Skip this if everyone is on the same home network.
 
-The title screen shows your MistriaMulti version bottom left; when a newer release exists an **Update** button appears next to it (the daily check can be switched off, see [docs/HOW-TO-PLAY.md](docs/HOW-TO-PLAY.md)).
+**Everyone**
 
-More help: [docs/HOW-TO-PLAY.md](docs/HOW-TO-PLAY.md). Technical stuff: [docs/DEVELOPERS.md](docs/DEVELOPERS.md).
+1. Install [Tailscale](https://tailscale.com/download). It is free.
+2. Open it and log in, for example with Google.
+3. Check that it says **Connected**.
+
+**The host**
+
+1. Open the [Tailscale machines page](https://login.tailscale.com/admin/machines).
+2. Find your computer in the list, click the **...** next to it, then **Share**.
+3. Make a share link for each friend and send it to them.
+
+**Each friend**
+
+1. Open the link the host sent you.
+2. Log in with your own Tailscale account and accept.
+
+## 3. Play
+
+**Host**
+
+1. Start the game from Steam.
+2. Click **Multiplayer** > **Host a game** > **Start hosting**.
+3. Send your friends the address that starts with `100.`
+4. Click **Start playing**, then pick your world or make a new one.
+
+**Join**
+
+1. Start the game from Steam.
+2. Click **Multiplayer** > **Join a game**.
+3. Pick the host from the list, or click **Type an address** and type the host's `100.` address.
+4. Make your character.
+
+Friends get the world as it was last saved, so the host should sleep once before friends join an older world.
+
+Your singleplayer saves are separate and are not changed.
+
+## 4. Update
+
+Everyone needs the same version.
+
+- **Windows:** close the game, open `MistriMulti.exe`, click **Update MistriMulti**, then click **Install** in MOMI again.
+- **Linux:** close the game, run `./install.sh --update`, then click **Install** in MOMI again.
+
+## If it doesn't work
+
+- **Multiplayer says offline:** do the Steam launch option step again.
+- **A friend can't find the host:** check that Tailscale says Connected for both of you, then type the `100.` address by hand.
+- **Windows asks about `mistrimulti-helper.exe`:** click Allow. If you clicked Cancel, open Windows Security > Firewall & network protection > Allow an app through firewall, and tick `mistrimulti-helper`.
+- **Found a bug:** open `MistriMulti.exe`, click **Collect Logs** right after it happens, and send me that folder with what you were doing.
 
 ## License
 
-GNU GPL version 3 (see `LICENSE`): free to use, change and share. Anything you distribute that is based on it must stay open under the same licence.
+GNU GPL version 3, see `LICENSE`.

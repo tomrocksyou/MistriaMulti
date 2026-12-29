@@ -1,11 +1,3 @@
-"""Mutation check for the sync of building interiors: each mutation must make at least one test fail.
-
-    python3 tests/mutate_buildings.py
-
-Breaks one rule of the GML at a time (naming a grid by its game-local number, skipping the room check, forgetting the
-snapshot when a guest walks in, ...), runs the tests that should notice, and restores the file. Exit status 1 if a mutation
-goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -13,7 +5,6 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml"
 
-# (name, file, old text, new text, test script, tests)
 MUTATIONS = [
     ("grid named by its own number", "MistriMultiBuildings.gml",
      '''    return b == undefined ? undefined : mistrimulti_building_ref(b);''',
@@ -27,7 +18,8 @@ MUTATIONS = [
     ("farm request: room unchecked", "MistriMultiFarm.gml",
      '''peer[$ "room"] == mistrimulti_room_of_grid(ls.grid)''', '''true''', "test_buildings.py", ["test_guest_actions_inside"]),
     ("guest harvest inside not claimed", "MistriMultiFarm.gml",
-     '''        && GRID != undefined;''', '''        && GRID != undefined && GRID.dyn_index == undefined;''', "test_buildings.py", ["test_guest_actions_inside"]),
+     ''' && mistrimulti_farm_ok(f) && GRID != undefined;''', ''' && mistrimulti_farm_ok(f) && GRID != undefined && GRID.dyn_index == undefined;''',
+     "test_buildings.py", ["test_guest_actions_inside"]),
     ("no digests when walking in", "MistriMultiFarm.gml",
      '''    if (here != undefined && here.dyn) f.hello = true;''', '''    if (false) f.hello = true;''', "test_buildings.py", ["test_enter_and_unknown_building"]),
     ("no digests for a new building", "MistriMultiFarm.gml",
@@ -35,20 +27,34 @@ MUTATIONS = [
         f.known = names;
         f.hello = true;
     }''', '''    f.known = names;''', "test_buildings.py", ["test_enter_and_unknown_building"]),
+    ("guest fence: the host's cells unchecked", "MistriMultiFarm.gml",
+     '''                if (fi == undefined || grid.node_object_id[fi] != undefined) return false;''',
+     '''                if (fi == undefined) return false;''', "test_farm_sync.py", ["test_fence_on_a_taken_tile"]),
+    ("late pick-up: only where the guest stands now", "MistriMultiFarm.gml",
+     '''        if (ni == undefined || !mistrimulti_farm_reached(f, player, peer, ls, e[1], e[2])) continue;''',
+     '''        if (ni == undefined || !mistrimulti_farm_reach(peer, ls, e[1], e[2])) continue;''', "test_farm_sync.py", ["test_pick_up_and_leave"]),
+    ("late pick-up: the guest's trail never ages", "MistriMultiFarm.gml",
+     '''#macro MISTRIMULTI_FARM_TRAIL 600''', '''#macro MISTRIMULTI_FARM_TRAIL 1000000''', "test_buildings.py", ["test_guest_actions_inside"]),
+    ("late pick-up: the trail of any room", "MistriMultiFarm.gml",
+     '''        if (f.tick - spot[0] <= MISTRIMULTI_FARM_TRAIL && spot[1] == room''',
+     '''        if (f.tick - spot[0] <= MISTRIMULTI_FARM_TRAIL''', "test_buildings.py", ["test_guest_actions_inside"]),
     ("terrain request: room unchecked", "MistriMultiTerrain.gml",
-     '''    if (peer.room != mistrimulti_room_of_grid(farm)) {''', '''    if (false) {''', "test_buildings.py", ["test_terrain_inside"]),
+     '''    var near = peer.room == mistrimulti_room_of_grid(farm) &&''', '''    var near = true &&''', "test_buildings.py", ["test_terrain_inside"]),
     ("terrain of the building applied to the farm", "MistriMultiTerrain.gml",
      '''    if (is_string(ref)) return mistrimulti_grid_by_ref(ref);
-    return is_real(ref)''', '''    if (is_string(ref)) return GRIDS[LocationId.Farm];
-    return is_real(ref)''', "test_buildings.py", ["test_terrain_inside"]),
+    return (is_real(ref)''', '''    if (is_string(ref)) return GRIDS[LocationId.Farm];
+    return (is_real(ref)''', "test_buildings.py", ["test_terrain_inside"]),
     ("no greenhouse snapshot on join", "MistriMultiTerrain.gml",
      '''        for (var h = 0; h < array_length(houses); h++) mistrimulti_terrain_job(''',
      '''        for (var h = 0; h < 0; h++) mistrimulti_terrain_job(''', "test_buildings.py", ["test_terrain_inside"]),
     ("no greenhouse snapshot when walking in", "MistriMultiTerrain.gml",
      '''            if (mistrimulti_room_of_building(houses[k]) == room) mistrimulti_terrain_job(''',
      '''            if (false) mistrimulti_terrain_job(''', "test_buildings.py", ["test_terrain_inside"]),
+    ("greenhouse asked again mid-send: not from the start", "MistriMultiTerrain.gml",
+     '''            jobs[i].cursor = 0;
+''', "", "test_buildings.py", ["test_greenhouse_sent_again_from_the_start"]),
     ("any number is the farm for terrain", "MistriMultiTerrain.gml",
-     '''    return is_real(ref) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;''',
+     '''    return (is_real(ref) || is_int64(ref)) && ref == LocationId.Farm ? GRIDS[LocationId.Farm] : undefined;''',
      '''    return GRIDS[LocationId.Farm];''', "test_buildings.py", ["test_terrain_inside"]),
     ("chest inside a building: any room of that kind", "MistriMultiContainers.gml",
      '''    if (grid != undefined && grid[$ "dyn_index"] != undefined) return room == mistrimulti_room_of_grid(grid);''',

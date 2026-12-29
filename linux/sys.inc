@@ -1,4 +1,4 @@
-; Linux x86-64 runtime
+; sys
 
 %macro SYSCALL4 2
 %1:

@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""Checks every game identifier the mod's GML uses against the game's own scripts (read-only; nothing is copied).
-
-    python3 scripts/audit-gml-ids.py --game <scripts dir> [--game <second scripts dir>] [--mod mod/mistrimulti/gml]
-
-Per game directory it reports: functions called by the mod that no game or MMAPI script mentions; Enum.Member uses whose
-member is missing; `.field` reads the mod never assigns that no game script mentions; mmapi_* functions the installed
-MMAPI does not define; hooks missing from, or registered with another kind than, the installed hook catalog.
-With two --game directories it also lists functions, enums and macros that were added, removed or changed between them
-(definitions that MMAPI's own patches add, on lines marked `mmapi`, are ignored). Exit status 1 when anything is reported.
-A name appearing in some script is only evidence that it exists: it does not prove a field exists on that object.
-"""
 import argparse
 import glob
 import os
@@ -19,7 +8,6 @@ import sys
 KEYWORDS = set("if for while switch return function with repeat until do else catch try throw new var static global self other "
                "and or not div mod true false undefined infinity pi noone all break continue case default then begin end enum "
                "globalvar finally exit".split())
-# Fields of the helper's status file (read through the bridge), not of the game.
 BRIDGE_FIELDS = {"heartbeat"}
 DEF = re.compile(r"\b(?:function\s+(\w+)|(\w+)\s*=\s*function)\s*\(([^)]*)\)")
 ENUM = re.compile(r"\benum\s+(\w+)\s*\{([^}]*)\}")
@@ -68,7 +56,7 @@ class Game:
         self.mm_defs, self.catalog = set(), {}
         for path in gml_files(directory):
             rel = os.path.relpath(path, directory).lower()
-            if "mistriamulti" in rel or "mistrimulti" in rel:   # the installed copy of this mod is not the game
+            if "mistriamulti" in rel or "mistrimulti" in rel:
                 continue
             text = read(path)
             lines = text.splitlines()
@@ -87,7 +75,7 @@ class Game:
                 name = m.group(1) or m.group(2)
                 self.sigs.setdefault(name, re.sub(r"\s+", "", m.group(3)))
                 if name.startswith("__mmapi") or "mmapi" in lines[min(code.count("\n", 0, m.start()), len(lines) - 1)]:
-                    self.mm_added.add(name)   # added by an MMAPI patch, not by the game
+                    self.mm_added.add(name)
             for m in re.finditer(r"^\s*#macro\s+(\w+)\s+(.*)$", code, flags=re.M):
                 self.sigs["#" + m.group(1)] = m.group(2).strip()
 

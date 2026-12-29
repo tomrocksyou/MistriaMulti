@@ -1,4 +1,3 @@
-"""The test-only network muddler (tools/netmuddle/netmuddle.py): loss, delay, outages and live changes do what they say."""
 import json
 import os
 import socket
@@ -9,7 +8,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "netmuddle"))
-import netmuddle  # noqa: E402
+import netmuddle
 
 
 def free_port():
@@ -74,7 +73,7 @@ def test_clean_path_passes_everything():
 def test_loss_drops_about_the_given_share():
     m, p = start(["--to", "127.0.0.1:%d" % echo_server(), "--up-loss", "0.3"])
     got = roundtrips(p, 400)
-    assert 220 < len(got) < 340, len(got)          # about 70% of 400
+    assert 220 < len(got) < 340, len(got)
     assert m.down.counts["lost"] == 0
 
 
@@ -83,7 +82,7 @@ def test_delay_and_jitter():
     got = roundtrips(p, 50, wait=1.5)
     assert len(got) == 50
     rtts = sorted(got.values())
-    assert rtts[0] >= 0.155, rtts[0]               # 80 ms each way at least
+    assert rtts[0] >= 0.155, rtts[0]
     assert rtts[-1] <= 0.4, rtts[-1]
 
 
@@ -113,7 +112,7 @@ def test_control_file_changes_conditions_live():
 def test_bandwidth_cap_queues_then_cuts():
     m, p = start(["--to", "127.0.0.1:%d" % echo_server(), "--up-kbps", "80", "--queue-ms", "300"])
     c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    for i in range(100):                            # 100 KB at once through 10 KB/s
+    for i in range(100):
         c.sendto(b"x" * 1000, ("127.0.0.1", p))
     time.sleep(0.6)
     assert m.up.counts["cut"] > 50, m.up.counts
@@ -121,7 +120,6 @@ def test_bandwidth_cap_queues_then_cuts():
 
 
 def test_tcp_world_download_passes_through_unchanged():
-    # The world download (TCP 7775) goes to the same address the guest typed; the proxy passes it through untouched.
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.bind(("127.0.0.1", 0))
     srv.listen(1)

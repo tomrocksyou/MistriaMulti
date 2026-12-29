@@ -1,9 +1,3 @@
-"""Tests the Linux world-transfer download client (mistrimulti-manager --fetch) against a fake host.
-Native twin of tests/test_world.py (which runs the Windows client under Wine); the same cases, the same expected results
-(tests/worldclient_cases.py).
-
-  python3 tests/test_world_linux.py build/mistrimulti-manager
-"""
 from pathlib import Path
 import sys
 

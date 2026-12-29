@@ -1,4 +1,3 @@
-# Copies the testing-only dev kit mod (devkit/mistrimulti_devkit) into the game's mods folder. Not for players.
 param([string]$Game = '')
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $Game) {

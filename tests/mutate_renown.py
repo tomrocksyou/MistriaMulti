@@ -1,11 +1,3 @@
-"""Mutation check for MistriMultiRenown.gml (and the renown capture in MistriMultiProgress.gml): each mutation must make at
-least one renown test fail.
-
-    python3 tests/mutate_renown.py
-
-Breaks one rule of the GML at a time (counting the guests' shipping copy, forgetting the commit, never marking carriers, ...),
-runs the tests that should notice, and restores the files. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -15,12 +7,19 @@ RENOWN = ROOT / "mod/mistrimulti/gml/MistriMultiRenown.gml"
 PROGRESS = ROOT / "mod/mistrimulti/gml/MistriMultiProgress.gml"
 
 MUTATIONS = [
+    (RENOWN, "a guest never asks about its copies of story quests", "            __mistrimulti_renown_check(w);\n", "", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "a copy the total holds stays", "        else if (array_contains(held, e.quest_key)) list.remove(i);\n", "", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "every copy asked about leaves, also today's", "else if (array_contains(held, e.quest_key)) list.remove(i);", "else list.remove(i);", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "the host names quests still waiting for the day's end", "        if (!waiting) array_push(out, names[i]);", "        array_push(out, names[i]);", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "the host names quests it was never paid for", "        if (!mistrimulti_story_quest_paid(names[i])) continue;\n", "", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "a lost question is not asked again", "        if (held == undefined) e.mm_asked = false;\n        else if", "        if (held != undefined) if", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "questions of any shape are taken", "    if (asked != undefined && !__mistrimulti_renown_names(asked)) return { ok: false };\n", "", ["test_story_caught_up_later_is_not_counted_twice"]),
     (RENOWN, "carriers are not marked (so they are counted again)", "    entry.mm_carrier = true;\n", "",
      ["test_shipping_rank_up_reaches_every_player", "test_filter_gating"]),
-    (RENOWN, "a guest's copy of the shipping sale is sent", "if (kind == \"gold\" || kind == \"story\") return 0;",
-     "if (kind == \"story\") return 0;", ["test_each_kind_is_counted_once"]),
-    (RENOWN, "a guest's copy of a story quest is sent", "if (kind == \"gold\" || kind == \"story\") return 0;",
-     "if (kind == \"gold\") return 0;", ["test_each_kind_is_counted_once"]),
+    (RENOWN, "a guest's copy of the shipping sale is sent", "if (kind == \"gold\" || kind == \"story\") {",
+     "if (kind == \"story\") {", ["test_each_kind_is_counted_once"]),
+    (RENOWN, "a guest's copy of a story quest is sent", "if (kind == \"gold\" || kind == \"story\") {",
+     "if (kind == \"gold\") {", ["test_each_kind_is_counted_once"]),
     (RENOWN, "the host does not add its own gains to the pool", "            w.pool = __mistrimulti_renown_clamp(w.pool + d);\n            w.dirty = true;",
      "            w.dirty = true;", ["test_shipping_rank_up_reaches_every_player"]),
     (RENOWN, "the host does not announce its own gains", "            w.dirty = true;\n        }\n    } catch", "        }\n    } catch",
@@ -30,9 +29,9 @@ MUTATIONS = [
     (RENOWN, "a guest's unanswered gain is forgotten (it gets its own gain back as a carrier)",
      "    for (var j = 0; j < array_length(ids); j++) sum += w.pending[$ ids[j]];\n", "",
      ["test_carrier_does_not_wait_for_the_answer"]),
-    (RENOWN, "an answered gain stays pending", "        if (ctx.mine && struct_exists(w.pending, ctx.id)) struct_remove(w.pending, ctx.id);\n        __mistrimulti_renown_take",
-     "        __mistrimulti_renown_take", ["test_guest_gain_reaches_host_and_other_guest", "test_exactly_once_under_faults"]),
-    (RENOWN, "answers do not carry the total", "if (is_struct(result) && result[$ \"ok\"] == true && __mistrimulti_renown_total(result[$ \"p\"])) w.known = result.p;",
+    (RENOWN, "an answered gain stays pending", "        if (ctx.mine && struct_exists(w.pending, ctx.id)) struct_remove(w.pending, ctx.id);\n        if (ctx.mine && ctx.id == w.ask)",
+     "        if (ctx.mine && ctx.id == w.ask)", ["test_guest_gain_reaches_host_and_other_guest", "test_exactly_once_under_faults"]),
+    (RENOWN, "answers do not carry the total", "if (is_struct(result) && result[$ \"ok\"] == true && __mistrimulti_renown_total(result[$ \"p\"])) __mistrimulti_renown_learn(w, result);",
      "", ["test_guest_gain_reaches_host_and_other_guest", "test_everyone_gains_at_once"]),
     (RENOWN, "amounts are not range checked", " && d >= -MISTRIMULTI_RENOWN_MAX_DELTA && d <= MISTRIMULTI_RENOWN_MAX_DELTA;", ";",
      ["test_hostile_requests_and_state"]),
@@ -60,12 +59,29 @@ MUTATIONS = [
     (RENOWN, "no snapshot for a joining guest (nor a request of its own)", [("if (r.mode == \"host\") w.snaps[slot] = joined && slot != 0;",
      "if (r.mode == \"host\") w.snaps[slot] = false;"), ("else if (slot == 0 && joined) w.resync = true;", "")], None,
      ["test_joining_and_rejoining", "test_guest_away_and_back"]),
+    (RENOWN, "carriers are made before the total after an outage is known", "    if (r.mode == \"join\" && (w.resync || w.ask != undefined)) return;\n", "",
+     ["test_answer_lost_in_an_outage"]),
+    (RENOWN, "carriers are made while the total after an outage is still asked for", "(w.resync || w.ask != undefined)", "w.resync",
+     ["test_answer_lost_in_an_outage"]),
     (RENOWN, "another player's renown goes through the filter", " || ctx[$ \"player\"] != ARI) return undefined;", ") return undefined;",
      ["test_filter_gating"]),
     (RENOWN, "an entry that does not match the value is trusted", "    if (renown_entry_value(e) != value) return \"own\";\n", "",
      ["test_filter_gating"]),
-    (RENOWN, "a lost request stays pending forever", "        if (struct_exists(w.pending, ctx.id)) struct_remove(w.pending, ctx.id);\n        if (!is_struct(result))",
-     "        if (!is_struct(result))", ["test_a_lost_request_is_dropped", "test_exactly_once_under_faults"]),
+    (RENOWN, "a guest's gain while its host is lost is never queued",
+     "if (!r.player_ready && (r.mode != \"join\" || w.known == undefined)) return undefined;", "if (!r.player_ready) return undefined;",
+     ["test_guest_gains_while_host_lost"]),
+    (RENOWN, "a lost request stays pending forever", "        if (struct_exists(w.pending, ctx.id)) struct_remove(w.pending, ctx.id);\n        if (ctx.id == w.ask)",
+     "        if (ctx.id == w.ask)", ["test_a_lost_request_is_dropped", "test_exactly_once_under_faults"]),
+    (RENOWN, "a guest's early story or sale payment is always dropped (the reward comes a day late)", "w.day == undefined || w.day >= today) return 0;",
+     "true) return 0;", ["test_story_level_up_pays_the_same_night"]),
+    (RENOWN, "a guest applies its copy although the total holds it", " || w.day >= today) return 0;", ") return 0;",
+     ["test_story_level_up_pays_the_same_night", "test_nights_in_any_order"]),
+    (RENOWN, "a guest applies its copy while its host is lost", "if (!r.player_ready || w.resync ||", "if (w.resync ||",
+     ["test_guest_gains_while_host_lost"]),
+    (RENOWN, "an early payment is not counted as applied", "var sum = w.known + w.early;", "var sum = w.known;", ["test_early_payment_edge_cases"]),
+    (RENOWN, "an early payment is never settled", "        w.early = 0;\n", "", ["test_nights_in_any_order"]),
+    (RENOWN, "an answer carries no date", "p: w.pool, n: __mistrimulti_renown_today() };", "p: w.pool };",
+     ["test_nights_in_any_order"]),
     (PROGRESS, "the player's record keeps the carriers", "        if (is_struct(e) && e[$ \"mm_carrier\"] == true) continue;\n        array_push(out, serialize_renown_entry(e));",
      "        array_push(out, serialize_renown_entry(e));", ["test_carriers_are_derived_state"]),
 ]

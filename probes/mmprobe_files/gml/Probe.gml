@@ -1,4 +1,3 @@
-// Probe D2: where are saves stored? Lists the game's save folder.
 function mmprobe_files_walk(dir, depth) {
     if (depth > 4) return;
     var names = [];

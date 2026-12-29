@@ -1,18 +1,3 @@
-"""Host authority, join authentication and abuse limits of the native helper (docs/SECURITY.md), black box.
-
-    python3 tests/test_trust.py build/mistrimulti-helper-linux
-    python3 tests/test_trust.py build/mistrimulti-helper.exe        # Windows, or Wine on Linux
-
-On Linux the test re-runs itself in a private network namespace (`unshare -n`), so it cannot collide with other
-suites on fixed ports. tests/mmauth.py is the reference implementation of the handshake: it plays the guest
-against the real host helper and the host against the real guest helper.
-
-Covered: the join handshake with and without a password (and that the password never crosses the wire), hijack
-of a slot, forged and replayed handshake and data packets, bit flips in every byte of a packet, identity keys
-(registration, known identity, restart), the deny list, per-peer rate limits, hostile input that must never crash
-the helper (random datagrams, correctly tagged but impossible headers), and the guest side (wrong host, wrong
-tag, resync, silence).
-"""
 import argparse
 import json
 import os
@@ -27,6 +12,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mmauth
+import native_sandbox
 from test_transport import available_port, read_json, wait_until
 
 ON_WINDOWS = os.name == "nt"
@@ -37,7 +23,6 @@ LOCAL = "127.0.0.1"
 
 
 def isolate():
-    """Re-run inside `unshare -n` with loopback up (Linux), once."""
     if ON_WINDOWS or os.environ.get("MM_TRUST_NS") == "1":
         return
     if subprocess.run(["unshare", "-n", "true"], capture_output=True).returncode != 0:
@@ -73,7 +58,6 @@ class Env:
 
 
 class Node:
-    """One native helper with its own bridge folder."""
 
     def __init__(self, env, role, slot, host_port=None, port=None, password=None, keys=False, install_key=False,
                  deny=None, config=None, code=CODE_TEXT):
@@ -160,14 +144,12 @@ class Node:
         os.replace(temp, self.bridge / "tx.frame")
 
     def settle(self):
-        """Wait until the helper has published a status after everything sent so far was read."""
         beat = self.status()["heartbeat"]
         wait_until(lambda: self.status()["heartbeat"] > beat + 1000, 6, "status heartbeat")
         return self.status()
 
 
 class Wire:
-    """A scripted guest: a UDP socket and the reference handshake."""
 
     def __init__(self, port, slot, password=b"", install_key=None, code=CODE):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -204,7 +186,6 @@ class Wire:
             out.append(packet)
 
     def join(self, proof_mutator=None, timeout=3):
-        """Runs the handshake. Returns 'ok', ('reject', reason) or None."""
         self.send(self.guest.hello())
         challenge = self.recv(timeout)
         if challenge is None:
@@ -250,16 +231,13 @@ def passed(text):
 
 
 def forge_known(guest, proof):
-    """A PROOF for a known fingerprint with garbage in the registration field and a tag that covers it."""
     body = bytearray(proof[:100])
     body[68:100] = os.urandom(32)
     k = mmauth.guest_key(guest.ik, guest.hfp)
-    ak = mmauth.hm(bytes(32), k)           # this test host has no password
+    ak = mmauth.hm(bytes(32), k)
     tag = mmauth.hm(ak, b"MMPROOF1", bytes(body[8:100]), guest.hfp)[:16]
     return bytes(body) + tag + bytes(12)
 
-
-# ---------------------------------------------------------------------------------------------------------------
 
 def test_basic_join(env):
     host = Node(env, "host", 0).start()
@@ -323,7 +301,6 @@ def test_hijack(env):
     attacker.state({"active": True, "who": "attacker"}, seq=500)
     time.sleep(0.4)
     assert host.rx(1) == {"active": True, "who": "friend"}
-    # the attacker has the friend's fingerprint but not the key: the stored key is used, so the tag is wrong
     victim_fp = friend.guest.fp
     thief = new_wire(host, 2)
 
@@ -335,7 +312,6 @@ def test_hijack(env):
         return bytes(body) + tag + bytes(12)
     assert thief.join(steal) == ("reject", mmauth.REJECT_AUTH)
     assert host.settle()["authfail"] >= 1
-    # a fingerprint that is not the hash of the key it comes with is refused: nobody can squat a name
     squatter = new_wire(host, 4)
 
     def squat(guest, proof):
@@ -346,7 +322,6 @@ def test_hijack(env):
         return bytes(body) + tag + bytes(12)
     assert squatter.join(squat) == ("reject", mmauth.REJECT_AUTH)
     squatter.close()
-    # the same install cannot hold two slots
     twin = Wire(host.port, 3, install_key=friend.guest.ik)
     assert twin.join() == ("reject", mmauth.REJECT_BUSY)
     friend.state({"active": True, "who": "friend", "n": 2})
@@ -375,7 +350,6 @@ def test_password(env):
     assert password.encode() not in wire_bytes, "the password never crosses the wire"
     assert mmauth.stretch(password.encode(), good.guest.hfp) not in wire_bytes
     assert hashlib_sha(password.encode()) not in wire_bytes
-    # registration is masked: without the password the guest key cannot be recovered from the capture
     proof = next(p for p in good.sent if p[4] == 3)
     k = mmauth.guest_key(good.guest.ik, good.guest.hfp)
     reg, cookie, cnonce = proof[68:100], proof[36:52], proof[16:32]
@@ -400,19 +374,18 @@ def test_replay_and_tamper(env):
     gen = host.auth(1)["gen"]
     proof = next(p for p in wire.sent if p[4] == 3)
     wire.drain(0.2)
-    wire.send(proof)                                 # replay of the PROOF from the same address
+    wire.send(proof)
     assert wire.recv(0.6) is None, "a replayed PROOF gets no WELCOME"
     other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     other.bind((LOCAL, 0))
     other.settimeout(0.5)
-    other.sendto(proof, (LOCAL, host.port))          # ... or from another address (the cookie is bound to the source)
+    other.sendto(proof, (LOCAL, host.port))
     try:
         other.recvfrom(100)
         raise AssertionError("a PROOF from another address was answered")
     except socket.timeout:
         pass
     assert host.auth(1)["gen"] == gen
-    # a perfectly signed PROOF whose cookie was never issued to this address and nonce (blind or spoofed) is ignored
     blind = new_wire(host, 4)
     blind.send(blind.guest.hello())
     challenge = blind.recv()
@@ -420,13 +393,11 @@ def test_replay_and_tamper(env):
     assert blind.recv(0.8) is None, "a PROOF with an unissued cookie must not be answered"
     assert host.settle()["mask"] == 2 and host.auth(4) is None
     blind.close()
-    # old data packets are useless after a new session (new key); within a session the sequence check applies
     old = wire.guest.seal(10, b'{"active":true,"n":"old"}')
     again = Wire(host.port, 1, install_key=wire.guest.ik)
     time.sleep(0.2)
     first_key = wire.guest.sk
     wire.close()
-    # the first connection still holds the slot (10 s expiry) for the same install: a new session replaces it
     assert again.join() == "ok" and again.guest.sk != first_key
     again.state({"active": True, "n": 2}, seq=20, epoch=200)
     wait_until(lambda: host.rx(1) == {"active": True, "n": 2}, 6, "state in the new session")
@@ -435,7 +406,6 @@ def test_replay_and_tamper(env):
         again.send(packet)
     time.sleep(0.4)
     assert host.rx(1) == {"active": True, "n": 2}, "packets of the old session are dead"
-    # a bit flip anywhere in a packet is detected
     base = again.guest.seal(30, b'{"active":true,"n":3}')[0]
     for position in range(len(base)):
         for bit in (0x01, 0x80):
@@ -467,21 +437,17 @@ def test_identity_keys(env):
         assert (host.key_file.stat().st_mode & 0o077) == 0, "the install key file is private"
     hfp_before = mmauth.host_fp(host.key_file.read_bytes())
     host.start()
-    # the same install after a host restart: the stored key is used, the registration field is ignored
     again = Wire(host.port, 2, install_key=ik)
     assert again.join(forge_known) == "ok", "a known identity needs no registration"
     assert host.auth(2)["fp"] == fp
-    # a reinstalled friend is a new, unknown identity (the GML layer decides what that means)
     again.close()
     time.sleep(0.2)
     stranger = new_wire(host, 3)
     assert stranger.join() == "ok" and host.auth(3)["fp"] != fp
-    # the host fingerprint is stable across restarts (it names the install key)
     challenge_wire = new_wire(host, 4)
     challenge_wire.send(challenge_wire.guest.hello())
     challenge = challenge_wire.recv()
     assert challenge[32:48] == hfp_before
-    # a damaged or oversized key store must not stop the helper
     stranger.close()
     challenge_wire.close()
     host.stop()
@@ -500,6 +466,71 @@ def test_identity_keys(env):
     ok.close()
     host.stop()
     passed("identity keys: registered once, known afterwards, stable host fingerprint, damaged stores survive")
+
+
+def test_full_key_store(env):
+    host = Node(env, "host", 0, keys=True, install_key=True)
+    host_ik = os.urandom(32)
+    host.key_file.write_bytes(host_ik)
+    hfp = mmauth.host_fp(host_ik)
+    trust = host.dir / "trust.json"
+    friend_ik, dropped_ik = os.urandom(32), os.urandom(32)
+    entries = [(os.urandom(16), os.urandom(32)) for _ in range(256)]
+    for index, ik in ((2, friend_ik), (3, dropped_ik)):
+        k = mmauth.guest_key(ik, hfp)
+        entries[index] = (mmauth.guest_fp(k), k)
+
+    def stored():
+        return [line.split(" ")[0] for line in host.keys_file.read_text().splitlines()]
+
+    def bind(fps, **dump):
+        bound = {"local:" + os.urandom(16).hex(): {"fp": fp, "name": f"friend {i}"} for i, fp in enumerate(fps)}
+        trust.write_text(json.dumps({"v": 1, "bound": bound, "denied": []}, **dump))
+
+    host.keys_file.write_bytes("".join(fp.hex() + " " + k.hex() + "\n" for fp, k in entries).encode())
+    bind([entries[0][0].hex(), entries[1][0].hex()], separators=(",", ":"))
+    host.start()
+    friend = Wire(host.port, 1, install_key=friend_ik)
+    assert friend.join(timeout=8) == "ok", "a stored install joins a full store"
+    friend.state({"active": True, "id": 1})
+    newcomer = new_wire(host, 2)
+    got = newcomer.join(timeout=8)
+    assert got == "ok", f"a full store must make room for a new friend: {got}"
+    fps = stored()
+    want = [e[0].hex() for e in entries[:3]] + [e[0].hex() for e in entries[4:]] + [newcomer.guest.fp.hex()]
+    assert fps == want, "the oldest unbound install that is not connected (entry 3) is the one dropped"
+    friend.state({"active": True, "id": 1})
+    back = Wire(host.port, 3, install_key=dropped_ik)
+    got = back.join(timeout=8)
+    assert got == "ok", f"a dropped install registers again: {got}"
+    assert host.auth(3)["fp"] == entries[3][0].hex() and stored()[-1] == entries[3][0].hex() and entries[4][0].hex() not in stored()
+    for wire in (friend, newcomer, back):
+        wire.close()
+    host.stop()
+    full = host.keys_file.read_text()
+    bind(stored(), indent=1)
+    host.start()
+    late = new_wire(host, 4)
+    assert late.join(timeout=8) == ("reject", mmauth.REJECT_FULL), "a bound install is never dropped"
+    late.close()
+    host.stop()
+    assert host.keys_file.read_text() == full, "a refusal changes nothing"
+    trust.unlink()
+    trust.mkdir()
+    host.start()
+    late = new_wire(host, 5)
+    assert late.join(timeout=8) == ("reject", mmauth.REJECT_FULL), "an unreadable trust.json drops nothing"
+    late.close()
+    host.stop()
+    assert host.keys_file.read_text() == full
+    trust.rmdir()
+    before = stored()
+    host.start()
+    late = new_wire(host, 6)
+    assert late.join(timeout=8) == "ok" and stored() == before[1:] + [late.guest.fp.hex()], "without trust.json the oldest install makes room"
+    late.close()
+    host.stop()
+    passed("full key store: the oldest unbound, unconnected install makes room; bound ones are kept; unsure means refuse")
 
 
 def test_deny(env):
@@ -546,21 +577,19 @@ def test_limits(env):
     wait_until(lambda: host.rx(1) == {"active": True, "n": 0}, 6, "first state")
     time.sleep(1.0)
     before = host.status()
-    # many tiny snapshots as fast as possible: only a bounded number may be published and forwarded
     start = time.monotonic()
     for n in range(1, 400):
         wire.state({"active": True, "n": n})
         if n % 40 == 0:
-            time.sleep(0.02)          # paced so the kernel's socket buffer does not drop them first
+            time.sleep(0.02)
     elapsed = time.monotonic() - start
     after = host.settle()
     accepted = after["rx"] - before["rx"]
     assert accepted <= 60 + int(30 * (elapsed + 2.5)), (accepted, elapsed)
     assert after["limited"] > before["limited"], after
-    # a flood of packets: the helper keeps running and keeps the peer
     sock = wire.sock
     flood_packet = mmauth.data_packet(wire.guest.sk, 0, 1, 7, CODE, b'{"x":1}')
-    for chunk in range(60):                  # thousands of packets per second for 0.6 s, paced so no socket buffer overflows
+    for chunk in range(60):
         for _ in range(60):
             sock.sendto(flood_packet, wire.addr)
         time.sleep(0.01)
@@ -568,7 +597,6 @@ def test_limits(env):
     time.sleep(2.5)
     wire.state({"active": True, "n": "after"}, seq=100000, epoch=300)
     wait_until(lambda: host.rx(1) == {"active": True, "n": "after"}, 8, "the peer recovers once its tokens refill")
-    # strangers: a HELLO flood gets a bounded number of replies and none is larger than its request
     flood = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     flood.bind((LOCAL, 0))
     flood.settimeout(0.05)
@@ -601,14 +629,12 @@ def test_fuzz(env):
     target = wire.addr
     magics = (b"MSMP", b"MSAU", b"MSDQ", b"\0\0\0\0", b"MSMP\x02\x00\x00\x00", b"MSAU\x01\x01\x00\x00")
     sent = 0
-    # 1. random datagrams of every length near the boundaries and beyond
     for length in list(range(0, 140)) + list(range(1150, 1260)) + [1500, 2000, 4000, 9000, 60000]:
         for _ in range(3):
             body = os.urandom(length)
             prefix = rng.choice(magics)
             sock.sendto((prefix + body)[:length] if length else b"", target)
             sent += 1
-    # 2. every handshake type at every length, with a plausible header
     for kind in range(0, 9):
         for length in list(range(8, 140, 3)) + [200, 1300]:
             packet = (b"MSAU" + bytes([kind, 1, 0, 0]) + struct.pack("<II", CODE, rng.choice([0, 1, 2, 7, 8, 99]))
@@ -616,7 +642,6 @@ def test_fuzz(env):
             sock.sendto(packet, target)
             sent += 1
     wire.drain(0.2)
-    # 3. correctly tagged data packets with impossible or boundary header fields
     for i in range(2500):
         slot = rng.choice([0, 1, 1, 1, 2, 7, 8, 9, 255, 0xFFFFFFFF])
         length = rng.choice([0, 1, 2, 3, 1151, 1152, 1153, 2303, 2304, 16383, 16384, 16385, 20000, 0xFFFFFFFF])
@@ -633,12 +658,10 @@ def test_fuzz(env):
     assert host.alive(), "the helper survived hostile input"
     after = host.settle()
     assert after["running"]
-    # nothing hostile reached a game file with a slot it does not own
     assert not list(host.bridge.glob("rx_[2-7].json")), "hostile frames created files for other slots"
     time.sleep(3)
     wire.state({"active": True, "n": "fuzz-done"}, seq=1, epoch=999)
     wait_until(lambda: host.rx(1) == {"active": True, "n": "fuzz-done"}, 8, "the helper still serves the peer")
-    # a full 16 KB snapshot in 15 fragments still assembles after the abuse
     big = {"active": True, "payload": "z" * 16000}
     time.sleep(1)
     wire.state(big, seq=2, epoch=999)
@@ -649,10 +672,9 @@ def test_fuzz(env):
     passed(f"hostile input: {sent} random, structured and correctly tagged malformed datagrams; the helper keeps serving")
 
 
-# ---- the guest side ---------------------------------------------------------------------------------------------
+# The guest side
 
 class FakeHost:
-    """A scripted host in front of a real guest helper."""
 
     def __init__(self, password=b"", code=CODE, install_key=None):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -669,7 +691,6 @@ class FakeHost:
         return int((time.monotonic() - self.start) * 1000) + 1000
 
     def pump(self, timeout=0.5, accept=True, bad_welcome=False):
-        """Handles one incoming datagram. Returns the packet type or None."""
         self.sock.settimeout(timeout)
         try:
             packet, source = self.sock.recvfrom(4096)
@@ -734,7 +755,6 @@ def test_guest_join(env):
         if seen and b"guest" in seen:
             break
     assert seen and b'"guest"' in seen
-    # another source cannot inject host data, even with a stolen key; a bit flip is dropped
     thief = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     thief.bind((LOCAL, 0))
     for packet in mmauth.split_snapshot(fake.sk, 1, 0, 3, CODE, b'{"active":true,"value":"thief"}'):
@@ -744,7 +764,6 @@ def test_guest_join(env):
     fake.sock.sendto(bytes(flipped), fake.peer)
     time.sleep(0.5)
     assert guest.rx(0) == {"active": True, "value": "host"}
-    # the same install joins the same host again with the same fingerprint
     fp = guest.auth(0)["fp"]
     thief.close()
     guest.stop()
@@ -754,7 +773,6 @@ def test_guest_join(env):
 
 
 def test_guest_rejections(env):
-    # a password-protected host and a guest without one
     fake = FakeHost(password=b"hunter2-is-bad")
     guest = Node(env, "join", 1, host_port=fake.port).start()
     assert fake.until("hello", 5)
@@ -764,14 +782,12 @@ def test_guest_rejections(env):
     assert not any(p[:4] == b"MSAU" and p[4] == 3 for p in fake.log), "no PROOF without the password"
     guest.stop()
     fake.close()
-    # a wrong-password: the host rejects, the guest reports it and backs off
     fake = FakeHost(password=b"right-password")
     guest = Node(env, "join", 1, host_port=fake.port, password="wrong-password").start()
     assert fake.until("proof-rejected", 8)
     wait_until(lambda: guest.auth(0) and guest.auth(0)["reject"] == 1, 6, "bad password reported")
     guest.stop()
     fake.close()
-    # a host that cannot produce the WELCOME tag is not believed
     fake = FakeHost()
     guest = Node(env, "join", 1, host_port=fake.port).start()
     assert fake.until("proof-bad-welcome", 8, bad_welcome=True)
@@ -793,15 +809,14 @@ def test_guest_resync(env):
     wait_until(lambda: guest.rx(0) == {"active": True, "n": 1}, 6, "data")
     hellos = sum(1 for p in fake.log if p[:4] == b"MSAU" and p[4] == 1)
     time.sleep(1.2)
-    fake.sock.sendto(b"MSAU\x06\x01\x00\x00".ljust(16, b"\0"), fake.peer)      # "I lost you": say hello again
+    fake.sock.sendto(b"MSAU\x06\x01\x00\x00".ljust(16, b"\0"), fake.peer)
     assert fake.until("hello", 6) and fake.until("proof", 6), "RESYNC makes the guest shake hands again"
     spoof = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     spoof.bind((LOCAL, 0))
-    spoof.sendto(b"MSAU\x06\x01\x00\x00".ljust(16, b"\0"), (LOCAL, guest.port))      # from another address: ignored
+    spoof.sendto(b"MSAU\x06\x01\x00\x00".ljust(16, b"\0"), (LOCAL, guest.port))
     time.sleep(0.4)
     spoof.close()
     wait_until(lambda: guest.auth(0)["state"] == 2, 6, "re-established")
-    # a silent host: back to HELLO after five seconds
     count = sum(1 for p in fake.log if p[:4] == b"MSAU" and p[4] == 1)
     time.sleep(7)
     fake.sock.settimeout(0.3)
@@ -827,7 +842,6 @@ def test_config(env):
             raise AssertionError("an invalid password must stop the helper, not open the room: " + repr(blob))
         assert code == 4, (code, blob)
         node.process = None
-    # arguments: absurdly long ones (on Windows an argument that cannot be converted used to become a null pointer)
     for length in (2001, 4095, 4200, 20000):
         command = ([WINE] if env.wine else []) + [str(env.exe), "host", str(available_port()), "0", CODE_TEXT, "a" * length]
         result = subprocess.run(command, env=dict(os.environ, WINEDEBUG="-all"), capture_output=True, timeout=20)
@@ -838,8 +852,7 @@ def test_config(env):
                 ["host", "5000", "0", CODE_TEXT], ["frobnicate"], []):
         command = ([WINE] if env.wine else []) + [str(env.exe)] + bad
         result = subprocess.run(command, env=dict(os.environ, WINEDEBUG="-all"), capture_output=True, timeout=20)
-        assert result.returncode in (0, 2), (bad, result.returncode)      # 0 is the usage text for no arguments
-    # a very long file, no newline at the end, unknown keys, CRLF, a key path that is a folder
+        assert result.returncode in (0, 2), (bad, result.returncode)
     junk = b"unknown=1\r\n" + b"k" * 5000 + b"\r\nkey=" + b"/" * 2000 + b"\r\nkeys=\r\ndeny=\r\npass=a!b#c"
     node = Node(env, "host", 0, config=junk).start()
     wire = new_wire(node, 1, password=b"a!b#c")
@@ -855,7 +868,6 @@ def test_config(env):
 
 
 def test_cookie_expiry(env):
-    """A CHALLENGE is good for 20 to 40 seconds; a PROOF that waits longer gets no answer (slow: about 50 s)."""
     host = Node(env, "host", 0).start()
     wire = new_wire(host, 1)
     wire.send(wire.guest.hello())
@@ -879,9 +891,6 @@ def key_file(node, slot):
 
 
 def test_world_key(env):
-    """The helper publishes WK = HMAC(SK, "MMWORLD1") per authenticated session (the launcher's world server and download
-    client prove it, docs/PROTOCOL.md) and replaces it with 32 zero bytes the moment the session ends."""
-    # host side, with a password
     host = Node(env, "host", 0, password="room-secret").start()
     assert key_file(host, 1) is None, "no key before anyone joined"
     stranger = new_wire(host, 1, password=b"wrong-guess")
@@ -896,12 +905,10 @@ def test_world_key(env):
     if not ON_WINDOWS and not env.wine:
         assert (host.bridge / "world_1.key").stat().st_mode & 0o077 == 0, "the key file is private to the user"
     first = key_file(host, 1)
-    # the same install joins again: a new session, a new key; the old one no longer matches
     again = Wire(host.port, 1, install_key=friend.guest.ik, password=b"room-secret")
     assert again.join() == "ok"
     wait_until(lambda: key_file(host, 1) == mmauth.world_key(again.guest.sk), 5, "key replaced by the new session")
     assert key_file(host, 1) != first
-    # a second player has its own key
     other = joined(host, 2, password=b"room-secret")
     wait_until(lambda: key_file(host, 2) == mmauth.world_key(other.guest.sk), 5, "second key")
     assert key_file(host, 2) != key_file(host, 1)
@@ -922,7 +929,7 @@ def test_world_key_wiped(env):
     time.sleep(1.5)
     quiet = joined(host, 3)
     wait_until(lambda: key_file(host, 3) == mmauth.world_key(quiet.guest.sk), 5, "key after the join")
-    quiet.close()                                      # goes silent: the host expires the slot after ten seconds
+    quiet.close()
     wait_until(lambda: key_file(host, 3) == bytes(32), 20, "key wiped when the session expires")
     host.stop()
     passed("host helper: the world key is wiped (32 zero bytes) when a player is kicked or expires")
@@ -936,7 +943,6 @@ def test_guest_world_key(env):
     assert key_file(guest, 2) == mmauth.world_key(fake.sk), "the guest helper publishes the same key under its own slot"
     guest.stop()
     fake.close()
-    # a host that fails to prove itself never gets the world key published
     fake = FakeHost()
     guest = Node(env, "join", 2, host_port=fake.port).start()
     assert fake.until("proof-bad-welcome", 8, bad_welcome=True)
@@ -944,7 +950,6 @@ def test_guest_world_key(env):
     assert key_file(guest, 2) in (None, bytes(32)), "an unauthenticated host gets no world key"
     guest.stop()
     fake.close()
-    # the session ends when the host goes silent: the key is wiped
     fake = FakeHost()
     guest = Node(env, "join", 2, host_port=fake.port).start()
     assert fake.until("proof")
@@ -957,7 +962,7 @@ def test_guest_world_key(env):
 
 
 TESTS = [test_basic_join, test_no_handshake, test_hijack, test_password, test_replay_and_tamper, test_identity_keys,
-         test_cookie_expiry, test_deny, test_limits, test_fuzz, test_guest_join, test_guest_rejections, test_guest_resync, test_config, test_world_key, test_world_key_wiped, test_guest_world_key]
+         test_full_key_store, test_cookie_expiry, test_deny, test_limits, test_fuzz, test_guest_join, test_guest_rejections, test_guest_resync, test_config, test_world_key, test_world_key_wiped, test_guest_world_key]
 
 
 def main():
@@ -966,7 +971,7 @@ def main():
     parser.add_argument("only", nargs="*")
     args = parser.parse_args()
     isolate()
-    env = Env(args.helper)
+    env = Env(native_sandbox.stage(args.helper)[0])
     failures = 0
     try:
         for test in TESTS:

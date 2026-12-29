@@ -1,22 +1,4 @@
-// MistriaMulti farm world sync: crops, trees, stumps, rocks and ore, forageables, dig sites, weeds and grass, and
-// fences and sprinklers, on the event layer. Design, assumptions and the in-game checklist: docs/SYNC-FARM.md.
-// Soil and watering stay in MistriMultiTerrain.gml.
-//
-// The host owns the world. Every synchronised node is identified by its anchor cell (its top-left cell) and
-// described by a record [object name, x, y, state...] of whole numbers. Each game keeps, per location, the
-// signature of every anchored node it last saw, plus a digest per 8x8 cell chunk. A sliced scanner compares
-// the grid with those signatures:
-//   host   a change is published as a "farm_delta" (host changes, day-change growth and spawns);
-//   guest  hand-made changes with no yield (planting, cutting grass, fences) go to the host as "farm_act" edits.
-// Guest swings and harvests that yield items are never performed locally first: the cells are taken out of the
-// tool's target list (or the interaction is claimed), the host validates and changes its world, and the guest
-// runs the game's own action when the result arrives, so the yield, perks and xp are the requester's own.
-// The host also sends digests (on join, after a day change, every minute); a guest asks for the chunks that
-// differ, which repairs anything missed, including its own local growth and spawns.
-//
-// Locations are named by "ref" (see MistriMultiBuildings.gml): a LocationId for the farm and the other saved
-// outdoor locations, or a building's name ("b72_52") for the inside of a barn, coop or greenhouse, whose grid number
-// can differ between games. Everything below treats both the same way.
+// Crops, trees and rocks
 
 #macro MISTRIMULTI_FARM_CHUNK 8
 #macro MISTRIMULTI_FARM_HASH 1000000007
@@ -32,11 +14,11 @@
 #macro MISTRIMULTI_FARM_EDITS 16
 #macro MISTRIMULTI_FARM_ERRORS 40
 #macro MISTRIMULTI_FARM_PRESS 20
+#macro MISTRIMULTI_FARM_TRAIL 600
+#macro MISTRIMULTI_FARM_TRAIL_STEP 10
 
-// ---- registration -------------------------------------------------------------------------------------------
+// Registration
 
-// Event kinds: "farm_act" (guest request, result to everyone), "farm_delta" (host changes), "farm_digest" and
-// "farm_chunk" (host to one guest or all), "farm_want" and "farm_hello" (guest to host).
 function mistrimulti_farm_register_events() {
     mistrimulti_event_register("farm_act", { on_request: mistrimulti_farm_request, on_result: mistrimulti_farm_result,
         on_reply: mistrimulti_farm_reply });
@@ -54,35 +36,34 @@ function mistrimulti_farm_register_hooks() {
     mmapi_on("game.new_day", mistrimulti_farm_new_day);
 }
 
-// ---- state --------------------------------------------------------------------------------------------------
+// State
 
 function mistrimulti_farm_state() {
     var r = __mistrimulti_runtime();
     if (!is_struct(r[$ "farm"])) {
         r.farm = { ids: undefined, locs: {}, errors: 0, bypass: 0, tick: 0, rotate: 0, idle: true,
             swing: {}, swing_at: -100, press: {}, pending: {}, pending_keys: [], full: false, jobs: [], chunks: [],
-            hello: false, day_left: 0, day_flag: false, next_digest: 0, here: "", known: "" };
+            hello: false, day_left: 0, day_flag: false, next_digest: 0, here: "", known: "",
+            trail: [[], [], [], [], [], [], [], []] };
     }
     return r.farm;
 }
 
-// The farm plus every saved static location that has forageables or dig sites (never the mines, which are
-// generated for each player).
 function mistrimulti_farm_location_ids(f) {
     if (f.ids != undefined) return f.ids;
-    var ids = [LocationId.Farm];
+    var ids = [real(LocationId.Farm)];
     if (LOCATIONS != undefined) {
         for (var i = 0; i < LocationId.LEN; i++) {
             var loc = LOCATIONS[i];
             if (i == LocationId.Farm || i == LocationId.Dungeon || !is_struct(loc) || loc.serializable != true) continue;
-            if ((is_real(loc.forageables) && loc.forageables > 0) || (is_real(loc.dig_sites) && loc.dig_sites > 0)) array_push(ids, i);
+            if ((is_real(loc.forageables) && loc.forageables > 0) || (is_real(loc.dig_sites) && loc.dig_sites > 0)
+                || loc[$ "reset_every_night"] == true) array_push(ids, i);
         }
     }
     f.ids = ids;
     return ids;
 }
 
-// Every location this game synchronises: the static ones, then the insides of the buildings it has now.
 function mistrimulti_farm_refs(f) {
     var refs = [];
     var ids = mistrimulti_farm_location_ids(f);
@@ -105,7 +86,6 @@ function mistrimulti_farm_int(v) {
     return is_real(v) && v == floor(v) && abs(v) <= 1000000;
 }
 
-// The grid a location ref stands for, if this feature synchronises it.
 function mistrimulti_farm_grid(f, ref) {
     if (GRIDS == undefined) return undefined;
     if (is_string(ref)) return mistrimulti_grid_by_ref(ref);
@@ -118,7 +98,6 @@ function mistrimulti_farm_grid(f, ref) {
     return grid == undefined || grid.dyn_index != undefined ? undefined : grid;
 }
 
-// The state for one location, rebuilt when the game loads a new grid for it. undefined for unsynchronised ones.
 function mistrimulti_farm_loc(id) {
     var f = mistrimulti_farm_state();
     var grid = mistrimulti_farm_grid(f, id);
@@ -131,7 +110,6 @@ function mistrimulti_farm_loc(id) {
         var ch = (h + MISTRIMULTI_FARM_CHUNK - 1) div MISTRIMULTI_FARM_CHUNK;
         var token = string(id) + "-" + string(get_timer());
         grid.mm_farm = token;
-        // sig: signature of the node anchored at each cell (0 = none); kind: its category + 1; cs: digest per chunk.
         ls = { id: grid.location_id, ref: id, token: token, grid: grid, w: w, h: h, cw: cw, ch: ch, sig: array_create(w * h, 0),
             kind: array_create(w * h, 0), cs: array_create(cw * ch, 0), cursor: 0, seeded: false, silent: true,
             fast: true, day: false, edits: [], want: [], asked: {}, digests: [], seen: {}, dyn: grid.dyn_index != undefined };
@@ -144,21 +122,18 @@ function mistrimulti_farm_viewing(ls) {
     return ls.grid.is_setup && mistrimulti_farm_current(ls);
 }
 
-// Whether the grid the player is in right now is this location's.
 function mistrimulti_farm_current(ls) {
     return GRID != undefined && GRID[$ "mm_farm"] == ls.token;
 }
 
-// The state of the location the player is in, or undefined when it is not synchronised.
 function mistrimulti_farm_loc_here() {
     if (GRID == undefined) return undefined;
     var ref = GRID.dyn_index == undefined ? CURRENT_LOCATION_ID : mistrimulti_grid_ref(GRID);
     return ref == undefined ? undefined : mistrimulti_farm_loc(ref);
 }
 
-// ---- nodes: signatures, records ---------------------------------------------------------------------------------
+// Nodes
 
-// Only these are synchronised here; buildings, chests, decor and machines belong to other features.
 function mistrimulti_farm_proto_syncable(id) {
     var proto = NODE_PROTOTYPES[id];
     switch (object_id_to_object_category(id)) {
@@ -172,18 +147,17 @@ function mistrimulti_farm_proto_syncable(id) {
             return true;
         case ObjectCategory.Furniture:
             return proto.fence == true || proto.sprinkler != undefined;
+        case ObjectCategory.Breakable:
+            return proto[$ "chest"] == undefined;
     }
     return false;
 }
 
-// Crops, trees, stumps, rocks and dig sites are written on even cells; the others anywhere.
 function mistrimulti_farm_even(cat) {
     return cat == ObjectCategory.Crop || cat == ObjectCategory.Tree || cat == ObjectCategory.Stump
-        || cat == ObjectCategory.Rock || cat == ObjectCategory.DigSite;
+        || cat == ObjectCategory.Rock || cat == ObjectCategory.DigSite || cat == ObjectCategory.Breakable;
 }
 
-// Number of state values in a record, and how many of the leading ones are part of the signature (the daily
-// counters of grass and dig sites are not: they change for every node every day and are of no interest).
 function mistrimulti_farm_value_count(cat) {
     switch (cat) {
         case ObjectCategory.Crop: return 5;
@@ -191,6 +165,7 @@ function mistrimulti_farm_value_count(cat) {
         case ObjectCategory.Grass: return 5;
         case ObjectCategory.Stump:
         case ObjectCategory.Rock:
+        case ObjectCategory.Breakable:
         case ObjectCategory.Furniture:
             return 2;
     }
@@ -204,10 +179,10 @@ function mistrimulti_farm_sig_count(cat) {
 }
 
 function mistrimulti_farm_num(v) {
-    return is_real(v) ? clamp(round(v), -1000000, 1000000) : 0;
+    var t = typeof(v);
+    return t == "number" || t == "int64" ? clamp(round(real(v)), -1000000, 1000000) : 0;
 }
 
-// The state of a node as whole numbers; mistrimulti_farm_set_values is the exact inverse.
 function mistrimulti_farm_values(cat, node) {
     switch (cat) {
         case ObjectCategory.Crop:
@@ -220,6 +195,7 @@ function mistrimulti_farm_values(cat, node) {
                 node[$ "has_fruit"] == true ? 1 : 0, mistrimulti_farm_num((node[$ "variant_idx"] ?? 0) * 100)];
         case ObjectCategory.Stump:
         case ObjectCategory.Rock:
+        case ObjectCategory.Breakable:
             return [mistrimulti_farm_num(node[$ "hitpoints"]), mistrimulti_farm_num((node[$ "variant_idx"] ?? 0) * 100)];
         case ObjectCategory.Grass:
             return [mistrimulti_farm_num((node[$ "variant_idx"] ?? 0) * 100), mistrimulti_farm_num(node[$ "offset_x"]),
@@ -231,7 +207,6 @@ function mistrimulti_farm_values(cat, node) {
     return [mistrimulti_farm_num(node[$ "day_count"])];
 }
 
-// v is a record's state values (rec[3..]).
 function mistrimulti_farm_set_values(grid, node, cat, v) {
     switch (cat) {
         case ObjectCategory.Crop:
@@ -248,13 +223,13 @@ function mistrimulti_farm_set_values(grid, node, cat, v) {
             node.fruiting_days = v[3];
             node.has_fruit = v[4] != 0;
             node.variant_idx = v[5] / 100;
-            // The trunk can be jumped over only while it is a sapling (as tree_node_new_day sets it).
             for (var xx = 2; xx < 4; xx++) {
                 for (var yy = 2; yy < 4; yy++) set_collision_on_node(grid, node.top_left_x + xx, node.top_left_y + yy, node.stage == 0);
             }
             break;
         case ObjectCategory.Stump:
         case ObjectCategory.Rock:
+        case ObjectCategory.Breakable:
             node.hitpoints = v[0];
             node.variant_idx = v[1] / 100;
             break;
@@ -291,13 +266,10 @@ function mistrimulti_farm_signature(node) {
     return h + 1;
 }
 
-// A node is known by one cell: its top-left one, except for a tree, whose top-left corner is free (the engine
-// leaves the corners of the 6x6 square empty), so the first cell it occupies is two to the right.
 function mistrimulti_farm_probe_dx(id) {
     return object_id_to_object_category(id) == ObjectCategory.Tree ? 2 : 0;
 }
 
-// The synchronised node whose known cell is ni, or undefined.
 function mistrimulti_farm_node_at(grid, ni) {
     if (grid.node_object_id[ni] == undefined) return undefined;
     var node = grid.node_parent[ni];
@@ -311,12 +283,10 @@ function mistrimulti_farm_cell(ls, x, y) {
     return y * ls.w + x;
 }
 
-// The known cell of the node object id would have with top-left (x, y), or undefined outside the grid.
 function mistrimulti_farm_slot(ls, id, x, y) {
     return mistrimulti_farm_cell(ls, x + mistrimulti_farm_probe_dx(id), y);
 }
 
-// The node with top-left (x, y), or undefined.
 function mistrimulti_farm_find(ls, x, y) {
     for (var dx = 0; dx <= 2; dx += 2) {
         var ni = mistrimulti_farm_cell(ls, x + dx, y);
@@ -326,7 +296,6 @@ function mistrimulti_farm_find(ls, x, y) {
     return undefined;
 }
 
-// A record that is well formed and describes an object this feature owns; returns its object id.
 function mistrimulti_farm_check(ls, rec) {
     if (!is_array(rec) || array_length(rec) < 3 || !is_string(rec[0]) || !mistrimulti_farm_int(rec[1]) || !mistrimulti_farm_int(rec[2])) return undefined;
     var id = try_string_to_object_id(rec[0]);
@@ -338,7 +307,7 @@ function mistrimulti_farm_check(ls, rec) {
     return id;
 }
 
-// ---- the per-location signature arrays ----------------------------------------------------------------------------
+// The per-location signature arrays
 
 function mistrimulti_farm_set(ls, ni, sig, cat) {
     var old = ls.sig[ni];
@@ -350,7 +319,6 @@ function mistrimulti_farm_set(ls, ni, sig, cat) {
     ls.kind[ni] = sig == 0 ? 0 : cat + 1;
 }
 
-// Reads the grid again at ni and stores what is there; returns the node.
 function mistrimulti_farm_refresh(ls, ni) {
     var node = mistrimulti_farm_node_at(ls.grid, ni);
     if (node == undefined) mistrimulti_farm_set(ls, ni, 0, -1);
@@ -358,16 +326,22 @@ function mistrimulti_farm_refresh(ls, ni) {
     return node;
 }
 
-// A guest's own change that the scanner has not reached yet is reported before the host's state replaces it
-// (otherwise two players planting the same tile at once would leave the loser without a refund).
+function mistrimulti_farm_seen(ref, x, y) {
+    if (!mistrimulti_farm_ok(mistrimulti_farm_state())) return;
+    var ls = mistrimulti_farm_loc(ref);
+    var ni = ls == undefined ? undefined : mistrimulti_farm_cell(ls, x, y);
+    if (ni != undefined) mistrimulti_farm_refresh(ls, ni);
+}
+
 function mistrimulti_farm_note_local(ls, ni) {
     if (ls.silent || __mistrimulti_runtime().mode != "join") return;
     var node = mistrimulti_farm_node_at(ls.grid, ni);
     var cur = node == undefined ? 0 : mistrimulti_farm_signature(node);
     if (cur == ls.sig[ni]) return;
     var was = ls.kind[ni];
+    var old = ls.sig[ni];
     mistrimulti_farm_set(ls, ni, cur, node == undefined ? -1 : object_id_to_object_category(node.object_id));
-    mistrimulti_farm_guest_change(ls, ni, was, node);
+    mistrimulti_farm_guest_change(ls, ni, was, node, old);
 }
 
 function mistrimulti_farm_erase(ls, ni) {
@@ -385,7 +359,7 @@ function mistrimulti_farm_redraw(ls, node) {
     ls.grid.initialize_node_renderer(node);
 }
 
-// ---- writing nodes ----------------------------------------------------------------------------------------------
+// Writing nodes
 
 function mistrimulti_farm_rotation(id, cardinal_index) {
     var cs = NODE_PROTOTYPES[id].cardinals;
@@ -393,14 +367,12 @@ function mistrimulti_farm_rotation(id, cardinal_index) {
     return 0;
 }
 
-// A node prototype's footprint in cells. Not every prototype has a size in the real game (crops, grass): those are 2x2.
 function mistrimulti_node_size(id) {
     var size = NODE_PROTOTYPES[id][$ "size"];
     if (!is_struct(size) || !is_real(size[$ "x"]) || !is_real(size[$ "y"])) return { x: 2, y: 2 };
     return size;
 }
 
-// Removes the synchronised nodes in the way of a node about to be written (a stale copy of the same area).
 function mistrimulti_farm_clear(ls, id, x, y) {
     var cat = object_id_to_object_category(id);
     if (cat == ObjectCategory.Furniture) return;
@@ -409,7 +381,7 @@ function mistrimulti_farm_clear(ls, id, x, y) {
     var sy = cat == ObjectCategory.Tree ? 6 : size.y;
     for (var xx = 0; xx < sx; xx++) {
         for (var yy = 0; yy < sy; yy++) {
-            if (cat == ObjectCategory.Tree && (xx < 2 || xx > 3) && (yy < 2 || yy > 3)) continue; // the tree's corners stay free
+            if (cat == ObjectCategory.Tree && (xx < 2 || xx > 3) && (yy < 2 || yy > 3)) continue;
             var ni = mistrimulti_farm_cell(ls, x + xx, y + yy);
             if (ni == undefined || ls.grid.node_object_id[ni] == undefined) continue;
             var blocker = ls.grid.node_parent[ni];
@@ -421,9 +393,6 @@ function mistrimulti_farm_clear(ls, id, x, y) {
     }
 }
 
-// Makes the grid hold the node described by rec. fresh: take only the object and place from rec and leave the
-// state to the game's own defaults (a new planting). shake: this is another player's live hit, so a tree, stump or rock
-// that lost hitpoints and still stands shakes as it does under the hit. Returns the node, or undefined when it does not fit.
 function mistrimulti_farm_apply(ls, rec, fresh, shake=false) {
     var f = mistrimulti_farm_state();
     try {
@@ -462,9 +431,6 @@ function mistrimulti_farm_apply(ls, rec, fresh, shake=false) {
     }
 }
 
-// The hit animation of chop_node / pick_node (the node's own shake, see traumatize in NodeRendererUtils.gml) for a hit
-// somebody else made: no sound, camera shake, debris or drops, those belong to the player who swung. A hit that fells or
-// breaks the node removes it, as before (the falling tree and the break effects are spawned by chop_node / pick_node).
 function mistrimulti_farm_hit_shake(ls, node, cat, hp_before) {
     var hp = node[$ "hitpoints"];
     if (!is_real(hp_before) || !is_real(hp) || hp >= hp_before || hp <= 0 || !mistrimulti_farm_viewing(ls)) return;
@@ -479,7 +445,6 @@ function mistrimulti_farm_hit_shake(ls, node, cat, hp_before) {
     }
 }
 
-// A host change: {l, n: [records], g: [[x, y], ...]}; removals first.
 function mistrimulti_farm_apply_change(data) {
     var ls = mistrimulti_farm_loc(data[$ "l"]);
     if (ls == undefined) return;
@@ -497,15 +462,14 @@ function mistrimulti_farm_apply_change(data) {
     }
 }
 
-// ---- the scanner --------------------------------------------------------------------------------------------------
+// The scanner
 
-// Looks at up to budget cells of one location, continuing where it stopped. Returns the number looked at.
 function mistrimulti_farm_scan(r, f, ls, budget) {
     var grid = ls.grid;
     var total = ls.w * ls.h;
     var host = r.mode == "host";
     var done = 0;
-    budget = min(budget, total); // never more than one pass at a time
+    budget = min(budget, total);
     while (done < budget && !(host && f.full)) {
         var from = ls.cursor;
         var to = min(from + min(budget - done, 256), total);
@@ -515,10 +479,11 @@ function mistrimulti_farm_scan(r, f, ls, budget) {
             var cur = node == undefined ? 0 : mistrimulti_farm_signature(node);
             if (cur == ls.sig[ni]) continue;
             var was = ls.kind[ni];
+            var old = ls.sig[ni];
             mistrimulti_farm_set(ls, ni, cur, node == undefined ? -1 : object_id_to_object_category(node.object_id));
             if (ls.silent) continue;
             if (host) mistrimulti_farm_publish(f, ls, ni, node);
-            else mistrimulti_farm_guest_change(ls, ni, was, node);
+            else mistrimulti_farm_guest_change(ls, ni, was, node, old);
         }
         done += to - from;
         ls.cursor = to;
@@ -530,7 +495,6 @@ function mistrimulti_farm_scan(r, f, ls, budget) {
     return done;
 }
 
-// One full pass is complete: the signatures describe the grid.
 function mistrimulti_farm_wrapped(f, ls) {
     ls.silent = false;
     ls.seeded = true;
@@ -564,9 +528,8 @@ function mistrimulti_farm_scan_all(r, f) {
     f.rotate = count > 0 ? (f.rotate + 1) mod count : 0;
 }
 
-// ---- host: publishing, digests, chunks ------------------------------------------------------------------------------
+// Host
 
-// Queues the current state of one anchor for the next "farm_delta"; the latest state of an anchor wins.
 function mistrimulti_farm_publish(f, ls, ni, node) {
     var key = string(ls.ref) + ":" + string(ni);
     var entry = node == undefined ? { l: ls.ref, g: [ni mod ls.w, ni div ls.w] } : { l: ls.ref, n: mistrimulti_farm_record(node) };
@@ -594,14 +557,11 @@ function mistrimulti_farm_flush(f) {
     f.full = array_length(f.pending_keys) >= MISTRIMULTI_FARM_PENDING;
 }
 
-// slot: one guest, or -1 for everyone.
 function mistrimulti_farm_queue_digest(f, slot) {
     for (var i = 0; i < array_length(f.jobs); i++) if (f.jobs[i].slot == slot && f.jobs[i].i == 0 && f.jobs[i].o == 0) return;
     array_push(f.jobs, { slot: slot, i: 0, o: 0 });
 }
 
-// Sends the digests queued by joins, hellos, day changes and the minute timer, a few events per tick, when
-// every change seen so far has been published.
 function mistrimulti_farm_send_digests(f) {
     var ids = mistrimulti_farm_refs(f);
     var sent = 0;
@@ -642,7 +602,6 @@ function mistrimulti_farm_chunk_cells(ls, c) {
     return cells;
 }
 
-// Sends the chunks guests asked for, whole chunks only (the guest prunes what the chunk does not list).
 function mistrimulti_farm_send_chunks(r, f) {
     var sent = 0;
     while (array_length(f.chunks) > 0 && sent < 4 && mistrimulti_event_backlog() < MISTRIMULTI_FARM_BACKLOG && mistrimulti_event_can_emit(4)) {
@@ -668,7 +627,7 @@ function mistrimulti_farm_send_chunks(r, f) {
 
 function mistrimulti_farm_host_tick(r, f) {
     if (r.mask == 0) {
-        f.idle = true; // nobody to tell: stop scanning, and look at everything again when somebody arrives
+        f.idle = true;
         return;
     }
     var ids = mistrimulti_farm_refs(f);
@@ -684,6 +643,7 @@ function mistrimulti_farm_host_tick(r, f) {
             }
         }
     }
+    mistrimulti_farm_trail_tick(r, f);
     mistrimulti_farm_scan_all(r, f);
     mistrimulti_farm_flush(f);
     if (f.day_flag && f.day_left == 0) {
@@ -699,12 +659,11 @@ function mistrimulti_farm_host_tick(r, f) {
     mistrimulti_farm_send_chunks(r, f);
 }
 
-// A game that just joined (or re-entered the world) has not seen our deltas: send it the digests.
 function mistrimulti_farm_peer(slot, joined, stream) {
     var r = __mistrimulti_runtime();
     var f = mistrimulti_farm_state();
     if (r.mode == "join") {
-        if (slot == 0) mistrimulti_farm_forget_requests(f); // the host started over: it sends the digests again
+        if (slot == 0) mistrimulti_farm_forget_requests(f);
         return;
     }
     for (var i = array_length(f.jobs) - 1; i >= 0; i--) if (f.jobs[i].slot == slot) array_delete(f.jobs, i, 1);
@@ -712,7 +671,6 @@ function mistrimulti_farm_peer(slot, joined, stream) {
     if (joined && slot > 0) mistrimulti_farm_queue_digest(f, slot);
 }
 
-// Host events missed while this game was away: ask for the digests again.
 function mistrimulti_farm_gap(slot, base, expected) {
     if (slot == 0 && __mistrimulti_runtime().mode == "join") mistrimulti_farm_forget_requests(mistrimulti_farm_state());
 }
@@ -737,7 +695,7 @@ function mistrimulti_farm_want_event(player, data, ctx) {
     return true;
 }
 
-// ---- guest: applying what the host sends ------------------------------------------------------------------------------
+// Guest
 
 function mistrimulti_farm_from_host(player) {
     var r = __mistrimulti_runtime();
@@ -754,11 +712,10 @@ function mistrimulti_farm_digest_event(player, data, ctx) {
     var ls = mistrimulti_farm_loc(data[$ "l"]);
     if (ls == undefined || array_length(data.d) > 128 || !mistrimulti_farm_int(data[$ "o"]) || data.o < 0) return true;
     if (ls.seeded) mistrimulti_farm_compare(mistrimulti_farm_state(), ls, data);
-    else if (array_length(ls.digests) < 16) array_push(ls.digests, data); // compared once the first pass is done
+    else if (array_length(ls.digests) < 16) array_push(ls.digests, data);
     return true;
 }
 
-// Chunks whose digest differs from the host's are wanted.
 function mistrimulti_farm_compare(f, ls, data) {
     for (var i = 0; i < array_length(data.d); i++) {
         var c = data.o + i;
@@ -771,20 +728,19 @@ function mistrimulti_farm_compare(f, ls, data) {
     }
 }
 
-// A whole chunk from the host: write its nodes, and on the last slice remove those it does not list.
 function mistrimulti_farm_chunk_event(player, data, ctx) {
     if (!mistrimulti_farm_from_host(player) || !is_struct(data) || !is_array(data[$ "n"])) return true;
     var f = mistrimulti_farm_state();
     var ls = mistrimulti_farm_loc(data[$ "l"]);
     var c = data[$ "c"];
     if (ls == undefined || !mistrimulti_farm_int(c) || c < 0 || c >= array_length(ls.cs) || array_length(data.n) > MISTRIMULTI_FARM_BATCH) return true;
-    for (var k = 0; k < array_length(data.n); k++) if (mistrimulti_farm_check(ls, data.n[k]) == undefined) return true; // a damaged slice is dropped whole
+    for (var k = 0; k < array_length(data.n); k++) if (mistrimulti_farm_check(ls, data.n[k]) == undefined) return true;
     var key = string(c);
     if (!is_struct(ls.seen[$ key])) ls.seen[$ key] = {};
     var seen = ls.seen[$ key];
     for (var i = 0; i < array_length(data.n); i++) {
         var rec = data.n[i];
-        mistrimulti_farm_apply(ls, rec, false); // a node that does not fit here is kept out; the digest will say so again
+        mistrimulti_farm_apply(ls, rec, false);
         seen[$ string(mistrimulti_farm_slot(ls, try_string_to_object_id(rec[0]), rec[1], rec[2]))] = true;
     }
     if (data[$ "e"] == 1) {
@@ -798,11 +754,9 @@ function mistrimulti_farm_chunk_event(player, data, ctx) {
     return true;
 }
 
-// ---- guest: noticing its own hand-made changes ------------------------------------------------------------------------
+// Guest
 
-// The cell now holds node (undefined: nothing) and held a node of category was - 1 (0: nothing). Only
-// plantings, fences and removals with no yield are reported; growth and anything else is the host's to say.
-function mistrimulti_farm_guest_change(ls, ni, was, node) {
+function mistrimulti_farm_guest_change(ls, ni, was, node, old) {
     var x = ni mod ls.w;
     var y = ni div ls.w;
     var entry = undefined;
@@ -813,12 +767,18 @@ function mistrimulti_farm_guest_change(ls, ni, was, node) {
         if (planted) entry = ["a", mistrimulti_farm_record(node)];
     } else if (node == undefined && was != 0) {
         var gone = was - 1;
-        if (gone == ObjectCategory.Grass) entry = ["c", x, y];
+        if (gone == ObjectCategory.Grass || gone == ObjectCategory.Breakable) entry = ["c", x, y];
         else if (gone == ObjectCategory.Crop || gone == ObjectCategory.Furniture) entry = ["r", x, y];
     } else if (node != undefined && was == ObjectCategory.Furniture + 1 && object_id_to_object_category(node.object_id) == ObjectCategory.Furniture) {
-        // A furniture piece changed in place: a charged sprinkler (the host accepts a higher charge only).
         var supply = node[$ "essence_supply"];
-        if (is_real(supply) && supply > 0) entry = ["s", x, y, mistrimulti_farm_num(supply)];
+        if (is_real(supply) && supply > 0) {
+            node.essence_supply = 0;
+            var empty = mistrimulti_farm_signature(node);
+            node.essence_supply = supply;
+            entry = ["s", x, y, mistrimulti_farm_num(supply), empty == old ? 1 : 0];
+        }
+    } else if (node != undefined && was == object_id_to_object_category(node.object_id) + 1 && mistrimulti_farm_growable(was - 1)) {
+        entry = ["w", mistrimulti_farm_record(node)];
     }
     if (entry != undefined && array_length(ls.edits) < 256) array_push(ls.edits, entry);
 }
@@ -833,7 +793,8 @@ function mistrimulti_farm_send_edits(r, f, ls) {
 }
 
 function mistrimulti_farm_guest_tick(r, f) {
-    if ((r.mask & 1) == 0) return; // no host: nothing can be asked
+    mistrimulti_farm_season_end(r, f);
+    if ((r.mask & 1) == 0) return;
     var ids = mistrimulti_farm_refs(f);
     mistrimulti_farm_scan_all(r, f);
     f.tick++;
@@ -858,10 +819,21 @@ function mistrimulti_farm_guest_tick(r, f) {
     if (f.tick mod 600 == 0) mistrimulti_farm_expire(r, f);
 }
 
-// A guest that walks into the inside of a building, or gets a new building, asks for the host's digests at once (the
-// host also sends them every minute), so that it does not stand in a stale greenhouse.
+function mistrimulti_farm_season_end(r, f) {
+    if (ARI == undefined || ARI[$ "end_of_day_sequence"] != true || get_days(CALENDAR.time + days(1)) != 0) return;
+    var ls = mistrimulti_farm_loc(real(LocationId.Farm));
+    if (ls == undefined) return;
+    var next = (CALENDAR.season() + 1) mod Season.LEN;
+    for (var ni = 0; ni < ls.w * ls.h; ni++) {
+        if (ls.kind[ni] != ObjectCategory.Crop + 1) continue;
+        var node = mistrimulti_farm_node_at(ls.grid, ni);
+        if (node == undefined || node.prototype.seasons[next] || !can_interact(node)) continue;
+        node.ctx = node.ctx | CropFlag.NO_HARVEST;
+        mistrimulti_farm_refresh(ls, ni);
+    }
+}
+
 function mistrimulti_farm_entered(f) {
-    // A building that has just appeared in this game (the host finished it, this game was told) may already hold things.
     var names = "";
     var inside = mistrimulti_building_refs();
     for (var i = 0; i < array_length(inside); i++) names += inside[i] + ",";
@@ -876,7 +848,6 @@ function mistrimulti_farm_entered(f) {
     if (here != undefined && here.dyn) f.hello = true;
 }
 
-// Forgets old button presses and chunk requests that were never answered.
 function mistrimulti_farm_expire(r, f) {
     var names = struct_get_names(f.press);
     for (var i = 0; i < array_length(names); i++) if (r.ticks - f.press[$ names[i]] > MISTRIMULTI_FARM_PRESS) struct_remove(f.press, names[i]);
@@ -889,7 +860,6 @@ function mistrimulti_farm_expire(r, f) {
             if (f.tick - ls.asked[$ names[m]] > MISTRIMULTI_FARM_RECONCILE) struct_remove(ls.asked, names[m]);
         }
     }
-    // The state of a building that is gone (or whose grid was replaced) is not kept.
     var keys = struct_get_names(f.locs);
     for (var n = 0; n < array_length(keys); n++) {
         var old = f.locs[$ keys[n]];
@@ -899,7 +869,6 @@ function mistrimulti_farm_expire(r, f) {
     }
 }
 
-// The host's stream changed or events were missed: chunk requests in flight will never be answered.
 function mistrimulti_farm_forget_requests(f) {
     var ids = mistrimulti_farm_refs(f);
     for (var k = 0; k < array_length(ids); k++) {
@@ -912,9 +881,8 @@ function mistrimulti_farm_forget_requests(f) {
     f.hello = true;
 }
 
-// ---- tick and day change ------------------------------------------------------------------------------------------------
+// Tick and day change
 
-// Called from the bridge tick while a world is loaded.
 function mistrimulti_farm_tick() {
     var r = __mistrimulti_runtime();
     var f = mistrimulti_farm_state();
@@ -927,8 +895,6 @@ function mistrimulti_farm_tick() {
     }
 }
 
-// The day's growth, spawns and weather ran in this game. The host publishes what changed and then the digests;
-// a guest throws away what it has seen of its own and asks for the host's.
 function mistrimulti_farm_new_day(ctx) {
     var r = __mistrimulti_runtime();
     var f = mistrimulti_farm_state();
@@ -953,15 +919,12 @@ function mistrimulti_farm_new_day(ctx) {
     else f.hello = true;
 }
 
-// ---- guest: gating actions with a yield ---------------------------------------------------------------------------------
+// Guest
 
-// The hooks below act only on a guest that has a host, in a synchronised location.
 function mistrimulti_farm_gate(r, f) {
-    return r.enabled && r.mode == "join" && (r.mask & 1) != 0 && f.bypass == 0 && mistrimulti_farm_ok(f)
-        && GRID != undefined;
+    return r.enabled && r.mode == "join" && f.bypass == 0 && mistrimulti_farm_ok(f) && GRID != undefined;
 }
 
-// Which request the tool use on this cell becomes, or "" when the engine may handle it.
 function mistrimulti_farm_swing_kind(ls, tool, x, y) {
     var grid = ls.grid;
     if (tool == ToolType.Axe) {
@@ -972,7 +935,6 @@ function mistrimulti_farm_swing_kind(ls, tool, x, y) {
         if (cat == ObjectCategory.Stump) return "chop";
         if (cat == ObjectCategory.Tree && x >= node.top_left_x + 2 && x <= node.top_left_x + 3 && y >= node.top_left_y + 2 && y <= node.top_left_y + 3) return "chop";
     } else if (tool == ToolType.PickAxe) {
-        // pick_node works on the first node in the 2x2 box at the cell.
         for (var xx = 0; xx < 2; xx++) {
             for (var yy = 0; yy < 2; yy++) {
                 var pi = grid.try_node_index_for_cell(x + xx, y + yy);
@@ -989,8 +951,6 @@ function mistrimulti_farm_swing_kind(ls, tool, x, y) {
     return "";
 }
 
-// tool.targets: a guest's axe, pickaxe and shovel never hit a synchronised node themselves. The cell is taken
-// out of the list and asked of the host once the swing is final; the swing is played out when the result comes.
 function mistrimulti_farm_tool_targets(value, ctx) {
     var r = __mistrimulti_runtime();
     var f = mistrimulti_farm_state();
@@ -1000,10 +960,8 @@ function mistrimulti_farm_tool_targets(value, ctx) {
         if (tool != ToolType.Axe && tool != ToolType.PickAxe && tool != ToolType.Shovel) return undefined;
         var ls = mistrimulti_farm_loc_here();
         if (ls == undefined || !mistrimulti_farm_current(ls)) return undefined;
-        // This hook runs every frame of a swing; a gap between calls means a new swing, which may ask again.
         if (r.ticks - f.swing_at > 3) f.swing = {};
         f.swing_at = r.ticks;
-        // A tool that charges is final once the button is released; one that cannot charge swings at once.
         var released = quality_to_range_pattern(ctx.item.prototype.quality) == RangePattern.One || !INPUT.check(InputId.UseToolCharged);
         var keep = List();
         var taken = false;
@@ -1016,6 +974,7 @@ function mistrimulti_farm_tool_targets(value, ctx) {
                 continue;
             }
             taken = true;
+            if ((r.mask & 1) == 0) continue;
             if (released && asked < MISTRIMULTI_FARM_EDITS && mistrimulti_farm_ask(f, kind, ls, cell.x, cell.y, ctx)) asked++;
         }
         return taken ? keep : undefined;
@@ -1025,7 +984,6 @@ function mistrimulti_farm_tool_targets(value, ctx) {
     }
 }
 
-// Sends a swing request once per cell and swing. Returns whether it was sent now.
 function mistrimulti_farm_ask(f, kind, ls, x, y, ctx) {
     var key = kind + ":" + string(ls.ref) + ":" + string(x) + ":" + string(y);
     if (struct_exists(f.swing, key)) return false;
@@ -1035,7 +993,6 @@ function mistrimulti_farm_ask(f, kind, ls, x, y, ctx) {
     return true;
 }
 
-// object.interact: a guest's harvest of a crop, bush or tree is asked of the host first.
 function mistrimulti_farm_interact(node) {
     var r = __mistrimulti_runtime();
     var f = mistrimulti_farm_state();
@@ -1045,19 +1002,20 @@ function mistrimulti_farm_interact(node) {
         if (cat != ObjectCategory.Crop && cat != ObjectCategory.Bush && cat != ObjectCategory.Tree) return undefined;
         var ls = mistrimulti_farm_loc_here();
         if (ls == undefined || !mistrimulti_farm_current(ls) || !can_interact(node)) return undefined;
+        if ((r.mask & 1) == 0) return true;
         var key = string(ls.ref) + ":" + string(node.top_left_x) + ":" + string(node.top_left_y);
         var last = f.press[$ key];
         if (last == undefined || r.ticks - last >= MISTRIMULTI_FARM_PRESS) {
             if (mistrimulti_event_request("farm_act", { a: "harvest", l: ls.ref, x: node.top_left_x, y: node.top_left_y }) != undefined) f.press[$ key] = r.ticks;
         }
-        return true; // claimed: the engine's own harvest runs when the host agrees
+        return true;
     } catch (e) {
         mistrimulti_farm_fail(f, e);
         return undefined;
     }
 }
 
-// ---- host: validating and applying a guest's request ---------------------------------------------------------------------
+// Host
 
 function mistrimulti_farm_reach(peer, ls, x, y) {
     return is_struct(peer) && peer[$ "active"] == true && peer[$ "room"] == mistrimulti_room_of_grid(ls.grid)
@@ -1065,7 +1023,30 @@ function mistrimulti_farm_reach(peer, ls, x, y) {
         && point_distance(peer.x, peer.y, x * 8 + 8, y * 8 + 8) <= MISTRIMULTI_FARM_REACH;
 }
 
-// Adds the current state of anchor ni to a result and to the pending publication.
+function mistrimulti_farm_trail_tick(r, f) {
+    if (f.tick mod MISTRIMULTI_FARM_TRAIL_STEP != 0) return;
+    for (var slot = 1; slot < 8; slot++) {
+        var trail = f.trail[slot];
+        while (array_length(trail) > 0 && f.tick - trail[0][0] > MISTRIMULTI_FARM_TRAIL) array_delete(trail, 0, 1);
+        var peer = r.peers[slot];
+        if (is_struct(peer) && peer[$ "active"] == true && is_string(peer[$ "room"]) && is_real(peer[$ "x"]) && is_real(peer[$ "y"])) {
+            array_push(trail, [f.tick, peer.room, peer.x, peer.y]);
+        }
+    }
+}
+
+function mistrimulti_farm_reached(f, player, peer, ls, x, y) {
+    if (mistrimulti_farm_reach(peer, ls, x, y)) return true;
+    var room = mistrimulti_room_of_grid(ls.grid);
+    var trail = f.trail[player];
+    for (var i = array_length(trail) - 1; i >= 0; i--) {
+        var spot = trail[i];
+        if (f.tick - spot[0] <= MISTRIMULTI_FARM_TRAIL && spot[1] == room
+            && point_distance(spot[2], spot[3], x * 8 + 8, y * 8 + 8) <= MISTRIMULTI_FARM_REACH) return true;
+    }
+    return false;
+}
+
 function mistrimulti_farm_touch(f, ls, res, ni) {
     var node = mistrimulti_farm_refresh(ls, ni);
     var key = string(ls.ref) + ":" + string(ni);
@@ -1077,7 +1058,7 @@ function mistrimulti_farm_touch(f, ls, res, ni) {
         entry = { l: ls.ref, n: mistrimulti_farm_record(node) };
         if (array_length(res.n) < 32) array_push(res.n, entry.n);
     }
-    if (struct_exists(f.pending, key)) f.pending[$ key] = entry; // an older state must not be published after this one
+    if (struct_exists(f.pending, key)) f.pending[$ key] = entry;
 }
 
 function mistrimulti_farm_request(player, data, ctx) {
@@ -1090,7 +1071,7 @@ function mistrimulti_farm_request(player, data, ctx) {
     if (ls == undefined || !is_struct(peer) || peer[$ "active"] != true) return refuse;
     var res = { ok: false, a: data.a, l: ls.ref, n: [], g: [] };
     try {
-        if (data.a == "edit") mistrimulti_farm_op_edit(f, ls, peer, data, res);
+        if (data.a == "edit") mistrimulti_farm_op_edit(f, ls, player, peer, data, res);
         else if (mistrimulti_farm_cell(ls, data[$ "x"], data[$ "y"]) != undefined) {
             res.x = data.x;
             res.y = data.y;
@@ -1104,8 +1085,6 @@ function mistrimulti_farm_request(player, data, ctx) {
     return res;
 }
 
-// Replays process_crop_harvest and interact() on the node's state only: the harvester gets the yield and the
-// effects on its own game, and the host must not drop items or play effects for somebody else's action.
 function mistrimulti_farm_op_harvest(f, ls, peer, res) {
     var grid = ls.grid;
     var node = mistrimulti_farm_find(ls, res.x, res.y);
@@ -1139,15 +1118,17 @@ function mistrimulti_farm_op_harvest(f, ls, peer, res) {
         node.day_count = 0;
         mistrimulti_farm_redraw(ls, node);
     } else {
-        node.has_fruit = false;
-        node.fruiting_days = 0;
+        if (node.has_fruit == true) {
+            res.yi = [item_id_to_string(proto.fruit_data.harvest), array_length(proto.fruit_data.positions)];
+            node.has_fruit = false;
+            node.fruiting_days = 0;
+        }
         mistrimulti_farm_redraw(ls, node);
     }
     res.ok = true;
     mistrimulti_farm_touch(f, ls, res, ni);
 }
 
-// chop, pick and dig: the damage rules of chop_node, pick_node and shovel_node, applied to the state only.
 function mistrimulti_farm_op_tool(f, ls, peer, data, res) {
     var grid = ls.grid;
     var itemid = is_string(data[$ "i"]) ? try_string_to_item_id(data.i) : undefined;
@@ -1187,7 +1168,7 @@ function mistrimulti_farm_op_tool(f, ls, peer, data, res) {
     var cat = object_id_to_object_category(node.object_id);
     var anchor = mistrimulti_farm_slot(ls, node.object_id, node.top_left_x, node.top_left_y);
     res.p = mistrimulti_farm_record(node);
-    var hp_was = node[$ "hitpoints"]; // the host's copy shakes under a guest's hit too (state-only otherwise)
+    var hp_was = node[$ "hitpoints"];
     if (data.a == "chop" && cat == ObjectCategory.Tree) {
         var trunk = data.x >= node.top_left_x + 2 && data.x <= node.top_left_x + 3 && data.y >= node.top_left_y + 2 && data.y <= node.top_left_y + 3;
         if (!trunk || proto.quality + modifier < node.prototype.minimum_quality) {
@@ -1224,7 +1205,6 @@ function mistrimulti_farm_op_tool(f, ls, peer, data, res) {
     mistrimulti_farm_touch(f, ls, res, anchor);
 }
 
-// A tree with no hitpoints left: a grown one leaves a stump with its look, a young one nothing (as chop_node does).
 function mistrimulti_farm_fell(f, ls, res, tree) {
     var variant = tree.variant_idx;
     var stump_id = tree.prototype.stump_id;
@@ -1240,9 +1220,7 @@ function mistrimulti_farm_fell(f, ls, res, tree) {
     if (at != undefined) mistrimulti_farm_touch(f, ls, res, at);
 }
 
-// A guest's hand-made changes, each checked by itself. The result lists the host's state of every cell involved
-// (which also corrects a refused one) and the items to give back for a refused planting.
-function mistrimulti_farm_op_edit(f, ls, peer, data, res) {
+function mistrimulti_farm_op_edit(f, ls, player, peer, data, res) {
     res.rf = [];
     var edits = data[$ "e"];
     if (!is_array(edits)) return;
@@ -1254,22 +1232,31 @@ function mistrimulti_farm_op_edit(f, ls, peer, data, res) {
             mistrimulti_farm_edit_add(f, ls, peer, e[1], res);
             continue;
         }
+        if (e[0] == "w") {
+            mistrimulti_farm_edit_grow(f, ls, peer, e[1], res);
+            continue;
+        }
         var ni = array_length(e) >= 3 ? mistrimulti_farm_cell(ls, e[1], e[2]) : undefined;
-        if (ni == undefined || !mistrimulti_farm_reach(peer, ls, e[1], e[2])) continue;
+        if (ni == undefined || !mistrimulti_farm_reached(f, player, peer, ls, e[1], e[2])) continue;
         var node = mistrimulti_farm_node_at(ls.grid, ni);
         var cat = node == undefined ? -1 : object_id_to_object_category(node.object_id);
-        if (e[0] == "c" && cat == ObjectCategory.Grass) mistrimulti_farm_erase(ls, ni);
+        if (e[0] == "c" && (cat == ObjectCategory.Grass || cat == ObjectCategory.Breakable)) mistrimulti_farm_erase(ls, ni);
         else if (e[0] == "r" && cat == ObjectCategory.Crop && node.ctx == 0) mistrimulti_farm_erase(ls, ni);
         else if (e[0] == "r" && cat == ObjectCategory.Furniture && node.prototype.destructable != false) mistrimulti_farm_erase(ls, ni);
         else if (e[0] == "s" && cat == ObjectCategory.Furniture && node.prototype.sprinkler != undefined && array_length(e) >= 4
-            && mistrimulti_farm_int(e[3]) && e[3] > (node[$ "essence_supply"] ?? 0) && e[3] <= 1000) {
-            node.essence_supply = e[3];
+            && mistrimulti_farm_int(e[3]) && e[3] > 0 && e[3] <= 1000) {
+            var have = node[$ "essence_supply"] ?? 0;
+            if (array_length(e) >= 5 && e[4] == 1) {
+                if (have <= 0) node.essence_supply = e[3];
+                else mistrimulti_farm_refund_stone(res, e[3]);
+            } else if (e[3] > have) {
+                node.essence_supply = e[3];
+            }
         }
         mistrimulti_farm_touch(f, ls, res, ni);
     }
 }
 
-// A planting or placement: only a new, plain object on free ground the game would also accept.
 function mistrimulti_farm_edit_add(f, ls, peer, rec, res) {
     var id = mistrimulti_farm_check(ls, rec);
     if (id == undefined) return;
@@ -1278,7 +1265,7 @@ function mistrimulti_farm_edit_add(f, ls, peer, rec, res) {
     var planted = (cat == ObjectCategory.Crop && rec[3] == 0) || (cat == ObjectCategory.Tree && rec[3] == 0)
         || cat == ObjectCategory.Grass || cat == ObjectCategory.Furniture;
     var node = undefined;
-    if (planted && mistrimulti_farm_reach(peer, ls, rec[1], rec[2]) && mistrimulti_farm_can_add(ls, cat, rec[1], rec[2])) {
+    if (planted && mistrimulti_farm_reach(peer, ls, rec[1], rec[2]) && mistrimulti_farm_can_add(ls, id, cat, rec[1], rec[2])) {
         node = mistrimulti_farm_apply(ls, rec, true);
     }
     if (node == undefined && cat != ObjectCategory.Grass && array_length(res.rf) < MISTRIMULTI_FARM_EDITS) {
@@ -1288,10 +1275,73 @@ function mistrimulti_farm_edit_add(f, ls, peer, rec, res) {
     mistrimulti_farm_touch(f, ls, res, ni);
 }
 
-// The same ground rules as can_plant_seed, can_plant_sapling and can_plant_grass, on the host's own grid.
-function mistrimulti_farm_can_add(ls, cat, x, y) {
+function mistrimulti_farm_growable(cat) {
+    return cat == ObjectCategory.Crop || cat == ObjectCategory.Tree || cat == ObjectCategory.Bush || cat == ObjectCategory.Grass;
+}
+
+function mistrimulti_farm_edit_grow(f, ls, peer, rec, res) {
+    var id = mistrimulti_farm_check(ls, rec);
+    if (id == undefined) return;
+    var ni = mistrimulti_farm_slot(ls, id, rec[1], rec[2]);
+    var node = mistrimulti_farm_find(ls, rec[1], rec[2]);
+    if (node != undefined && mistrimulti_farm_reach(peer, ls, rec[1], rec[2]) && mistrimulti_farm_grows(node, id, rec)) {
+        mistrimulti_farm_apply(ls, rec, false);
+    }
+    mistrimulti_farm_touch(f, ls, res, ni);
+}
+
+function mistrimulti_farm_grows(node, id, rec) {
+    var cat = object_id_to_object_category(id);
+    if (object_id_to_object_category(node.object_id) != cat || !mistrimulti_farm_growable(cat)) return false;
+    var had = mistrimulti_farm_values(cat, node);
+    var v = [];
+    for (var i = 3; i < array_length(rec); i++) array_push(v, rec[i]);
+    var proto = node.prototype;
+    if (cat == ObjectCategory.Grass) {
+        return mistrimulti_farm_grass_size(id) > mistrimulti_farm_grass_size(node.object_id)
+            && v[0] == had[0] && v[1] == had[1] && v[2] == had[2] && v[3] == had[3];
+    }
+    if (id != node.object_id) return false;
+    if (cat == ObjectCategory.Bush) return had[0] < proto.regrow_days && v[0] == proto.regrow_days;
+    if (cat == ObjectCategory.Crop) {
+        if (v[0] != had[0] || v[3] != had[3] || v[1] < had[1] || v[2] < had[2] || v[1] > array_length(proto.sprites) - 1) return false;
+        return v[1] > had[1] || (v[4] < 0 && had[4] >= 0);
+    }
+    if (v[5] != had[5] || v[0] < had[0] || v[1] < had[1] || v[0] >= proto.max_hitpoints.count()) return false;
+    if (v[0] > had[0]) return v[2] == proto.max_hitpoints.get(v[0]);
+    return v[2] == had[2] && v[4] == 1 && had[4] == 0;
+}
+
+function mistrimulti_farm_grass_size(id) {
+    if (id == ObjectId.GrassSmall) return 1;
+    if (id == ObjectId.GrassMedium) return 2;
+    if (id == ObjectId.GrassLarge) return 3;
+    return 0;
+}
+
+function mistrimulti_farm_refund_stone(res, supply) {
+    if (array_length(res.rf) >= MISTRIMULTI_FARM_EDITS) return;
+    for (var i = 0; i < ItemId.LEN; i++) {
+        if (ITEM_PROTOTYPES[i][$ "essence_charge"] == supply) {
+            array_push(res.rf, [item_id_to_string(i), 1]);
+            return;
+        }
+    }
+}
+
+function mistrimulti_farm_can_add(ls, id, cat, x, y) {
     var grid = ls.grid;
-    if (cat == ObjectCategory.Furniture) return true; // write_furniture_to_location checks the footprint
+    if (cat == ObjectCategory.Furniture) {
+        var fs = mistrimulti_node_size(id);
+        var side = max(1, min(fs.x, fs.y));
+        for (var fx = 0; fx < side; fx++) {
+            for (var fy = 0; fy < side; fy++) {
+                var fi = mistrimulti_farm_cell(ls, x + fx, y + fy);
+                if (fi == undefined || grid.node_object_id[fi] != undefined) return false;
+            }
+        }
+        return true;
+    }
     var size = cat == ObjectCategory.Tree ? 6 : (cat == ObjectCategory.Grass ? 1 : 2);
     for (var xx = 0; xx < size; xx++) {
         for (var yy = 0; yy < size; yy++) {
@@ -1307,7 +1357,6 @@ function mistrimulti_farm_can_add(ls, cat, x, y) {
     return true;
 }
 
-// The item a player spends to place an object (for giving it back when the host refuses).
 function mistrimulti_farm_item_for(id, cat) {
     if (cat == ObjectCategory.Furniture) {
         var found = find_item_prototype(id);
@@ -1321,10 +1370,8 @@ function mistrimulti_farm_item_for(id, cat) {
     return undefined;
 }
 
-// ---- guest: the answer ----------------------------------------------------------------------------------------------------
+// Guest
 
-// Every guest but the requester applies the host's result at once. The requester waits for its reply, where
-// the engine's own action runs before the result is applied.
 function mistrimulti_farm_result(from, res, ctx) {
     if (!ctx.mine && mistrimulti_farm_from_host(from) && is_struct(res)) mistrimulti_farm_apply_change(res);
     return true;
@@ -1335,7 +1382,6 @@ function mistrimulti_farm_reply(from, res, ctx) {
     if (!mistrimulti_farm_ok(f)) return;
     try {
         if (!is_struct(res)) {
-            // lost (the host restarted) or expired: what happened is unknown, so ask for the host's state
             f.hello = true;
             return;
         }
@@ -1356,8 +1402,6 @@ function mistrimulti_farm_reply(from, res, ctx) {
     }
 }
 
-// The host allowed the action: bring the node to the state the host had, then run the engine's own action, so
-// drops, perks, xp, stamina and effects are this player's. The hooks above are bypassed meanwhile.
 function mistrimulti_farm_perform(f, ls, res) {
     var here = mistrimulti_farm_current(ls);
     f.bypass++;
@@ -1371,7 +1415,6 @@ function mistrimulti_farm_perform(f, ls, res) {
     f.bypass--;
 }
 
-// The engine's own action changed the grid: take it as seen, so that it is not mistaken for a hand-made edit.
 function mistrimulti_farm_adopt(ls, res) {
     var recs = [];
     if (is_array(res[$ "p"])) array_push(recs, res.p);
@@ -1404,7 +1447,6 @@ function mistrimulti_farm_run(ls, res, here) {
             interact(node);
             return;
         }
-        // The player left before the answer came: give the plain yield instead.
         var yi = res[$ "yi"];
         var item = is_array(yi) && array_length(yi) == 2 && is_string(yi[0]) ? try_string_to_item_id(yi[0]) : undefined;
         if (item != undefined && mistrimulti_farm_int(yi[1]) && yi[1] > 0 && yi[1] <= 64) ARI.give_item(item, yi[1]);
@@ -1440,7 +1482,6 @@ function mistrimulti_farm_run(ls, res, here) {
     doppel.resolve();
 }
 
-// For the MMAPI debug agent (mistrimulti.farm): "digest" is equal on the host and a guest when their worlds agree.
 function mistrimulti_farm_debug() {
     var f = mistrimulti_farm_state();
     var ids = mistrimulti_farm_refs(f);

@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Companion for probes/. Echoes UDP on 47770 and answers file pings.
-
-  python tools/probe_listener.py [--data-dir DIR]
-
-DIR defaults to %LOCALAPPDATA%/FieldsOfMistria/mod_data/mmapi (the folder that
-holds mmprobe_* subfolders). Run it, then start the game with the probe mods.
-"""
 import argparse, os, socket, sys, threading, time
 
 def udp_echo():
@@ -14,7 +7,7 @@ def udp_echo():
     while True:
         data, addr = s.recvfrom(2048)
         print(f"[net] got {data!r} from {addr}")
-        s.sendto(b"PONG", ("127.0.0.1", 47771))  # tests the reverse path
+        s.sendto(b"PONG", ("127.0.0.1", 47771))
 
 def file_echo(base):
     d = os.path.join(base, "mmprobe_file")

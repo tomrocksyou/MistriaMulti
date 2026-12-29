@@ -1,10 +1,4 @@
 #!/bin/sh
-# Builds the native Linux programs (nasm + ld only; no libc, no Windows tools):
-#   build/mistrimulti-helper-linux      network helper
-#   build/mistrimulti-launcher          Steam launch wrapper:  "<folder>/mistrimulti-launcher" --steam %command%
-#   build/mistrimulti-manager           console host / join / Steam setup / Save Solo
-#   build/mistrimulti-steam-id-linux    Steam identity probe (the only program that needs the system libraries)
-#   build/fakegame-linux                stand-in game for tests/test_launcher_linux.py
 set -eu
 project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$project/build"

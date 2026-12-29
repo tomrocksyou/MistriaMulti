@@ -1,4 +1,4 @@
-; Release list handling of the manager
+; release
 
 extern lstrcmpiW
 

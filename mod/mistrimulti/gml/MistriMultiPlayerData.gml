@@ -1,3 +1,5 @@
+// Player data
+
 function mistrimulti_player_data_initialize() {
     var r = __mistrimulti_runtime();
     r.world_key = "";
@@ -15,6 +17,36 @@ function mistrimulti_player_data_initialize() {
     mistrimulti_progress_initialize();
 }
 
+function mistrimulti_player_menu_items() {
+    var held = [];
+    var menus = ANCHOR.open_menus;
+    var donation = instance_exists(obj_museum) ? instance_find(obj_museum, 0).menu_inst : undefined;
+    for (var i = 0; i < menus.count(); i++) {
+        var menu = menus.get(i);
+        var views = [menu[$ "left_menu"], menu[$ "right_menu"], menu[$ "inventory"], menu[$ "inventory_ui"]];
+        for (var v = 0; v < array_length(views); v++) {
+            if (is_struct(views[v]) && is_struct(views[v][$ "hand"]) && !views[v].hand.is_empty()) array_push(held, views[v].hand);
+        }
+        if (menu == donation && is_struct(menu[$ "left"]) && !menu.left.is_empty()) array_push(held, menu.left);
+    }
+    for (var t = 0; t < instance_number(obj_seal_tablet); t++) {
+        var staged = instance_find(obj_seal_tablet, t).inventory;
+        if (is_struct(staged) && !staged.is_empty()) array_push(held, staged);
+    }
+    return held;
+}
+
+function mistrimulti_player_items_unsettled() {
+    var r = __mistrimulti_runtime();
+    var mm = r[$ "museum"];
+    if (is_struct(mm) && mm.stream == r.ev.stream && mm.pending != "") return true;
+    var sl = r[$ "seals"];
+    if (is_struct(sl) && sl.stream == r.ev.stream) {
+        for (var i = 0; i < array_length(sl.offers); i++) if (sl.offers[i].ask || sl.offers[i].id != undefined) return true;
+    }
+    return array_length(mistrimulti_player_menu_items()) > 0;
+}
+
 function mistrimulti_player_capture() {
     var r = __mistrimulti_runtime();
     var stats = {};
@@ -26,7 +58,7 @@ function mistrimulti_player_capture() {
         array_push(relations, { hearts: npc.heart_points,
             status: T2R.read(npc_id_to_string(i) + "_status") ?? "undefined",
             gift: npc.gift_flag, talk: npc.talk_flag, spoken: npc.times_spoken_today,
-            gifts: npc.gifts_given.keys(), preferences: npc.known_gift_preferences.keys() });
+            gifts: mistrimulti_player_item_names(npc.gifts_given), preferences: mistrimulti_player_item_names(npc.known_gift_preferences) });
     }
     return { v: 1, uid: r.uid, world: r.world_key, day: string(CALENDAR.time),
         character: { v: 1, uid: r.uid, name: string(ARI.name), birthday: ARI.birthday,
@@ -50,8 +82,8 @@ function mistrimulti_player_inventory_valid(slots, minimum, maximum) {
         if (!is_real(s[$ "count"]) || s.count < 0 || s.count != floor(s.count)) return false;
         if (is_nullish(s[$ "item"])) { if (s.count != 0) return false; continue; }
         if (!is_struct(s.item) || !is_string(s.item[$ "item_id"])) return false;
-        var id = try_string_to_item_id(s.item.item_id);
-        if (id == undefined || s.count < 1 || s.count > ITEM_PROTOTYPES[id].max_stack) return false;
+        var id = try_string_to_item_id(s.item.item_id) ?? ItemId.UnknownItem;
+        if (s.count < 1 || s.count > ITEM_PROTOTYPES[id].max_stack) return false;
     }
     return true;
 }
@@ -63,7 +95,7 @@ function mistrimulti_player_valid(data, uid, world) {
     var fields = mistrimulti_player_stat_fields();
     for (var i = 0; i < array_length(fields); i++) {
         var value = data.stats[$ fields[i]];
-        if (!is_real(value) || value < 0 || value > 1000000000) return false;
+        if (!(is_real(value) || is_int64(value)) || value < 0 || value > 1000000000) return false;
     }
     if (!mistrimulti_player_inventory_valid(data[$ "inventory"], 10, 100)) return false;
     if (!mistrimulti_player_inventory_valid(data[$ "armor"], ArmorSlot.LEN, ArmorSlot.LEN)) return false;
@@ -78,7 +110,6 @@ function mistrimulti_player_valid(data, uid, world) {
         if (!mistrimulti_player_bool_valid(p[$ "gift"]) || !mistrimulti_player_bool_valid(p[$ "talk"]) || !is_real(p[$ "spoken"]) || p.spoken < 0 || p.spoken > 10000) return false;
         if (!mistrimulti_player_item_keys_valid(p[$ "gifts"]) || !mistrimulti_player_item_keys_valid(p[$ "preferences"])) return false;
     }
-    // Parse equipment before changing the live character.
     try { var inv = Inventory(); inv.deserialize(data.inventory); inv.deserialize(data.armor); }
     catch (e) { return false; }
     return true;
@@ -94,14 +125,41 @@ function mistrimulti_player_bool_valid(value) {
     return typeof(value) == "bool";
 }
 
+function mistrimulti_player_item_names(set) {
+    var keys = set.keys();
+    var names = [];
+    for (var i = 0; i < array_length(keys); i++) array_push(names, item_id_to_string(real(keys[i])));
+    return names;
+}
+
+function mistrimulti_player_item_key_is_name(value) {
+    return is_string(value) && string_digits(value) != value;
+}
+
 function mistrimulti_player_item_keys_valid(values) {
     if (!is_array(values) || array_length(values) > ItemId.LEN) return false;
     for (var i = 0; i < array_length(values); i++) {
-        if (!is_string(values[i]) && !is_real(values[i])) return false;
-        var number = real(values[i]);
-        if (number < 0 || number >= ItemId.LEN || number != floor(number)) return false;
+        var value = values[i];
+        if (is_string(value)) {
+            if (string_length(value) < 1 || string_length(value) > 96) return false;
+            if (mistrimulti_player_item_key_is_name(value)) continue;
+            value = real(value);
+        }
+        if (!is_real(value) || value < 0 || value != floor(value)) return false;
     }
     return true;
+}
+
+function mistrimulti_player_item_set(values) {
+    var ids = [];
+    for (var i = 0; i < array_length(values); i++) {
+        var value = values[i];
+        if (mistrimulti_player_item_key_is_name(value)) {
+            var id = try_string_to_item_id(value);
+            if (id != undefined) array_push(ids, id);
+        } else if (real(value) < ItemId.LEN) array_push(ids, value);
+    }
+    return HashSetFromArray(ids);
 }
 
 function mistrimulti_player_restore(data) {
@@ -117,8 +175,11 @@ function mistrimulti_player_restore(data) {
     local_set_pronouns(ARI.pronouns);
     var fields = mistrimulti_player_stat_fields();
     for (var i = 0; i < array_length(fields); i++) ARI[$ fields[i]] = data.stats[$ fields[i]];
+    mistrimulti_player_show_gold();
     ARI.mana_current = int64(data.stats.mana_current);
     ARI.mana_max = int64(data.stats.mana_max);
+    var held = mistrimulti_player_menu_items();
+    for (var i = 0; i < array_length(held); i++) held[i].drain();
     ARI.inventory.deserialize(data.inventory);
     ARI.armor.deserialize(data.armor);
     mistrimulti_player_touch_inventory();
@@ -126,12 +187,19 @@ function mistrimulti_player_restore(data) {
     ARI.skill_xp = clone_value(data.xp);
     ARI.perks = clone_value(data.perks);
     ARI.spells_learned = clone_value(data.spells);
+    if (data.day != string(CALENDAR.time)) {
+        var stamina = ARI.get_max_stamina();
+        if (ARI.perk_active(Perk.ADayWellSpent) && ARI.stamina_current <= stamina * 0.05) stamina += ARI.perk_value(Perk.ADayWellSpent);
+        ARI.stamina_current = stamina;
+        ARI.health_current = ARI.get_max_health();
+        ARI.mana_current = int64(min(ARI.mana_current + 1, ARI.mana_max));
+    }
     for (var i = 0; i < NpcId.LEN; i++) {
         var p = data.relations[i];
         var npc = NPCS[i];
-        if (!mistrimulti_hearts_shared()) npc.heart_points = p.hearts;   // shared hearts: the host's value stays
-        npc.known_gift_preferences = HashSetFromArray(p.preferences);
-        npc.gifts_given = HashSetFromArray(p.gifts);
+        if (!mistrimulti_hearts_shared()) npc.heart_points = p.hearts;
+        npc.known_gift_preferences = mistrimulti_player_item_set(p.preferences);
+        npc.gifts_given = mistrimulti_player_item_set(p.gifts);
         var same_day = data.day == string(CALENDAR.time);
         npc.gift_flag = same_day ? p.gift : true;
         npc.talk_flag = same_day ? p.talk : true;
@@ -151,7 +219,7 @@ function mistrimulti_player_restore(data) {
 
 function mistrimulti_player_fresh() {
     var r = __mistrimulti_runtime();
-    r.kit_owed = true;    // the new character's progress start gives the starter kit (MistriMultiStory.gml), this once
+    r.kit_owed = true;
     ARI.inventory.deserialize(Inventory(10).serialize());
     var items = fiddle_get("misc/ari_stats/starting_inventory");
     for (var i = 0; i < array_length(items); i++) ARI.inventory.add(string_to_item_id(items[i]));
@@ -165,6 +233,7 @@ function mistrimulti_player_fresh() {
         slot.add(string_to_item_id(armor[$ tags[i]]));
     }
     ARI.gold = 0;
+    mistrimulti_player_show_gold();
     ARI.renown = 0;
     ARI.essence = fiddle_get("misc/ari_stats/starting_essence");
     ARI.mana_max = fiddle_get("misc/ari_stats/base_mana");
@@ -218,10 +287,12 @@ function mistrimulti_player_store(uid, revision, data) {
     if (!mistrimulti_player_valid(data, uid, r.world_key)) return false;
     var path = mistrimulti_player_path(uid);
     try {
+        var first = !file_exists(path) && !file_exists(path + ".bak");
         var old = mistrimulti_player_load(uid);
         if (old != undefined) save_text_file(path + ".bak", json_stringify(old));
         save_text_file(path + ".tmp", json_stringify({ v: 1, revision: revision, data: data }));
         file_rename(path + ".tmp", path);
+        if (first && uid != r.uid) mistrimulti_progress_joined(uid, data);
         return true;
     } catch (e) {
         r.player_error = "Player progress could not be saved on the host.";
@@ -230,8 +301,11 @@ function mistrimulti_player_store(uid, revision, data) {
     }
 }
 
-// Inventory.deserialize sets the slots without counting an update, so the toolbar (an InventorySubscriber that redraws on
-// changed `updates`) kept showing the host's items after a guest's own inventory was restored. Count one update per slot.
+function mistrimulti_player_show_gold() {
+    var hud = ANCHOR.get_menu(Menu.InfoHud);
+    if (hud != undefined) hud.gold_animator.set_gold(ARI.gold, true);
+}
+
 function mistrimulti_player_touch_inventory() {
     var invs = [ARI.inventory, ARI.armor];
     for (var k = 0; k < array_length(invs); k++) {

@@ -1,11 +1,3 @@
-"""Mutation check for the title-screen version label and Update button (MistriMultiUpdateUI.gml and its three small edits).
-
-    python3 tests/mutate_updateui.py
-
-Breaks one rule at a time (a comparison turned round, a button for every release, a click during a run, unclean messages, nodes
-on the wrong parent, a label outside the title screen, the wiring left out, ...), runs tests/test_updateui.py and restores the
-files. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -30,7 +22,7 @@ MUTATIONS = [
     ("the fallback never waits for the game's text", U, "if (u.title_since < 300) return;", "if (u.title_since < 0) return;"),
     ("the button never switches off", U, "if (u.button_on != view.button) { u.button.set_enabled(view.button); u.button_on = view.button; }",
      "if (u.button_on != view.button) { u.button_on = view.button; }"),
-    ("the mod's own version is stale", U, 'function mistrimulti_mod_version() { return "0.4.6"; }', 'function mistrimulti_mod_version() { return "0.4.5"; }'),
+    ("the mod's own version is stale", U, 'function mistrimulti_mod_version() { return "0.4.26"; }', 'function mistrimulti_mod_version() { return "0.4.19"; }'),
     ("the in-world badge says nothing", S, "title ? status.text : status.text + mistrimulti_update_note()", "status.text"),
     ("the tick is not wired", B, "mistrimulti_updateui_tick(); ", ""),
     ("the status cleaner drops the update fields", M, "upd: mistrimulti_update_fields(raw),", "upd: undefined,"),

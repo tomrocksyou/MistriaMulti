@@ -1,12 +1,3 @@
-"""Mutation check for the shared story cutscenes (the "held scene" part of MistriMultiStory.gml and the `view` field of the
-rewards section in MistriMultiProgress.gml): each mutation must make at least one test fail.
-
-    python3 tests/mutate_story_views.py
-
-Breaks one rule of the feature at a time (a scene applied silently instead of offered, a quest not held for its scene, objects
-removed twice, a reward paid twice or never, the held scenes forgotten by a restart, nobody gives up, a hand-made trigger
-accepted, ...), runs the tests that should notice, and restores the file. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -17,8 +8,10 @@ PROGRESS = ROOT / "mod/mistrimulti/gml/MistriMultiProgress.gml"
 
 BASIC = ["test_view_scene_is_watched_by_everybody"]
 
-# name, [(old, new), ...], tests that must fail
 MUTATIONS = [
+    ("the host's save forgets the world's level of a quest its game holds back",
+     [("        mistrimulti_story_merge(st, __mistrimulti_story_ahead_read(), true, MISTRIMULTI_STORY_LIST_MAX);\n", "")],
+     ["test_view_host_save_keeps_the_world_ahead_of_a_held_quest"]),
     ("every new world scene is applied silently, as before",
      [("            var shown = __mistrimulti_story_view_wanted(st, names[i], local) != undefined;", "            var shown = false;")],
      BASIC + ["test_view_either_player_first_and_at_once"]),
@@ -41,7 +34,7 @@ MUTATIONS = [
      [("    T2R.write(\"mm_view\", array_length(struct_get_names(st.view)) == 0 ? undefined : json_stringify(st.view));", "")],
      ["test_view_survives_restarts"]),
     ("a held scene waits for ever",
-     [("#macro MISTRIMULTI_STORY_PATIENCE 7 ", "#macro MISTRIMULTI_STORY_PATIENCE 1000000 ")], ["test_view_nobody_waits_for_ever"]),
+     [('#macro MISTRIMULTI_STORY_PATIENCE 7', "#macro MISTRIMULTI_STORY_PATIENCE 1000000 ")], ["test_view_nobody_waits_for_ever"]),
     ("a player who is already past the quest step is made to wait for the scene",
      [("    if (!__mistrimulti_story_caps_hold(info, local)) {\n        __mistrimulti_story_view_why(st, name, \"this player is already past",
        "    if (false) {\n        __mistrimulti_story_view_why(st, name, \"this player is already past"),

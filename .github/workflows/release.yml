@@ -1,8 +1,4 @@
 name: Release
-# Builds the four Windows programs from the tagged commit, tests them, and publishes them with the list the manager
-# downloads (latest.txt) as a GitHub Release. Scheme and URLs: docs/RELEASES.md.
-#   git tag v0.2.0 && git push origin v0.2.0      (the tag must equal the version in mod/mistrimulti/manifest.toml)
-# A manual run builds and tests everything and keeps the files as a workflow artifact without publishing.
 on:
   push:
     tags: ['v*']
@@ -54,9 +50,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Draft first, so "latest" never points at a release whose assets are still uploading.
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "MistriaMulti ${GITHUB_REF_NAME#v}" \
-            --notes "Players: download MistriaMulti-${GITHUB_REF_NAME#v}-Windows.zip (Windows) or MistriaMulti-${GITHUB_REF_NAME#v}-Linux.tar.gz (Linux / Steam Deck) and follow HOW-TO-PLAY.txt inside. The other files are for the updater (docs/RELEASES.md)." \
+            --notes "Players: download MistriaMulti-${GITHUB_REF_NAME#v}-Windows.zip (Windows) or MistriaMulti-${GITHUB_REF_NAME#v}-Linux.tar.gz (Linux / Steam Deck) and follow HOW-TO-PLAY.txt inside." \
             dist/MistriaMulti-*-Windows.zip dist/MistriaMulti-*-Linux.tar.gz \
             dist/latest.txt dist/MistriMulti.exe dist/MistriMultiLauncher.exe dist/mistrimulti-helper.exe dist/mistrimulti-steam-id.exe
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

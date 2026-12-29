@@ -1,4 +1,4 @@
-; MOMI step of the manager
+; momi
 
 extern ShellExecuteW, GetOpenFileNameW, SetEnvironmentVariableW, MessageBoxW, EnableWindow, PeekMessageW
 extern GetExitCodeProcess, WaitForSingleObject, GetTickCount64

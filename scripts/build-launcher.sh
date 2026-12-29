@@ -1,5 +1,4 @@
 #!/bin/sh
-# Builds build/MistriMultiLauncher.exe and the test game on Linux (nasm + lld + llvm). No Windows SDK needed.
 set -eu
 project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$project/build"

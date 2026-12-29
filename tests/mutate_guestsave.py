@@ -1,10 +1,3 @@
-"""Mutation check for MistriMultiGuestSave.gml: each mutation must make at least one guest-save test fail.
-
-    python3 tests/mutate_guestsave.py
-
-Breaks one rule of the GML at a time (a guest that may save, no final flush, no goodbye, a host that is never missed, ...), runs
-the tests that should notice, and restores the files. Exit status 1 if a mutation goes unnoticed.
-"""
 import pathlib
 import subprocess
 import sys
@@ -12,8 +5,15 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 G = "MistriMultiGuestSave.gml"
 B = "MistriMultiBoot.gml"
+D = "MistriMultiPlayerData.gml"
+P = "MistriMultiProgress.gml"
 
 MUTATIONS = [
+    ("a host that comes back does not take the message away", G, "        else mistrimulti_guestsave_host_back(g);\n", "", ["test_host_comes_back_under_the_message"]),
+    ("the message goes although the player already left", G, 'if (g.reason != "lost" || g.exiting || g.popup', 'if (g.reason != "lost" || g.popup', ["test_host_comes_back_under_the_message"]),
+    ("the message goes for a host that started again", G, 'if (mistrimulti_guestsave_host_state(g) != "ok") return;', 'if (mistrimulti_guestsave_host_state(g) == "lost") return;', ["test_host_comes_back_under_the_message"]),
+    ("after the host came back the guest stays half gone", G, "    if (!popup.close_requested) popup.close();\n    g.leaving = false;", "    if (!popup.close_requested) popup.close();", ["test_host_comes_back_under_the_message"]),
+    ("the guest's own standstill counts as silence", G, "now - g.checked_at > MISTRIMULTI_GUESTSAVE_STALL)", "false)", ["test_own_stall_is_not_the_hosts_silence"]),
     ("a guest may save", G, '''        mistrimulti_guestsave_blocked();
         return true;''', '''        mistrimulti_guestsave_blocked();
         return false;''', ["test_guest_save_is_vetoed", "test_wiring"]),
@@ -24,8 +24,61 @@ MUTATIONS = [
      ["test_guest_save_is_vetoed"]),
     ("save attempt does not flush", G, '''        mistrimulti_guestsave_flush();
         var now = get_timer();''', '''        var now = get_timer();''', ["test_save_attempt_sends_character"]),
-    ("flush not repeated after an in-flight upload", G, '''    g.flush_pending = r.player_revision != r.player_saved_revision || r.progress_revision != r.progress_saved_revision;''',
+    ("flush not repeated after an in-flight upload", G, '    g.flush_pending = mistrimulti_player_items_unsettled()\n        || r.player_revision != r.player_saved_revision || r.progress_revision != r.progress_saved_revision;',
      '''    g.flush_pending = false;''', ["test_save_attempt_sends_character"]),
+    ("flush forgotten while a menu holds items", G, 'mistrimulti_player_items_unsettled()', 'false',
+     ["test_save_attempt_with_an_item_on_the_cursor"]),
+    ("a record while a menu holds items", D, '''    return array_length(mistrimulti_player_menu_items()) > 0;''', '''    return false;''',
+     ["test_player_record.py"]),
+    ("the Donate basket is not looked at", D, '''array_push(held, menu.left);''', '''held = held;''', ["test_player_record.py"]),
+    ("the wings menu is taken for a basket", D, '''is_struct(menu[$ "left"]) && ''', '''''', ["test_player_record.py"]),
+    ("a record while a donation is unanswered", D, '''mm.pending != "") return true;''', '''mm.pending != "") held = 0;''', ["test_player_record.py"]),
+    ("a donation of an earlier session stops the records", D, '''mm.stream == r.ev.stream && ''', '''''', ["test_player_record.py"]),
+    ("a restored record doubles what a menu holds", D, '''held[i].drain();''', '''held[i].is_empty();''', ["test_player_record.py"]),
+    ("a seal tablet's offering slots are not looked at", D, '''if (is_struct(staged) && !staged.is_empty()) array_push(held, staged);''',
+     '''if (false) array_push(held, staged);''', ["test_player_record.py"]),
+    ("a record while a seal offering is unanswered", D, '''if (sl.offers[i].ask || sl.offers[i].id != undefined) return true;''',
+     '''if (false) return true;''', ["test_player_record.py"]),
+    ("a seal offering waiting to be asked again lets records through", D, '''if (sl.offers[i].ask || sl.offers[i].id''',
+     '''if (sl.offers[i].id''', ["test_player_record.py"]),
+    ("a seal offering of an earlier session stops the records", D, '''if (is_struct(sl) && sl.stream == r.ev.stream) {''',
+     '''if (is_struct(sl)) {''', ["test_player_record.py"]),
+    ("an item this game does not know refuses the record", D, '''try_string_to_item_id(s.item.item_id) ?? ItemId.UnknownItem;
+        if (s.count < 1''', '''try_string_to_item_id(s.item.item_id);
+        if (id == undefined || s.count < 1''', ["test_player_record.py"]),
+    ("the gift history is saved by number", D, '''gifts: mistrimulti_player_item_names(npc.gifts_given), preferences: mistrimulti_player_item_names(npc.known_gift_preferences) });''',
+     '''gifts: npc.gifts_given.keys(), preferences: npc.known_gift_preferences.keys() });''', ["test_player_record.py"]),
+    ("a saved gift name is restored without looking it up", D, '''            if (id != undefined) array_push(ids, id);''',
+     '''            array_push(ids, value);''', ["test_player_record.py"]),
+    ("a gift name this game does not know is restored", D, '''            if (id != undefined) array_push(ids, id);''',
+     '''            array_push(ids, id);''', ["test_player_record.py"]),
+    ("an older record's gift number past the item table refuses the record", D,
+     '''if (!is_real(value) || value < 0 || value != floor(value)) return false;''',
+     '''if (!is_real(value) || value < 0 || value >= ItemId.LEN || value != floor(value)) return false;''', ["test_player_record.py"]),
+    ("an older record's gift number past the item table is restored", D, '''} else if (real(value) < ItemId.LEN) array_push(ids, value);''',
+     '''} else array_push(ids, value);''', ["test_player_record.py"]),
+    ("an earlier day's record keeps its tiredness", D, '''    if (data.day != string(CALENDAR.time)) {
+        var stamina''', '''    if (false) {
+        var stamina''', ["test_player_record.py"]),
+    ("the night's stamina leaves out the equipment", D, '''        var stamina = ARI.get_max_stamina();''', '''        var stamina = ARI.base_stamina;''',
+     ["test_player_record.py"]),
+    ("the night's health leaves out the equipment", D, '''        ARI.health_current = ARI.get_max_health();''', '''        ARI.health_current = ARI.base_health;''',
+     ["test_player_record.py"]),
+    ("A Day Well Spent is left out", D, '''if (ARI.perk_active(Perk.ADayWellSpent) && ARI.stamina_current''', '''if (false && ARI.stamina_current''',
+     ["test_player_record.py"]),
+    ("A Day Well Spent without an exhausting day", D, ''' && ARI.stamina_current <= stamina * 0.05) stamina +=''', ''') stamina +=''',
+     ["test_player_record.py"]),
+    ("no overnight mana point", D, '''        ARI.mana_current = int64(min(ARI.mana_current + 1, ARI.mana_max));''', '''''', ["test_player_record.py"]),
+    ("the overnight mana point passes the maximum", D, '''int64(min(ARI.mana_current + 1, ARI.mana_max))''', '''int64(ARI.mana_current + 1)''',
+     ["test_player_record.py"]),
+    ("the 1.0.9 tallies keep the host's essence and kills", P, '''    if (is_struct(tallies)) {
+        tallies.gross_essence''', '''    if (false) {
+        tallies.gross_essence''', ["test_progress.py", "test_counters_are_the_achievement_tallies"]),
+    ("the 1.0.9 tallies keep the host's kills", P, '''        tallies.enemies_killed = GAME_STATS.enemies_killed;
+''', '''''', ["test_progress.py", "test_counters_are_the_achievement_tallies"]),
+    ("a game without tallies (1.0.8) cannot restore the counters", P, '''var tallies = global[$ "__tallies"];''',
+     '''var tallies = global.__tallies;''', ["test_progress.py", "test_counters_are_the_achievement_tallies"]),
+    ("the progress record ignores the menus", P, '''    if (mistrimulti_player_items_unsettled()) return false;''', '''''', ["test_player_record.py"]),
     ("any menu flushes", G, ''' || ctx[$ "kind"] != Menu.Settings) return;''', ''') return;''', ["test_final_flush_on_quit_and_return"]),
     ("settings menu does not flush", G, '''        __mistrimulti_guestsave().export_now = true;
         mistrimulti_guestsave_flush();''', '''        __mistrimulti_guestsave().export_now = true;''', ["test_final_flush_on_quit_and_return", "test_export_and_import"]),
@@ -41,7 +94,7 @@ MUTATIONS = [
      '''if (false) { mistrimulti_guestsave_leave(state); return; }''', ["test_host_crash_returns_guest_to_title", "test_host_closes_or_restarts_the_world"]),
     ("lost grace far too short", G, '''#macro MISTRIMULTI_GUESTSAVE_GRACE_LOST 20000000''', '''#macro MISTRIMULTI_GUESTSAVE_GRACE_LOST 1000000''',
      ["test_host_crash_returns_guest_to_title", "test_short_outage_and_waiting_guest_stay"]),
-    ("a guest that never saw the host is sent away", G, '''    if (g.host_epoch == "") return;   // the host''', '''    if (false) return;   // the host''',
+    ("a guest that never saw the host is sent away", G, '    if (g.host_epoch == "") return;', '    if (false) return;',
      ["test_short_outage_and_waiting_guest_stay"]),
     ("the host's final frame is ignored", G, '''if (host.world == "") state = "closed";''', '''if (host.world == "") state = "ok";''',
      ["test_host_closes_or_restarts_the_world"]),
@@ -95,7 +148,8 @@ try:
             bad += 1
             continue
         path.write_text(text.replace(old, new, 1))
-        out = subprocess.run([sys.executable, "test_guestsave.py"] + tests, cwd=ROOT / "tests", capture_output=True, text=True, timeout=900)
+        command = tests if tests[0].endswith(".py") else ["test_guestsave.py"] + tests
+        out = subprocess.run([sys.executable] + command, cwd=ROOT / "tests", capture_output=True, text=True, timeout=900)
         path.write_text(text)
         caught = out.returncode != 0
         print(("caught " if caught else "NOT CAUGHT ") + name, flush=True)

@@ -1,4 +1,3 @@
-"""Black-box transport checks. Python is a developer test tool, not a runtime dependency."""
 import argparse
 import json
 import os
@@ -6,8 +5,14 @@ from pathlib import Path
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import native_sandbox
+
+native_sandbox.prepare()
 
 
 def wait_until(check, seconds=8, label="condition"):
@@ -43,7 +48,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("helper", type=Path)
     args = parser.parse_args()
-    exe = str(args.helper.resolve())
+    exe = str(native_sandbox.stage(args.helper)[0])
     processes = []
     results = []
     with tempfile.TemporaryDirectory(prefix="transport-", dir=Path(__file__).resolve().parent.parent / "build") as tmp:
@@ -72,7 +77,6 @@ def main():
             wait_until(lambda: read_json(bridges[2] / "rx_1.json") == large, label="large forwarding")
             results.append("15 KB fragmented snapshots reassemble exactly")
 
-            # Invalid data must not overwrite the last good publication.
             before = (bridges[2] / "rx_1.json").read_bytes()
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 s.sendto(b"invalid" * 200, ("127.0.0.1", ports[2]))

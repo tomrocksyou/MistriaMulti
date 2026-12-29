@@ -1,11 +1,3 @@
-"""The title screen's Multiplayer button and the two-button popup spacing (MistriMultiSaveSpace.gml, MistriMultiMenu.gml).
-
-    python3 tests/test_titlemenu.py
-
-The real GML runs in tests/gml_subset.py against a stand-in of the game's ANCHOR nodes: the title's button column as
-TitleMenu.gml builds it (90 x 24 buttons, 6 px apart, faded in by a chain), and PopupMenu.create_button's "40 px either
-side" placement. What the game draws is for the in-game check.
-"""
 import sys
 from pathlib import Path
 
@@ -17,7 +9,6 @@ GML = ROOT / "mod" / "mistrimulti" / "gml"
 
 
 class Node:
-    """An ANCHOR node: the chainable setters the code uses, recorded in a GStruct."""
 
     def __init__(self, parent=None, key=""):
         s = S(x=0, y=0, width=90, height=24, alpha=0, unlocked=False, children=GArray(), text_label=None,
@@ -126,7 +117,7 @@ def test_button_added_between_load_and_settings():
     assert t.root.s["height"] == 7 * 26 - 2, t.root.s["height"]
     mp = [c for c in t.root.s["children"] if c["text_label"]["local_key"] == "mistrimulti/multiplayer"][0]
     assert mp["pilot"] is t.menu["pilot"] and mp["alpha"] == 1
-    it.call("mistrimulti_title_mp_button_tick")    # once only
+    it.call("mistrimulti_title_mp_button_tick")
     assert len(t.root.s["children"]) == 7
 
 
@@ -154,7 +145,6 @@ def test_press_runs_new_game_then_goes_multiplayer():
     it, s = make(t, log)
     chosen = []
     it.call("mistrimulti_title_mp_button_tick")
-    # New Game's own callback calls enter_game(LoadState.New(...)), here through the mod's wrapper
     it.builtins["LoadStateId"] = S(New=1, Load=2)
     it.builtins["mistrimulti_game_supported"] = lambda: True
     it.builtins["mistrimulti_menu_begin"] = lambda kind, arg: chosen.append((kind, arg["tag"]))
@@ -162,7 +152,7 @@ def test_press_runs_new_game_then_goes_multiplayer():
     new_btn["event_callbacks"]["tap"]["func"] = lambda: it.call("mistrimulti_title_enter_game", S(type=1, tag="ari"))
     mp = [c for c in t.root.s["children"] if c["text_label"]["local_key"] == "mistrimulti/multiplayer"][0]
     mp["event_callbacks"]["tap"]["func"]()
-    assert chosen == [("new", "ari")], chosen        # straight to Host / Join, no Singleplayer question
+    assert chosen == [("new", "ari")], chosen
     assert s["direct_mp"] is False
 
 
@@ -183,8 +173,8 @@ def test_popup_buttons_do_not_overlap():
     it = gml.Interpreter({"mmapi_warn_rate_limited": lambda k, m, t: log.append(t)})
     it.load((GML / "MistriMultiMenu.gml").read_text(encoding="utf-8"), "MistriMultiMenu.gml")
     a, b = Node(), Node()
-    a.s["width"], b.s["width"] = 118, 122           # "Stop hosting", "Start playing"
-    a.s["x"], b.s["x"] = -40, 40                     # where PopupMenu.create_button put them
+    a.s["width"], b.s["width"] = 118, 122
+    a.s["x"], b.s["x"] = -40, 40
     back = Node()
     back.s["width"] = 200
     popup = S(buttons=S(first=lambda: a.s, last=lambda: b.s), backplate=back.s)
@@ -196,17 +186,37 @@ def test_popup_buttons_do_not_overlap():
     assert not log
 
 
+def test_choice_popup_is_as_wide_as_its_longest_row():
+    log = []
+    it = gml.Interpreter({"mmapi_warn_rate_limited": lambda k, m, t: log.append(t),
+                          "ANCHOR": S(width_for_text_container=lambda text, pad=8: 6 * len(text) + pad)})
+    it.load((GML / "MistriMultiSaveSpace.gml").read_text(encoding="utf-8"), "MistriMultiSaveSpace.gml")
+
+    def widened(*labels):
+        back, head, rows = Node(), Node(), [Node(), Node()]
+        back.s["width"] = head.s["width"] = 180
+        mcp = S(popup=S(backplate=back.s, header=head.s), buttons=S(count=lambda: 2, get=lambda i: rows[int(i)].s))
+        it.call("mistrimulti_widen_choices", mcp, *labels)
+        assert head.s["width"] == back.s["width"] and rows[0].s["width"] == rows[1].s["width"] == back.s["width"] - 16
+        return back.s["width"]
+
+    long = "Guest (now), Spring 17, Y1, 10337g"
+    assert widened(GArray(["Bea", long])) - 16 >= 6 * len(long)
+    assert widened(GArray(["Bea"])) == 180 and widened() == 180, "short rows and the other lists keep the game's width"
+    assert widened(GArray(["x" * 200])) <= 400, "never wider than the screen"
+    assert not log, log
+
+
 def MenuList(items):
     return S(count=lambda: len(items), get=lambda i: items[int(i)])
 
 
 def test_badge_hides_over_full_screen_menus():
-    """Character customization, the end of day summary and other full-screen menus own the bottom right corner."""
     names = ["Title", "Popup", "Toolbar", "Customization", "Eod", "ItemToasts", "ScreenFader", "Textbox", "Load", "Settings",
-             "Credits", "Player", "Journal", "Storage", "Store", "Crafting", "Map", "Museum", "Adoption", "SellAnimals", "Animal"]
+             "Credits", "Player", "Journal", "Storage", "Store", "Crafting", "Map", "Museum", "Adoption", "SellAnimals", "Animal",
+             "QuestLog", "Daycare"]
     menu = S(**{n: i + 1 for i, n in enumerate(names)})
     hud = {3}
-    # the title screen and a world keep overlay menus open all the time (toasts, the fader): those never hide the badge
     for open_types, covered in [([1], False), ([1, 2], False), ([3], False), ([1, 6, 7], False), ([3, 6, 7, 4], True),
                                 ([5], True), ([4], True), ([8], True), ([], False)]:
         items = [S(type=t, free_requested=False) for t in open_types]
@@ -217,6 +227,24 @@ def test_badge_hides_over_full_screen_menus():
     it = gml.Interpreter({"ANCHOR": S(open_menus=MenuList(closing)), "Menu": menu, "menu_is_hud": lambda t: False})
     it.load((GML / "MistriMultiStatus.gml").read_text(encoding="utf-8"), "MistriMultiStatus.gml")
     assert it.call("mistrimulti_badge_covered") is False
+
+
+def test_badge_hides_over_the_request_board_and_other_pausing_menus():
+    names = ["Title", "Toolbar", "QuestLog", "Daycare", "SomeNewMenu", "Customization", "Eod", "Textbox", "Load", "Settings",
+             "Credits", "Player", "Journal", "Storage", "Store", "Crafting", "Map", "Museum", "Adoption", "SellAnimals", "Animal"]
+    menu = S(**{n: i + 1 for i, n in enumerate(names)})
+
+    def covered(*opened):
+        items = [S(type=menu[n], free_requested=False, data=S(pause=p)) for n, p in opened]
+        it = gml.Interpreter({"ANCHOR": S(open_menus=MenuList(items)), "Menu": menu, "PauseStatus": S(EMPTY=0)})
+        it.load((GML / "MistriMultiStatus.gml").read_text(encoding="utf-8"), "MistriMultiStatus.gml")
+        return it.call("mistrimulti_badge_covered")
+
+    assert covered(("Toolbar", 0), ("QuestLog", 0)) is True
+    assert covered(("Toolbar", 0), ("Daycare", 0)) is True
+    assert covered(("Toolbar", 0), ("SomeNewMenu", 1)) is True
+    assert covered(("Toolbar", 0), ("SomeNewMenu", 0)) is False
+    assert covered(("Title", 1)) is False
 
 
 def main():

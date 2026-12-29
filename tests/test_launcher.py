@@ -1,10 +1,3 @@
-"""Black-box tests of the assembly launcher (MistriMultiLauncher.exe) with a fake game.
-
-  python3 tests/test_launcher.py build/MistriMultiLauncher.exe build/mistrimulti-helper.exe build/fakegame.exe
-
-Runs under Wine + xvfb on Linux, directly on Windows. The fake game records its command line and working
-folder in ran.txt, sleeps three seconds, then exits with code 7.
-"""
 import json
 import os
 from pathlib import Path
@@ -16,14 +9,17 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mmauth
+import native_sandbox
 import worldserver_cases
 
 on_windows = os.name == "nt"
 WINE = "/usr/lib/wine/wine64"
+LOOPBACK = native_sandbox.loopback()
+native_sandbox.prepare()
 launcher, helper, fake = (Path(a).resolve() for a in sys.argv[1:4])
 updater_exe = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
-fake_update = Path(sys.argv[5]).resolve() if len(sys.argv) > 5 else None     # build/fakeupdate.exe (the update tests)
-fake_curl = Path(sys.argv[6]).resolve() if len(sys.argv) > 6 else None       # build/fakecurl.exe (put in the prefix's System32 as curl.exe)
+fake_update = Path(sys.argv[5]).resolve() if len(sys.argv) > 5 else None
+fake_curl = Path(sys.argv[6]).resolve() if len(sys.argv) > 6 else None
 
 
 def wpath(p):
@@ -32,13 +28,15 @@ def wpath(p):
 
 class Sandbox:
     def __init__(self):
-        self.root = Path(tempfile.mkdtemp(prefix="lchtest-"))
+        if on_windows:
+            self.root = native_sandbox.fresh()
+        else:
+            self.root = Path(tempfile.mkdtemp(prefix="lchtest-"))
         self.bin = self.root / "bin"
         self.game = self.root / "game"
         if on_windows:
             self.local = self.root / "local"
         else:
-            # Wine ignores a LOCALAPPDATA override, so use the prefix's own AppData\\Local and keep it clean.
             import getpass
             self.local = Path(os.environ.get("WINEPREFIX", "/tmp/wp")) / "drive_c" / "users" / getpass.getuser() / "AppData" / "Local"
             shutil.rmtree(self.local / "FieldsOfMistria", ignore_errors=True)
@@ -51,7 +49,7 @@ class Sandbox:
         shutil.copy(fake, self.game / "FieldsOfMistria.exe")
         shutil.copy(fake, self.game / "OtherGame.exe")
         if updater_exe is not None:
-            shutil.copy(updater_exe, self.bin / "MistriMulti.exe")      # the launcher asks it to scan and to list addresses
+            shutil.copy(updater_exe, self.bin / "MistriMulti.exe")
         self.mod = self.local / "FieldsOfMistria" / "mod_data" / "mistrimulti"
         self.saves = self.local / "FieldsOfMistria" / "saves"
         self.saves.mkdir(parents=True)
@@ -63,7 +61,7 @@ class Sandbox:
         (self.mod / "launcher.cfg").write_text(text)
 
     def env(self):
-        extra = {"LOCALAPPDATA": str(self.local)} if on_windows else {}
+        extra = dict({"LOCALAPPDATA": str(self.local), "MISTRIMULTI_RELEASE_URL": "http://127.0.0.1:9/latest.txt"}, **LOOPBACK) if on_windows else {}
         return dict(os.environ, WINEDEBUG="-all", WINEPREFIX=os.environ.get("WINEPREFIX", "/tmp/wp"), **extra)
 
     def cmd(self, args):
@@ -101,7 +99,6 @@ def finish(proc):
 
 
 def assert_standby(sb, name):
-    """No valid launcher.cfg: the game started, nothing is hosted or joined, no helper, no bridge, a status the menu can read."""
     ctl = json.loads((sb.mod / "control.json").read_text())
     assert ctl["enabled"] is False and ctl["mode"] == "idle", f"{name}: control.json {ctl}"
     assert not list(sb.mod.glob("bridge_*")), f"{name}: bridge created"
@@ -136,6 +133,46 @@ def test_host():
         print("host: helper started, control.json written and disabled, exit code and args passed, solo saves backed up")
     finally:
         sb.cleanup()
+
+
+def bound(proto, port):
+    import socket
+    found = set()
+    if on_windows:
+        out = subprocess.run(["netstat", "-ano", "-p", proto], capture_output=True, text=True).stdout
+        for parts in (line.split() for line in out.splitlines()):
+            if len(parts) >= 4 and parts[0] == proto and parts[1].endswith(f":{port}") and (proto == "UDP" or parts[3] == "LISTENING"):
+                found.add(parts[1].rsplit(":", 1)[0])
+    else:
+        for parts in (line.split() for line in Path(f"/proc/net/{proto.lower()}").read_text().splitlines()[1:]):
+            address, _, hexport = parts[1].partition(":")
+            if int(hexport, 16) == port and (proto == "UDP" or parts[3] == "0A"):
+                found.add(socket.inet_ntoa(bytes.fromhex(address)[::-1]))
+    return sorted(found)
+
+
+def test_loopback_override():
+    cases = [("override", {native_sandbox.LOOPBACK_VAR: "1"}, ["127.0.0.1"])]
+    if not on_windows:
+        cases.insert(0, ("default", {}, ["0.0.0.0"]))
+    ports = (("UDP", 7776), ("TCP", 7775), ("UDP", 47853))
+    for label, extra, want in cases:
+        sb = Sandbox()
+        try:
+            sb.config("mode=host\r\nport=47853\r\n")
+            env = sb.env()
+            env.pop(native_sandbox.LOOPBACK_VAR, None)
+            env.update(extra)
+            proc = sb.steam(["--slow"], env=env)
+            assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists()), label
+            assert wait_for(lambda: all(bound(proto, port) for proto, port in ports)), (label, [bound(proto, port) for proto, port in ports])
+            for proto, port in ports:
+                assert bound(proto, port) == want, f"{label}: {proto} {port} bound to {bound(proto, port)}, not {want}"
+            finish(proc)
+        finally:
+            sb.cleanup()
+    print("loopback override: discovery, world server and the helper's port bound to 127.0.0.1 only with it"
+          + ("" if on_windows else ", to all addresses without it"))
 
 
 def test_join_and_identity_reuse():
@@ -233,9 +270,8 @@ def test_configure():
         cfg = (sb.mod / "launcher.cfg").read_text()
         assert "mode=host" in cfg and "port=7777" in cfg and "player=0" in cfg and "room=4d495354" in cfg, cfg
         assert "--steam %command%" in out and "MistriMultiLauncher.exe" in out and "Tailscale" in out, out
-        out2 = run(sb, "h\r\n\r\n\r\n", args=())          # double-clicking the exe (no arguments) is the setup too
+        out2 = run(sb, "h\r\n\r\n\r\n", args=())
         assert "already copied to your clipboard" in out2, out2
-        # a friend joins with only the host's IP: room code and player number are filled in
         run(sb, "j\r\n100.101.102.103\r\n\r\n\r\n\r\n\r\n")
         cfg = (sb.mod / "launcher.cfg").read_text()
         assert "mode=join" in cfg and "host=100.101.102.103" in cfg and "port=7777" in cfg and "room=4d495354" in cfg, cfg
@@ -252,7 +288,6 @@ def test_configure():
         before = (sb.mod / "launcher.cfg").read_text()
         run(sb, "j\r\nbad\r\nbad\r\nbad\r\nbad\r\nbad\r\n")
         assert (sb.mod / "launcher.cfg").read_text() == before, "invalid input must not change the saved setup"
-        # a config with no room code at all is valid and uses the default; a join with only an IP works end to end
         sb.config("mode=join\r\nhost=127.0.0.1\r\nplayer=2\r\n")
         proc = sb.steam()
         assert wait_for(lambda: json.loads((sb.mod / "control.json").read_text())["enabled"] is True), "IP-only join did not start"
@@ -266,9 +301,13 @@ def query_host(timeout=2.0, payload=None, port=7776):
     import socket
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(timeout)
+    start = time.monotonic()
     try:
         sock.sendto(payload if payload is not None else b"MSDQ\x01" + b"\x00" * 59, ("127.0.0.1", port))
         return sock.recvfrom(256)[0]
+    except ConnectionResetError:
+        time.sleep(max(0.0, timeout - (time.monotonic() - start)))
+        return None
     except OSError:
         return None
     finally:
@@ -297,7 +336,6 @@ def test_discovery_responder():
         assert query_host(0.7, b"MSDQ\x01" + b"\x00" * 200) is None, "oversized query must not be answered"
         finish(proc)
         assert query_host(0.7) is None, "responder must stop with the game"
-        # a custom room code is announced, a joining player never answers
         sb.config("mode=host\r\nport=47851\r\nroom=a1b2c3d4\r\n")
         proc = sb.steam()
         assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists())
@@ -321,7 +359,7 @@ def scan_with_updater(sb, extra="127.0.0.1"):
     out = sb.root / "scan.txt"
     if out.exists():
         out.unlink()
-    exe = str(updater_exe)
+    exe = str(sb.bin / "MistriMulti.exe")
     cmd = ([exe] if on_windows else ["xvfb-run", "-a", WINE, exe]) + ["--scan", wpath(out)]
     env = dict(sb.env(), MISTRIMULTI_SCAN_EXTRA=extra)
     subprocess.run(cmd, env=env, timeout=60, check=True, capture_output=True)
@@ -334,7 +372,6 @@ def test_scan():
     if updater_exe is None:
         print("scan: skipped (pass the updater exe as the fourth argument)")
         return
-    # 1. a fake host: names are cleaned, ports and the custom-room flag are read, duplicates are collapsed
     sb = Sandbox()
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -352,9 +389,9 @@ def test_scan():
                     name = b"Tom\x01\x7f PC\xe9" + b"x" * 40
                     reply = b"MSDR\x01\x01" + (4242).to_bytes(2, "little") + name[:31].ljust(32, b"\x00") + b"\x00" * 24
                     sock.sendto(reply, addr)
-                    sock.sendto(reply, addr)          # duplicate answer
+                    sock.sendto(reply, addr)
                     sock.sendto(b"garbage", addr)
-                    sock.sendto(b"MSDR\x01" + b"\x00" * 10, addr)   # wrong length
+                    sock.sendto(b"MSDR\x01" + b"\x00" * 10, addr)
         t = threading.Thread(target=serve, daemon=True)
         t.start()
         text = scan_with_updater(sb)
@@ -368,7 +405,6 @@ def test_scan():
         t.join(timeout=2)
     finally:
         sb.cleanup()
-    # 2. the real launcher hosting
     sb = Sandbox()
     try:
         sb.config("mode=host\r\nport=47871\r\n")
@@ -390,7 +426,7 @@ def test_scan():
 
 def test_world_server():
     for case in (worldserver_cases.check_server, worldserver_cases.check_server_slow, worldserver_cases.check_server_junk):
-        sb = Sandbox()                     # each hosting session lives 12 seconds; the cases that wait for timeouts get their own
+        sb = Sandbox()
         try:
             sb.config("mode=host\r\nport=47881\r\n")
             proc = sb.steam(["--slow"])
@@ -401,8 +437,25 @@ def test_world_server():
             sb.cleanup()
 
 
+def test_world_server_discovery_port_taken():
+    import socket
+    sb = Sandbox()
+    busy = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        busy.bind(("127.0.0.1" if LOOPBACK else "0.0.0.0", 7776))
+        sb.config("mode=host\r\nport=47884\r\n")
+        proc = sb.steam(["--slow"])
+        assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists(), 30), "helper did not start"
+        assert wait_for(lambda: worldserver_cases.probe(2)[:4] == b"MSWR", 10), "no world server while the discovery port is taken"
+        finish(proc)
+        assert not port_open_tcp(7775), "the world server must stop with the game"
+        print("discovery port taken: the world server still runs and stops with the game")
+    finally:
+        busy.close()
+        sb.cleanup()
+
+
 def test_world_info():
-    """The world info extension against the real Windows launcher (cases shared with the Linux test): the host's menu\\world.txt."""
     sb = Sandbox()
     try:
         sb.config("mode=host\r\nport=47883\r\n")
@@ -418,7 +471,6 @@ def test_guest_refreshes_world():
     sb = Sandbox()
     try:
         data = os.urandom(120_000)
-        # a scripted host answers the real guest helper's join handshake and then serves the world only to that session
         host = worldserver_cases.JoinedHost(47891, data)
         sb.config("mode=join\r\nhost=127.0.0.1\r\nplayer=2\r\nport=47891\r\n")
         proc = sb.steam()
@@ -428,7 +480,6 @@ def test_guest_refreshes_world():
         assert (sb.mod / "bridge_2" / "world_2.key").read_bytes() == mmauth.world_key(host.sk), "the guest helper publishes the session's world key"
         finish(proc)
         host.close()
-        # a host that never completes the join (no helper session): the game still starts, nothing is downloaded
         sb2 = Sandbox()
         try:
             sb2.config("mode=join\r\nhost=127.0.0.1\r\nplayer=2\r\nport=47892\r\n")
@@ -439,7 +490,6 @@ def test_guest_refreshes_world():
             assert not list(sb2.mp.glob("*.sav")) if sb2.mp.exists() else True
         finally:
             sb2.cleanup()
-        # an unreachable host must not delay or break the game start
         sb3 = Sandbox()
         try:
             sb3.config("mode=join\r\nhost=10.255.255.1\r\nplayer=2\r\nport=47891\r\n")
@@ -485,7 +535,6 @@ def test_fuzz():
 
 
 def test_password():
-    """launcher.cfg password=: unusable ones stop multiplayer, valid ones reach the real helper through auth.cfg."""
     import socket
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import mmauth
@@ -495,7 +544,7 @@ def test_password():
             sb.config("mode=host\r\nport=47911\r\nroom=a1b2c3d4\r\n" + text + "\r\n")
             code = finish(sb.steam())
             assert code == 7 and sb.ran() is not None, f"{name}: game must still start"
-            assert_standby(sb, f"{name}: bad password in launcher.cfg")       # the room is never opened with an unusable password
+            assert_standby(sb, f"{name}: bad password in launcher.cfg")
         finally:
             sb.cleanup()
 
@@ -534,7 +583,7 @@ def test_password():
         assert wait_for(lambda: (bridge / "status.json").exists() and "pass=" not in (bridge / "auth.cfg").read_bytes().decode()), "stale password"
         assert wait_for(lambda: json.loads((bridge / "status.json").read_text())["running"]), "second helper did not start"
         challenge = result = None
-        for _ in range(30):                  # Wine starts slowly: the first datagrams may find nobody listening yet
+        for _ in range(30):
             try:
                 challenge, result = handshake(b"")
                 break
@@ -562,9 +611,7 @@ def test_helper_dies_with_launcher():
             beat[0] = hb
             return changed
         assert wait_for(beating, 10), "helper heartbeat not advancing"
-        if on_windows:
-            subprocess.run(["taskkill", "/F", "/IM", "MistriMultiLauncher.exe"], check=False, capture_output=True)
-        else:
+        if not on_windows:
             pids = subprocess.run(["pgrep", "-f", "MistriMultiLauncher.exe.*--steam"], capture_output=True, text=True).stdout.split()
             for pid in pids:
                 if int(pid) != os.getpid():
@@ -580,12 +627,11 @@ def test_helper_dies_with_launcher():
         sb.cleanup()
 
 
-# ---------------------------------------------------------------- the in-game menu: standby launcher + commands (launcher/menu.inc)
+# The in-game menu
 _menu_seq = {}
 
 
 def menu_cmd(sb, **fields):
-    """What the mod does: write cmd.txt atomically (key=value lines), seq counting up per sandbox."""
     seq = _menu_seq[sb.root] = _menu_seq.get(sb.root, 0) + 1
     fields = {"seq": seq, **fields}
     tmp = sb.mod / "menu" / "cmd.tmp"
@@ -633,7 +679,7 @@ def port_free_udp(port):
     import socket
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.bind(("0.0.0.0", port))
+        s.bind(("127.0.0.1" if LOOPBACK else "0.0.0.0", port))
         return True
     except OSError:
         return False
@@ -642,7 +688,6 @@ def port_free_udp(port):
 
 
 def test_menu_standby():
-    """No launcher.cfg: nothing hosted or joined and nothing listening until the player picks Host or Join."""
     sb = Sandbox()
     try:
         proc = start_menu_game(sb)
@@ -692,7 +737,6 @@ def test_menu_host_and_stop():
                 break
         assert reply and reply[:4] == b"MSDR" and reply[5] == 2 and int.from_bytes(reply[6:8], "little") == 7777, reply and reply[:8]
         assert worldserver_cases.probe()[:4] == b"MSWR", "the world server must run while hosting"
-        # the password applies: the real helper accepts it and refuses a wrong one
         assert "pass=pa$$w0rd!" in (bridge / "auth.cfg").read_bytes().decode()
         leaks = [str(p) for p in sb.mod.rglob("*") if p.is_file() and p.name != "auth.cfg" and b"pa$$w0rd!" in p.read_bytes()]
         assert not leaks, f"the password leaked into {leaks}"
@@ -733,7 +777,6 @@ def test_menu_host_and_stop():
 
 
 def test_menu_scan_and_addresses():
-    """scan runs MistriMulti.exe --scan (the manager's own code); a fake host on UDP 7776 is listed with a cleaned name."""
     import socket
     import threading
     if updater_exe is None:
@@ -768,9 +811,8 @@ def test_menu_scan_and_addresses():
         st = menu_wait(sb, seq, ("idle", "error"), 60)
         assert st["scan"] == 2 and st["hosts"] == [], st
         finish(proc)
-        # this computer's addresses (MistriMulti.exe --addrs): valid dotted addresses only, one per line
         out = sb.root / "addrs.txt"
-        exe = str(updater_exe)
+        exe = str(sb.bin / "MistriMulti.exe")
         subprocess.run(([exe] if on_windows else ["xvfb-run", "-a", WINE, exe]) + ["--addrs", wpath(out)], env=sb.env(), timeout=60, check=True, capture_output=True)
         assert out.exists()
         for line in out.read_text().splitlines():
@@ -784,8 +826,6 @@ def test_menu_scan_and_addresses():
 
 
 def test_menu_join():
-    """A real helper hosts with a password (started like a friend's computer would); a world server that reads the key files that
-    helper writes gives the world only to the joined guest."""
     sb = Sandbox()
     host_helper = None
     server = None
@@ -802,7 +842,7 @@ def test_menu_join():
         proc = start_menu_game(sb)
         seq = menu_cmd(sb, cmd="join", host="127.0.0.1", port="7777")
         st = menu_wait(sb, seq, ("error", "ready"), 60)
-        assert st["state"] == "error" and st["err"] == 26, st                      # the host needs a password
+        assert st["state"] == "error" and st["err"] == 26, st
         assert not (sb.mp / "game-77-autosave.sav").exists()
         seq = menu_cmd(sb, cmd="join", host="127.0.0.1", password="wrong")
         st = menu_wait(sb, seq, ("error", "ready"), 60)
@@ -836,8 +876,6 @@ def test_menu_join():
 
 
 def test_menu_join_world_info():
-    """The Windows guest reads the host's signed world info (byte 6, u32 at 44) and reports it next to the world that arrived; a host
-    whose current world is not saved (status 4) is error 48 and nothing is downloaded."""
     for kwargs, check in (
             ({"status": 0, "info_flags": 3, "host_world": 4242}, lambda st, sb: (st["state"], st["hw"], st["hf"], st["dw"]) == ("ready", 4242, 3, 77)),
             ({"status": 4, "info_flags": 1, "host_world": 5151}, lambda st, sb: (st["state"], st["err"], st["hw"], st["hf"], st["dw"]) == ("error", 48, 5151, 1, 0)
@@ -870,20 +908,18 @@ def test_menu_join_world_info():
 
 
 def test_menu_world_note_lifetime():
-    """menu\\world.txt (the mod's note about the world the host plays) belongs to a session: a new session and a stop delete it, and so does
-    the start of the launcher; while it exists a host without that world's save says so in its discovery answer (flags 4, not 8)."""
     sb = Sandbox()
     try:
         note = sb.mod / "menu" / "world.txt"
         (sb.mod / "menu").mkdir()
-        note.write_text("id=5\n")                                  # left over from an earlier run
+        note.write_text("id=5\n")
         proc = start_menu_game(sb)
         assert not note.exists(), "the launcher forgets a note of an earlier run"
         seq = menu_cmd(sb, cmd="host")
         menu_wait(sb, seq, ("hosting",))
         note.write_text("id=5\n")
         assert wait_for(lambda: worldserver_cases.query_flags() == 4, 8), worldserver_cases.query_flags()
-        seq = menu_cmd(sb, cmd="host")                              # a new session
+        seq = menu_cmd(sb, cmd="host")
         menu_wait(sb, seq, ("hosting",))
         assert not note.exists()
         note.write_text("id=5\n")
@@ -921,7 +957,7 @@ def test_menu_command_validation():
         refused("host port too big", cmd="host", port="70000")
         seq = menu_cmd(sb, cmd="explode")
         menu_wait(sb, seq, ("error", "idle"))
-        (sb.mod / "menu" / "cmd.txt").write_text(f"seq={seq}\ncmd=host\n")           # a repeated sequence number
+        (sb.mod / "menu" / "cmd.txt").write_text(f"seq={seq}\ncmd=host\n")
         time.sleep(2)
         assert menu_status(sb)["session"] == "none" and not (sb.mod / "menu" / "cmd.txt").exists()
         for junk in (b"", b"seq=0\ncmd=host\n", b"cmd=host\n", b"seq=abc\ncmd=host\n", b"\xff\xfe" * 300, b"seq=99999999999\ncmd=host\n"):
@@ -952,7 +988,6 @@ def test_menu_helper_missing():
 
 
 def test_menu_overrides_launcher_cfg():
-    """An optional launcher.cfg still starts its role by itself (older setups); the menu can stop it and host with the defaults."""
     sb = Sandbox()
     try:
         sb.config("mode=host\r\nport=47811\r\nroom=a1b2c3d4\r\n")
@@ -972,13 +1007,6 @@ def test_menu_overrides_launcher_cfg():
 
 
 
-# ---------------------------------------------------------------------------------------------------------------------------
-# The title screen's Update button (docs/SYNC-UPDATE.md): cmd=update runs  MistriMulti.exe --update <result file>  next to the
-# launcher, cmd=update_cancel stops it, and the daily release check reads <game>\mods\mistrimulti\manifest.toml. The update
-# program is build/fakeupdate.exe (tests/fakegame/fakeupdate.asm): it writes the text of fakeupdate.cfg to the result file, sleeps
-# and exits. There is no curl.exe in a Wine prefix, so the release check is tested through its remembered answer (update_check.txt)
-# and its silent failure; the network part is tested with the Linux launcher (tests/test_launcher_linux.py).
-# NOTE: these tests were written without being able to run Wine; the Linux twins in test_launcher_linux.py were run.
 def install_fake_update(sb, cfg):
     if fake_update is None:
         raise SystemExit("update tests need build/fakeupdate.exe as the fifth argument")
@@ -1008,7 +1036,7 @@ def test_update_run():
         st = upd_wait(sb, "done")
         assert st["seq"] == seq and st["ur"] == 1 and st["uv"] == "0.4.7" and st["um"] == "Installed" and st["ue"] == 0, st
         assert st["state"] == "idle" and st["session"] == "none"
-        menu_wait(sb, menu_cmd(sb, cmd="update"), ("idle",))                    # final: nothing happens
+        menu_wait(sb, menu_cmd(sb, cmd="update"), ("idle",))
         assert menu_status(sb)["ur"] == 1
         finish(proc)
         print("update run (Windows): MistriMulti.exe --update <file> started, state / version / message relayed, final states are final")
@@ -1050,7 +1078,7 @@ def test_update_cancel_timeout_busy_missing():
         menu_cmd(sb, cmd="update")
         upd_wait(sb, "downloading")
         assert menu_status(sb)["ur"] == 2
-        menu_wait(sb, menu_cmd(sb, cmd="update_cancel"), ("idle",))      # (the program is not tied to the launcher: stop it so Wine can end)
+        menu_wait(sb, menu_cmd(sb, cmd="update_cancel"), ("idle",))
         finish(proc)
     finally:
         sb.cleanup()
@@ -1115,7 +1143,6 @@ def test_release_check_cache():
             finish(proc)
         finally:
             sb.cleanup()
-    # a stale answer and no curl.exe: the try fails silently, is remembered as failed, and the game is not delayed
     sb = Sandbox()
     try:
         write_manifest(sb)
@@ -1123,7 +1150,7 @@ def test_release_check_cache():
         t0 = time.monotonic()
         proc = sb.steam(["--slow"])
         assert wait_for(lambda: sb.ran() is not None, 10) and time.monotonic() - t0 < 10
-        time.sleep(3)                                              # (no curl.exe in a Wine prefix: no request is made, the old stamp stays)
+        time.sleep(3)
         assert menu_status(sb)["update"] == "none" and "checked=" in (sb.mod / "update_check.txt").read_text()
         finish(proc)
     finally:
@@ -1133,7 +1160,9 @@ def test_release_check_cache():
 
 
 def test_release_check_with_curl():
-    """The launcher runs %SystemRoot%\\System32\\curl.exe (here build/fakecurl.exe, which writes "version 0.4.7" to the -o file and its own command line to <file>.args)."""
+    if on_windows:
+        print("release check with curl: skipped on Windows (the launcher runs the real System32 curl.exe there; Wine only)")
+        return
     sys32 = Path(os.environ.get("WINEPREFIX", "/tmp/wp")) / "drive_c" / "windows" / "system32"
     curl = sys32 / "curl.exe"
     shutil.copy(fake_curl, curl)
@@ -1153,7 +1182,6 @@ def test_release_check_with_curl():
             assert stamp["ok"] == "1" and stamp["latest"] == "0.4.7" and abs(int(stamp["checked"]) - time.time()) < 120, stamp
             assert not (sb.mod / "menu" / "latest.dl").exists(), "the downloaded list must be removed"
             finish(proc)
-            # within a day: no second request
             (sb.mod / "menu" / "latest.dl.args").unlink()
             proc = start_menu_game(sb)
             assert wait_for(lambda: menu_status(sb)["update"] == "0.4.7", 40)
@@ -1162,7 +1190,6 @@ def test_release_check_with_curl():
             finish(proc)
         finally:
             sb.cleanup()
-        # the URL override of the tests drops the https-only rule; a quote in it is ignored (it would break the command line)
         for url, expect in (("http://127.0.0.1:9/latest.txt", "http://127.0.0.1:9/latest.txt"), ('http://x/"y', "https://github.com/")):
             sb = Sandbox()
             try:
@@ -1179,13 +1206,13 @@ def test_release_check_with_curl():
     print("release check (Windows): curl.exe from System32 with the quiet, bounded arguments; the answer is published and remembered for a day; the override is honoured")
 
 
-ALL = [test_host, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune, test_configure, test_fuzz,
-       test_discovery_responder, test_scan, test_world_server, test_world_info, test_guest_refreshes_world, test_helper_dies_with_launcher, test_password,
+ALL = [test_host, test_loopback_override, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune, test_configure, test_fuzz,
+       test_discovery_responder, test_scan, test_world_server, test_world_server_discovery_port_taken, test_world_info, test_guest_refreshes_world, test_helper_dies_with_launcher, test_password,
        test_menu_standby, test_menu_host_and_stop, test_menu_scan_and_addresses, test_menu_join, test_menu_join_world_info, test_menu_world_note_lifetime, test_menu_command_validation,
        test_menu_helper_missing, test_menu_overrides_launcher_cfg,
        test_update_run, test_update_failures_and_momi, test_update_cancel_timeout_busy_missing, test_release_check_cache,
        test_release_check_with_curl]
-only = [n for n in os.environ.get("ONLY", "").split(",") if n]       # ONLY=test_password runs just those
+only = [n for n in os.environ.get("ONLY", "").split(",") if n]
 for fn in ALL:
     if (not only or fn.__name__ in only) and (fake_update is not None or not fn.__name__.startswith(("test_update", "test_release"))) and (fake_curl is not None or fn.__name__ != "test_release_check_with_curl"):
         fn()

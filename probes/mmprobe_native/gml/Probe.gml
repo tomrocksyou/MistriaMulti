@@ -1,4 +1,3 @@
-// Probe B: can a mod call native code? Results go to the MMAPI log.
 function mmprobe_native_say(text) { mmapi_log_info("mmprobe_native", text); mmapi_log_flush("mmprobe_native"); }
 
 function mmprobe_native_tick() {

@@ -1,4 +1,3 @@
-// Probe D1: list game scripts/objects whose names suggest saving, loading, menus or sleeping.
 function mmprobe_scripts_match(name) {
     var n = string_lower(name);
     var words = ["save", "slot", "load", "world", "profile", "title", "mainmenu", "main_menu", "newgame", "new_game",

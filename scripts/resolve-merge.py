@@ -1,5 +1,3 @@
-"""Resolves the routine merge conflicts between feature packages: each side only ADDED lines to shared files.
-GML/README/yml/md: keep both sides (ours first). manifest.toml: union of requires_hooks. Anything else: report."""
 import re, subprocess, sys
 files = subprocess.run(["git", "diff", "--name-only", "--diff-filter=U"], capture_output=True, text=True).stdout.split()
 rx = re.compile(r"<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n", re.S)

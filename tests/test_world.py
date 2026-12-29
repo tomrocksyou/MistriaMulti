@@ -1,16 +1,12 @@
-"""Tests the world-transfer download client (MistriMulti.exe --fetch, under Wine unless run on Windows) against a fake host.
-Twin of tests/test_world_linux.py; the same cases, the same expected results (tests/worldclient_cases.py).
-
-  python3 tests/test_world.py build/MistriMulti.exe
-"""
 import os
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import native_sandbox
 import worldclient_cases
 
-exe = Path(sys.argv[1]).resolve()
+exe = native_sandbox.stage(sys.argv[1])[0]
 on_windows = os.name == "nt"
 WINE = "/usr/lib/wine/wine64"
 
@@ -22,7 +18,7 @@ def wpath(p):
 def command(dest, result, bridge, slot):
     prefix = os.environ.get("WINEPREFIX", "/tmp/wp")
     if not on_windows:
-        os.makedirs(prefix, exist_ok=True)   # Wine will not create a prefix directly in a /tmp it does not own
+        os.makedirs(prefix, exist_ok=True)
     env = dict(os.environ, WINEDEBUG="-all", WINEPREFIX=prefix)
     argv = ([str(exe)] if on_windows else ["xvfb-run", "-a", WINE, str(exe)]) + [
         "--fetch", "127.0.0.1", wpath(dest), wpath(result), wpath(bridge), str(slot)]

@@ -1,12 +1,3 @@
-"""Black-box tests of the native Linux launcher (mistrimulti-launcher) with a fake game. Runs natively; no Wine, no display.
-
-  python3 tests/test_launcher_linux.py build/mistrimulti-launcher build/mistrimulti-helper-linux build/fakegame-linux [build/mistrimulti-manager]
-
-Mirrors tests/test_launcher.py (the Windows launcher under Wine). The fake game writes its arguments, one per line, to
-ran.txt in its working folder (Steam starts the game command in the game folder, so the tests do the same), sleeps three
-seconds, then exits with code 7. The game folder is given to the launcher with MISTRIMULTI_DATA_DIR, HOME is a temporary
-folder, and every Steam/XDG variable is removed so the tests never touch the real user's files.
-"""
 import hashlib
 import json
 import os
@@ -35,7 +26,7 @@ class Sandbox:
         self.bin = self.root / "bin"
         self.game = self.root / "game"
         self.home = self.root / "home"
-        self.data = self.root / "data"          # stands for CONFIG_DIRECTORY (game_save_id)
+        self.data = self.root / "data"
         for d in (self.bin, self.game, self.home):
             d.mkdir()
         shutil.copy(launcher, self.bin / "mistrimulti-launcher")
@@ -96,7 +87,6 @@ def finish(proc):
 
 
 def assert_standby(sb, name):
-    """No valid launcher.cfg: the game started, nothing is hosted or joined, no helper, no bridge, a status the menu can read."""
     ctl = json.loads((sb.mod / "control.json").read_text())
     assert ctl["enabled"] is False and ctl["mode"] == "idle", f"{name}: control.json {ctl}"
     assert not list(sb.mod.glob("bridge_*")), f"{name}: bridge created"
@@ -136,7 +126,6 @@ def test_host():
 
 
 def test_helper_args():
-    """The helper gets exactly the arguments the Windows launcher passes (checked with a stand-in helper)."""
     sb = Sandbox()
     try:
         stub = sb.bin / HELPER_NAME
@@ -208,7 +197,6 @@ def test_fallbacks():
             assert_standby(sb, name)
         finally:
             sb.cleanup()
-    # a config that is a directory, a FIFO nobody writes to (must not hang), or a symlink to nowhere
     sb = Sandbox()
     try:
         (sb.mod / "launcher.cfg").mkdir()
@@ -224,7 +212,6 @@ def test_fallbacks():
         (sb.game / "ran.txt").unlink()
         assert finish(sb.steam()) == 7 and sb.ran() is not None
         assert_standby(sb, "dangling symlink as launcher.cfg")
-        # stderr is a pipe nobody reads any more (the launcher reports why multiplayer did not start there): no SIGPIPE death
         (sb.mod / "launcher.cfg").unlink()
         (sb.game / "ran.txt").unlink()
         r, w = os.pipe()
@@ -235,7 +222,6 @@ def test_fallbacks():
         assert finish(proc) == 7 and sb.ran() is not None, "a closed stderr must not stop the game"
     finally:
         sb.cleanup()
-    # the helper is missing, not executable, or cannot be started: control.json is disabled again and the game runs
     for how in ("missing", "not executable", "exits at once"):
         sb = Sandbox()
         try:
@@ -255,7 +241,6 @@ def test_fallbacks():
             assert "network helper could not be started" in (sb.mod / "launcher.log").read_text(), how
         finally:
             sb.cleanup()
-    # the game folder cannot be determined: no multiplayer, the game still starts
     sb = Sandbox()
     try:
         env = sb.env()
@@ -283,25 +268,21 @@ def test_direct_and_wrong_exe():
         code = finish(sb.steam(exe="OtherGame"))
         assert code == 7 and sb.ran() is not None
         assert not (sb.mod / "control.json").exists(), "only FieldsOfMistria may start multiplayer"
-        # the game's file name is matched without regard to case
         shutil.copy(fake, sb.game / "FIELDSOFMISTRIA.EXE")
         (sb.game / "FIELDSOFMISTRIA.EXE").chmod(0o755)
         (sb.game / "ran.txt").unlink()
         proc = sb.steam(["--quick"], exe="FIELDSOFMISTRIA.EXE")
         assert wait_for(lambda: json.loads((sb.mod / "control.json").read_text())["enabled"] is True)
         finish(proc)
-        # a Proton style command: the wrapper program first, the game executable as an argument
         (sb.game / "ran.txt").unlink()
         proc = sb.steam(game_cmd=[str(sb.game / "proton"), "waitforexitandrun", str(sb.game / "FieldsOfMistria.exe"), "--quick"])
         assert wait_for(lambda: json.loads((sb.mod / "control.json").read_text())["enabled"] is True), "Proton style command did not start multiplayer"
         assert finish(proc) == 7
         assert sb.ran().split("\n")[1:3] == ["waitforexitandrun", str(sb.game / "FieldsOfMistria.exe")], sb.ran()
-        # the command is found through PATH when it has no slash
         (sb.game / "ran.txt").unlink()
         env = sb.env(PATH=str(sb.game) + ":" + os.environ["PATH"])
         assert finish(sb.steam(game_cmd=["proton", "--quick", "FieldsOfMistria"], env=env)) == 7
         assert sb.ran().split("\n")[0] == "proton", sb.ran()
-        # a missing game command: the launcher fails cleanly instead of hanging
         proc = sb.steam(game_cmd=[str(sb.game / "nonexistent" / "FieldsOfMistria")])
         assert finish(proc) == 127
         print("direct: --mistrimulti-direct and other programs launch plainly; Proton style and PATH commands work")
@@ -310,7 +291,6 @@ def test_direct_and_wrong_exe():
 
 
 def test_time_stamps():
-    """The backup folder names come from hand written date arithmetic: check it against Python over 100 years, leap days included."""
     if manager is None:
         return
     import calendar
@@ -370,9 +350,8 @@ def test_configure():
         cfg = (sb.mod / "launcher.cfg").read_bytes().decode()
         assert cfg == "mode=host\r\nhost=\r\nport=7777\r\nplayer=0\r\nroom=4d495354\r\n", repr(cfg)
         assert '--steam %command%' in out and str(sb.bin / "mistrimulti-launcher") in out and "Tailscale" in out, out
-        run("h\n\n\n", args=())          # no arguments is the setup too
+        run("h\n\n\n", args=())
         assert (sb.mod / "launcher.cfg").exists()
-        # a friend joins with only the host's IP: room code and player number are filled in
         run("j\n100.101.102.103\n\n\n\n\n")
         cfg = (sb.mod / "launcher.cfg").read_text()
         assert "mode=join" in cfg and "host=100.101.102.103" in cfg and "port=7777" in cfg and "room=4d495354" in cfg, cfg
@@ -390,13 +369,11 @@ def test_configure():
         out, code = run_configure(sb, "j\nbad\nbad\nbad\nbad\nbad\n")
         assert (sb.mod / "launcher.cfg").read_text() == before, "invalid input must not change the saved setup"
         assert code == 1 and "Setup was not saved" in out, (code, out)
-        out, code = run_configure(sb, "")           # end of input at the first question
+        out, code = run_configure(sb, "")
         assert code == 1 and (sb.mod / "launcher.cfg").read_text() == before
-        # a host keeps a custom room code it already had
         sb.config("mode=host\r\nport=7777\r\nroom=a1b2c3d4\r\n")
         run("h\n\n\n")
         assert "room=a1b2c3d4" in (sb.mod / "launcher.cfg").read_text()
-        # a config with no room code at all is valid and uses the default; a join with only an IP works end to end
         sb.config("mode=join\r\nhost=127.0.0.1\r\nplayer=2\r\nport=47861\r\n")
         proc = sb.steam()
         assert wait_for(lambda: json.loads((sb.mod / "control.json").read_text())["enabled"] is True), "IP-only join did not start"
@@ -442,7 +419,6 @@ def test_discovery_responder():
         assert query_host(2.0) is not None, "the responder must survive junk"
         finish(proc)
         assert query_host(0.7) is None, "responder must stop with the game"
-        # a custom room code is announced, a joining player never answers
         sb.config("mode=host\r\nport=47851\r\nroom=a1b2c3d4\r\n")
         proc = sb.steam()
         assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists())
@@ -492,9 +468,9 @@ def test_scan():
                     name = b"Tom\x01\x7f PC\xe9" + b"x" * 40
                     reply = b"MSDR\x01\x01" + (4242).to_bytes(2, "little") + name[:31].ljust(32, b"\x00") + b"\x00" * 24
                     sock.sendto(reply, addr)
-                    sock.sendto(reply, addr)          # duplicate answer
+                    sock.sendto(reply, addr)
                     sock.sendto(b"garbage", addr)
-                    sock.sendto(b"MSDR\x01" + b"\x00" * 10, addr)   # wrong length
+                    sock.sendto(b"MSDR\x01" + b"\x00" * 10, addr)
         t = threading.Thread(target=serve, daemon=True)
         t.start()
         text = scan_with_manager(sb)
@@ -528,7 +504,6 @@ def test_scan():
 
 
 def test_scan_tailscale():
-    """Tailscale peers become scan targets: a fake `tailscale status --json` lists peers; only valid 100.64/10 addresses count."""
     if manager is None:
         return
     sb = Sandbox()
@@ -551,7 +526,6 @@ def test_scan_tailscale():
         assert selfs == ["self 100.100.1.2"], selfs
         ts_targets = sorted(t for t in tg if t.startswith("100."))
         assert ts_targets == sorted(["100.100.1.2", "100.101.102.103", "100.64.0.1", "100.127.255.254"]), ts_targets
-        # no tailscale at all (missing program, failing program, hanging program): the scan still works without it
         selfs, tg = targets(MISTRIMULTI_TAILSCALE=str(sb.bin / "does-not-exist"))
         assert selfs == [] and not [t for t in tg if t.startswith("100.")]
         fake_ts.write_text("#!/bin/sh\nexit 1\n")
@@ -561,7 +535,6 @@ def test_scan_tailscale():
         t0 = time.time()
         selfs, tg = targets(MISTRIMULTI_TAILSCALE=str(fake_ts))
         assert selfs == [] and time.time() - t0 < 12, "a hanging tailscale must not stall the scan"
-        # the PATH is searched for plain `tailscale`
         fake_ts.write_text('#!/bin/sh\necho \'{"Self":{"TailscaleIPs":["100.70.1.1"]}}\'\n')
         selfs, tg = targets(PATH=str(sb.bin) + ":" + os.environ["PATH"])
         assert selfs == ["self 100.70.1.1"], selfs
@@ -572,7 +545,7 @@ def test_scan_tailscale():
 
 def test_world_server():
     for case in (worldserver_cases.check_server, worldserver_cases.check_server_slow, worldserver_cases.check_server_junk):
-        sb = Sandbox()                     # each hosting session lives 12 seconds; the cases that wait for timeouts get their own
+        sb = Sandbox()
         try:
             sb.config("mode=host\r\nport=47881\r\n")
             proc = sb.steam(["--slow"])
@@ -585,7 +558,6 @@ def test_world_server():
 
 
 def test_world_info():
-    """The world info extension against the real launcher (cases shared with the Windows test): the host's menu/world.txt."""
     sb = Sandbox()
     try:
         sb.config("mode=host\r\nport=47883\r\n")
@@ -598,7 +570,6 @@ def test_world_info():
 
 
 def test_world_round_trip():
-    """The manager's download client against the real launcher serving a world (several sizes, in one hosting session)."""
     if manager is None:
         return
     sb = Sandbox()
@@ -609,7 +580,6 @@ def test_world_round_trip():
         assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists())
         dest = sb.root / "guest" / "saves"
         result = sb.root / "result.txt"
-        # the key the host's helper holds for guest 2 (here written by the test) and the guest's copy of it
         wk = mmauth.world_key(os.urandom(32))
         bridge = sb.root / "guest-bridge"
         bridge.mkdir()
@@ -629,7 +599,6 @@ def test_world_round_trip():
             code = fetch()
             assert code == 0, (size, code)
             assert (dest / f"game-5-{n + 1}.sav").read_bytes() == data and not list(dest.glob("*.part")), size
-        # an existing copy is replaced atomically by a newer one with the same name
         data = os.urandom(777)
         (sb.mp / "game-5-7.sav").write_bytes(data)
         os.utime(sb.mp / "game-5-7.sav", (1_800_000_000, 1_800_000_000))
@@ -640,7 +609,6 @@ def test_world_round_trip():
         for f in sb.mp.iterdir():
             f.unlink()
         assert fetch() == 2, "no world on the host is reported as such"
-        # a guest whose key the host does not have (or no key at all) gets nothing: code 7, no file
         (sb.mp / "game-5-9.sav").write_bytes(b"secret world")
         for f in list(dest.iterdir()):
             f.unlink()
@@ -654,11 +622,101 @@ def test_world_round_trip():
         sb.cleanup()
 
 
+def test_world_second_guest_waits():
+    if manager is None:
+        return
+    sb = Sandbox()
+    try:
+        sb.mp.mkdir(parents=True)
+        data = os.urandom(20_000_000)
+        (sb.mp / "game-5-1.sav").write_bytes(data)
+        sb.config("mode=host\r\nport=47891\r\n")
+        proc = sb.steam(["--slow"])
+        assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists())
+        wk2, wk6 = (mmauth.world_key(os.urandom(32)) for _ in range(2))
+        bridge = sb.root / "guest-bridge"
+        bridge.mkdir()
+        (sb.mod / "bridge_0" / "world_2.key").write_bytes(wk2)
+        (sb.mod / "bridge_0" / "world_6.key").write_bytes(wk6)
+        (bridge / "world_2.key").write_bytes(wk2)
+
+        def connect():
+            s = socket.socket()
+            s.settimeout(20)
+            try:
+                s.connect(worldserver_cases.ADDRESS)
+                return s
+            except OSError:
+                s.close()
+        assert wait_for(lambda: (s := connect()) is not None and (s.close() or True), 10), "the world server never started"
+        first = connect()
+        cnonce = os.urandom(16)
+        first.sendall(mmauth.world_request(6, cnonce))
+        hnonce = mmauth.recv_exact(first, 32)[16:]
+        first.sendall(mmauth.world_proof(wk6, 6, cnonce, hnonce))
+        time.sleep(0.3)
+        dest, result = sb.root / "guest" / "saves", sb.root / "result.txt"
+        second = subprocess.Popen([str(sb.bin / "mistrimulti-manager"), "--fetch", "127.0.0.1", str(dest), str(result), str(bridge), "2"],
+                                  env=sb.env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(7)
+        assert len(mmauth.recv_exact(first, 144 + len(data))) == 144 + len(data)
+        first.close()
+        second.wait(timeout=30)
+        assert int(result.read_text()) == 0 and (dest / "game-5-1.sav").read_bytes() == data, int(result.read_text())
+        finish(proc)
+        print("world server: a second guest waits for the first one's download instead of failing after 5 s")
+    finally:
+        sb.cleanup()
+
+
+def test_world_server_queue():
+    sb = Sandbox()
+    waiting = []
+    try:
+        sb.mp.mkdir(parents=True)
+        data = os.urandom(20_000_000)
+        (sb.mp / "game-5-1.sav").write_bytes(data)
+        sb.config("mode=host\r\nport=47894\r\n")
+        proc = sb.steam(["--slow"])
+        assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists())
+        wk6 = mmauth.world_key(os.urandom(32))
+        (sb.mod / "bridge_0" / "world_6.key").write_bytes(wk6)
+        assert wait_for(lambda: worldserver_cases.probe(2)[:4] == b"MSWR", 10), "the world server never started"
+        first = socket.create_connection(worldserver_cases.ADDRESS, timeout=20)
+        cnonce = os.urandom(16)
+        first.sendall(mmauth.world_request(6, cnonce))
+        hnonce = mmauth.recv_exact(first, 32)[16:]
+        first.sendall(mmauth.world_proof(wk6, 6, cnonce, hnonce))
+        time.sleep(0.5)
+        refused = 0
+        for _ in range(6):
+            s = socket.socket()
+            s.settimeout(3)
+            try:
+                s.connect(worldserver_cases.ADDRESS)
+                s.sendall(mmauth.world_request(2, os.urandom(16), version=1))
+                waiting.append(s)
+            except OSError:
+                refused += 1
+                s.close()
+        assert refused == 0, f"{refused} of six guests found the world port closed while another guest downloaded"
+        assert len(mmauth.recv_exact(first, 144 + len(data))) == 144 + len(data)
+        first.close()
+        for s in waiting:
+            s.settimeout(20)
+            assert len(mmauth.recv_exact(s, 112)) == 112, "a queued guest never got an answer"
+        finish(proc)
+        print("world server: six guests queue behind a download in progress and are all answered")
+    finally:
+        for s in waiting:
+            s.close()
+        sb.cleanup()
+
+
 def test_guest_refreshes_world():
     sb = Sandbox()
     try:
         data = os.urandom(120_000)
-        # a scripted host answers the real guest helper's join handshake and then serves the world only to that session
         host = worldserver_cases.JoinedHost(47891, data)
         sb.config("mode=join\r\nhost=127.0.0.1\r\nplayer=2\r\nport=47891\r\n")
         proc = sb.steam()
@@ -668,7 +726,6 @@ def test_guest_refreshes_world():
         assert (sb.mod / "bridge_2" / "world_2.key").read_bytes() == mmauth.world_key(host.sk), "the guest helper publishes the session's world key"
         finish(proc)
         host.close()
-        # a host that never completes the join (no helper session): the game still starts, nothing is downloaded
         sb2 = Sandbox()
         try:
             sb2.config("mode=join\r\nhost=127.0.0.1\r\nplayer=2\r\nport=47892\r\n")
@@ -679,7 +736,6 @@ def test_guest_refreshes_world():
             assert not list(sb2.mp.glob("*.sav")) if sb2.mp.exists() else True
         finally:
             sb2.cleanup()
-        # an unreachable host must not delay or break the game start
         sb3 = Sandbox()
         try:
             sb3.config("mode=join\r\nhost=10.255.255.1\r\nplayer=2\r\nport=47891\r\n")
@@ -749,7 +805,6 @@ def test_helper_dies_with_launcher():
         assert first == second, "helper kept running after the launcher was killed"
         print("pdeathsig: helper stopped when the launcher was killed")
     finally:
-        # the fake game of the killed launcher is orphaned and exits by itself after three seconds
         sb.cleanup()
 
 
@@ -767,7 +822,6 @@ def test_steam_probe_and_identity():
         assert json.loads(ctl.read_text())["uid"] == "steam:76561198000000001", ctl.read_text()
         finish(proc)
         assert not (sb.mod / "steamid.tmp").exists(), "temporary probe output left behind"
-        # a probe that prints rubbish, hangs, or fails: fall back to the local identity
         for body in ('echo hello', 'echo steam:1234', 'sleep 30', 'exit 5', 'echo steam:7656119800000000x'):
             probe.write_text(f"#!/bin/sh\n{body}\n")
             t0 = time.time()
@@ -775,13 +829,11 @@ def test_steam_probe_and_identity():
             assert wait_for(lambda: json.loads(ctl.read_text())["enabled"] is True and json.loads(ctl.read_text())["uid"].startswith("local:"), 15), body
             finish(proc)
             assert time.time() - t0 < 14, f"probe '{body}' delayed the start too long"
-        # no library next to the game: the probe is not even run
         (sb.game / "libsteam_api.so").unlink()
         probe.write_text('#!/bin/sh\necho steam:76561198000000001\n')
         proc = sb.steam(["--quick"])
         assert wait_for(lambda: json.loads(ctl.read_text())["uid"].startswith("local:"))
         finish(proc)
-        # a damaged identity file is replaced by a fresh local identity
         (sb.mod / "local_identity.json").write_text('{"uid":"local:xyz"}')
         proc = sb.steam(["--quick"])
         assert wait_for(lambda: json.loads(ctl.read_text())["enabled"] is True)
@@ -797,7 +849,6 @@ def test_data_dir_discovery_and_proton():
     sb = Sandbox()
     try:
         cfg = "mode=host\r\nport=47814\r\nroom=a1b2c3d4\r\n"
-        # nothing set: found in ~/.config/FieldsOfMistria
         native = sb.home / ".config" / "FieldsOfMistria"
         (native / "saves").mkdir(parents=True)
         (native / "mod_data" / "mistrimulti").mkdir(parents=True)
@@ -810,7 +861,6 @@ def test_data_dir_discovery_and_proton():
         assert ctl["bridge"] == str(native / "mod_data" / "mistrimulti" / "bridge_0"), ctl
         finish(proc)
         shutil.rmtree(native)
-        # XDG_CONFIG_HOME is honoured
         xdg = sb.root / "xdgconf" / "FieldsOfMistria"
         (xdg / "saves").mkdir(parents=True)
         (xdg / "mod_data" / "mistrimulti").mkdir(parents=True)
@@ -819,7 +869,6 @@ def test_data_dir_discovery_and_proton():
         finish(sb.steam(["--quick"], env=env2))
         assert (xdg / "mod_data" / "mistrimulti" / "control.json").exists()
         shutil.rmtree(sb.root / "xdgconf")
-        # XDG_DATA_HOME is honoured too
         xdgd = sb.root / "xdgdata" / "FieldsOfMistria"
         (xdgd / "saves").mkdir(parents=True)
         (xdgd / "mod_data" / "mistrimulti").mkdir(parents=True)
@@ -827,7 +876,6 @@ def test_data_dir_discovery_and_proton():
         finish(sb.steam(["--quick"], env=dict(env, XDG_DATA_HOME=str(sb.root / "xdgdata"))))
         assert (xdgd / "mod_data" / "mistrimulti" / "control.json").exists()
         shutil.rmtree(sb.root / "xdgdata")
-        # a Steam Deck / Proton layout: found by scanning compatdata, and the bridge is written the way the Windows game sees it
         steam = sb.home / ".local" / "share" / "Steam"
         proton = steam / "steamapps" / "compatdata" / "2142790" / "pfx" / "drive_c" / "users" / "steamuser" / "AppData" / "Local" / "FieldsOfMistria"
         (steam / "steamapps" / "compatdata" / "99999").mkdir(parents=True)
@@ -842,7 +890,6 @@ def test_data_dir_discovery_and_proton():
         assert ctl["bridge"] == "C:/users/steamuser/AppData/Local/FieldsOfMistria/mod_data/mistrimulti/bridge_0", ctl
         finish(proc)
         assert any((proton / "mod_data" / "mistrimulti" / "solo_backups").iterdir()), "Proton saves were not backed up"
-        # STEAM_COMPAT_DATA_PATH (set by Steam) wins and works even before the game created its folders
         shutil.rmtree(steam)
         compat = sb.root / "compat"
         env3 = dict(env, STEAM_COMPAT_DATA_PATH=str(compat))
@@ -868,7 +915,6 @@ def test_exit_codes_and_signals():
         assert finish(sb.steam()) == 42
         sb.config("mode=banana\r\n")
         assert finish(sb.steam()) == 42, "exit code must pass through the plain launch too"
-        # Steam stops a game with SIGTERM: the launcher passes it on, then cleans up (helper stopped, control.json disabled)
         import signal
         sb.config("mode=host\r\nport=47816\r\nroom=a1b2c3d4\r\n")
         shutil.copy(fake, script)
@@ -901,7 +947,6 @@ def run_manager(sb, args, text="", **env):
 
 
 class FakeWorldHost:
-    """A host for the manager to join: answers discovery on UDP 7776 and gives a world on TCP 7775."""
 
     def __init__(self, data=None, flags=0, name=b"Deck", udp=True):
         self.data = data
@@ -979,28 +1024,23 @@ def test_manager_host_and_steam_setup():
         assert (sb.mod / "launcher.cfg").read_bytes() == b"mode=host\r\nport=7777\r\nplayer=0\r\nroom=\r\n"
         assert "You are set to host" in out and "Tailscale:    100.70.1.1" in out and "Multiplayer" in out, out
         assert "169.254" not in out
-        # the saved host setup is accepted by the launcher
         proc = sb.steam(["--quick"])
         assert wait_for(lambda: json.loads((sb.mod / "control.json").read_text())["enabled"] is True), "launcher rejected the manager's host setup"
         finish(proc)
-        # Tailscale not installed: still works, just no Tailscale line
         out, err, rc = run_manager(sb, ["host"], MISTRIMULTI_TAILSCALE=str(sb.bin / "nope"))
         assert rc == 0 and "Tailscale:" not in out and "You are set to host" in out, out
-        # steam-setup prints the launch line for the launcher next to the manager
         out, err, rc = run_manager(sb, ["steam-setup"])
         assert rc == 0 and f'"{sb.bin}/mistrimulti-launcher" --steam %command%' in out, out
         assert "Warning" not in err
         (sb.bin / "mistrimulti-launcher").unlink()
         out, err, rc = run_manager(sb, ["steam-setup"])
         assert "not found next to the manager" in err
-        # help and unknown commands
         out, err, rc = run_manager(sb, ["--help"])
         assert rc == 0 and "save-solo" in out
         out, err, rc = run_manager(sb, ["frobnicate"])
         assert rc == 2 and "mistrimulti-manager" in err
         out, err, rc = run_manager(sb, [])
         assert rc == 2
-        # no game folder: a clear message, nothing written
         out, err, rc = run_manager(sb, ["host"], MISTRIMULTI_DATA_DIR="relative/path")
         assert rc == 1 and "Could not find the folder" in err
         print("manager host/steam-setup: host setup saved and accepted by the launcher, addresses shown, launch line printed")
@@ -1020,10 +1060,8 @@ def test_manager_join():
         out, err, rc = run_manager(sb, ["join", "127.0.0.1", "--player", "4", "--room", "abcd1234"])
         assert rc == 0, (out, err)
         assert cfg.read_bytes() == b"mode=join\r\nhost=127.0.0.1\r\nport=7777\r\nplayer=4\r\nroom=abcd1234\r\n", cfg.read_bytes()
-        # the manager has no helper session to prove, so it downloads nothing; the launcher fetches the world when the game starts
         assert not sb.mp.exists() and host.requests == 0, "the manager must not ask for the world without a session"
         assert "downloaded when the game starts" in out and "Joining: 127.0.0.1" in out, out
-        # IP only: automatic player number (kept on the next run), default room
         out, err, rc = run_manager(sb, ["join", "127.0.0.1"])
         assert rc == 0, (out, err)
         text = cfg.read_text()
@@ -1032,10 +1070,8 @@ def test_manager_join():
         assert 1 <= player <= 7 and f"Your player number is {player}" in out
         run_manager(sb, ["join", "127.0.0.1"])
         assert f"player={player}" in cfg.read_text(), "the earlier player number should be kept"
-        # a different port and the launcher accepts what the manager wrote
         run_manager(sb, ["join", "127.0.0.1", "--port", "8000", "--player", "2"])
         assert "port=8000" in cfg.read_text() and "player=2" in cfg.read_text()
-        # invalid input changes nothing and exits with 2
         before = cfg.read_bytes()
         for bad in (["join", "999.1.1.1"], ["join", "1.2.3.4", "--player", "8"], ["join", "1.2.3.4", "--player", "0"], ["join", "1.2.3.4", "--room", "xyz"],
                     ["join", "1.2.3.4", "--port", "70000"], ["join", "1.2.3.4", "--port"], ["join", "1.2.3.4", "5.6.7.8"], ["join", "--bogus"]):
@@ -1043,13 +1079,11 @@ def test_manager_join():
             assert rc == 2 and cfg.read_bytes() == before, (bad, rc, out, err)
         out, err, rc = run_manager(sb, ["join", "1.2.3.4", "--player", "7", "--port", "65535"])
         assert rc == 1 and cfg.read_bytes() == before, "port + player over 65535 must be refused"
-        # the host has no world yet
         host.data = None
         out, err, rc = run_manager(sb, ["join", "127.0.0.1", "--player", "3"])
         assert rc == 0 and "downloaded when the game starts" in out and "player=3" in cfg.read_text(), out
         host.close()
         host = None
-        # nobody listening at all: the setup is still saved
         out, err, rc = run_manager(sb, ["join", "127.0.0.1", "--player", "5"])
         assert rc == 0 and "downloaded when the game starts" in out and "player=5" in cfg.read_text()
         print("manager join <ip>: setup saved identical to the Windows format, no world requested without a session, bad input refused")
@@ -1069,7 +1103,6 @@ def test_manager_join_interactive():
         host = FakeWorldHost(data, flags=1, name=b"Tom's \x01Deck")
         cfg = sb.mod / "launcher.cfg"
         env = dict(MISTRIMULTI_SCAN_EXTRA="127.0.0.1", MISTRIMULTI_TAILSCALE=str(sb.bin / "nope"))
-        # choose host 1 from the list; it needs a room code: a bad one is refused, then a good one is accepted
         out, err, rc = run_manager(sb, ["join"], "1\nnothex\nA1B2C3D4\n", **env)
         assert rc == 0, (out, err)
         assert "1) 127.0.0.1   -   Tom's ?Deck   [needs a room code]" in out, out
@@ -1077,16 +1110,13 @@ def test_manager_join_interactive():
         text = cfg.read_text()
         assert "host=127.0.0.1" in text and "room=A1B2C3D4" in text and "port=7777" in text, text
         assert not sb.mp.exists() and host.requests == 0
-        # a wrong number, then R to scan again, then the number again
         cfg.unlink()
         out, err, rc = run_manager(sb, ["join"], "7\nR\n1\nabcd1234\n", **env)
         assert rc == 0 and "That is not one of the listed hosts" in out and out.count("Looking for hosts") == 2, out
         assert "room=abcd1234" in cfg.read_text()
-        # typing an IP at the prompt asks for the room code (Enter = default)
         cfg.unlink()
         out, err, rc = run_manager(sb, ["join"], "127.0.0.1\n\n", **env)
         assert rc == 0 and "room=4d495354" in cfg.read_text(), out
-        # Enter alone or the end of the input cancels without writing anything
         cfg.unlink()
         out, err, rc = run_manager(sb, ["join"], "\n", **env)
         assert rc == 1 and not cfg.exists() and "Nothing selected" in err
@@ -1094,10 +1124,8 @@ def test_manager_join_interactive():
         assert rc == 1 and not cfg.exists()
         host.close()
         host = None
-        # nobody hosting: the list says so and offers to scan again
         out, err, rc = run_manager(sb, ["join"], "R\n", MISTRIMULTI_SCAN_EXTRA="127.0.0.1", MISTRIMULTI_TAILSCALE=str(sb.bin / "nope"))
         assert rc == 1 and "No host found" in out and out.count("Looking for hosts") == 2, out
-        # `scan` only lists
         host = FakeWorldHost(None, flags=0, name=b"Solo")
         out, err, rc = run_manager(sb, ["scan"], **env)
         assert rc == 0 and "1) 127.0.0.1   -   Solo" in out and not cfg.exists(), out
@@ -1123,7 +1151,6 @@ def test_manager_save_solo():
         assert (backups[0] / "game-2-3.sav").read_bytes() == b"slot three" and not (backups[0] / "folder").exists()
         assert str(backups[0]) in out
         assert (sb.saves / "game-1-autosave.sav").exists(), "the solo saves must stay where they are"
-        # XDG_DOCUMENTS_DIR from the environment, from user-dirs.dirs ($HOME form and absolute form)
         time.sleep(1.1)
         other = sb.root / "elsewhere"
         out, err, rc = run_manager(sb, ["save-solo"], XDG_DOCUMENTS_DIR=str(other))
@@ -1136,12 +1163,10 @@ def test_manager_save_solo():
         (cfgdir / "user-dirs.dirs").write_text('XDG_DOCUMENTS_DIR="%s"\n' % (sb.root / "abs"))
         out, err, rc = run_manager(sb, ["save-solo"])
         assert rc == 0 and len(list((sb.root / "abs" / "MistriMulti Backups").iterdir())) == 1, out
-        # a damaged user-dirs.dirs falls back to ~/Documents
         (cfgdir / "user-dirs.dirs").write_bytes(b'XDG_DOCUMENTS_DIR="' + b"x" * 5000)
         time.sleep(1.1)
         out, err, rc = run_manager(sb, ["save-solo"])
         assert rc == 0 and len(list((docs / "MistriMulti Backups").iterdir())) == 2, out
-        # nothing to back up
         for f in sb.saves.glob("*.sav"):
             f.unlink()
         out, err, rc = run_manager(sb, ["save-solo"])
@@ -1152,7 +1177,6 @@ def test_manager_save_solo():
 
 
 def test_password():
-    """launcher.cfg password=: invalid ones stop multiplayer, valid ones reach the real helper (auth.cfg) and discovery."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import mmauth
     for name, text in {"space": "password=two words", "too long": "password=" + "x" * 65, "accent": "password=café",
@@ -1162,7 +1186,7 @@ def test_password():
             sb.config("mode=host\r\nport=47911\r\nroom=a1b2c3d4\r\n" + text + "\r\n")
             code = finish(sb.steam())
             assert code == 7 and sb.ran() is not None, f"{name}: game must still start"
-            assert_standby(sb, f"{name}: bad password in launcher.cfg")       # the room is never opened with an unusable password
+            assert_standby(sb, f"{name}: bad password in launcher.cfg")
         finally:
             sb.cleanup()
 
@@ -1192,7 +1216,7 @@ def test_password():
         assert stat.S_IMODE(auth.stat().st_mode) == 0o600, oct(auth.stat().st_mode)
         assert wait_for(lambda: (sb.mod / "install.key").exists() and (sb.mod / "install.key").stat().st_size == 32), "no install key"
         assert stat.S_IMODE((sb.mod / "install.key").stat().st_mode) == 0o600
-        for _ in range(20):             # first: the --quick game ends at once, and discovery closes with it
+        for _ in range(20):
             reply = query_host(0.5)
             if reply:
                 break
@@ -1203,7 +1227,6 @@ def test_password():
         assert handshake(b"wrong")[1] == ("reject", 1)
         assert handshake(b"")[1] == ("reject", 1)
         finish(proc)
-        # a second launch: same install key, so the same host fingerprint; no password configured now
         sb.config("mode=host\r\nport=47911\r\nroom=a1b2c3d4\r\n")
         proc = sb.steam(["--quick"])
         assert wait_for(lambda: (bridge / "status.json").exists() and "pass=" not in auth.read_text()), "auth.cfg keeps a removed password"
@@ -1216,7 +1239,6 @@ def test_password():
                 break
         assert reply is not None and not reply[5] & 2
         finish(proc)
-        # --configure keeps a stored password; an unusable one is never written back
         sb.config("mode=host\r\nport=7777\r\nroom=a1b2c3d4\r\npassword=keep!me\r\n")
         run_configure(sb, "h\n\n\n")
         assert "password=keep!me" in (sb.mod / "launcher.cfg").read_text()
@@ -1248,7 +1270,6 @@ def test_manager_password():
         out, err, rc = run_manager(sb, ["join", "127.0.0.1", "--player", "3", "--room", "abcd1234", "--password", "tops3cret"])
         assert rc == 0, (out, err)
         assert cfg.read_bytes() == b"mode=join\r\nhost=127.0.0.1\r\nport=7777\r\nplayer=3\r\nroom=abcd1234\r\npassword=tops3cret\r\n", cfg.read_bytes()
-        # the launcher accepts what the manager wrote
         proc = sb.steam(["--quick"])
         assert wait_for(lambda: json.loads((sb.mod / "control.json").read_text())["enabled"] is True), "launcher rejected the password setup"
         assert wait_for(lambda: (sb.mod / "bridge_3" / "auth.cfg").exists())
@@ -1259,12 +1280,11 @@ def test_manager_password():
         sb.cleanup()
 
 
-# ---------------------------------------------------------------- the in-game menu: standby launcher + commands (linux/menu.inc)
+# The in-game menu
 _menu_seq = {}
 
 
 def menu_cmd(sb, **fields):
-    """What the mod does: write cmd.txt atomically (key=value lines), seq counting up per sandbox."""
     seq = _menu_seq[sb.root] = _menu_seq.get(sb.root, 0) + 1
     fields = {"seq": seq, **fields}
     tmp = sb.mod / "menu" / "cmd.tmp"
@@ -1278,7 +1298,6 @@ def menu_status(sb):
 
 
 def menu_wait(sb, seq, states=("idle", "hosting", "ready", "error", "stopped"), secs=30):
-    """Waits until the launcher answered command `seq` and is in one of the states; returns the status."""
     got = []
 
     def done():
@@ -1291,7 +1310,6 @@ def menu_wait(sb, seq, states=("idle", "hosting", "ready", "error", "stopped"), 
 
 
 def long_game(sb):
-    """A game that keeps running for two minutes (the test game ends after 12 s at most; joins that wait for a timeout take longer)."""
     game = sb.game / "FieldsOfMistria"
     game.write_text("#!/bin/sh\nexec /bin/sleep 120\n")
     game.chmod(0o755)
@@ -1327,7 +1345,6 @@ def port_free_udp(port):
 
 
 def test_menu_standby():
-    """No launcher.cfg: nothing hosted or joined and nothing listening until the player picks Host or Join."""
     sb = Sandbox()
     try:
         proc = start_menu_game(sb)
@@ -1339,13 +1356,11 @@ def test_menu_standby():
         assert not port_open_tcp(7775) and port_free_udp(7776) and port_free_udp(7777), "standby must not listen on any port"
         assert query_host(0.7) is None, "standby must not answer discovery"
         assert not list(sb.mod.glob("bridge_*")), "no helper bridge in standby"
-        # the heartbeat moves about once a second
         beats = {menu_status(sb)["hb"]}
         assert wait_for(lambda: beats.add(menu_status(sb)["hb"]) or len(beats) >= 3, 8), "the launcher's heartbeat does not move"
         code = finish(proc)
         assert code == 7
         assert menu_status(sb)["state"] == "stopped", menu_status(sb)
-        # a command left over from an earlier run is not applied: the launcher removes it at start
         (sb.mod / "menu" / "cmd.txt").write_text("seq=5\ncmd=host\n")
         proc = start_menu_game(sb)
         time.sleep(1.5)
@@ -1368,7 +1383,7 @@ def test_menu_host_and_stop():
         seq = menu_cmd(sb, cmd="host", password="pa$$w0rd!")
         st = menu_wait(sb, seq, ("hosting", "error"))
         assert st["state"] == "hosting" and st["err"] == 0 and st["session"] == "host" and st["port"] == 7777, st
-        assert st["addrs"][0] == "100.64.0.7", st                      # the Tailscale address first
+        assert st["addrs"][0] == "100.64.0.7", st
         assert not (sb.mod / "menu" / "cmd.txt").exists(), "the command file must be consumed"
         ctl = json.loads((sb.mod / "control.json").read_text())
         assert ctl["enabled"] is True and ctl["mode"] == "host" and ctl["id"] == 0 and ctl["bridge"] == str(sb.mod / "bridge_0"), ctl
@@ -1380,19 +1395,16 @@ def test_menu_host_and_stop():
                 break
         assert reply and reply[:4] == b"MSDR" and reply[5] == 2 and int.from_bytes(reply[6:8], "little") == 7777, reply and reply[:8]
         assert worldserver_cases.probe()[:4] == b"MSWR", "the world server must run while hosting"
-        # the password reached the helper (0600) and is nowhere else on disk
         auth = sb.mod / "bridge_0" / "auth.cfg"
         assert "pass=pa$$w0rd!" in auth.read_text() and stat.S_IMODE(auth.stat().st_mode) == 0o600
         leaks = [str(p) for p in sb.mod.rglob("*") if p.is_file() and p != auth and b"pa$$w0rd!" in p.read_bytes()]
         assert not leaks, f"the password leaked into {leaks}"
-        # stop: everything closes again, control.json is disabled, the helper is asked to stop
         seq = menu_cmd(sb, cmd="stop")
         st = menu_wait(sb, seq, ("idle",))
         assert st["session"] == "none" and st["addrs"] == [], st
         assert not port_open_tcp(7775) and port_free_udp(7776) and query_host(0.7) is None, "stop must close the discovery answer and world server"
         assert json.loads((sb.mod / "control.json").read_text())["enabled"] is False
         assert (sb.mod / "bridge_0" / "stop.flag").exists()
-        # hosting again with other settings and a room code: announced in the discovery flags
         seq = menu_cmd(sb, cmd="host", port="47931", room="A1B2C3D4")
         st = menu_wait(sb, seq, ("hosting", "error"))
         assert st["state"] == "hosting" and st["port"] == 47931, st
@@ -1412,7 +1424,6 @@ def test_menu_host_and_stop():
 
 
 def test_menu_helper_arguments():
-    """The helper started from a command gets the same arguments as from launcher.cfg (a stand-in helper records them)."""
     sb = Sandbox()
     try:
         stub = sb.bin / HELPER_NAME
@@ -1440,7 +1451,6 @@ def test_menu_helper_arguments():
 
 
 class MenuPair:
-    """A host and a guest launcher, each with its own game folder, talking over the loopback interface."""
 
     def __init__(self, world=True):
         self.host, self.guest = Sandbox(), Sandbox()
@@ -1473,24 +1483,20 @@ def test_menu_scan_and_join():
     try:
         seq = menu_cmd(host, cmd="host", password="tops3cret")
         menu_wait(host, seq, ("hosting",))
-        # scan: the host is found, with its password flag; "scan" counts only when finished
         seq = menu_cmd(guest, cmd="scan")
         st = menu_wait(guest, seq, ("idle",))
         assert st["scan"] == 1 and len(st["hosts"]) == 1, st
         found = st["hosts"][0]
         assert found["ip"] == "127.0.0.1" and found["port"] == 7777 and found["flags"] == 2 and found["name"], found
-        # no password: refused with "password needed" (26) before anything is downloaded
         seq = menu_cmd(guest, cmd="join", host="127.0.0.1", port="7777")
         st = menu_wait(guest, seq, ("error", "ready"))
         assert st["state"] == "error" and st["err"] == 26, st
         assert not (guest.mp / "game-7-autosave.sav").exists(), "nothing may be downloaded after a refused join"
         assert json.loads((guest.mod / "control.json").read_text())["enabled"] is False
-        # wrong password: 21
         seq = menu_cmd(guest, cmd="join", host="127.0.0.1", password="wrong")
         st = menu_wait(guest, seq, ("error", "ready"))
         assert st["state"] == "error" and st["err"] == 21, st
         assert not (guest.mp / "game-7-autosave.sav").exists()
-        # right password: joined, world downloaded and verified, control.json says join
         seq = menu_cmd(guest, cmd="join", host="127.0.0.1", password="tops3cret")
         st = menu_wait(guest, seq, ("error", "ready"))
         assert st["state"] == "ready" and st["session"] == "join" and st["err"] == 0, st
@@ -1500,7 +1506,6 @@ def test_menu_scan_and_join():
         assert ctl["bridge"] == str(guest.mod / f"bridge_{ctl['id']}")
         assert wait_for(lambda: json.loads((Path(ctl["bridge"]) / "status.json").read_text())["auth"] == 2), "guest helper not authenticated"
         assert wait_for(lambda: json.loads((host.mod / "bridge_0" / "status.json").read_text())["mask"] != 0, 15), "host does not see the guest"
-        # leaving: stop closes the guest's session
         seq = menu_cmd(guest, cmd="stop")
         st = menu_wait(guest, seq, ("idle",))
         assert st["session"] == "none" and json.loads((guest.mod / "control.json").read_text())["enabled"] is False
@@ -1514,14 +1519,12 @@ def test_menu_join_failures():
     pair = MenuPair(world=False).start()
     host, guest = pair.host, pair.guest
     try:
-        # a host without a saved world: the handshake works, the world is missing -> 42 and the session is stopped again
         seq = menu_cmd(host, cmd="host")
         menu_wait(host, seq, ("hosting",))
         seq = menu_cmd(guest, cmd="join", host="127.0.0.1")
         st = menu_wait(guest, seq, ("error", "ready"))
         assert st["state"] == "error" and st["err"] == 42 and st["session"] == "none", st
         assert json.loads((guest.mod / "control.json").read_text())["enabled"] is False
-        # nobody at the address: 4 after the handshake timeout (about 12 s)
         seq = menu_cmd(guest, cmd="join", host="127.0.0.2", port="47999")
         t0 = time.time()
         st = menu_wait(guest, seq, ("error", "ready"), 40)
@@ -1531,9 +1534,111 @@ def test_menu_join_failures():
         pair.close()
 
 
+def test_menu_download_keeps_heartbeat():
+    sb = Sandbox()
+    host = None
+    try:
+        long_game(sb)
+        data = os.urandom(400_000)
+        host = worldserver_cases.JoinedHost(47893, data, delay=5, pace=5)
+        proc = start_menu_game(sb)
+        seq = menu_cmd(sb, cmd="join", host="127.0.0.1", port="47893")
+        seen = []
+        end = time.monotonic() + 45
+        while time.monotonic() < end:
+            try:
+                st = menu_status(sb)
+            except (OSError, ValueError):
+                continue
+            if st["seq"] == seq:
+                seen.append((time.monotonic(), st["hb"], st["state"], st["err"]))
+                if st["state"] in ("ready", "error"):
+                    break
+            time.sleep(0.1)
+        assert seen and seen[-1][2] == "ready", seen[-3:]
+        assert (sb.mp / "game-77-autosave.sav").read_bytes() == data
+        loading = [s for s in seen if s[2] == "downloading"]
+        assert loading and loading[-1][0] - loading[0][0] > 8, "the scripted host should keep the download going for about 10 s"
+        changes = [t for (t, hb), (_, prev) in zip([(s[0], s[1]) for s in loading[1:]], [(s[0], s[1]) for s in loading[:-1]]) if hb != prev]
+        marks = [loading[0][0]] + changes + [seen[-1][0]]
+        gap = max(b - a for a, b in zip(marks, marks[1:]))
+        assert gap < 3, f"the heartbeat stood still for {gap:.1f} s during the download"
+        menu_cmd(sb, cmd="stop")
+        proc.terminate()
+        proc.communicate(timeout=30)
+        print("menu download: the heartbeat moves about once a second while the world downloads (a busy host, a slow link)")
+    finally:
+        if host:
+            host.close()
+        sb.cleanup()
+
+
+class SlotHolder:
+
+    def __init__(self, slot, port=7777, code=0x4D495354):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.settimeout(1.5)
+        self.addr, self.guest, self.stop = ("127.0.0.1", port), mmauth.Guest(code, slot), False
+        self.sock.sendto(self.guest.hello(), self.addr)
+        self.sock.sendto(self.guest.proof(self.sock.recvfrom(4096)[0]), self.addr)
+        assert self.guest.welcome(self.sock.recvfrom(4096)[0]), "the other player could not join"
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        seq = 0
+        while not self.stop:
+            seq += 1
+            for packet in self.guest.seal(seq, b'{"active":true}'):
+                self.sock.sendto(packet, self.addr)
+            time.sleep(0.3)
+
+    def close(self):
+        self.stop = True
+        self.thread.join(timeout=3)
+        self.sock.close()
+
+
+def test_menu_rejoin_at_once():
+    pair = MenuPair().start()
+    host, guest = pair.host, pair.guest
+    holder = None
+
+    def slot():
+        return json.loads((guest.mod / "control.json").read_text())["id"]
+
+    def mask():
+        return json.loads((host.mod / "bridge_0" / "status.json").read_text())["mask"]
+    try:
+        menu_wait(host, menu_cmd(host, cmd="host"), ("hosting",))
+        st = menu_wait(guest, menu_cmd(guest, cmd="join", host="127.0.0.1"), ("ready", "error"))
+        assert st["state"] == "ready", st
+        first = slot()
+        assert wait_for(lambda: mask() & (1 << first), 10), "the host does not see the guest"
+        for attempt in range(3):
+            menu_wait(guest, menu_cmd(guest, cmd="stop"), ("idle",))
+            st = menu_wait(guest, menu_cmd(guest, cmd="join", host="127.0.0.1"), ("ready", "error"))
+            assert st["state"] == "ready" and st["err"] == 0, (attempt, st)
+            assert slot() == first, (attempt, slot(), first)
+        assert wait_for(lambda: mask() == 1 << first, 10), mask()
+        menu_wait(guest, menu_cmd(guest, cmd="stop"), ("idle",))
+        assert wait_for(lambda: not mask() & (1 << first), 20), "the host never let the old session go"
+        holder = SlotHolder(first)
+        st = menu_wait(guest, menu_cmd(guest, cmd="join", host="127.0.0.1"), ("ready", "error"))
+        assert st["state"] == "error" and st["err"] == 23, st
+        st = menu_wait(guest, menu_cmd(guest, cmd="join", host="127.0.0.1"), ("ready", "error"))
+        assert st["state"] == "ready" and slot() != first, (st, slot())
+        assert wait_for(lambda: mask() & (1 << slot()) and mask() & (1 << first), 10), mask()
+        print("menu rejoin: leaving and joining again at once works the first time (same slot, the host replaces the old session); "
+              "a slot another player took is refused once and the next try uses another")
+    finally:
+        if holder:
+            holder.close()
+        pair.close()
+
+
 def test_menu_world_note_and_join():
-    """The host's note about the world it plays (menu/world.txt) decides which save a guest gets, and the guest's status says which world
-    the host plays now and which one arrived (hw, hf, dw) so the mod can compare them before it enters. A note belongs to a session."""
     pair = MenuPair().start()
     host, guest = pair.host, pair.guest
     try:
@@ -1543,7 +1648,6 @@ def test_menu_world_note_and_join():
         note = host.mod / "menu" / "world.txt"
 
         def join_again():
-            """Leave, then join again (the host still counts the old session for a few seconds: 'slot in use' is retried)."""
             for _ in range(8):
                 menu_wait(guest, menu_cmd(guest, cmd="stop"), ("idle",))
                 st = menu_wait(guest, menu_cmd(guest, cmd="join", host="127.0.0.1"), ("ready", "error"))
@@ -1551,20 +1655,17 @@ def test_menu_world_note_and_join():
                     return st
                 time.sleep(2)
             return st
-        note.write_text("id=7\n")                                  # a note left from "an earlier session" ...
+        note.write_text("id=7\n")
         seq = menu_cmd(host, cmd="host")
         menu_wait(host, seq, ("hosting",))
         assert not note.exists(), "hosting starts a new session: the old note is gone"
-        # no note yet (the host is not in a world): the newest save, as before; the status carries no world info
         st = join_again()
         assert st["state"] == "ready" and (st["hw"], st["hf"], st["dw"]) == (0, 0, 9), st
         assert (guest.mp / "game-9-autosave.sav").exists() and not (guest.mp / "game-7-autosave.sav").exists()
-        # the mod says the host plays world 7 (saved): the guest gets world 7 although world 9 is newer
         note.write_text("id=7\n")
         st = join_again()
         assert st["state"] == "ready" and (st["hw"], st["hf"], st["dw"]) == (7, 3, 7), st
         assert (guest.mp / "game-7-autosave.sav").read_bytes() == b"THE HOSTS WORLD " * 300
-        # the scan shows the same facts before anyone joins: named (4) and saved (8)
         flags = []
 
         def scanned():
@@ -1572,16 +1673,13 @@ def test_menu_world_note_and_join():
             flags[:] = [h["flags"] for h in menu_wait(guest, seq, ("idle",))["hosts"]]
             return flags == [12]
         assert wait_for(scanned, 20), ("the scan shows a named, saved world as flags 4 + 8", flags)
-        # a brand new world that was never saved: nothing downloadable matches it -> error 48 (the mod explains), world info still reported
         note.write_text("id=31337\n")
         st = join_again()
         assert st["state"] == "error" and st["err"] == 48 and st["session"] == "none" and (st["hw"], st["hf"], st["dw"]) == (31337, 1, 0), st
         assert json.loads((guest.mod / "control.json").read_text())["enabled"] is False
-        # once the host saved it (the mod's own save), the next join gets it
         (host.mp / "game-31337-autosave.sav").write_bytes(b"BRAND NEW " * 50)
         st = join_again()
         assert st["state"] == "ready" and (st["hw"], st["hf"], st["dw"]) == (31337, 3, 31337), st
-        # stop: the guest's info is cleared; the host's stop deletes the note
         seq = menu_cmd(guest, cmd="stop")
         st = menu_wait(guest, seq, ("idle",))
         assert (st["hw"], st["hf"], st["dw"]) == (0, 0, 0), st
@@ -1618,10 +1716,9 @@ def test_menu_command_validation():
         refused("port too big", cmd="join", host="1.2.3.4", port="70000")
         refused("host port too big", cmd="host", port="70000")
         refused("port text", cmd="host", port="77x7")
-        # an unknown command only moves the sequence number; the same seq twice is answered once; seq 0 and junk are ignored
         seq = menu_cmd(sb, cmd="explode")
         menu_wait(sb, seq, ("error", "idle"))
-        (sb.mod / "menu" / "cmd.txt").write_text(f"seq={seq}\ncmd=host\n")           # a repeated sequence number
+        (sb.mod / "menu" / "cmd.txt").write_text(f"seq={seq}\ncmd=host\n")
         time.sleep(1.5)
         st = menu_status(sb)
         assert st["session"] == "none" and not (sb.mod / "menu" / "cmd.txt").exists(), st
@@ -1630,7 +1727,6 @@ def test_menu_command_validation():
             time.sleep(0.7)
             assert menu_status(sb)["session"] == "none", junk[:20]
             assert not (sb.mod / "menu" / "cmd.txt").exists() or not junk
-        # the launcher is still alive and answers a proper command
         seq = menu_cmd(sb, cmd="scan")
         menu_wait(sb, seq, ("idle", "hosting"))
         assert finish(proc) == 7
@@ -1650,7 +1746,6 @@ def test_menu_helper_missing():
         seq = menu_cmd(sb, cmd="host")
         st = menu_wait(sb, seq, ("error",))
         assert st["err"] == 1 and st["session"] == "none" and not port_open_tcp(7775), st
-        # a helper that exits at once: reported, nothing left listening
         stub = sb.bin / HELPER_NAME
         stub.write_text("#!/bin/sh\nexit 3\n")
         stub.chmod(0o755)
@@ -1664,7 +1759,6 @@ def test_menu_helper_missing():
 
 
 def test_menu_overrides_launcher_cfg():
-    """An optional launcher.cfg still starts its role by itself (older setups); the menu can replace or end it."""
     sb = Sandbox()
     try:
         sb.config("mode=host\r\nport=47811\r\nroom=a1b2c3d4\r\n")
@@ -1681,7 +1775,7 @@ def test_menu_overrides_launcher_cfg():
         seq = menu_cmd(sb, cmd="stop")
         menu_wait(sb, seq, ("idle",))
         assert not port_open_tcp(7775) and query_host(0.7) is None
-        seq = menu_cmd(sb, cmd="host")                  # menu hosting ignores launcher.cfg: default port and room
+        seq = menu_cmd(sb, cmd="host")
         st = menu_wait(sb, seq, ("hosting",))
         assert st["port"] == 7777, st
         for _ in range(10):
@@ -1696,10 +1790,6 @@ def test_menu_overrides_launcher_cfg():
 
 
 
-# ---------------------------------------------------------------------------------------------------------------------------
-# The title screen's Update button: cmd=update runs the update program, cmd=update_cancel stops it, and the daily release check
-# (common/updatecore.inc, docs/SYNC-UPDATE.md). The update program is a stand-in script that behaves as the manager's
-# `update --result <file>` does (key=value lines, state / version / message / error, exit 0 on done or needs_momi).
 STUB = r"""#!/bin/sh
 dir=$(dirname "$0")
 echo "$$ $*" >> "$dir/upd_runs.txt"
@@ -1736,7 +1826,6 @@ def upd_runs(sb):
 
 
 def upd_collect(sb, until, secs=25):
-    """Polls status.json and returns the list of distinct update states seen, until `until(st)` holds."""
     seen = []
 
     def go():
@@ -1770,7 +1859,6 @@ def test_update_run_ok():
         assert st["state"] == "idle" and st["session"] == "none", "the update must not touch the session state"
         runs = upd_runs(sb)
         assert len(runs) == 1 and runs[0].split(" ", 1)[1] == f"update --result {sb.mod / 'menu' / 'update.txt'}", runs
-        # a finished update is final: pressing again changes nothing
         menu_wait(sb, menu_cmd(sb, cmd="update"), ("idle",))
         time.sleep(0.5)
         assert len(upd_runs(sb)) == 1 and menu_status(sb)["us"] == "done"
@@ -1792,7 +1880,6 @@ def test_update_needs_momi_and_failures():
         proc.terminate()
     finally:
         sb.cleanup()
-    # (scenario, expected error code, expected message): a failure the program describes, and the ones it does not
     cases = [("fail", 5, "No internet connection"), ("crash", 64, ""), ("silent", 63, ""), ("nonzero_done", 64, ""),
              ("hostile", 64, "Say 'hi' / there end"), ("longmsg", 12, "A" * 90)]
     for scenario, err, msg in cases:
@@ -1804,8 +1891,7 @@ def test_update_needs_momi_and_failures():
             st = menu_status(sb)
             assert "exploding" not in seen, seen
             assert st["ue"] == err and st["um"] == msg and st["uv"] == ("0.4.7" if scenario == "nonzero_done" else ""), (scenario, st)
-            json.loads((sb.mod / "menu" / "status.json").read_text())      # valid JSON whatever the program wrote
-            # trying again is allowed after a failure: a second run
+            json.loads((sb.mod / "menu" / "status.json").read_text())
             menu_cmd(sb, cmd="update")
             assert wait_for(lambda: len(upd_runs(sb)) == 2, 10), (scenario, upd_runs(sb))
             assert menu_status(sb)["ur"] == 2
@@ -1822,11 +1908,9 @@ def test_update_one_at_a_time_busy_and_cancel():
         menu_cmd(sb, cmd="update")
         upd_collect(sb, lambda s: s["us"] == "downloading")
         pid = int((sb.bin / "upd_pid.txt").read_text())
-        # a second `update` while one runs starts nothing
         menu_wait(sb, menu_cmd(sb, cmd="update"), ("idle",))
         time.sleep(0.6)
         assert len(upd_runs(sb)) == 1 and menu_status(sb)["ur"] == 1
-        # cancel: the program is killed, the state goes back to none, a new run can start
         seq = menu_cmd(sb, cmd="update_cancel")
         menu_wait(sb, seq, ("idle",))
         assert menu_status(sb)["us"] == "none"
@@ -1853,9 +1937,8 @@ def test_update_one_at_a_time_busy_and_cancel():
     sb = Sandbox()
     try:
         proc = start_update_game(sb, "hang")
-        menu_wait(sb, menu_cmd(sb, cmd="update_cancel"), ("idle",))                 # nothing running
+        menu_wait(sb, menu_cmd(sb, cmd="update_cancel"), ("idle",))
         assert menu_status(sb)["us"] == "none" and upd_runs(sb) == []
-        # not while hosting or joining
         menu_wait(sb, menu_cmd(sb, cmd="host"), ("hosting",))
         menu_wait(sb, menu_cmd(sb, cmd="update"), ("hosting",))
         st = menu_status(sb)
@@ -1886,7 +1969,7 @@ def test_update_timeout_and_missing_program():
     sb = Sandbox()
     try:
         long_game(sb)
-        (sb.bin / "mistrimulti-manager").unlink(missing_ok=True)   # no mistrimulti-manager at all
+        (sb.bin / "mistrimulti-manager").unlink(missing_ok=True)
         proc = start_menu_game(sb)
         menu_wait(sb, menu_cmd(sb, cmd="update"), ("idle",))
         st = menu_status(sb)
@@ -1897,13 +1980,12 @@ def test_update_timeout_and_missing_program():
     print("update: a hung program is killed at the time limit (66), a missing program is reported (62)")
 
 
-# ----- the release check -----
+# The release check
 import http.server
 import socketserver
 
 
 class ReleaseServer:
-    """A fake release server: serves any path with `body` (after `delay` seconds, with `status`) and counts requests."""
 
     def __init__(self, body=b"version 0.4.7\n", delay=0, status=200):
         outer = self
@@ -1948,7 +2030,6 @@ def check_file(sb):
 
 
 def run_check(sb, url, **env):
-    """Starts a long game with the release check pointed at `url`."""
     long_game(sb)
     return start_menu_game(sb, MISTRIMULTI_RELEASE_URL=url, **env)
 
@@ -1972,20 +2053,17 @@ def test_release_check():
         assert c and c["ok"] == "1" and c["latest"] == "0.4.7" and abs(int(c["checked"]) - time.time()) < 60, c
         assert srv.hits == 1
         stop_game(proc)
-        # a second start within a day: no request, the remembered answer is still published
         proc = run_check(sb, srv.url)
         assert wait_for(lambda: menu_status(sb)["update"] == "0.4.7", 6), menu_status(sb)
         time.sleep(1.5)
         assert srv.hits == 1, "checked twice within a day"
         stop_game(proc)
-        # a day later: asked again, and a newer answer replaces the old one
         (sb.mod / "update_check.txt").write_text(f"checked={int(time.time()) - 86401}\nok=1\nlatest=0.4.7\n")
         srv.body = b"# a comment\n\nversion 0.5.0\nabc mod/mistrimulti/manifest.toml\nend 1\n"
         proc = run_check(sb, srv.url)
         assert wait_for(lambda: menu_status(sb)["update"] == "0.5.0", 12), menu_status(sb)
         assert srv.hits == 2 and check_file(sb)["latest"] == "0.5.0"
         stop_game(proc)
-        # the installed version is the latest, or newer: nothing to offer
         for version in ("0.5.0", "0.5.1", "0.6"):
             install_manifest(sb, version)
             (sb.mod / "update_check.txt").write_text(f"checked={int(time.time()) - 90000}\nok=1\nlatest=0.4.7\n")
@@ -2009,7 +2087,6 @@ def test_release_check_never_delays_or_breaks_the_game():
         proc = sb.steam(["--slow"], env=sb.env(MISTRIMULTI_RELEASE_URL=slow.url))
         assert wait_for(lambda: sb.ran() is not None, 5), "the game must start at once"
         assert time.monotonic() - t0 < 3, "the release check delayed the game"
-        # the slow server is given up on within the timeout; the answer stays none; the retry is in three hours
         assert wait_for(lambda: check_file(sb) is not None, 15), "the check never ended"
         c = check_file(sb)
         assert c["ok"] == "0" and menu_status(sb)["update"] == "none", (c, menu_status(sb))
@@ -2042,7 +2119,6 @@ def test_release_check_never_delays_or_breaks_the_game():
     finally:
         for srv in cases.values():
             srv.close()
-    # nothing listens at all / no curl
     sb = Sandbox()
     try:
         install_manifest(sb)
@@ -2068,7 +2144,7 @@ def test_release_check_needs_manifest_and_honours_opt_out():
     sb = Sandbox()
     srv = ReleaseServer()
     try:
-        proc = run_check(sb, srv.url)                                   # no manifest.toml: the installed version is unknown
+        proc = run_check(sb, srv.url)
         assert wait_for(lambda: check_file(sb) is not None, 12)
         time.sleep(1.2)
         assert menu_status(sb)["update"] == "none", menu_status(sb)
@@ -2088,7 +2164,7 @@ def test_release_check_needs_manifest_and_honours_opt_out():
             stop_game(proc)
         finally:
             sb.cleanup()
-    sb = Sandbox()                                                      # any other value leaves it on
+    sb = Sandbox()
     try:
         install_manifest(sb)
         (sb.mod / "update.cfg").write_text("check=on\n")
@@ -2147,16 +2223,17 @@ def test_update_command_fuzz():
 
 ALL = [test_host, test_time_stamps, test_helper_args, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune,
        test_configure, test_fuzz, test_discovery_responder, test_scan, test_scan_tailscale, test_world_server,
-       test_world_info, test_world_round_trip, test_guest_refreshes_world, test_helper_dies_with_launcher, test_steam_probe_and_identity,
+       test_world_info, test_world_round_trip, test_world_second_guest_waits, test_world_server_queue, test_guest_refreshes_world, test_helper_dies_with_launcher, test_steam_probe_and_identity,
        test_data_dir_discovery_and_proton, test_exit_codes_and_signals,
        test_manager_host_and_steam_setup, test_manager_join, test_manager_join_interactive, test_manager_save_solo,
        test_password, test_manager_password,
-       test_menu_standby, test_menu_host_and_stop, test_menu_helper_arguments, test_menu_scan_and_join, test_menu_join_failures, test_menu_world_note_and_join,
+       test_menu_standby, test_menu_host_and_stop, test_menu_helper_arguments, test_menu_scan_and_join, test_menu_join_failures, test_menu_download_keeps_heartbeat, test_menu_rejoin_at_once,
+       test_menu_world_note_and_join,
        test_menu_command_validation, test_menu_helper_missing, test_menu_overrides_launcher_cfg,
        test_update_run_ok, test_update_needs_momi_and_failures, test_update_one_at_a_time_busy_and_cancel, test_update_timeout_and_missing_program,
        test_release_check, test_release_check_never_delays_or_breaks_the_game, test_release_check_needs_manifest_and_honours_opt_out,
        test_release_check_retry_rules, test_update_command_fuzz]
-only = [n for n in os.environ.get("ONLY", "").split(",") if n]       # ONLY=test_host,test_fuzz runs just those
+only = [n for n in os.environ.get("ONLY", "").split(",") if n]
 for fn in ALL:
     if not only or fn.__name__ in only:
         fn()

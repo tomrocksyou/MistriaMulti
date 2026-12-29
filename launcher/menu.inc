@@ -1,4 +1,4 @@
-; In-game menu supervisor of the Windows launcher
+; menu
 
 ST_IDLE equ 0
 ST_HOSTING equ 1
@@ -89,6 +89,7 @@ sv_phase resd 1
 sv_scan resd 1
 sv_helper_ok resd 1
 sv_prev_slot resd 1
+sv_slot_busy resd 1
 sv_cmd resd 1
 up_proc resq 1
 ck_proc resq 1
@@ -115,6 +116,8 @@ sv_t_pass resb 72
 sv_t_room resb 16
 sv_tmp resb 48
 sv_json resb 4096
+sv_path1 resw 1040
+sv_path2 resw 1040
 sv_hw resd 1
 sv_hf resd 1
 sv_dw resd 1
@@ -250,29 +253,29 @@ FN sv_status_write
     add r12, rax
     lea rax, [sv_json]
     sub r12, rax
-    lea rcx, [p1]
+    lea rcx, [sv_path1]
     lea rdx, [f_cat]
     lea r8, [mod_dir]
     lea r9, [n_menutmp]
     call wsprintfW
-    lea rcx, [p1]
+    lea rcx, [sv_path1]
     lea rdx, [sv_json]
     mov r8, r12
     call write_file
     test eax, eax
     jz .d
-    lea rcx, [p1]
+    lea rcx, [sv_path1]
     lea rdx, [f_cat]
     lea r8, [mod_dir]
     lea r9, [n_menustat]
     call wsprintfW
-    lea rcx, [p2]
+    lea rcx, [sv_path2]
     lea rdx, [f_cat]
     lea r8, [mod_dir]
     lea r9, [n_menutmp]
     call wsprintfW
-    lea rcx, [p2]
-    lea rdx, [p1]
+    lea rcx, [sv_path2]
+    lea rdx, [sv_path1]
     mov r8d, 1
     call MoveFileExW
     call GetTickCount64
@@ -634,6 +637,12 @@ FN sv_join
     lea rdx, [a_room]
     mov r8d, 8
     call ascii_to_wide
+    mov edx, [sv_prev_slot]
+    test edx, edx
+    jz .pick
+    cmp dword [sv_slot_busy], 0
+    je .slot
+.pick:
     lea rcx, [sv_tmp]
     call guid_hex
     movzx eax, byte [guid]
@@ -649,6 +658,7 @@ FN sv_join
     div ecx
     inc edx
 .slot:
+    mov dword [sv_slot_busy], 0
     mov [cfg_player], edx
     mov [sv_prev_slot], edx
     mov eax, [cfg_port]
@@ -762,6 +772,10 @@ FN sv_join_step
     call sv_json_num
     test eax, eax
     jle .wait
+    cmp eax, 3
+    jne .rejected
+    mov dword [sv_slot_busy], 1
+.rejected:
     add eax, ER_REJ_BASE
     mov r13d, eax
     call sess_stop
@@ -1179,6 +1193,8 @@ FN sv_poll
 END_FN
 
 FN menu_prepare
+    lea rax, [sv_status_tick]
+    mov [wf_tick], rax
     mov dword [sv_seq], 0
     mov dword [sv_scan], 0
     mov dword [sv_session], 0

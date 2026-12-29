@@ -1,17 +1,4 @@
 #!/bin/sh
-# Writes the list the manager (MistriMulti.exe) downloads and verifies.  Format and publishing: docs/RELEASES.md
-#   version <x.y.z>
-#   <sha256> mod/mistrimulti/<file>      one line per mod file
-#   <sha256> bin/<tool>.exe              one line per tool (only with --bin)
-#   end <number of file lines>           the manager rejects a list without it (a truncated download)
-#
-#   sh scripts/make-release.sh                         release/latest.txt, mod files only. Run it whenever the mod changes
-#                                                      or its version is bumped; CI fails if the committed list is stale.
-#   sh scripts/make-release.sh --bin <dir> <outfile> [<Linux tar.gz>]
-#                                                      mod files plus the four tools found in <dir>, and (with the third
-#                                                      argument) a comment line "#linux-tar <sha256> <file name>" that
-#                                                      ./install.sh --update uses to verify the Linux programs. Used by the
-#                                                      release workflow; the result is published as the asset latest.txt.
 set -eu
 project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$project"
@@ -32,7 +19,6 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' mod/mistrimulti/manifest.toml | he
 case $version in
     *[!0-9.]* | .* | *. | *..*) echo "version '$version' must be digits and dots (like 0.2.0)" >&2; exit 1 ;;
 esac
-# The names below are the manager's whitelist (updater/release.inc, bin_table). Keep both in step.
 tools="MistriMulti.exe MistriMultiLauncher.exe mistrimulti-helper.exe mistrimulti-steam-id.exe"
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
