@@ -967,6 +967,50 @@ def test_rewards_new_character_is_not_owed_the_past():
     print("PASS: rewards: a new character (or a game without a ledger) is not owed the story so far; the next step is")
 
 
+def test_quest_tools_of_the_past_are_the_new_characters():
+    """The worn pickaxe and net are the rewards of two early story quests (do_a_bro_a_favor, somethings_bugging_me) and nothing else
+    gives them, so a player who first joins after those quests could not get them. The first pass of a new character writes the past
+    off as paid; the tools among those rewards are given with it, once. The kit's ledger (mm_kit) marks a new character."""
+    old = dict(sf.REWARDS)
+    sf.REWARDS["dragon"] = {0: [(sf.R_GOLD, 10), (sf.R_ITEM, "tool_net", 1)], "q": [(sf.R_ITEM, "tool_pickaxe", 1), (sf.R_ITEM, "medal", 1), (sf.R_RENOWN, 20)]}
+    sf.REWARDS["arrival"] = {0: [(sf.R_ITEM, "tool_early", 1)], 1: [(sf.R_ITEM, "tool_later", 1)]}
+    try:
+        kit = {"mm_kit": '["farm_introduction"]'}
+        host_save = {**default_save(), "quests": {"arrival": 1}, "done": ["dragon"]}
+        # g1 is new and its copy of the world has the quest; g2 is an old character whose record has no ledger yet.
+        saves = {0: host_save, 1: {**host_save, "textfacts": kit}, 2: host_save}
+        world = make_world(46, saves=saves, loss=0.05, jitter=30)
+        wait_ready(world)
+        host, g1, g2 = nodes(world)
+        settle(world, 6000)
+        assert g1.fake.items == {"tool_net": 1, "tool_pickaxe": 1, "tool_early": 1}, ("the tools of the steps that are over", g1.fake.items)
+        assert g1.fake.gold == 100 and not g1.fake.renown, ("nothing else of the past", g1.fake.gold, g1.fake.renown)
+        assert not host.fake.items and not g2.fake.items, ("only a new character", host.fake.items, g2.fake.items)
+        host.fake.hand_in("arrival")                   # the next step is paid the usual way, once
+        settle(world, 6000)
+        assert g1.fake.items.get("tool_later") == 1 and g1.fake.items.get("tool_early") == 1, g1.fake.items
+        # The record of this character comes back: nothing is given again.
+        before = dict(g1.fake.items)
+        saves[1] = g1.fake.export()
+        restart(world, 1)
+        settle(world, 12000)
+        g1 = world.games[1].node
+        assert g1.fake.items == before, g1.fake.items
+        assert_clean(world)
+        # The quest was finished after the copy of the world the new character starts from was saved: only the mirror has it.
+        saves = {0: host_save, 1: {**default_save(), "textfacts": kit}}
+        world = make_world(47, guests=1, saves=saves, loss=0.05, jitter=30)
+        wait_ready(world)
+        settle(world, 9000)
+        g1 = world.games[1].node
+        assert g1.fake.items == {"tool_net": 1, "tool_pickaxe": 1, "tool_early": 1} and g1.fake.gold == 100, (g1.fake.items, g1.fake.gold)
+        assert_clean(world)
+    finally:
+        sf.REWARDS.clear()
+        sf.REWARDS.update(old)
+    print("PASS: rewards: a new character has the tools the finished story quests gave, once, and nothing else of the past")
+
+
 def test_rewards_exactly_once_under_loss():
     for seed in range(3):
         world = make_world(42 + seed, loss=0.15, dup=0.15, jitter=60)

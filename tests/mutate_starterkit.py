@@ -16,6 +16,7 @@ P = "MistriMultiProgress.gml"
 D = "MistriMultiPlayerData.gml"
 
 NEW = ["test_new_guest_gets_the_kit"]
+TOOLS = ["test_tools_of_the_past_are_the_new_characters"]
 
 MUTATIONS = [
     ("the kit is never given", P, "        try { mistrimulti_story_kit_grant(); }", "        try { var skipped = 1; }", NEW),
@@ -44,6 +45,10 @@ MUTATIONS = [
      ["test_later_day_and_other_worlds"]),
     ("a failing gift breaks the progress start", S, '        } catch (e) {\n            __mistrimulti_story_warn("The starter kit of scene', '        } catch (e) {\n            throw e;\n            __mistrimulti_story_warn("The starter kit of scene',
      ["test_failures_are_contained"]),
+    ("the tools of a past scene are not given", S, "        __mistrimulti_story_scene_tools(seen[i], CUTSCENES.get(seen[i]));\n", "", TOOLS),
+    ("every item of a past scene is given", S, "            if (__mistrimulti_story_is_tool(c.given_items[i].item_id)) array_push(tools", "            array_push(tools", TOOLS),
+    ("the first day's tools are given a second time", S, " || given[$ seen[i]] == true) continue;", ") continue;", TOOLS),
+    ("a tool that cannot be given breaks the start", S, '        __mistrimulti_story_warn("The tools of scene', '        throw e;\n        __mistrimulti_story_warn("The tools of scene', TOOLS),
     ("the tutorial popup is shown while the editor is open", S, " || !r.player_ready || r.character_pending) return;", " || !r.player_ready) return;",
      ["test_tutorial_after_the_editor"]),
     ("the tutorial popup is shown again and again", S, "    array_delete(list, 0, 1);\n", "", ["test_tutorial_after_the_editor"]),

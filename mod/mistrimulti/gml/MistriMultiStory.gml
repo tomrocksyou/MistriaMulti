@@ -544,6 +544,49 @@ function mistrimulti_story_kit_scenes() {
     return ["prologue", "day_zero", "farm_introduction", "adeline_quest_board"];
 }
 
+// The basic tools are the exception to "a new character is not owed the past": the game hands each of them out once, in one early
+// story scene (the axe) or as the reward of one early story quest (the pickaxe, the net), and no shop sells the axe, the pickaxe or
+// the net, only better ones for 1000 gold and more. Which items are tools is the game's data.
+function __mistrimulti_story_is_tool(item_id) {
+    if (item_id == undefined) return false;
+    var proto = ITEM_PROTOTYPES[item_id];
+    return proto != undefined && proto.tool_type != undefined;
+}
+
+// The tools among a past scene's items, given the way the game gives a scene's items.
+function __mistrimulti_story_scene_tools(name, c) {
+    try {
+        var tools = [];
+        for (var i = 0; i < array_length(c.given_items); i++) {
+            if (__mistrimulti_story_is_tool(c.given_items[i].item_id)) array_push(tools, c.given_items[i]);
+        }
+        if (array_length(tools) > 0) mist_give_items_after_scene(tools, player_wake_position());
+    } catch (e) {
+        __mistrimulti_story_warn("The tools of scene " + name + " could not be given: " + string(e));
+    }
+}
+
+// The tools among the rewards of the steps 0..level-1 of a past story quest (and of the quest itself when it is done).
+function __mistrimulti_story_quest_tools(name, level) {
+    try {
+        var quest = QUESTS.get(name);
+        if (quest == undefined) return;
+        var tools = List();
+        for (var t = 0; t < min(level, quest.tasks.count()); t++) __mistrimulti_story_pick_tools(quest.tasks.get(t).reward_list, tools);
+        if (level >= MISTRIMULTI_STORY_DONE) __mistrimulti_story_pick_tools(quest.reward_list, tools);
+        if (tools.count() > 0) grant_quest_rewards(tools);
+    } catch (e) {
+        __mistrimulti_story_warn("The tools of story quest " + name + " could not be given: " + string(e));
+    }
+}
+
+function __mistrimulti_story_pick_tools(rewards, out) {
+    for (var i = 0; i < rewards.count(); i++) {
+        var reward = rewards.get(i);
+        if (reward.type == QuestRewardType.Item && __mistrimulti_story_is_tool(reward.item)) out.push(reward);
+    }
+}
+
 // Gives the kit once. Returns the scenes it covered ([] when there was nothing to give, or it was given before).
 function mistrimulti_story_kit_grant() {
     var r = __mistrimulti_runtime();
@@ -572,8 +615,8 @@ function mistrimulti_story_kit_grant() {
         }
     }
     // The rest of the story so far is the new character's world too: what its scenes unlocked, a spell and the mana to cast it, which
-    // the game gives to whoever sees a scene, is the character's (the dragon story scenes are the only way to learn a spell). Their
-    // items and baths stay the past's: rewards are the claimer's.
+    // the game gives to whoever sees a scene, is the character's (the dragon story scenes are the only way to learn a spell), and so
+    // are the tools a scene hands out. Their other items and baths stay the past's: rewards are the claimer's.
     var given = {};
     for (var i = 0; i < array_length(covered); i++) given[$ covered[i]] = true;
     var seen = MIST.scene_history.keys();
@@ -581,6 +624,7 @@ function mistrimulti_story_kit_grant() {
         if (!CUTSCENES.contains_key(seen[i]) || given[$ seen[i]] == true) continue;
         try { __mistrimulti_story_scene_spell(CUTSCENES.get(seen[i])); }
         catch (e) { __mistrimulti_story_warn("The spell and mana of scene " + seen[i] + " could not be given: " + string(e)); }
+        __mistrimulti_story_scene_tools(seen[i], CUTSCENES.get(seen[i]));
     }
     if (array_length(covered) > 0) mmapi_log_info("mistrimulti", "Starter kit given for: " + json_stringify(covered));
     return covered;
@@ -1456,7 +1500,7 @@ function __mistrimulti_story_tablet_recipes() {
 }
 
 // After the pass brought this game up to the mirror. First time in this player's ledger: everything that exists now counts as
-// paid (a new character, or a record from before the ledger: the story so far is not owed). Afterwards: whatever this game has
+// paid (a new character, or a record from before the ledger: the story so far is not owed, but for its tools). Afterwards: whatever this game has
 // passed that the mirror also holds, and the player has not been paid for, is paid now, once. The ledger moves first, so a
 // reward that fails is lost rather than given twice.
 function __mistrimulti_story_rewards(st) {
@@ -1468,12 +1512,16 @@ function __mistrimulti_story_rewards(st) {
     var left = MISTRIMULTI_STORY_PAY_MAX;
     var paid_any = false;
     var first = T2R.read("mm_paid_init") != true;
+    var past = [];
     for (var i = 0; i < array_length(names); i++) {
         var have = local.q[$ names[i]] ?? -1;
         var level = max(have, st.q[$ names[i]] ?? -1);
         var paid = __mistrimulti_story_paid(names[i]);
         if (first) {
-            if (level > 0) T2R.write("mm_paid_" + names[i], level);
+            if (level > 0) {
+                T2R.write("mm_paid_" + names[i], level);
+                array_push(past, [names[i], level]);
+            }
             continue;
         }
         var target = min(have, st.q[$ names[i]] ?? -1);
@@ -1489,7 +1537,11 @@ function __mistrimulti_story_rewards(st) {
             __mistrimulti_story_warn("The rewards of story quest " + names[i] + " could not be given: " + string(e));
         }
     }
-    if (first) T2R.write("mm_paid_init", true);
+    if (first) {
+        T2R.write("mm_paid_init", true);
+        // A new character (it has the kit's ledger; the host and a record from before the ledger have none) gets the tools of the past.
+        if (T2R.read("mm_kit") != undefined) for (var i = 0; i < array_length(past); i++) __mistrimulti_story_quest_tools(past[i][0], past[i][1]);
+    }
     // The levels this pass ends with: a rise before the next pass is the player's.
     st.seen = local.q;
     st.seen_ok = true;

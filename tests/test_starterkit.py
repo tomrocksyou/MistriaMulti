@@ -41,6 +41,8 @@ SCENES = {
     "story_only": dict(items=[("story_gift", 1)], story_mode=True),
     "post_water_seal": dict(items=[("seal_shard", 1)], spell=5, mana=16),   # a dragon story scene (post_water_seal: Summon Rain, 8)
 }
+SCENES["unusual_tree"] = dict(items=[("worn_axe", 1), ("tree_sap", 2)])     # a later story scene that hands out a tool (the_unusual_tree_pt_1)
+TOOLS = ("hoe", "watering_can", "worn_axe")                      # the items that are tools in the game's data (prototype.tool_type)
 FIRST_DAY = ["prologue", "day_zero", "farm_introduction"]       # what the host's first day left in the history of the world
 
 FRESH = """
@@ -89,6 +91,11 @@ function mistrimulti_player_restore(data) {
 """
 
 
+ITEMS = sorted({name for d in SCENES.values() for name, _n in d.get("items", [])})      # the item ids are numbers, as in the game
+
+FIRST_ITEM = 1000                                                # where they start in ITEM_PROTOTYPES
+
+
 class KitNode(G.CharNode):
     extra_files = G.CharNode.extra_files + ("MistriMultiStory.gml",)
     prelude = (PRELUDE,)
@@ -107,6 +114,8 @@ class KitNode(G.CharNode):
             e.mist["scene_history"]["insert"](name)
             e.facts["cutscene_seen_" + name] = 1.0
         b.update({
+            "ITEM_PROTOTYPES": GArray(list(b["ITEM_PROTOTYPES"]) + [None] * (FIRST_ITEM - len(b["ITEM_PROTOTYPES"]))
+                                      + [GStruct(tool_type=1 if name in TOOLS else None) for name in ITEMS]),
             "CUTSCENES": GStruct(contains_key=lambda n: n in self.scenes, get=lambda n: self.scenes[n]),
             "mist_give_items_after_scene": self.give, "player_wake_position": lambda: GStruct(location_id=1),
             "await_popup": lambda fn, args: self.popups.append(list(args)), "spawn_tutorial": lambda t: None,
@@ -115,7 +124,7 @@ class KitNode(G.CharNode):
         return b
 
     def scene(self, name, d):
-        items = GArray(GStruct(item_id=n, quantity=q) for n, q in d.get("items", []))
+        items = GArray(GStruct(item_id=FIRST_ITEM + ITEMS.index(n), quantity=q) for n, q in d.get("items", []))
         return GStruct(given_items=items, baths=d.get("baths", 0), spell_to_unlock=d.get("spell"), mana_to_set=d.get("mana"),
                        post_scene_tutorial=d.get("tutorial"), requires_story_mode=d.get("story_mode", False))
 
@@ -126,7 +135,8 @@ class KitNode(G.CharNode):
             raise gml.GmlError("the pockets are full")
         bag = self.engine.ari["bag"]
         for item in items:
-            bag[item["item_id"]] = bag.get(item["item_id"], 0) + item["quantity"]
+            name = ITEMS[int(item["item_id"]) - FIRST_ITEM]
+            bag[name] = bag.get(name, 0) + item["quantity"]
 
     def setup(self):
         super().setup()
@@ -257,6 +267,41 @@ def test_story_spells_of_the_past_are_the_new_characters():
     assert ("spell", 5) not in host.engine.calls, "the host is not touched"
     no_errors(world)
     print("PASS: a new character in a world past a dragon seal has the spells and mana the story gave (not its items)")
+
+
+def test_tools_of_the_past_are_the_new_characters():
+    """Found in the real game on 29 Dec: a player who joined for the first time on Spring 16 had no axe. The game hands the worn axe
+    out in one story scene of the second day only (the_unusual_tree_pt_1), no shop sells it, and the scene is in the history the new
+    character starts with. The tools a past scene gives are the new character's; its other items stay the past's."""
+    history = FIRST_DAY + ["dragon_day2", "unusual_tree"]
+    world, host, alice = join(15, history=history)
+    assert alice.bag == {**KIT, "worn_axe": 1}, ("the axe, not the sap or the scale, and no second hoe", alice.bag)
+    assert alice.ledger == FIRST_DAY, "the ledger names the first-day scenes only"
+    assert host.bag == {"hoe_of_the_host": 1} and host.gives == 0, "the host is not touched"
+    alice.engine.ari["bag"].pop("worn_axe")              # sold: it does not come back
+    world.run(9000)
+    alice = restart(world, "load")
+    G.run_until(world, lambda: alice.rt["player_ready"], 30000, "back")
+    world.run(3000)
+    assert "worn_axe" not in alice.bag and alice.gives == 0, alice.bag
+    no_errors(world)
+    # A world that has not got that far: the scene gives the axe itself later, so nothing is given now.
+    world, host, alice = join(16)
+    assert "worn_axe" not in alice.bag, alice.bag
+    # A tool that cannot be given stops neither the start nor the spells of the scenes after it.
+    world = make_world(17, history=FIRST_DAY + ["unusual_tree", "post_water_seal"])
+    alice = world.games[1].node
+    give = alice.give
+    def no_axe(items, position):
+        if any(ITEMS[int(i["item_id"]) - FIRST_ITEM] == "worn_axe" for i in items):
+            raise gml.GmlError("no axe")
+        give(items, position)
+    alice.interp.builtins["mist_give_items_after_scene"] = no_axe
+    alice.rt["character_entry"] = "new"
+    G.run_until(world, lambda: alice.rt["player_ready"], 30000, "ready")
+    assert alice.bag == KIT and ("spell", 5) in alice.engine.calls, (alice.bag, alice.engine.calls)
+    assert any("unusual_tree" in str(w) for w in world.games[1].warnings), world.games[1].warnings
+    print("PASS: a new character in a world past the story scene that gives the axe has the axe, once, and nothing else of that scene")
 
 
 def test_rejoin_gets_nothing():

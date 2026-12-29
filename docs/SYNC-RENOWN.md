@@ -153,8 +153,8 @@ answered yet`, so its own gain is never delivered back to it as a carrier.
 ## Tests
 
 ```sh
-python3 tests/test_renown.py          # about 45 s: 16 scenarios, see below
-python3 tests/mutate_renown.py        # breaks the code on purpose in 28 places; each must be caught
+python3 tests/test_renown.py          # about 45 s: 20 scenarios, see below
+python3 tests/mutate_renown.py        # breaks the code on purpose in 35 places; each must be caught
 ```
 
 `test_renown.py` runs the real GML on the event layer over the lossy network simulation, with the player, entries and

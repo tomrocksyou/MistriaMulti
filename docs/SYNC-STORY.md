@@ -238,7 +238,8 @@ the rewards of its tasks `0..L-1` have been given; the level "done" adds the que
    session (the game was just loaded).
 2. *Seeding.* The first time (`mm_paid_init` is not true: a new character, or a record from before the ledger) every quest that
    exists, in the game or in the mirror, is marked as paid up to the highest level either has. **A new player is not owed the story so
-   far**, only what happens from then on. (Their scene history starts as the host's for the same reason.)
+   far**, only what happens from then on. (Their scene history starts as the host's for the same reason.) The one exception is the
+   *tools* among those past rewards, which a new character (it has `mm_kit`) is given in this first pass; see "Starter kit".
 3. *Paying.* For each quest where `min(what this game has, what the mirror holds)` is above the ledger, at most 6 quests a pass: the
    ledger moves up **first**, then the rewards of the stages in between are given by `grant_quest_rewards`, one task at a time; for
    "done" also the quest's own rewards and the renown entry. A reward that fails is logged and **not** repeated (it might have been half
@@ -346,7 +347,16 @@ scripts as an id except test code and the `lightweight_hoe_copper` helper, so **
 | `day_zero` | wake-up scene that ends in the player's house; effects: spell/mana if the data says | not replayed; spell and mana from the data are part of the kit |
 | `farm_introduction` | the first tools, seeds, the tool tutorial (`post_scene_tutorial`) | **kit**: its `given_items`, baths, spell, mana; its tutorial popup once the editor is done |
 | `adeline_quest_board` | the first story quest | the quest comes from the story mirror as before; its items are part of the kit **only if the host already ran it** |
-| `the_unusual_tree_pt_1` and everything later | the story | not owed (the existing rule), except the spell and mana a scene gives (below) |
+| `the_unusual_tree_pt_1` and everything later | the story | not owed (the existing rule), except the spell and mana a scene gives (below) and its tools (next paragraph) |
+
+**The tools of the past (0.4.23).** The game hands each basic tool out once: the worn axe in `the_unusual_tree_pt_1` (day 2), the worn
+pickaxe as the reward of the story quest `do_a_bro_a_favor`, the worn net as the reward of `somethings_bugging_me`. No shop sells the
+worn axe, pickaxe or net (the copper ones cost 1000 gold), so a player who first joined later had none (seen in the real game, 29 Dec).
+A new character is therefore given, once: the tools among the `given_items` of the past scenes, with the kit and under its ledger; and
+the tools among the rewards of the quest steps that the first pass of the rewards ledger writes off as paid. Which items are tools is
+the item prototype's `tool_type`, so no item id is written here. All other past items, gold and renown stay not owed. The host's romance
+scenes are not in a new character's history, so a tool from one (March's hoe) is never given. A character made before 0.4.23 is not
+topped up.
 
 Watching the scene again (option a) was rejected: its triggers (room area, quest task, day) and requirements are data that cannot be
 verified, replaying a world scene a second time double-applies its object removals and quest steps, and the guest would still be
@@ -1003,8 +1013,7 @@ applied silently, with the reason) and `stats.shown / viewed / silent`):
 * **The starter kit is data-driven but its scene list is a guess from the game's own story test.** Which scene gives the first
   tools is in data files that could not be read; the list is `mistrimulti_story_kit_scenes()`. A guest character made before this
   version has no kit and no ledger and is not topped up (choose 'New character' to get it, or give the items by hand).
-  Quest rewards of the early story quests (for example the first story quest's reward items) are still not owed to a new
-  character; if the real game turns out to hand essentials out there, extend the kit with the quest's `reward_list`.
+  Of the past story quests' rewards only the tools are given to a new character (0.4.23).
 * **A reward is paid when the mirror reaches the game, not when the step is taken,** and a reward that fails is lost rather than
   repeated. A guest that dies within about five seconds of a reward may lose or repeat that one reward (the core and the progress
   record are separate uploads). A new character is deliberately not owed the story so far. Rewards that depend on the player's

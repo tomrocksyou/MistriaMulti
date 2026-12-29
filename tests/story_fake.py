@@ -204,6 +204,24 @@ REWARDS = {
 }
 
 
+ITEM_NAMES = []        # the item ids are numbers, as in the game: the position in this list; a "tool_..." is a tool (prototype.tool_type)
+
+
+def item_id(name):
+    if name not in ITEM_NAMES:
+        ITEM_NAMES.append(name)
+    return ITEM_NAMES.index(name)
+
+
+class ItemPrototypes(gml.GArray):
+    """ITEM_PROTOTYPES, for the ids handed out so far."""
+    def __len__(self):
+        return len(ITEM_NAMES)
+
+    def __getitem__(self, i):
+        return G(tool_type=1 if ITEM_NAMES[int(i)].startswith("tool_") else None)
+
+
 def task_rewards(name, t):
     return REWARDS.get(name, {}).get(t, [(R_GOLD, 10)])
 
@@ -353,7 +371,7 @@ class Fake:
             if r[0] == R_GOLD:
                 out.append(G(type=R_GOLD, amount=r[1], tag=tag))
             elif r[0] == R_ITEM:
-                out.append(G(type=R_ITEM, item=r[1], amount=r[2], tag=tag))
+                out.append(G(type=R_ITEM, item=item_id(r[1]), amount=r[2], tag=tag))
             elif r[0] == R_QUEST:
                 out.append(G(type=R_QUEST, quest_name=r[1], tag=tag))
             else:
@@ -368,7 +386,8 @@ class Fake:
                 if isinstance(r["tag"][1], int):
                     self.rewards[r["tag"][0]] = self.rewards.get(r["tag"][0], 0) + 1
             elif r["type"] == R_ITEM:
-                self.items[r["item"]] = self.items.get(r["item"], 0) + r["amount"]
+                name = ITEM_NAMES[int(r["item"])]
+                self.items[name] = self.items.get(name, 0) + r["amount"]
             elif r["type"] == R_QUEST:
                 if r["quest_name"] not in self.active and r["quest_name"] not in self.completed:
                     self.quest_start(r["quest_name"])
@@ -508,7 +527,7 @@ class Fake:
                            nuke=A(d["nuke"]) if d.get("nuke") else None,
                            quest_to_start=A(d["quest_to_start"]) if d.get("quest_to_start") else None,
                            quest_to_progress=d.get("quest_to_progress"), spell_to_unlock=d.get("spell"), mana_to_set=d.get("mana"),
-                           given_items=A([G(item_id=n, quantity=q) for n, q in d.get("items", [])]), baths=d.get("baths", 0),
+                           given_items=A([G(item_id=item_id(n), quantity=q) for n, q in d.get("items", [])]), baths=d.get("baths", 0),
                            id=name, trigger=G(location=TOWN, bbox=None, manually_activated=trig == "manual") if trig else None,
                            when_sleeping=bool(d.get("sleeping")), requirements=req, can_repeat=bool(d.get("repeat")),
                            give_items_once=bool(d.get("once")), requires_story_mode=bool(d.get("story_mode")))
@@ -769,8 +788,9 @@ class Fake:
             "roommate_home_position": lambda npc=None: G(location_id=HOME, spot="floor"),
             "perform_schedule_swap": f.swap_now, "todays_festival": lambda: "festival" if f.festival else None,
             "player_wake_position": lambda: G(location_id=HOME, spot="bed"),
-            "mist_give_items_after_scene": lambda items, pos: [f.items.__setitem__(i["item_id"], f.items.get(i["item_id"], 0) + i["quantity"])
-                                                              for i in items],
+            "mist_give_items_after_scene": lambda items, pos: [f.items.__setitem__(ITEM_NAMES[int(i["item_id"])], f.items.get(ITEM_NAMES[int(i["item_id"])], 0)
+                                                                                   + i["quantity"]) for i in items],
+            "ITEM_PROTOTYPES": ItemPrototypes(),
             "grant_quest_rewards": f.grant, "List": lambda: RewardList(), "RenownEntry": G(Quest=lambda n: n),
             "create_notification": lambda text: f.notes.append(text), "ANCHOR": G(wrap_for_local=lambda t: t),
             "ACTIVITIES": G(get=lambda i: G(id=int(i)) if 0 <= int(i) < ACT_LEN else None),
