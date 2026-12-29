@@ -1,6 +1,6 @@
 // Update button
 
-function mistrimulti_mod_version() { return "0.4.26"; }
+function mistrimulti_mod_version() { return "0.4.27"; }
 
 function mistrimulti_updateui_fallback_x() { return 112; }
 

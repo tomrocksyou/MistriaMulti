@@ -23,6 +23,7 @@ function mistrimulti_progress_initialize() {
     r.progress_load_key = r[$ "progress_load_key"] ?? "";
     r.romance = {};
     r.romance_spouse = {};
+    r.romance_promised = {};
     r.romance_view = {};
     r.romance_spouse_view = {};
     r.romance_dirty = false;
@@ -245,7 +246,7 @@ function mistrimulti_progress_defaults_section(name) {
             renown_rewards: Inventory(8).serialize(), mount: undefined, mines_level: 0 };
         case "daily": return mistrimulti_progress_defaults_daily();
         case "story_rewards": return { init: false, paid: {} };
-        case "gifts": return { birthday: {} };
+        case "gifts": return { birthday: {}, good: 0 };
     }
     return undefined;
 }
@@ -954,17 +955,20 @@ function mistrimulti_progress_capture_daily() {
     return { day: string(CALENDAR.time), treasure: ARI.has_seen_treasure_level_today == true, ritual: ARI.has_seen_ritual_level_today == true,
         arena: ARI.has_seen_arena_level_today == true, gossiped: ARI.has_gossiped_today == true, left_house: ARI.has_left_house_today == true,
         soup: ARI.ate_perpetual_soup_today == true, objects: serialize_array_bool(ARI.used_object_today, object_id_to_string),
-        scenes: MIST.scenes_played_today.keys() };
+        scenes: MIST.scenes_played_today.keys(), well: USED_WISHING_WELL == true,
+        fountains: serialize_array_bool(WORLD_FOUNTAINS, location_id_to_string) };
 }
 
 function mistrimulti_progress_defaults_daily() {
     return { day: string(CALENDAR.time), treasure: false, ritual: false, arena: false, gossiped: false, left_house: false, soup: false,
-        objects: [], scenes: [] };
+        objects: [], scenes: [], well: false, fountains: [] };
 }
 
 function mistrimulti_progress_valid_daily(v) {
     var flags = ["treasure", "ritual", "arena", "gossiped", "left_house", "soup"];
     for (var i = 0; i < array_length(flags); i++) if (!mistrimulti_progress_bool_valid(v[$ flags[i]])) return false;
+    if (v[$ "well"] != undefined && !mistrimulti_progress_bool_valid(v.well)) return false;
+    if (v[$ "fountains"] != undefined && !mistrimulti_progress_names_valid(v.fountains, 512)) return false;
     return mistrimulti_progress_text_valid(v[$ "day"], 24) && mistrimulti_progress_names_valid(v[$ "objects"], 512)
         && mistrimulti_progress_names_valid(v[$ "scenes"], 512);
 }
@@ -979,6 +983,8 @@ function mistrimulti_progress_restore_daily(v) {
     ARI.ate_perpetual_soup_today = v.soup;
     ARI.used_object_today = mistrimulti_progress_flags(v.objects, ObjectId.LEN, object_id_to_string);
     MIST.scenes_played_today = HashSetFromArray(v.scenes);
+    USED_WISHING_WELL = (v[$ "well"] ?? false) == true;
+    WORLD_FOUNTAINS = mistrimulti_progress_flags(v[$ "fountains"] ?? [], LocationId.LEN, location_id_to_string);
 }
 
 // Story rewards already received
@@ -1100,7 +1106,7 @@ function mistrimulti_progress_valid_gifts(v) {
 }
 
 function mistrimulti_progress_restore_gifts(v) {
-    T2R.write("good_gifts_given", v[$ "good"]);
+    T2R.write("good_gifts_given", mistrimulti_progress_real_valid(v[$ "good"]) ? v.good : 0);
     T2R.write("has_given_any_hated_gift", v[$ "hated"]);
     for (var i = 0; i < NpcId.LEN; i++) {
         var name = npc_id_to_string(i);
@@ -1725,6 +1731,7 @@ function mistrimulti_progress_host_session() {
     }
     r.romance = {};
     r.romance_spouse = {};
+    r.romance_promised = {};
     r.romance_dirty = true;
     mistrimulti_romance_scan_host();
     var uids = struct_get_names(r.progress_members);
@@ -1811,9 +1818,15 @@ function mistrimulti_romance_spouse_free(uid, name) {
 function mistrimulti_romance_apply(uid, relations) {
     var r = __mistrimulti_runtime();
     if (!is_array(relations)) return;
+    var promised = -1;
+    for (var i = 0; i < array_length(relations); i++) {
+        var kind = relations[i].status;
+        if ((kind == "spouse" && (promised < 0 || relations[promised].status != "spouse")) || (kind == "fiance" && promised < 0)) promised = i;
+    }
     for (var i = 0; i < array_length(relations); i++) {
         var name = npc_id_to_string(i);
         var status = relations[i].status;
+        mistrimulti_romance_set(r.romance_promised, name, uid, i == promised);
         if (mistrimulti_romance_set(r.romance, name, uid, mistrimulti_romance_romantic(status))) r.romance_dirty = true;
         var married = status == "spouse" && mistrimulti_romance_spouse_free(uid, name);
         if (mistrimulti_romance_set(r.romance_spouse, name, uid, married)) r.romance_dirty = true;

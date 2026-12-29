@@ -84,3 +84,4 @@ FN si_exit
     call ExitProcess
 END_FN
 %include "steam_identity.inc"
+%include "messenger.asm"

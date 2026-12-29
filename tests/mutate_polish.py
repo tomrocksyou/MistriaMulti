@@ -18,7 +18,7 @@ MUTATIONS = [
     ("a just-started session is an error", S, "get_timer() - n.armed_at < 10000000", "false", ["test_badge"]),
     ("text changes are not logged with a reason", S, "\" (\" + status.why + \") [\"", "\" [\"", ["test_badge_in_world"]),
     ("badge behind the toolbar (HUD layer)", S, "\"popup\", \"right\", \"bottom\", -6,", "\"hud\", \"right\", \"bottom\", -6,", T),
-    ("badge on the copyright line", S, "title ? -16 : -4", "-4", ["test_badge_in_world"]),
+    ("badge on the copyright line", S, "title ? -16 : -32", "-16", ["test_badge_in_world"]),
     ("badge never moves once built", H, "if (visible && (slot.x != x || slot.y != y)) {", "if (false) {", ["test_badge_in_world"]),
     ("long popup label (continue)", V, 'return "Continue world";', 'return "Continue your world";', ["test_texts_and_keys"]),
     ("long popup label (new)", V, 'return "New world";', 'return "Start a new world";', ["test_texts_and_keys"]),

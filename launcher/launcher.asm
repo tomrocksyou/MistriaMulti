@@ -2156,6 +2156,7 @@ start:
     mov ecx, ST_READY
     cmp dword [cfg_mode], 1
     jne .legacy_state
+    call steam_host
     call sv_collect_addrs
     mov ecx, ST_HOSTING
 .legacy_state:

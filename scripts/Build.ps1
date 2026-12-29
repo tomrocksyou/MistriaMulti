@@ -36,11 +36,11 @@ if ($Target -in @('Windows','Both')) {
     Write-Host 'Windows helper built.'
     $taskSteamObject = Join-Path $taskBuildRoot 'steam-win.obj'
     $taskDebugFlags = if ($Release) { @() } else { @('-g','-F','cv8') }
-    & $taskNasm -f win64 @taskDebugFlags -I $taskIncludes (Join-Path $taskProjectRoot 'helper\steam_windows.asm') -o $taskSteamObject
+    & $taskNasm -f win64 @taskDebugFlags -I $taskIncludes -I ((Join-Path $taskProjectRoot 'steam').Replace('\','/') + '/') (Join-Path $taskProjectRoot 'helper\steam_windows.asm') -o $taskSteamObject
     if ($LASTEXITCODE -ne 0) { throw 'Steam identity assembly failed.' }
     $taskSteamExe = Join-Path $taskBuildRoot 'mistrimulti-steam-id.exe'
-    $taskSteamArgs = @('/nologo','/machine:x64','/subsystem:console','/entry:steam_identity_main','/nodefaultlib','/incremental:no',
-        "/out:$taskSteamExe", $taskSteamObject, "/libpath:$taskLibraries", 'kernel32.lib','shell32.lib')
+    $taskSteamArgs = @('/nologo','/machine:x64','/subsystem:console','/entry:messenger_main','/nodefaultlib','/incremental:no',
+        "/out:$taskSteamExe", $taskSteamObject, "/libpath:$taskLibraries", 'kernel32.lib','shell32.lib','user32.lib','ws2_32.lib','winmm.lib')
     if (-not $Release) { $taskSteamArgs += '/debug' }
     & $taskLinker @taskSteamArgs
     if ($LASTEXITCODE -ne 0) { throw 'Steam identity linking failed.' }

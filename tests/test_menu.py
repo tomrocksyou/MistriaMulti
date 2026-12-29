@@ -244,7 +244,7 @@ class FakeLauncher:
         self.hb += 1
         doc = {"v": 1, "hb": self.hb, "seq": self.seq, "state": self.state, "err": self.err, "session": self.session,
                "helper": self.helper, "scan": self.scan, "port": 7777, "hw": self.hw, "hf": self.hf, "dw": self.dw, "addrs": self.addrs if self.session == "host" else [],
-               "hosts": self.hosts}
+               "hosts": self.hosts, "steam": getattr(self, "steam", 0)}
         self.env.files[f"{MOD}/menu/status.json"] = json.dumps(doc)
 
     def frame(self, env):
@@ -423,6 +423,49 @@ def test_join_flow():
     assert env.entered == [("load", None)]
     assert any("downloaded" in t for k, t in env.logs)
     print("PASS: menu: Join a game scans, lists the hosts found, joins the picked one and enters the world after the download")
+
+
+def test_hosting_waits_for_steam():
+    for steam, wanted in ((0, "Give one of these"), (1, "Give one of these"), (2, "Your Steam friends can join now")):
+        env = make()
+        env.launcher.steam = steam
+        env.begin("load", None)
+        env.launcher.script["host"] = [("hosting", 0, "host")]
+        env.tap("Host a game")
+        env.frames(30)
+        env.tap("Start hosting")
+        env.until(lambda: env.screen_text()[0] == "You are hosting")
+        assert wanted in env.screen_text()[1], (steam, env.screen_text())
+    print("PASS: menu: the hosting screen says Steam friends can join only once the game is open to them")
+
+
+def test_join_through_steam():
+    env = make()
+    env.launcher.hosts = hosts(("127.77.0.1", "Anna", 2), ("192.168.1.30", "PC", 0))
+    env.launcher.hosts[0]["steam"] = "76561190000000001"
+    env.launcher.script["scan"] = [("idle", 0, "none")]
+    env.launcher.script["join"] = [("joining", 0, "join"), ("ready", 0, "join")]
+    env.begin("load", None)
+    env.tap("Join a game")
+    env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+    assert env.screen_text()[2][:2] == ["Anna  (Steam)  [password]", "PC  192.168.1.30"], env.screen_text()
+    env.tap("Anna")
+    env.until(lambda: env.open_screens() and env.top().kind == "input")
+    env.type("secret")
+    env.until(lambda: env.launcher.cmds[-1]["cmd"] == "join")
+    join = env.launcher.cmds[-1]
+    assert join["steam"] == "76561190000000001" and join["password"] == "secret" and join["host"] == "127.77.0.1", join
+    env.until(lambda: env.entered)
+    env.launcher.script["join"] = [("ready", 0, "join")]
+    env.begin("load", None)
+    env.tap("Join a game")
+    env.until(lambda: env.screen_text()[0].startswith("Join a game"))
+    env.tap("PC")
+    env.until(lambda: env.launcher.cmds[-1]["cmd"] == "join")
+    assert "steam" not in env.launcher.cmds[-1], env.launcher.cmds[-1]
+    for bad in (5, "", "123", "7656119000000000x", "765611900000000011"):
+        assert not env.interp.call("mistrimulti_menu_valid_steam", bad), bad
+    print("PASS: menu: a Steam friend is listed by name, joined by Steam ID with the password, and a host on the network is joined without it")
 
 
 def test_a_second_join_reads_the_new_slot():
@@ -758,7 +801,8 @@ def test_texts_and_keys():
     assert env.local(key) == "hello"
     assert env.local("mistrimulti/multiplayer") == "Multiplayer" and env.local("misc_local/cancel") == "misc_local/cancel"
     for key in ("mistrimulti/singleplayer", "mistrimulti/multiplayer", "mistrimulti/continue_world", "mistrimulti/new_world",
-                "mistrimulti/opt_hearts_own", "mistrimulti/opt_hearts_shared", "mistrimulti/opt_build_all", "mistrimulti/opt_build_host"):
+                "mistrimulti/opt_hearts_own", "mistrimulti/opt_hearts_shared", "mistrimulti/opt_build_all", "mistrimulti/opt_build_host",
+                "mistrimulti/opt_marriage_separate", "mistrimulti/opt_marriage_one"):
         assert 0 < len(env.local(key)) <= 18, (key, env.local(key))
     assert env.local("mistrimulti/continue_world") == "Continue world" and env.local("mistrimulti/new_world") == "New world"
     print("PASS: menu: dynamic texts get their own keys, are bounded, other keys are left to the game, and the popup button labels are short")
@@ -1458,6 +1502,8 @@ def test_only_a_new_world_is_marked():
     env.interp.call("mistrimulti_savespace_host_choice", True, "STATE")
     assert sp["new_world"] is False and env.title_calls == [("enter_game", ("load", "old"))], (sp["new_world"], env.title_calls)
     env.interp.call("mistrimulti_world_options_hearts", "own", "STATE")
+    assert sp["new_world"] is False and sp["later"]["fn"].name == "mistrimulti_world_options_ask_marriage"
+    env.interp.call("mistrimulti_world_options_marriage", "separate", "STATE")
     assert sp["new_world"] is False and sp["later"]["fn"].name == "mistrimulti_world_options_ask_build"
     env.interp.call("mistrimulti_world_options_build", "host", "STATE")
     assert sp["new_world"] is True and env.title_calls[-1] == ("enter_game", "STATE")
@@ -2049,19 +2095,24 @@ def test_abandoned_new_world_options():
             env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
             env.tap("Shared")
             env.frames(20)
+            assert env.screen_text()[0] == "Marrying a villager"
+            env.tap("One per villager")
+            env.frames(20)
             env.tap("Host only")
             if leave == "title":
                 env.interp.call("mistrimulti_title_entered", GStruct())
 
         def hosted(folder):
             o = env.interp.call("mistrimulti_world_options_load", folder)
-            return o["hearts"], o["build"]
+            return o["hearts"], o["marriage"], o["build"]
         abandon()
         env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
         env.tap("Own")
         env.frames(20)
+        env.tap("Separate")
+        env.frames(20)
         env.tap("Everyone")
-        assert hosted(f"{MOD}/worlds/a") == ("own", "all")
+        assert hosted(f"{MOD}/worlds/a") == ("own", "separate", "all")
         for kind in ("new", "load"):
             abandon()
             real_space(env, [7])
@@ -2069,12 +2120,15 @@ def test_abandoned_new_world_options():
             if kind == "new":
                 env.tap("Continue world")
             assert sp["new_world"] is False, (leave, kind)
-            assert hosted(f"{MOD}/worlds/{kind}") == ("own", "all"), (leave, kind)
+            assert hosted(f"{MOD}/worlds/{kind}") == ("own", "separate", "all"), (leave, kind)
             real_space(env, [])
+        if leave == "back":
+            abandon()
+            assert hosted(f"{MOD}/worlds/b") == ("shared", "one", "host"), "the choices reach the world they were made for"
     print("PASS: menu: the options of an abandoned New world never reach another world")
 
 
-ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
+ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_hosting_waits_for_steam, test_join_through_steam, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
        test_typed_address_and_errors, test_typed_address_with_leading_zeros,
        test_slot_in_use_is_retried_without_starting_over, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
        test_title_entered_stops_sessions, test_title_entered_stops_a_busy_host, test_texts_and_keys, test_failure_never_reaches_the_game, test_badge,

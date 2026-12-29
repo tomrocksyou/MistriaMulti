@@ -3,13 +3,18 @@
 #macro MISTRIMULTI_HEARTS_MAX_ADD 5000
 
 function mistrimulti_world_options_default() {
-    return { v: 1, hearts: "own", build: "all" };
+    return { v: 1, hearts: "own", build: "all", marriage: "separate" };
+}
+
+function mistrimulti_marry_valid(value) {
+    return is_string(value) && (value == "separate" || value == "one");
 }
 
 function mistrimulti_world_options_clean(o) {
     var out = mistrimulti_world_options_default();
     if (is_struct(o) && (o[$ "hearts"] == "own" || o[$ "hearts"] == "shared")) out.hearts = o.hearts;
     if (is_struct(o) && is_string(o[$ "build"]) && (o.build == "all" || o.build == "host")) out.build = o.build;
+    if (is_struct(o) && mistrimulti_marry_valid(o[$ "marriage"])) out.marriage = o.marriage;
     return out;
 }
 

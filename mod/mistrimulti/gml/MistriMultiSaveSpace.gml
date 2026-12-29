@@ -301,6 +301,20 @@ function mistrimulti_world_options_hearts(choice, new_state) {
     var opts = mistrimulti_world_options_pending() ?? mistrimulti_world_options_default();
     opts.hearts = choice;
     mistrimulti_world_options_pending(opts);
+    mistrimulti_savespace_later(mistrimulti_world_options_ask_marriage, new_state);
+}
+
+function mistrimulti_world_options_ask_marriage(new_state) {
+    var mcp = new MultipleChoicePopup("mistrimulti/opt_marriage_title");
+    mcp.option("mistrimulti/opt_marriage_separate", mistrimulti_world_options_marriage, ["separate", new_state]);
+    mcp.option("mistrimulti/opt_marriage_one", mistrimulti_world_options_marriage, ["one", new_state]);
+    mistrimulti_widen_choices(mcp);
+}
+
+function mistrimulti_world_options_marriage(choice, new_state) {
+    var opts = mistrimulti_world_options_pending() ?? mistrimulti_world_options_default();
+    opts.marriage = choice;
+    mistrimulti_world_options_pending(opts);
     mistrimulti_savespace_later(mistrimulti_world_options_ask_build, new_state);
 }
 
@@ -374,10 +388,30 @@ function mistrimulti_title_mp_pressed() {
     s.direct_mp = false;
 }
 
+// Continue unlocks itself every frame, so it took clicks through popups
+function mistrimulti_title_guard_continue(menu) {
+    if (menu[$ "mm_continue_guard"] == true) return;
+    var root = menu[$ "button_root"];
+    if (!is_struct(root) || !is_array(root[$ "children"])) return;
+    for (var i = 0; i < array_length(root.children); i++) {
+        var b = root.children[i];
+        if (mistrimulti_title_button_key(b) != "misc_local/continue") continue;
+        var think = b.event_callbacks.think;
+        if (!is_struct(think)) return;
+        b.set_think_callback(function(b, root, func, args) {
+            function_execute_alt(func, args);
+            if (!root.safe_unlocked) b.set_unlocked(false);
+        }, [b, root, think.func, think.arg_array], true);
+    }
+    menu.mm_continue_guard = true;
+}
+
 function mistrimulti_title_mp_button_tick() {
     var s = __mistrimulti_savespace();
     var menu = s[$ "title_menu"];
-    if (!is_struct(menu) || menu[$ "mm_mp_button"] != undefined) return;
+    if (!is_struct(menu)) return;
+    mistrimulti_title_guard_continue(menu);
+    if (menu[$ "mm_mp_button"] != undefined) return;
     var list = mistrimulti_title_buttons(menu);
     if (list == undefined) return;
     var at = -1;
@@ -482,6 +516,9 @@ function mistrimulti_local_missing(value, ctx) {
         case "mistrimulti/opt_hearts_title": return "Hearts with villagers";
         case "mistrimulti/opt_hearts_own": return "Own (Recommended)";
         case "mistrimulti/opt_hearts_shared": return "Shared";
+        case "mistrimulti/opt_marriage_title": return "Marrying a villager";
+        case "mistrimulti/opt_marriage_separate": return "Separate";
+        case "mistrimulti/opt_marriage_one": return "One per villager";
         case "mistrimulti/opt_build_title": return "Furniture and buildings";
         case "mistrimulti/opt_build_all": return "Everyone";
         case "mistrimulti/opt_build_host": return "Host only";

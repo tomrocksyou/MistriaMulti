@@ -19,3 +19,7 @@ nasm -f win64 ../tests/fakegame/fakecurl.asm -o fakecurl.obj
 lld-link /nologo /machine:x64 /subsystem:console /entry:start /nodefaultlib /out:fakecurl.exe fakecurl.obj \
     /libpath:winlibs kernel32.lib
 echo "Test curl built: build/fakecurl.exe"
+nasm -f win64 -I ../helper/include/ ../tests/fakegame/fakesteam.asm -o fakesteam.obj
+lld-link /nologo /machine:x64 /subsystem:console /entry:fake_main /nodefaultlib /out:fakesteam.exe fakesteam.obj \
+    /libpath:winlibs kernel32.lib shell32.lib user32.lib
+echo "Test Steam program built: build/fakesteam.exe"

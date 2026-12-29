@@ -141,6 +141,40 @@ function __mmdev_animal_inst(name) {
     return found;
 }
 
+function mmdev_ride() {
+    if (!__mmdev_in_world()) return __mmdev_say("ride: load a world first");
+    if (ARI.mount == undefined) ARI.mount = create_default_mount("mistmare");
+    obj_ari.ui_mount_request = true;
+    return __mmdev_say("ride: asked");
+}
+
+function mmdev_find(kind) {
+    if (!__mmdev_in_world()) return __mmdev_say("find: load a world first");
+    var out = [];
+    if (kind == "bug") {
+        with (obj_bug) array_push(out, { what: item_id_to_string(item_id), x: round(x), y: round(y) });
+        return out;
+    }
+    if (kind == "fish") {
+        with (obj_fishy) array_push(out, { what: "fish", x: round(x), y: round(y) });
+        return out;
+    }
+    var seen = [];
+    for (var yy = 0; yy < GRID.dims.y; yy += 1) {
+        for (var xx = 0; xx < GRID.dims.x; xx += 1) {
+            var ni = GRID.node_index_for_cell(xx, yy);
+            var oid = GRID.node_object_id[ni];
+            if (oid == undefined || oid < 0) continue;
+            var name = object_id_to_string(oid);
+            if (string_pos(kind, name) == 0 || array_contains(seen, GRID.node_parent[ni])) continue;
+            array_push(seen, GRID.node_parent[ni]);
+            array_push(out, { what: name, x: xx * 8, y: yy * 8 });
+            if (array_length(out) >= 24) return out;
+        }
+    }
+    return out;
+}
+
 function mmdev_near(name) {
     if (!__mmdev_in_world()) return __mmdev_say("near: load a world first");
     var inst = __mmdev_animal_inst(string(name));
@@ -457,6 +491,8 @@ function mmdev_register() {
         mmapi_debug_register_fn("mmdev.state", mmdev_state, { mod_name: "mistrimulti_devkit" });
         mmapi_debug_register_fn("mmdev.goto", mmdev_goto, { mod_name: "mistrimulti_devkit", args: ["place"] });
         mmapi_debug_register_fn("mmdev.enter", mmdev_enter, { mod_name: "mistrimulti_devkit", args: ["x", "y"] });
+        mmapi_debug_register_fn("mmdev.ride", mmdev_ride, { mod_name: "mistrimulti_devkit" });
+        mmapi_debug_register_fn("mmdev.find", mmdev_find, { mod_name: "mistrimulti_devkit", args: ["kind"] });
         mmapi_debug_register_fn("mmdev.near", mmdev_near, { mod_name: "mistrimulti_devkit", args: ["animal"] });
         mmapi_debug_register_fn("mmdev.pet", mmdev_pet, { mod_name: "mistrimulti_devkit", args: ["animal"] });
         mmapi_debug_register_fn("mmdev.save", mmdev_save, { mod_name: "mistrimulti_devkit" });

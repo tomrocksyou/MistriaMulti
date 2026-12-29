@@ -1200,6 +1200,44 @@ def test_the_hosts_lost_items_are_not_made_again_by_a_guest():
     print("PASS: the host's lost items in a guest's downloaded world are made once, by the host")
 
 
+def test_a_guest_sees_what_lies_in_a_place_the_host_is_not_in():
+    world = make_world(143, jitter=20, loss=0.05)
+    host, g1, g2 = (world.games[i].node for i in (0, 1, 2))
+    settle(world, 4000)
+    host.leave_room()
+    host.lost.clear()
+    make = lambda name, n: gml.GStruct(x=90, y=85, items=host.interp.builtins["ListFromArray"]([make_item(name) for _ in range(n)]))
+    host.lost += [make("bread", 3), make("apple", 120)]
+    settle(world, 5000)
+    assert table_units(world, "bread") == 3 and table_units(world, "apple") == 120, "a guest sees nothing until the host comes"
+    assert not host.lost and len(g1.instances) == 3 and len(g2.instances) == 3
+    host.enter_room()
+    settle(world, 4000)
+    assert table_units(world, "bread") == 3 and table_units(world, "apple") == 120 and len(host.instances) == 3
+    for inst in list(g1.instances.values()):
+        g1.chase(inst)
+    settle(world, 4000)
+    assert g1.player.total("bread") == 3 and g1.player.total("apple") == 120 and not g2.instances and not host.instances
+    clean(world, "a place without the host")
+    print("PASS: a guest sees and picks up what lies in a place the host has not been to")
+
+
+def test_a_save_in_the_middle_of_the_day_keeps_the_shared_items():
+    world = make_world(144, jitter=20)
+    host, g1 = world.games[0].node, world.games[1].node
+    settle(world, 4000)
+    g1.drop("bread", 2)
+    settle(world, 5000)
+    assert table_units(world, "bread") == 2
+    host.interp.call("mistrimulti_drops_before_save")
+    saved = sum(e["items"]["count"]() for e in host.lost) + sum(i["items"]["count"]() for i in host.instances.values())
+    assert saved == 2, f"the save holds {saved} of the 2 items on the ground"
+    settle(world, 4000)
+    assert not host.lost and table_units(world, "bread") == 2 and len(host.instances) == 1
+    clean(world, "a save in the middle of the day")
+    print("PASS: items on the ground are in a save made in the middle of the day, once")
+
+
 def test_gift():
     world = make_world(110, jitter=20, loss=0.05)
     settle(world, 4000)
@@ -1373,6 +1411,56 @@ def test_crafting_takes_from_a_chest_elsewhere():
     print("PASS: crafting on a guest takes its ingredients from a chest in another place once; a menu take from afar is refused")
 
 
+class CraftingMenu:
+
+    def __init__(self, game, needs):
+        self.game = game
+        self.shown = []
+        self.made = [("bread", 1)]
+        self.history = ["old", "bread"]
+        self.stats = gml.GArray(["old", "bread"])
+        parts = [gml.GStruct(type=0, item_id=NAMES.index(n), count=c) for n, c in needs] + [gml.GStruct(type=2, count=0)]
+        recipe = gml.GStruct(components=gml.GStruct(count=lambda: len(parts), get=lambda i: parts[int(i)]))
+        self.item = gml.GStruct(item_id=NAMES.index("bread"), prototype=gml.GStruct(recipe=recipe))
+        self.struct = gml.GStruct(name="crafting", item=self.item, context=0, canvas=gml.GStruct(is_unlocked=lambda: True),
+                                  item_lists=gml.GStruct(clear=self.made.clear),
+                                  recipe_history=gml.GStruct(pop=lambda: self.history.pop()),
+                                  sub_data=gml.GStruct(get=lambda key: "items_cooked"),
+                                  set_to_item=lambda item: self.shown.append(self.has(parts[0])))
+        node = game.node
+        node.menus[2] = self.struct
+        node.interp.builtins.update({
+            "RecipeComponentType": gml.GStruct(Item=0, Tag=1, Duration=2, SkillReq=3, Gold=4, Essence=5),
+            "maximum_fulfillment_for_component": self.has,
+            "can_fulfill_component": lambda part, item, quantity, context: self.has(part) >= part["count"] * quantity,
+            "GAME_STATS": gml.GStruct(items_cooked=self.stats), "TALLIES": gml.GStruct(items_cooked=2)})
+        self.tallies = node.interp.builtins["TALLIES"]
+
+    def has(self, part):
+        node = self.game.node
+        name = NAMES[int(part["item_id"])]
+        return node.player.total(name) + sum(node.inv(xy).total(name) for xy in (A,))
+
+    def finish(self):
+        return self.game.node.interp.call("mistrimulti_craft_pay_guard", gml.GStruct(item_id=self.item["item_id"], quantity=1))
+
+
+def test_ingredients_taken_by_another_player_cancel_the_craft():
+    world = make_world(142, chests={A: {0: ("apple", 2)}})
+    settle(world, 4000)
+    host = world.games[0].node
+    menu = CraftingMenu(world.games[1], [("apple", 2)])
+    settle(world, 1000)
+    assert menu.finish() is not False and menu.made and not menu.shown, "a craft with all its ingredients was stopped"
+    host.inv(A).slots[0]["remove"](1)
+    settle(world, 3000)
+    assert menu.shown == [1], f"the open crafting menu still shows the old count: {menu.shown}"
+    assert menu.finish() is False, "the game pays with ingredients that are gone and crashes"
+    assert menu.made == [] and menu.history == ["old"] and list(menu.stats) == ["old"] and menu.tallies["items_cooked"] == 1
+    assert world.games[1].node.notes == ["Someone else just used the ingredients."]
+    print("PASS: ingredients another player takes update the crafting menu, and a craft without them is cancelled")
+
+
 M = (40, 4)
 
 
@@ -1490,6 +1578,8 @@ def main():
     test_leaving_and_entering_a_room_keeps_one_copy()
     test_items_inside_a_building_are_shared()
     test_the_hosts_lost_items_are_not_made_again_by_a_guest()
+    test_a_guest_sees_what_lies_in_a_place_the_host_is_not_in()
+    test_a_save_in_the_middle_of_the_day_keeps_the_shared_items()
     test_gift()
     test_gift_needs_the_bound_install()
     test_record_edits_need_the_bound_install()
@@ -1499,6 +1589,7 @@ def main():
     test_terrarium_contents_are_shared()
     test_machine_forgets_its_request_when_not_full()
     test_crafting_takes_from_a_chest_elsewhere()
+    test_ingredients_taken_by_another_player_cancel_the_craft()
     test_loot_seed()
     test_loot_seed_names_the_floor()
     test_exact_conservation_under_faults()

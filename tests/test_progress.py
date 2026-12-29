@@ -82,7 +82,7 @@ def slot_struct():
 class Engine:
 
     def __init__(self, host_values=True):
-        self.facts = {}
+        self.facts = {"good_gifts_given": 0}
         self.calls = []
         self.mist_running = False
         self.spouse_index = None
@@ -178,6 +178,7 @@ class Engine:
              "FESTIVALS": GArray([GStruct(prototype=GStruct(associated_quest="fest_q"))]),
              "QUESTS": e.quests, "QUEST_LOG": e.quest_log, "ITEM_PROTOTYPES": e.items, "ANIMAL_PROTOTYPES": e.animals,
              "RENOWN_REWARD_INVENTORY": e.renown_rewards, "MAXIMUM_REACHED_DUNGEON_LEVEL": e.mines_level,
+             "USED_WISHING_WELL": False, "WORLD_FOUNTAINS": bools(3),
              "QuestCategory": GStruct(Story=0, Crown=1, TaliChallenge=2, StillwellChallenge=3, Heart=4, Fetch=5),
              "LETTERS": GStruct(contains_key=lambda k: k in e.letters),
              "MANUAL_QUEST_UNLOCKS": make_set(), "REQUEST_BOARD_READ_ENTRIES": make_set(),
@@ -300,6 +301,8 @@ class Engine:
         e.stats["enemies_killed"] = 7
         e.stats["npcs_spoken_to"]["bob"] = 4
         e.interp.builtins["MAXIMUM_REACHED_DUNGEON_LEVEL"] = 12
+        e.interp.builtins["USED_WISHING_WELL"] = True
+        e.interp.builtins["WORLD_FOUNTAINS"] = bools(3, (1,))
         e.facts.update({"alice_has_met": True, "cara_is_ex": True, "cutscene_seen_first_kiss": 1.0})
         e.facts.update({"mm_paid_init": True, "mm_paid_story_intro": 1000000})
         e.facts["mm_view"] = '{"dragon_day2": 4}'
@@ -543,6 +546,14 @@ def test_sections_round_trip():
     assert f["alice_has_met"] is True and "cara_is_ex" in f and f.get("bob_has_met") is None
     assert other.engine.calls.count("update_daily") == 1 and "children_facts" in other.engine.calls
     assert other.interp.builtins["MAXIMUM_REACHED_DUNGEON_LEVEL"] == 12
+    assert other.interp.builtins["USED_WISHING_WELL"] is True and list(other.interp.builtins["WORLD_FOUNTAINS"]) == [False, True, False]
+    old = json.loads(json.dumps(record))
+    old["sections"]["daily"].pop("well", None)
+    old["sections"]["daily"].pop("fountains", None)
+    assert node.call("mistrimulti_progress_valid", node.data(old), ALICE, WORLD) is True, "a record of an older version still loads"
+    other.interp.call("mistrimulti_progress_restore", other.data(old))
+    assert other.interp.builtins["USED_WISHING_WELL"] is False and list(other.interp.builtins["WORLD_FOUNTAINS"]) == [False] * 3
+    other.interp.call("mistrimulti_progress_restore", other.data(record))
     assert other.engine.quest_log["completed"]["contains"]("story_intro"), "the world's story must not be touched"
     assert f["mm_paid_story_intro"] == 1000000 and f["mm_paid_init"] is True, "the host's ledger is replaced by the player's"
     assert json.loads(f["mm_view"]) == {"dragon_day2": 4}, "the scenes waiting to be watched are the player's, not the host's"
@@ -944,7 +955,7 @@ def test_gift_facts_are_the_players():
         assert wait_ready(world, alice) is True
         f = alice.engine.facts
         for key in GIFT_FACTS_HOST:
-            assert key not in f, "a new character has given no gifts: " + key
+            assert f.get(key) == (0 if key == "good_gifts_given" else None), "a new character has given no gifts: " + key
         f.update({"good_gifts_given": 2, "gave_bob_good_birthday_gift": True})
         alice.engine.ari["items_sold"] = GArray([0, 1, 0, 0, 0, 0])
         world.run(12000)
@@ -959,7 +970,7 @@ def test_gift_facts_are_the_players():
         old["data"]["sections"].pop("gifts", None)
         host.fs.files[path] = json.dumps(old)
         alice3, creating = rejoin(world, 1)
-        assert creating is False and alice3.engine.facts.get("good_gifts_given") is None and alice3.state["almanac"]["sold"] == {"bread": 1}
+        assert creating is False and alice3.engine.facts.get("good_gifts_given") == 0 and alice3.state["almanac"]["sold"] == {"bread": 1}
         no_errors(world)
     finally:
         Engine.host_progress = original

@@ -31,7 +31,8 @@ function __mistrimulti_ct() {
     var ct = r[$ "ct"];
     if (!is_struct(ct) || ct.stream != r.ev.stream) {
         ct = { stream: r.ev.stream, chests: {}, keys: [], count: -1, indexed: -100000, cursor: 0,
-            txs: {}, owed: [], snaps: array_create(8, undefined), crafted: false };
+            txs: {}, owed: [], snaps: array_create(8, undefined), crafted: false,
+            craft_seen: "", craft_item: -1 };
         r.ct = ct;
     }
     return ct;
@@ -1042,6 +1043,55 @@ function __mistrimulti_ct_unsync(ct) {
     for (var i = 0; i < array_length(ct.keys); i++) ct.chests[$ ct.keys[i]].synced = false;
 }
 
+// Crafting: another player can take the ingredients while the menu is open
+
+function __mistrimulti_craft_shared(component) {
+    return component.type != RecipeComponentType.Duration && component.type != RecipeComponentType.SkillReq;
+}
+
+function __mistrimulti_craft_ready(menu, quantity) {
+    var parts = menu.item.prototype.recipe.components;
+    for (var i = 0; i < parts.count(); i++) {
+        var part = parts.get(i);
+        if (__mistrimulti_craft_shared(part) && !can_fulfill_component(part, menu.item.item_id, quantity, menu.context)) return false;
+    }
+    return true;
+}
+
+function mistrimulti_craft_pay_guard(ctx) {
+    if (!__mistrimulti_runtime().enabled) return;
+    var menu = ANCHOR.get_menu(Menu.Crafting);
+    if (menu == undefined || menu[$ "item"] == undefined || menu.item.item_id != ctx.item_id) return;
+    if (__mistrimulti_craft_ready(menu, ctx.quantity)) return;
+    menu.item_lists.clear();
+    var key = menu.sub_data.get("game_stats_key");
+    var made = GAME_STATS[$ key];
+    for (var i = 0; i < ctx.quantity; i++) {
+        menu.recipe_history.pop();
+        array_pop(made);
+    }
+    if (TALLIES[$ key] != undefined) TALLIES[$ key] -= ctx.quantity;
+    create_notification(ANCHOR.wrap_for_local("Someone else just used the ingredients."));
+    return false;
+}
+
+function __mistrimulti_craft_refresh(ct) {
+    var menu = ANCHOR.get_menu(Menu.Crafting);
+    if (menu == undefined || menu[$ "item"] == undefined || !menu.canvas.is_unlocked()) {
+        ct.craft_seen = "";
+        return;
+    }
+    var parts = menu.item.prototype.recipe.components;
+    var seen = string(menu.item.item_id);
+    for (var i = 0; i < parts.count(); i++) {
+        if (__mistrimulti_craft_shared(parts.get(i))) seen += "," + string(maximum_fulfillment_for_component(parts.get(i)));
+    }
+    var before = ct.craft_seen;
+    ct.craft_seen = seen;
+    if (before != "" && before != seen && ct.craft_item == menu.item.item_id) menu.set_to_item(menu.item);
+    ct.craft_item = menu.item.item_id;
+}
+
 // Tick, hooks, diagnostics
 
 function mistrimulti_containers_tick() {
@@ -1062,6 +1112,7 @@ function mistrimulti_containers_tick() {
         } else {
             __mistrimulti_ct_scan_guest(ct);
         }
+        if (r.ticks mod 15 == 0) __mistrimulti_craft_refresh(ct);
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_containers", "mistrimulti", "Chest sync failed: " + string(e));
     }

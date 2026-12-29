@@ -121,6 +121,34 @@ def test_button_added_between_load_and_settings():
     assert len(t.root.s["children"]) == 7
 
 
+def test_continue_stays_locked_under_a_popup():
+    t, log = Title(), []
+    it, s = make(t, log)
+    cont = [c for c in t.root.s["children"] if c["text_label"]["local_key"] == "misc_local/continue"][0]
+    cont["set_unlocked"] = lambda v: cont.__setitem__("unlocked", v)
+    runs = []
+
+    def game_think(b):
+        runs.append(1)
+        b["set_unlocked"](True)
+    cont["set_think_callback"](game_think, GArray([cont]))
+
+    def frame():
+        it.call("mistrimulti_title_mp_button_tick")
+        th = cont["event_callbacks"]["think"]
+        it.builtins["function_execute_alt"](th["func"], th["arg_array"])
+    t.root.s["safe_unlocked"] = True
+    frame()
+    assert cont["unlocked"] is True
+    t.root.s["safe_unlocked"] = False
+    frame()
+    frame()
+    assert cont["unlocked"] is False, "Continue takes clicks through the popup"
+    t.root.s["safe_unlocked"] = True
+    frame()
+    assert cont["unlocked"] is True and len(runs) == 4, (cont["unlocked"], runs)
+
+
 def test_no_saves_goes_after_new_game():
     t, log = Title(can_load=False), []
     it, s = make(t, log)

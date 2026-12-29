@@ -90,6 +90,9 @@ start:
     cmp dword [rsi+8], 'o' | ('w' << 16)
     jne .next
     mov r12d, 12000
+    cmp dword [rsi+12], 'e' | ('r' << 16)
+    jne .next
+    mov r12d, 24000
 .next:
     add rsi, 2
     jmp .scan

@@ -104,7 +104,7 @@ function mistrimulti_initialize() {
         mmapi_debug_register_fn("mistrimulti.trust", mistrimulti_trust_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.unlock_mines", mistrimulti_devtools_unlock_mines, { mod_name: "mistrimulti" });
     }
-    mmapi_log_info("mistrimulti", "MistriaMulti 0.4.26 loaded: " + r.mode);
+    mmapi_log_info("mistrimulti", "MistriaMulti 0.4.27 loaded: " + r.mode);
     mmapi_log_flush("mistrimulti");
 }
 
@@ -124,6 +124,7 @@ function mistrimulti_register_events() {
     mistrimulti_event_register("look", { on_event: mistrimulti_look_event, on_peer: mistrimulti_look_peer });
     mistrimulti_terrain_register_events();
     mistrimulti_hearts_register_events();
+    mistrimulti_marry_register_events();
     mistrimulti_farm_register_events();
     mistrimulti_player_register_events();
     mistrimulti_clock_register_events();
@@ -215,6 +216,7 @@ function mistrimulti_tick() {
     r.room_settled = r.ticks - r.room_seen_at >= 60;
     if (ARI != undefined && GRID != undefined) mistrimulti_read_peers();
     mistrimulti_events_tick();
+    mistrimulti_marry_tick();
     var active = mistrimulti_local_active();
     if (active) {
         mistrimulti_watch_changes();
@@ -434,6 +436,8 @@ function mistrimulti_show_status() {
     if (trust != "") text += " | " + trust;
     var build = mistrimulti_build_status_text();
     if (build != "") text += " | " + build;
+    var marriage = mistrimulti_marry_status_text();
+    if (marriage != "") text += " | " + marriage;
     text += mistrimulti_update_note();
     create_notification(ANCHOR.wrap_for_local(text));
 }
@@ -500,6 +504,7 @@ function mistrimulti_register() {
     mmapi_on("game.new_day", mistrimulti_drops_new_day);
     mmapi_on("game.new_day", mistrimulti_story_new_day);
     mmapi_override("object.interact", mistrimulti_containers_interact);
+    mmapi_guard("crafting.pay_component_costs", mistrimulti_craft_pay_guard);
     mmapi_on("dungeon.treasure_chest", mistrimulti_drops_treasure);
     mmapi_on("resource.node_picked", mistrimulti_drops_rock);
     mmapi_on("game.room_changed", mistrimulti_room_changed);
@@ -535,7 +540,8 @@ function mistrimulti_register() {
     mistrimulti_dungeon_register_hooks();
     mistrimulti_seals_register_hooks();
     mistrimulti_requests_register_hooks();
+    mistrimulti_marry_register_hooks();
 }
 
-mmapi_mod_declare("mistrimulti", "0.4.26");
+mmapi_mod_declare("mistrimulti", "0.4.27");
 mistrimulti_register();

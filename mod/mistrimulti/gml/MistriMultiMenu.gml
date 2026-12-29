@@ -56,6 +56,15 @@ function mistrimulti_menu_valid_room(text) {
     return true;
 }
 
+function mistrimulti_menu_valid_steam(text) {
+    if (!is_string(text) || string_length(text) != 17) return false;
+    for (var i = 1; i <= 17; i++) {
+        var c = ord(string_char_at(text, i));
+        if (c < 48 || c > 57) return false;
+    }
+    return true;
+}
+
 function mistrimulti_menu_valid_password(text) {
     if (!is_string(text) || string_length(text) < 1 || string_length(text) > 64) return false;
     for (var i = 1; i <= string_length(text); i++) {
@@ -72,7 +81,7 @@ function mistrimulti_menu_clean(raw) {
         hb: raw.hb, seq: raw.seq, state: raw.state, err: raw.err, session: "none", helper: raw[$ "helper"] == 1,
         scan: is_real(raw[$ "scan"]) ? raw.scan : 0, port: is_real(raw[$ "port"]) ? raw.port : 7777, addrs: [], hosts: [],
         hw: is_real(raw[$ "hw"]) ? floor(raw.hw) : 0, hf: is_real(raw[$ "hf"]) ? floor(raw.hf) : 0, dw: is_real(raw[$ "dw"]) ? floor(raw.dw) : 0,
-        upd: mistrimulti_update_fields(raw),
+        upd: mistrimulti_update_fields(raw), steam: is_real(raw[$ "steam"]) ? floor(raw.steam) : 0,
     };
     if (is_string(raw[$ "session"])) st.session = raw.session;
     if (is_array(raw[$ "addrs"])) {
@@ -87,7 +96,8 @@ function mistrimulti_menu_clean(raw) {
             if (h.port < 1 || h.port > 65535) continue;
             var name = is_string(h[$ "name"]) ? h.name : "";
             if (string_length(name) > 31) name = string_copy(name, 1, 31);
-            array_push(st.hosts, { ip: h.ip, port: floor(h.port), flags: floor(h.flags), name: name });
+            var steam = mistrimulti_menu_valid_steam(h[$ "steam"]) ? h.steam : "";
+            array_push(st.hosts, { ip: h.ip, port: floor(h.port), flags: floor(h.flags), name: name, steam: steam });
         }
     }
     return st;
@@ -162,6 +172,9 @@ function mistrimulti_menu_error_text(code) {
         case 5: return "That password cannot be used. It must be 1 to 64 letters, digits or punctuation marks, without spaces.";
         case 6: return "MistriaMulti could not write its settings file.";
         case 7: return "Searching for hosts is not available on this computer. Choose Type an address instead.";
+        case 10: return "Steam did not answer. Check that Steam is open and online, then try again.";
+        case 11: return "Joining through Steam could not start, because another copy of the game or of MistriaMulti is still running. Close it and try again.";
+        case 12: return "Your friend did not answer through Steam. Check that they are still hosting, and that you are friends on Steam.";
         case 21: return "Wrong password. Ask your host for the password and try again.";
         case 22: return "The host has blocked this computer.";
         case 23: return "That player slot is already in use on the host. Try again.";
@@ -248,7 +261,7 @@ function mistrimulti_menu_begin(kind, arg) {
     }
     m.flow = {
         kind: kind, arg: arg, role: "", stage: "", next: "", next_arg: "", pause: 0, since: get_timer(), seq: 0, popup: undefined,
-        input: undefined, input_kind: "", input_got: false, input_closed: 0, hosts: [], pass: "", room: "", ip: "", port: 7777,
+        input: undefined, input_kind: "", input_got: false, input_closed: 0, hosts: [], pass: "", room: "", ip: "", port: 7777, steam: "", friend_name: "",
         scan_before: 0, wait_text: "", err: 0, note: "", idle: 0, slot_tries: 0,
     };
     __mistrimulti_savespace().choosing = true;
@@ -350,6 +363,10 @@ function mistrimulti_menu_ui_hosting() {
     f.stage = "hosting";
     var body = "Give one of these addresses to your friends:\n" + mistrimulti_menu_address_lines(m.status)
         + "\nThey choose Join a game. Your world is shared as of your last save.";
+    if (m.status.steam == 2) {
+        body = "Your Steam friends can join now: they choose Join a game and pick your name.\nWithout Steam, they can type one of these addresses:\n"
+            + mistrimulti_menu_address_lines(m.status) + "\nYour world is shared as of your last save.";
+    }
     var popup = popup_creator(mistrimulti_menu_t("You are hosting"), mistrimulti_menu_t(body));
     popup.create_button(mistrimulti_menu_t("Stop hosting"), mistrimulti_menu_cancel, []);
     popup.create_button(mistrimulti_menu_t("Start playing"), mistrimulti_menu_play, []);
@@ -359,6 +376,7 @@ function mistrimulti_menu_ui_hosting() {
 
 function mistrimulti_menu_host_label(h) {
     var text = h.name == "" ? h.ip : (h.name + "  " + h.ip);
+    if (h.steam != "") text = (h.name == "" ? "Steam friend" : h.name) + "  (Steam)";
     if ((h.flags & 2) != 0) text += "  [password]";
     if ((h.flags & 4) != 0 && (h.flags & 8) == 0) text += "  [new world, not saved]";
     return text;
@@ -481,7 +499,7 @@ function mistrimulti_menu_scan() {
         if (f == undefined) return;
         f.scan_before = m.status == undefined ? 0 : m.status.scan;
         f.seq = mistrimulti_menu_send("scan", undefined);
-        mistrimulti_menu_wait("Looking for hosts on your network and on Tailscale..." + MISTRIMULTI_FIREWALL_HINT, "wait_scan");
+        mistrimulti_menu_wait("Looking for hosts among your Steam friends, on your network and on Tailscale..." + MISTRIMULTI_FIREWALL_HINT, "wait_scan");
     } catch (e) { mmapi_log_error("mistrimulti", "Menu scan failed: " + string(e)); mistrimulti_menu_reset(true); }
 }
 
@@ -491,11 +509,12 @@ function mistrimulti_menu_join(ip, port) {
     f.port = port;
     f.slot_tries = 0;
     mistrimulti_menu_join_send(f);
-    mistrimulti_menu_wait("Connecting to " + ip + "..." + MISTRIMULTI_FIREWALL_HINT, "wait_join");
+    mistrimulti_menu_wait("Connecting to " + (f.steam != "" && f.friend_name != "" ? f.friend_name : ip) + "..." + MISTRIMULTI_FIREWALL_HINT, "wait_join");
 }
 
 function mistrimulti_menu_join_send(f) {
     var fields = { host: f.ip, port: string(f.port) };
+    if (f.steam != "") fields.steam = f.steam;
     if (f.pass != "") fields.password = f.pass;
     if (f.room != "") fields.room = f.room;
     f.seq = mistrimulti_menu_send("join", fields);
@@ -508,6 +527,8 @@ function mistrimulti_menu_pick_host(index) {
         var h = f.hosts[index];
         f.ip = h.ip;
         f.port = h.port;
+        f.steam = h.steam;
+        f.friend_name = h.name;
         f.pass = "";
         f.room = "";
         if ((h.flags & 1) != 0) mistrimulti_menu_ask("room");
@@ -528,6 +549,7 @@ function mistrimulti_menu_input_done(text, kind) {
             text = mistrimulti_menu_plain_ip(text);
             f.ip = text;
             f.port = 7777;
+            f.steam = "";
             f.pass = "";
             f.room = "";
             mistrimulti_menu_join(text, 7777);
@@ -631,6 +653,7 @@ function mistrimulti_menu_tick() {
             return;
         }
         if (f.stage == "wait_host") {
+            if (st.state == "hosting" && st.steam == 1 && now - f.since < 5000000) return;
             if (st.state == "hosting") { f.stage = "hosting"; mistrimulti_menu_show_later("hosting", true); }
             else if (st.state == "error") mistrimulti_menu_fail(st.err);
         } else if (f.stage == "wait_scan") {

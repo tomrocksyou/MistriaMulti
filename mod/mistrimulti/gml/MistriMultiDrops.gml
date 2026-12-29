@@ -11,6 +11,8 @@
 #macro MISTRIMULTI_DR_REACH 200
 #macro MISTRIMULTI_DR_GIVE_REACH 96
 #macro MISTRIMULTI_DR_PARCELS 64
+#macro MISTRIMULTI_DR_ADOPT_TICKS 60
+#macro MISTRIMULTI_DR_ADOPT_PARTS 8
 
 function mistrimulti_drops_register_events() {
     mistrimulti_event_register("item_drop", { on_request: mistrimulti_drops_drop_request, on_result: mistrimulti_drops_drop_result,
@@ -28,7 +30,7 @@ function __mistrimulti_dr() {
     var dr = r[$ "dr"];
     if (!is_struct(dr) || dr.stream != r.ev.stream) {
         dr = { stream: r.ev.stream, table: {}, ids: [], next: 1, recs: {}, bound: {}, rids: {}, claims: {}, gives: {}, pending: 0, parcels: {},
-            snaps: array_create(8, undefined), room: -1, seed: 0, reseed: 0, respawn: 0, day: false, scene_until: -1 };
+            snaps: array_create(8, undefined), room: -1, seed: 0, reseed: 0, respawn: 0, day: false, scene_until: -1, moved: 0, stored: [] };
         if (r.mode == "host") dr.seed = irandom_range(1, 2147483000);
         r.dr = dr;
     }
@@ -279,11 +281,103 @@ function __mistrimulti_dr_enter(dr) {
     var room = __mistrimulti_dr_room();
     if (__mistrimulti_dr_same(room, dr.room)) return;
     dr.room = room;
+    dr.moved = __mistrimulti_runtime().ticks;
     if (!__mistrimulti_dr_shared(room)) return;
     for (var i = 0; i < array_length(dr.ids); i++) {
         var e = dr.table[$ dr.ids[i]];
         if (e != undefined) __mistrimulti_dr_spawn(dr, e);
     }
+}
+
+// Items lying in a place where a guest is and the host is not
+
+function __mistrimulti_dr_parts(items) {
+    var parts = [];
+    var part = undefined;
+    for (var i = 0; i < items.count(); i++) {
+        if (i % items.get(0).prototype.max_stack == 0) {
+            if (array_length(parts) >= MISTRIMULTI_DR_ADOPT_PARTS) return undefined;
+            part = [];
+            array_push(parts, part);
+        }
+        array_push(part, items.get(i));
+    }
+    for (var j = 0; j < array_length(parts); j++) {
+        parts[j] = __mistrimulti_dr_groups({ items: ListFromArray(parts[j]) });
+        if (parts[j] == undefined) return undefined;
+    }
+    return parts;
+}
+
+function __mistrimulti_dr_adopt_from(dr, loc) {
+    var grid = __mistrimulti_dr_grid(loc);
+    if (grid == undefined || grid[$ "lost_items"] == undefined) return;
+    var lost = grid.lost_items;
+    for (var i = lost.count() - 1; i >= 0; i--) {
+        var at = lost.get(i);
+        var parts = __mistrimulti_dr_parts(at.items);
+        if (parts == undefined || array_length(parts) == 0) continue;
+        if (array_length(dr.ids) + array_length(parts) > MISTRIMULTI_DR_TABLE) continue;
+        if (mistrimulti_event_backlog() >= 16 || !mistrimulti_event_can_emit(array_length(parts))) return;
+        var made = [];
+        for (var j = 0; j < array_length(parts); j++) {
+            var e = __mistrimulti_dr_entry({ id: dr.next + j, loc: loc, x: round(at.x), y: round(at.y), g: parts[j], by: 0, f: "" });
+            if (e == undefined) break;
+            array_push(made, e);
+        }
+        if (array_length(made) != array_length(parts)) continue;
+        lost.remove(i);
+        for (var k = 0; k < array_length(made); k++) {
+            dr.next++;
+            __mistrimulti_dr_put(dr, made[k]);
+            mistrimulti_event_emit("item_snap", { e: [made[k]] });
+        }
+        mistrimulti_trace("item", "shared what lies at " + string(loc) + " for a guest who is there", 200);
+    }
+}
+
+function __mistrimulti_dr_adopt(dr) {
+    var r = __mistrimulti_runtime();
+    if (r.mask == 0 || dr.day || dr.pending > 0 || r.ticks - dr.moved < MISTRIMULTI_DR_ADOPT_TICKS || r.ticks % 15 != 0) return;
+    var here = __mistrimulti_dr_room();
+    for (var slot = 1; slot < 8; slot++) {
+        var peer = r.peers[slot];
+        if (!is_struct(peer) || peer[$ "active"] != true) continue;
+        for (var i = 0; i < array_length(GRIDS); i++) {
+            if (i == LocationId.Dungeon || __mistrimulti_dr_same(here, i) || !__mistrimulti_dr_location_ok(peer, i)) continue;
+            __mistrimulti_dr_adopt_from(dr, i);
+        }
+        var all = mistrimulti_buildings();
+        for (var b = 0; b < array_length(all); b++) {
+            var ref = mistrimulti_building_ref(all[b]);
+            if (__mistrimulti_dr_same(here, ref) || peer[$ "room"] != mistrimulti_room_of_building(all[b])) continue;
+            __mistrimulti_dr_adopt_from(dr, ref);
+        }
+    }
+}
+
+// The save holds the shared items as lost items
+
+function __mistrimulti_dr_store(dr) {
+    __mistrimulti_dr_unstore(dr);
+    for (var i = 0; i < array_length(dr.ids); i++) {
+        var e = dr.table[$ dr.ids[i]];
+        var grid = e == undefined ? undefined : __mistrimulti_dr_grid(e.loc);
+        if (grid == undefined) continue;
+        var kept = { x: e.x, y: e.y, items: ListFromArray(__mistrimulti_dr_units(e)) };
+        grid.lost_items.push(kept);
+        array_push(dr.stored, { lost: grid.lost_items, items: kept.items });
+    }
+}
+
+function __mistrimulti_dr_unstore(dr) {
+    for (var i = 0; i < array_length(dr.stored); i++) {
+        var lost = dr.stored[i].lost;
+        for (var j = lost.count() - 1; j >= 0; j--) {
+            if (lost.get(j).items == dr.stored[i].items) lost.remove(j);
+        }
+    }
+    dr.stored = [];
 }
 
 // Picking up
@@ -293,6 +387,7 @@ function mistrimulti_drops_frame() {
     if (!r.enabled) return;
     try {
         var dr = __mistrimulti_dr();
+        if (array_length(dr.stored) > 0) __mistrimulti_dr_unstore(dr);
         var names = struct_get_names(dr.recs);
         for (var i = 0; i < array_length(names); i++) {
             var rec = dr.recs[$ names[i]];
@@ -733,6 +828,7 @@ function mistrimulti_drops_before_save() {
             if (instance_exists(rec.inst)) instance_destroy(rec.inst);
             __mistrimulti_dr_untrack(dr, rec);
         }
+        __mistrimulti_dr_store(dr);
         dr.respawn = r.ticks + 30;
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "Items could not be set aside for the save: " + string(e));
@@ -774,6 +870,7 @@ function mistrimulti_drops_tick() {
     if (!r.enabled) return;
     try {
         var dr = __mistrimulti_dr();
+        __mistrimulti_dr_unstore(dr);
         if (dr.reseed > 0 && r.ticks >= dr.reseed) {
             randomize();
             dr.reseed = 0;
@@ -786,7 +883,10 @@ function mistrimulti_drops_tick() {
         if (r.mode == "join") __mistrimulti_dr_forget_lost();
         __mistrimulti_dr_scan(dr);
         __mistrimulti_dr_enter(dr);
-        if (r.mode == "host") __mistrimulti_dr_stream(dr);
+        if (r.mode == "host") {
+            __mistrimulti_dr_adopt(dr);
+            __mistrimulti_dr_stream(dr);
+        }
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_drops", "mistrimulti", "World item sync failed: " + string(e));
     }

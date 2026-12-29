@@ -34,7 +34,9 @@ def wait(check, seconds=15):
 
 class Game:
     def __init__(self, data):
-        self.root = data / 'mod_data/mmapi'
+        roots = [d for d in (data / 'mod_data/mmapi', data / 'multiplayer/mod_data/mmapi') if (d / 'state.json').exists()]
+        assert roots, 'Start the game with the MMAPI debug agent on first.'
+        self.root = max(roots, key=lambda d: (d / 'state.json').stat().st_mtime)
         self.previous = read(self.root / 'control.json')
 
     def batch(self, commands):

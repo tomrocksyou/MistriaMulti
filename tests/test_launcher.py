@@ -656,8 +656,8 @@ def menu_wait(sb, seq, states=("idle", "hosting", "ready", "error", "stopped"), 
     return got[-1]
 
 
-def start_menu_game(sb, env=None):
-    proc = sb.steam(["--slow"], env=env)
+def start_menu_game(sb, env=None, arg="--slow"):
+    proc = sb.steam([arg], env=env)
     assert wait_for(lambda: (sb.mod / "menu" / "status.json").exists(), 30), "the launcher did not publish a menu status"
     return proc
 
@@ -822,6 +822,70 @@ def test_menu_scan_and_addresses():
     finally:
         stop.set()
         sock.close()
+        sb.cleanup()
+
+
+def test_menu_steam():
+    fake_steam = Path(launcher).resolve().parent / "fakesteam.exe"
+    if not fake_steam.exists():
+        print("menu steam: skipped (build/fakesteam.exe is missing)")
+        return
+    sb = Sandbox()
+    proc = None
+    try:
+        shutil.copy(fake_steam, sb.bin / "mistrimulti-steam-id.exe")
+        (sb.game / "steam_api64.dll").write_bytes(b"not loaded by the test program")
+        args_file = sb.bin / "steam_args.txt"
+        args = lambda: args_file.read_bytes().decode("utf-16-le")
+        proc = start_menu_game(sb)
+        st = menu_wait(sb, menu_cmd(sb, cmd="scan"), ("idle", "error"), 60)
+        assert st["steam"] == 1, st
+        friends = [h for h in st["hosts"] if h["steam"]]
+        assert [(h["steam"], h["name"], h["flags"], h["ip"], h["port"]) for h in friends] == [
+            ("76561190000000001", "Anna _the_ best", 2, "127.77.0.1", 7777), ("76561190000000002", "Bob", 0, "127.77.0.1", 7777)], st["hosts"]
+        assert not (sb.mod / "menu" / "steam.txt").exists(), "the friends list is left on disk"
+        st = menu_wait(sb, menu_cmd(sb, cmd="host", password="tops3cret"))
+        assert st["state"] == "hosting", st
+        assert wait_for(lambda: menu_status(sb)["steam"] == 2, 10), "the game is never shown as open to Steam friends"
+        assert wait_for(args_file.exists), "hosting did not start the Steam program"
+        time.sleep(0.3)
+        line = args()
+        assert ' host "' in line and ' 7777 wp "' in line and "tops3cret" not in line, "the password may never be on a command line"
+        st = menu_wait(sb, menu_cmd(sb, cmd="stop"), ("idle",))
+        assert st["steam"] == 1, st
+        args_file.unlink()
+        finish(proc)
+        (sb.mod / "menu" / "status.json").unlink()
+        proc = start_menu_game(sb, arg="--slower")
+        once = sb.bin / "steam_once.txt"
+        once.write_text("x")
+        st = menu_wait(sb, menu_cmd(sb, cmd="host", password="tops3cret"))
+        assert wait_for(args_file.exists), "hosting did not start the Steam program"
+        time.sleep(0.5)
+        args_file.unlink()
+        assert menu_status(sb)["steam"] == 1, "a stopped Steam program is still shown as open to friends"
+        once.unlink()
+        assert wait_for(args_file.exists, 25), "the Steam program was not started again"
+        assert wait_for(lambda: menu_status(sb)["steam"] == 2, 10)
+        assert ' 7777 p "' in args(), args()
+        menu_wait(sb, menu_cmd(sb, cmd="stop"), ("idle",))
+        args_file.unlink()
+        finish(proc)
+        (sb.mod / "menu" / "status.json").unlink()
+        proc = start_menu_game(sb)
+        for bad in ("123", "7656119000000000x", "765611900000000011", "../../../../abcdef"):
+            st = menu_wait(sb, menu_cmd(sb, cmd="join", steam=bad, host="127.0.0.1"))
+            assert st["state"] == "error" and st["err"] == 3 and not args_file.exists(), (bad, st)
+        (sb.bin / "steam_fail.txt").write_text("x")
+        t = time.monotonic()
+        st = menu_wait(sb, menu_cmd(sb, cmd="join", steam="76561190000000002", host="127.77.0.1"))
+        assert st["state"] == "error" and st["err"] == 10 and time.monotonic() - t < 15, st
+        assert ' join "' in args() and " 76561190000000002 w " in args(), args()
+        finish(proc)
+        print("menu steam: friends are listed with clean names, hosting and joining start the Steam program, a bad ID is refused, a failure is reported at once")
+    finally:
+        if proc and proc.poll() is None:
+            proc.kill()
         sb.cleanup()
 
 
@@ -1208,7 +1272,7 @@ def test_release_check_with_curl():
 
 ALL = [test_host, test_loopback_override, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune, test_configure, test_fuzz,
        test_discovery_responder, test_scan, test_world_server, test_world_server_discovery_port_taken, test_world_info, test_guest_refreshes_world, test_helper_dies_with_launcher, test_password,
-       test_menu_standby, test_menu_host_and_stop, test_menu_scan_and_addresses, test_menu_join, test_menu_join_world_info, test_menu_world_note_lifetime, test_menu_command_validation,
+       test_menu_standby, test_menu_host_and_stop, test_menu_scan_and_addresses, test_menu_steam, test_menu_join, test_menu_join_world_info, test_menu_world_note_lifetime, test_menu_command_validation,
        test_menu_helper_missing, test_menu_overrides_launcher_cfg,
        test_update_run, test_update_failures_and_momi, test_update_cancel_timeout_busy_missing, test_release_check_cache,
        test_release_check_with_curl]

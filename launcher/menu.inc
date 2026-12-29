@@ -16,10 +16,13 @@ ER_NOANSWER equ 4
 ER_BADPASS equ 5
 ER_CONTROL equ 6
 ER_NOSCAN equ 7
+ER_STEAM equ 10
+ER_STEAMPORT equ 11
+ER_STEAMANSWER equ 12
 ER_REJ_BASE equ 20
 ER_WORLD_BASE equ 40
 
-extern GetTickCount64, GetSystemTimeAsFileTime, ExpandEnvironmentStringsW
+extern OpenEventW, SetEvent, GetCurrentProcessId, GetTickCount64, GetSystemTimeAsFileTime, ExpandEnvironmentStringsW
 
 section .data
 WSTR n_menudir, "\menu\x"
@@ -29,6 +32,18 @@ WSTR n_menutmp, "\menu\status.tmp"
 WSTR n_menuworld, "\menu\world.txt"
 WSTR n_scanfile, "\menu\scan.txt"
 WSTR n_addrfile, "\menu\addrs.txt"
+WSTR n_steamlist, "\menu\steam.txt"
+WSTR f_steamcmd, `"%s\\mistrimulti-steam-id.exe" %s "%s\\steam_api64.dll" %s %s "%s\\steam.log" %u`
+WSTR f_steamfriends, `"%s\\mistrimulti-steam-id.exe" friends "%s\\steam_api64.dll" "%s"`
+WSTR f_steamstop, "Local\MMSteamStop-%u"
+WSTR f_steamready, "Local\MMSteamReady-%u"
+WSTR f_number, "%u"
+WSTR s_w_host, "host"
+WSTR s_w_join, "join"
+WSTR s_w_open, "w"
+WSTR s_w_pass, "wp"
+WSTR s_w_quiet, "q"
+WSTR s_w_quietpass, "p"
 WSTR n_manager, "MistriMulti.exe"
 WSTR f_mgrcmd, `"%s\\MistriMulti.exe" %s "%s"`
 WSTR s_optscan, "--scan"
@@ -48,6 +63,8 @@ WSTR f_curlcmd, `"%s" -fsSL --max-time 5 --connect-timeout 3 --max-filesize 6553
 WSTR f_curlcmd_o, `"%s" -fsSL --max-time 5 --connect-timeout 3 --max-filesize 65536 -o "%s" "%s"`
 k_seq db 4,'seq='
 k_cmd db 4,'cmd='
+k_steam db 6,'steam='
+steam_ip db '127.77.0.1',0
 c_scan db 'scan',0
 c_stop db 'stop',0
 c_update db 'update',0
@@ -59,8 +76,8 @@ j_m1 db '{"v":1,"hb":%d,"seq":%d,"state":"%s","err":%d,"session":"%s","helper":%
 j_m9 db ',"addrs":[',0
 j_addr db '%s"%d.%d.%d.%d"',0
 j_m10 db '],"hosts":[',0
-j_host db '%s{"ip":"%d.%d.%d.%d","port":%d,"flags":%d,"name":"%s"}',0
-j_m11 db ']}',0
+j_host db '%s{"ip":"%d.%d.%d.%d","port":%d,"flags":%d,"name":"%s","steam":"%s"}',0
+j_m11 db '],"steam":%d}',0
 j_empty db 0
 j_comma db ',',0
 st_idle db 'idle',0
@@ -108,6 +125,23 @@ sv_hip resd 16
 sv_hport resd 16
 sv_hflags resd 16
 sv_hname resb 16*32
+sv_hsteam resb 16*32
+sv_t_steam resb 32
+h_steam resq 1
+steam_pid resd 1
+sv_steam_exit resd 1
+sv_steam_lines resd 1
+alignb 8
+steam_list resq 1
+steam_path resw 1040
+steam_ok resd 1
+alignb 8
+steam_mode resq 1
+steam_flags resq 1
+steam_again resq 1
+steam_ready_name resw 32
+w_steam resw 32
+steam_name resw 32
 sv_t_seq resb 16
 sv_t_cmd resb 16
 sv_t_host resb 32
@@ -242,11 +276,18 @@ FN sv_status_write
     lea r10, [sv_hname]
     add rax, r10
     mov [rsp+72], rax
+    mov eax, r13d
+    shl eax, 5
+    lea r10, [sv_hsteam]
+    add rax, r10
+    mov [rsp+80], rax
     call wsprintfA
     add r12, rax
     inc r13d
     jmp .host
 .hosts_done:
+    call steam_state
+    mov r8d, eax
     mov rcx, r12
     lea rdx, [j_m11]
     call wsprintfA
@@ -395,8 +436,281 @@ FN wh_disc_flags
     mov [disc_resp+5], al
 END_FN
 
+; Joining through Steam
+
+FN steam_state
+    cmp qword [h_steam], 0
+    je .idle
+    mov rcx, [h_steam]
+    xor edx, edx
+    call WaitForSingleObject
+    cmp eax, 258
+    jne .idle
+    lea rcx, [steam_ready_name]
+    lea rdx, [f_steamready]
+    mov r8d, [steam_pid]
+    call wsprintfW
+    mov ecx, 0x100000
+    xor edx, edx
+    lea r8, [steam_ready_name]
+    call OpenEventW
+    test rax, rax
+    jz .idle
+    mov rbx, rax
+    mov rcx, rbx
+    xor edx, edx
+    call WaitForSingleObject
+    mov r12d, eax
+    mov rcx, rbx
+    call CloseHandle
+    mov ecx, 2
+    test r12d, r12d
+    jz .set
+.idle:
+    mov ecx, [steam_ok]
+.set:
+    mov eax, ecx
+END_FN
+
+FN steam_look
+    lea rcx, [steam_path]
+    lea rdx, [f_slash]
+    lea r8, [exe_dir]
+    lea r9, [n_probe]
+    call wsprintfW
+    lea rcx, [steam_path]
+    call file_exists
+    test eax, eax
+    jz .d
+    lea rcx, [steam_path]
+    lea rdx, [f_slash]
+    lea r8, [game_dir]
+    lea r9, [n_dll]
+    call wsprintfW
+    lea rcx, [steam_path]
+    call file_exists
+.d:
+    mov [steam_ok], eax
+END_FN
+
+; rcx host or join, rdx port or friend, r8 flags
+FN steam_start
+    mov r12, rcx
+    mov r13, rdx
+    mov r14, r8
+    call steam_stop
+    mov [steam_mode], r12
+    mov [steam_flags], r14
+    call GetTickCount64
+    add rax, 15000
+    mov [steam_again], rax
+    cmp dword [steam_ok], 0
+    je .no
+    call GetCurrentProcessId
+    mov [rsp+64], rax
+    lea rax, [game_dir]
+    mov [rsp+32], rax
+    mov [rsp+40], r13
+    mov [rsp+48], r14
+    lea rax, [mod_dir]
+    mov [rsp+56], rax
+    lea rcx, [cmd_buf]
+    lea rdx, [f_steamcmd]
+    lea r8, [exe_dir]
+    mov r9, r12
+    call wsprintfW
+    cmp eax, 1000
+    jae .no
+    lea rcx, [cmd_buf]
+    lea rdx, [exe_dir]
+    xor r8d, r8d
+    mov r9d, 0x08000000
+    call spawn
+    mov [h_steam], rax
+    test rax, rax
+    jz .no
+    mov ecx, [pinfo+16]
+    mov [steam_pid], ecx
+    mov eax, 1
+    jmp .d
+.no:
+    xor eax, eax
+.d:
+END_FN
+
+FN steam_stop
+    cmp qword [h_steam], 0
+    je .d
+    lea rcx, [steam_name]
+    lea rdx, [f_steamstop]
+    mov r8d, [steam_pid]
+    call wsprintfW
+    mov ecx, 2
+    xor edx, edx
+    lea r8, [steam_name]
+    call OpenEventW
+    test rax, rax
+    jz .wait
+    mov rbx, rax
+    mov rcx, rbx
+    call SetEvent
+    mov rcx, rbx
+    call CloseHandle
+.wait:
+    mov r12d, 8
+.waiting:
+    mov rcx, [h_steam]
+    mov edx, 250
+    call WaitForSingleObject
+    test eax, eax
+    jz .close
+    call sv_status_tick
+    dec r12d
+    jnz .waiting
+    mov rcx, [h_steam]
+    mov edx, 1
+    call TerminateProcess
+    mov rcx, [h_steam]
+    mov edx, 500
+    call WaitForSingleObject
+.close:
+    xor ecx, ecx
+    xchg rcx, [h_steam]
+    call CloseHandle
+.d:
+END_FN
+
+; Starts the Steam program again if it stopped during a session, without a window
+FN steam_keep
+    cmp qword [h_steam], 0
+    je .d
+    cmp dword [sv_phase], 1
+    je .d
+    call GetTickCount64
+    cmp rax, [steam_again]
+    jb .d
+    mov rcx, [h_steam]
+    xor edx, edx
+    call WaitForSingleObject
+    test eax, eax
+    jnz .d
+    lea r8, [s_w_quiet]
+    lea rax, [s_w_pass]
+    cmp [steam_flags], rax
+    je .pass
+    lea rax, [s_w_quietpass]
+    cmp [steam_flags], rax
+    jne .go
+.pass:
+    lea r8, [s_w_quietpass]
+.go:
+    mov rcx, [steam_mode]
+    lea rdx, [w_steam]
+    call steam_start
+.d:
+END_FN
+
+; Friends cannot see a private room code, so such a game is not listed
+FN steam_host
+    mov rax, [a_room]
+    cmp rax, [room_default]
+    jne .d
+    lea rcx, [w_steam]
+    lea rdx, [f_number]
+    mov r8d, [cfg_port]
+    call wsprintfW
+    lea rcx, [s_w_host]
+    lea rdx, [w_steam]
+    lea r8, [s_w_open]
+    cmp byte [a_pass], 0
+    je .go
+    lea r8, [s_w_pass]
+.go:
+    call steam_start
+.d:
+END_FN
+
+; A Steam ID is 17 digits
+FN steam_id_ok
+    xor edx, edx
+.l:
+    movzx eax, byte [rcx+rdx]
+    test eax, eax
+    jz .end
+    sub eax, '0'
+    cmp eax, 9
+    ja .no
+    inc edx
+    cmp edx, 17
+    jbe .l
+.no:
+    xor eax, eax
+    jmp .d
+.end:
+    cmp edx, 17
+    jne .no
+    mov eax, 1
+.d:
+END_FN
+
+FN steam_friends_start
+    mov qword [steam_list], 0
+    lea rcx, [p3]
+    lea rdx, [f_cat]
+    lea r8, [mod_dir]
+    lea r9, [n_steamlist]
+    call wsprintfW
+    lea rcx, [p3]
+    call DeleteFileW
+    cmp dword [steam_ok], 0
+    je .d
+    lea rcx, [cmd_buf]
+    lea rdx, [f_steamfriends]
+    lea r8, [exe_dir]
+    lea r9, [game_dir]
+    lea rax, [p3]
+    mov [rsp+32], rax
+    call wsprintfW
+    lea rcx, [cmd_buf]
+    lea rdx, [exe_dir]
+    xor r8d, r8d
+    mov r9d, 0x08000000
+    call spawn
+    mov [steam_list], rax
+.d:
+END_FN
+
+FN steam_friends_read
+    mov rbx, [steam_list]
+    test rbx, rbx
+    jz .d
+    mov rcx, rbx
+    mov edx, 9000
+    call WaitForSingleObject
+    test eax, eax
+    jz .ended
+    mov rcx, rbx
+    mov edx, 1
+    call TerminateProcess
+.ended:
+    mov rcx, rbx
+    call CloseHandle
+    mov qword [steam_list], 0
+    lea rcx, [p3]
+    lea rdx, [f_cat]
+    lea r8, [mod_dir]
+    lea r9, [n_steamlist]
+    call wsprintfW
+    mov ecx, 1
+    call sv_parse_scan
+    lea rcx, [p3]
+    call DeleteFileW
+.d:
+END_FN
+
 FN sess_stop
     call wh_forget
+    call steam_stop
     call stop_helper
     call disc_stop
     mov dword [cfg_mode], 0
@@ -584,6 +898,7 @@ FN sv_host
     test eax, eax
     jz .fail
     call disc_start
+    call steam_host
     call sv_collect_addrs
     mov dword [sv_session], 1
     mov ecx, ST_HOSTING
@@ -694,10 +1009,27 @@ FN sv_join
     mov edx, ER_HELPERFAIL
     test eax, eax
     jz .fail
+    mov r12d, 12000
+    cmp byte [sv_t_steam], 0
+    je .direct
+    mov r12d, 40000
+    lea rcx, [w_steam]
+    lea rdx, [sv_t_steam]
+    mov r8d, 17
+    call ascii_to_wide
+    lea rcx, [s_w_join]
+    lea rdx, [w_steam]
+    lea r8, [s_w_open]
+    call steam_start
+    mov ecx, ST_ERROR
+    mov edx, ER_STEAM
+    test eax, eax
+    jz .fail
+.direct:
     mov dword [sv_session], 2
     mov dword [sv_phase], 1
     call GetTickCount64
-    add rax, 12000
+    add rax, r12
     mov [sv_deadline], rax
     mov ecx, ST_JOINING
     xor edx, edx
@@ -784,12 +1116,29 @@ FN sv_join_step
     call sv_set
     jmp .d
 .wait:
+    mov r13d, ER_NOANSWER
+    cmp qword [h_steam], 0
+    je .time
+    mov r13d, ER_STEAMANSWER
+    mov rcx, [h_steam]
+    lea rdx, [sv_steam_exit]
+    call GetExitCodeProcess
+    mov eax, [sv_steam_exit]
+    cmp eax, 259
+    je .time
+    mov r13d, ER_STEAM
+    cmp eax, 3
+    jne .noanswer
+    mov r13d, ER_STEAMPORT
+    jmp .noanswer
+.time:
     call GetTickCount64
     cmp rax, [sv_deadline]
     jb .d
+.noanswer:
     call sess_stop
     mov ecx, ST_ERROR
-    mov edx, ER_NOANSWER
+    mov edx, r13d
     call sv_set
     jmp .d
 .welcomed:
@@ -859,8 +1208,9 @@ FN sv_tok
     mov rax, rcx
 END_FN
 
+; p3 names the file; ecx=1 for the Steam list ("id flags name")
 FN sv_parse_scan
-    mov dword [sv_hcount], 0
+    mov [sv_steam_lines], ecx
     lea rcx, [p3]
     lea rdx, [file_buf]
     mov r8d, 4000
@@ -883,12 +1233,32 @@ FN sv_parse_scan
     mov r9d, 32
     call sv_tok
     mov r12, rax
+    mov byte [sv_t_steam], 0
+    cmp dword [sv_steam_lines], 0
+    je .port
+    lea rcx, [sv_t_host]
+    call steam_id_ok
+    test eax, eax
+    jz .skip
+    lea rsi, [sv_t_host]
+    lea rdi, [sv_t_steam]
+    mov ecx, 18
+    rep movsb
+    lea rsi, [steam_ip]
+    lea rdi, [sv_t_host]
+    mov ecx, 11
+    rep movsb
+    mov dword [sv_t_port], '7777'
+    mov byte [sv_t_port+4], 0
+    jmp .flags
+.port:
     mov rcx, r12
     mov rdx, r13
     lea r8, [sv_t_port]
     mov r9d, 16
     call sv_tok
     mov r12, rax
+.flags:
     mov rcx, r12
     mov rdx, r13
     lea r8, [sv_t_seq]
@@ -924,6 +1294,11 @@ FN sv_parse_scan
     mov [rcx+rbx*4], r15d
     mov eax, ebx
     shl eax, 5
+    lea rdi, [sv_hsteam]
+    add rdi, rax
+    lea rsi, [sv_t_steam]
+    mov ecx, 18
+    rep movsb
     lea rdi, [sv_hname]
     add rdi, rax
     xor ecx, ecx
@@ -972,14 +1347,23 @@ FN sv_scan_now
     xor edx, edx
     call sv_set
     mov dword [sv_hcount], 0
+    call steam_friends_start
     lea rcx, [s_optscan]
     lea rdx, [n_scanfile]
     mov r8d, 12000
     call sv_run_manager
     mov r12d, eax
-    test eax, eax
-    jz .failed
+    call steam_friends_read
+    test r12d, r12d
+    jz .no_network
+    lea rcx, [p3]
+    lea rdx, [f_cat]
+    lea r8, [mod_dir]
+    lea r9, [n_scanfile]
+    call wsprintfW
+    xor ecx, ecx
     call sv_parse_scan
+.finished:
     inc dword [sv_scan]
     mov ecx, ST_IDLE
     cmp dword [sv_session], 1
@@ -989,7 +1373,9 @@ FN sv_scan_now
     xor edx, edx
     call sv_set
     jmp .d
-.failed:
+.no_network:
+    cmp dword [sv_hcount], 0
+    jne .finished
     inc dword [sv_scan]
     mov ecx, ST_ERROR
     mov edx, ER_NOSCAN
@@ -1041,6 +1427,10 @@ FN sv_read_cmd
     lea rcx, [k_port]
     lea rdx, [sv_t_port]
     mov r8d, 16
+    call cfg_get
+    lea rcx, [k_steam]
+    lea rdx, [sv_t_steam]
+    mov r8d, 32
     call cfg_get
     lea rcx, [k_pass]
     lea rdx, [sv_t_pass]
@@ -1160,6 +1550,18 @@ FN sv_poll
     call sv_host
     jmp .step
 .join:
+    cmp byte [sv_t_steam], 0
+    je .join_address
+    lea rcx, [sv_t_steam]
+    call steam_id_ok
+    test eax, eax
+    jz .join_bad
+    lea rsi, [steam_ip]
+    lea rdi, [sv_t_host]
+    mov ecx, 11
+    rep movsb
+    mov byte [sv_t_port], 0
+.join_address:
     lea rcx, [sv_t_host]
     call v_ipv4
     test eax, eax
@@ -1187,12 +1589,14 @@ FN sv_poll
     call sv_set
 .step:
     call sv_join_step
+    call steam_keep
     call up_step
     call chk_step
     call sv_status_tick
 END_FN
 
 FN menu_prepare
+    call steam_look
     lea rax, [sv_status_tick]
     mov [wf_tick], rax
     mov dword [sv_seq], 0

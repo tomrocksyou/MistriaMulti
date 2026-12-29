@@ -23,9 +23,9 @@ You need Fields of Mistria on Steam (1.0.6, 1.0.8 or 1.0.9) and [MOMI](https://g
 2. Close Steam, open a terminal in that folder and run `./install.sh`.
 3. Open MOMI, tick **MistriaMulti**, click **Install**.
 
-## 2. Set up Tailscale
+## 2. Set up Tailscale (only without Steam friends)
 
-Skip this if everyone is on the same home network.
+Skip this if you are all friends on Steam and play on Windows, or if everyone is on the same home network.
 
 **Everyone**
 
@@ -50,15 +50,17 @@ Skip this if everyone is on the same home network.
 
 1. Start the game from Steam.
 2. Click **Multiplayer** > **Host a game** > **Start hosting**.
-3. Send your friends the address that starts with `100.`
+3. Steam friends can join now. Anyone else needs the address that starts with `100.`
 4. Click **Start playing**, then pick your world or make a new one.
 
 **Join**
 
 1. Start the game from Steam.
 2. Click **Multiplayer** > **Join a game**.
-3. Pick the host from the list, or click **Type an address** and type the host's `100.` address.
+3. Pick your friend from the list. Steam friends have **(Steam)** after their name. Not in the list? Click **Type an address** and type the host's `100.` address.
 4. Make your character.
+
+A second window shows what is sent and received through Steam. Press **M** in it to see more detail.
 
 Friends get the world as it was last saved, so the host should sleep once before friends join an older world.
 
@@ -74,7 +76,8 @@ Everyone needs the same version.
 ## If it doesn't work
 
 - **Multiplayer says offline:** do the Steam launch option step again.
-- **A friend can't find the host:** check that Tailscale says Connected for both of you, then type the `100.` address by hand.
+- **A Steam friend is not in the list:** check that you are friends on Steam, that Steam is online for both of you, and that they are hosting. Then click **Refresh**.
+- **A friend can't find the host with Tailscale:** check that Tailscale says Connected for both of you, then type the `100.` address by hand.
 - **Windows asks about `mistrimulti-helper.exe`:** click Allow. If you clicked Cancel, open Windows Security > Firewall & network protection > Allow an app through firewall, and tick `mistrimulti-helper`.
 - **Found a bug:** open `MistriMulti.exe`, click **Collect Logs** right after it happens, and send me that folder with what you were doing.
 
