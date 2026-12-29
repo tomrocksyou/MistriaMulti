@@ -71,6 +71,7 @@ class RenownNode(FeatureNode):
         self.counted = 0            # renown the games' rules say this player's drains add to the world
         self.calendar = gml.GStruct(time=100)
         self.pending = make_list()
+        self.story_paid = set()
         ari = gml.GStruct(name="test", renown=0, pending_renown_entries=self.pending)
         self.ari_struct = ari
 
@@ -121,6 +122,7 @@ class RenownNode(FeatureNode):
             "MAX_RENOWN_LEVEL": MAX_LEVEL, "QuestCategory": gml.GStruct(Story=0),
             "QUESTS": gml.GStruct(get=lambda name: gml.GStruct(category=0 if str(name).startswith("story") else 1)),
             "serialize_renown_entry": lambda e: gml.GStruct(dict(e)),
+            "mistrimulti_story_quest_paid": lambda name: name in self.story_paid,
         })
         return out
 
@@ -183,6 +185,7 @@ def donate(game, n=1):
 
 
 def quest(game, name):
+    game.node.story_paid.add(name)      # the ledger of docs/SYNC-STORY.md: written with the entry
     game.node.pending["push"](gml.GStruct(type=QUEST, quest_key=name))
 
 
@@ -800,6 +803,67 @@ def test_story_level_up_pays_the_same_night():
     print("PASS: a story quest or a sale that levels up pays every player the same night, once, whoever's day changes first")
 
 
+def test_story_caught_up_later_is_not_counted_twice():
+    """Real game, 0.4.25, 29 Dec: a player who had been away caught up on two story quests; the summary showed 100 renown where 60
+    were missing, because the catch-up entry already held the quests. When that player's day changed before the host's, the copies
+    were even applied, and the rank stayed above the world's."""
+    for faults in (dict(jitter=20), dict(loss=0.15, dup=0.15, jitter=60, latency=25)):
+        for first in (1, 0):
+            world = start_world(75, **faults)
+            host, late, other = (world.games[i] for i in range(3))
+            sale(host, 40)
+            rollover_everyone(world, ms=6000)
+            check_same(world, 40, "before")
+            for name in ("story_a", "story_b"):
+                quest(host, name)
+                quest(other, name)
+            night(host)
+            night(other)
+            settle(world, 6000)
+            total = 40 + 2 * QUEST_VALUE
+            assert pool(world) == total
+            late.node.calendar["time"] = gml.Int64(host.node.calendar["time"])
+            quest(late, "story_a")              # the story catches up now; the total already holds both
+            quest(late, "story_b")
+            settle(world, 6000)
+            shown = ari(late)["renown"] + sum(entry_value(e) for e in late.node.pending["items"])
+            assert shown == total, f"{faults}: the summary would show {shown} of {total}"
+            for slot in (first, 1 - first, 2):
+                night(world.games[slot])
+                assert ari(world.games[slot])["renown"] == total, (faults, first, slot, renowns(world))
+                settle(world, 3000)
+            check_same(world, total, "caught up")
+            clean(world, "caught up")
+    # A quest finished today is not in the total yet: every copy stays and pays the same night.
+    world = start_world(76, jitter=20)
+    shared_story(world, "story_c")
+    settle(world)
+    assert all(sum(entry_value(e) for e in g.node.pending["items"]) == QUEST_VALUE for g in world.games.values())
+    night(world.games[1])
+    assert ari(world.games[1])["renown"] == QUEST_VALUE
+    # The question gets lost with the host: it is asked again.
+    world = start_world(77, jitter=20)
+    host, late = world.games[0], world.games[1]
+    sale(host, 40)
+    rollover_everyone(world)
+    quest(host, "story_d")
+    night(host)
+    settle(world)
+    quest(late, "story_d")
+    world.run(30)
+    paid = host.node.story_paid
+    host = restart_host(world, pool(world))
+    host.node.story_paid = paid
+    settle(world, 9000)
+    assert ari(late)["renown"] + sum(entry_value(e) for e in late.node.pending["items"]) == pool(world) == 40 + QUEST_VALUE
+    # Hostile questions and answers change nothing.
+    ask = lambda q: host.node.interp.call("mistrimulti_renown_tx_request", 2, gml.from_json({"d": 0, "q": q}), gml.GStruct())
+    for bad in ("story_d", [1], [None], ["x" * 200], ["story_d"] * 40, {"a": 1}):
+        assert ask(bad)["ok"] is False, bad
+    assert list(ask(["story_d", "story_x"])["q"]) == ["story_d"]
+    print("PASS: a story quest caught up on later is neither shown nor paid on top of the total that holds it")
+
+
 def test_nights_in_any_order():
     """Many shared nights under loss: payments of all kinds, every order of the players' day changes. Nobody is ever paid more
     than the world earned, and nobody is behind once everyone has had a quiet night."""
@@ -891,7 +955,8 @@ TESTS = [test_shipping_rank_up_reaches_every_player, test_guest_gain_reaches_hos
          test_guest_away_and_back, test_guest_gains_while_host_lost, test_answer_lost_in_an_outage, test_joining_and_rejoining,
          test_host_restart, test_a_lost_request_is_dropped, test_carrier_does_not_wait_for_the_answer, test_hostile_requests_and_state,
          test_filter_gating, test_carriers_are_derived_state, test_alone,
-         test_story_level_up_pays_the_same_night, test_nights_in_any_order, test_early_payment_edge_cases]
+         test_story_level_up_pays_the_same_night, test_nights_in_any_order, test_early_payment_edge_cases,
+         test_story_caught_up_later_is_not_counted_twice]
 
 
 def main():

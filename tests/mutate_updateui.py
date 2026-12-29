@@ -30,7 +30,7 @@ MUTATIONS = [
     ("the fallback never waits for the game's text", U, "if (u.title_since < 300) return;", "if (u.title_since < 0) return;"),
     ("the button never switches off", U, "if (u.button_on != view.button) { u.button.set_enabled(view.button); u.button_on = view.button; }",
      "if (u.button_on != view.button) { u.button_on = view.button; }"),
-    ("the mod's own version is stale", U, 'function mistrimulti_mod_version() { return "0.4.25"; }', 'function mistrimulti_mod_version() { return "0.4.19"; }'),
+    ("the mod's own version is stale", U, 'function mistrimulti_mod_version() { return "0.4.26"; }', 'function mistrimulti_mod_version() { return "0.4.19"; }'),
     ("the in-world badge says nothing", S, "title ? status.text : status.text + mistrimulti_update_note()", "status.text"),
     ("the tick is not wired", B, "mistrimulti_updateui_tick(); ", ""),
     ("the status cleaner drops the update fields", M, "upd: mistrimulti_update_fields(raw),", "upd: undefined,"),

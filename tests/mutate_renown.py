@@ -15,6 +15,13 @@ RENOWN = ROOT / "mod/mistrimulti/gml/MistriMultiRenown.gml"
 PROGRESS = ROOT / "mod/mistrimulti/gml/MistriMultiProgress.gml"
 
 MUTATIONS = [
+    (RENOWN, "a guest never asks about its copies of story quests", "            __mistrimulti_renown_check(w);\n", "", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "a copy the total holds stays", "        else if (array_contains(held, e.quest_key)) list.remove(i);\n", "", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "every copy asked about leaves, also today's", "else if (array_contains(held, e.quest_key)) list.remove(i);", "else list.remove(i);", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "the host names quests still waiting for the day's end", "        if (!waiting) array_push(out, names[i]);", "        array_push(out, names[i]);", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "the host names quests it was never paid for", "        if (!mistrimulti_story_quest_paid(names[i])) continue;\n", "", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "a lost question is not asked again", "        if (held == undefined) e.mm_asked = false;\n        else if", "        if (held != undefined) if", ["test_story_caught_up_later_is_not_counted_twice"]),
+    (RENOWN, "questions of any shape are taken", "    if (asked != undefined && !__mistrimulti_renown_names(asked)) return { ok: false };\n", "", ["test_story_caught_up_later_is_not_counted_twice"]),
     (RENOWN, "carriers are not marked (so they are counted again)", "    entry.mm_carrier = true;\n", "",
      ["test_shipping_rank_up_reaches_every_player", "test_filter_gating"]),
     (RENOWN, "a guest's copy of the shipping sale is sent", "if (kind == \"gold\" || kind == \"story\") {",

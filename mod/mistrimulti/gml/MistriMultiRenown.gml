@@ -22,11 +22,15 @@
 // once, on their own end of day. A carrier is never counted again (the filter recognises it) and never saved: it is stripped
 // before every save and from the progress record and is recomputed from the pool.
 //
-// Kinds: renown_tx (request {d}, result {p, n}), renown_state (host event {p, n}, to everyone or to one joining guest).
+// A guest that catches up on a story quest late (it was away, or an outage hid it) files its copy when the total already holds the
+// quest. So a guest asks the host once about each copy (`q`): the host names those it has been paid for, and they leave the list.
+//
+// Kinds: renown_tx (request {d, q?}, result {p, n, q?}), renown_state (host event {p, n}, to everyone or to one joining guest).
 
 #macro MISTRIMULTI_RENOWN_MAX_DELTA 10000000
 #macro MISTRIMULTI_RENOWN_QUEUE 64
 #macro MISTRIMULTI_RENOWN_SEND 4
+#macro MISTRIMULTI_RENOWN_ASK 16
 
 function mistrimulti_renown_register_events() {
     mistrimulti_event_register("renown_tx", { on_request: mistrimulti_renown_tx_request, on_result: mistrimulti_renown_tx_result,
@@ -41,7 +45,7 @@ function __mistrimulti_renown() {
     var w = r[$ "renown"];
     if (!is_struct(w) || w.stream != r.ev.stream) {
         w = { stream: r.ev.stream, pool: undefined, dirty: false, snaps: array_create(8, false), known: undefined, queue: [],
-            pending: {}, resync: false, ask: undefined, based: false, day: undefined, early: 0, early_day: undefined };
+            pending: {}, resync: false, ask: undefined, based: false, day: undefined, early: 0, early_day: undefined, asks: {} };
         r.renown = w;
     }
     return w;
@@ -144,9 +148,35 @@ function mistrimulti_renown_tx_request(from, data, ctx) {
     var r = __mistrimulti_runtime();
     if (r.mode != "host" || !is_struct(data) || !__mistrimulti_renown_amount(data[$ "d"])) return { ok: false };
     var w = __mistrimulti_renown();
+    var asked = data[$ "q"];
+    if (asked != undefined && !__mistrimulti_renown_names(asked)) return { ok: false };
     if (!__mistrimulti_renown_open(w)) return false; // the host's world is not ready: retried on a later tick
     w.pool = __mistrimulti_renown_clamp(w.pool + data.d);
-    return { ok: true, p: w.pool, n: __mistrimulti_renown_today() };
+    var out = { ok: true, p: w.pool, n: __mistrimulti_renown_today() };
+    if (asked != undefined) out.q = __mistrimulti_renown_held(asked);
+    return out;
+}
+
+function __mistrimulti_renown_names(list) {
+    if (!is_array(list) || array_length(list) > MISTRIMULTI_RENOWN_ASK) return false;
+    for (var i = 0; i < array_length(list); i++) if (!is_string(list[i]) || string_length(list[i]) > 64) return false;
+    return true;
+}
+
+// Host: which of these story quests the pool holds (finished here, and the entry is no longer waiting for the day's end).
+function __mistrimulti_renown_held(names) {
+    var list = ARI.pending_renown_entries;
+    var out = [];
+    for (var i = 0; i < array_length(names); i++) {
+        if (!mistrimulti_story_quest_paid(names[i])) continue;
+        var waiting = false;
+        for (var j = 0; j < list.count(); j++) {
+            var e = list.get(j);
+            if (is_struct(e) && e[$ "type"] == RenownEntryType.Quest && e[$ "quest_key"] == names[i]) waiting = true;
+        }
+        if (!waiting) array_push(out, names[i]);
+    }
+    return out;
 }
 
 // ---- the funnel: player.renown_delta -------------------------------------------------------------------------------------
@@ -267,6 +297,39 @@ function __mistrimulti_renown_flush(w) {
     }
 }
 
+// Guest: asks the host about its copies of story quests, each once (`mm_asked`; the game does not save the mark, so a copy that
+// came back with the player's record is asked about again).
+function __mistrimulti_renown_check(w) {
+    var list = ARI.pending_renown_entries;
+    var names = [];
+    var marked = [];
+    for (var i = 0; i < list.count() && array_length(names) < MISTRIMULTI_RENOWN_ASK; i++) {
+        var e = list.get(i);
+        if (!is_struct(e) || e[$ "mm_asked"] == true || __mistrimulti_renown_kind(e, renown_entry_value(e)) != "story") continue;
+        array_push(names, e.quest_key);
+        array_push(marked, e);
+    }
+    if (array_length(names) == 0) return;
+    var id = mistrimulti_event_request("renown_tx", { d: 0, q: names });
+    if (id == undefined) return;
+    for (var j = 0; j < array_length(marked); j++) marked[j].mm_asked = true;
+    w.asks[$ id] = names;
+}
+
+// The host's answer: the copies the total holds leave the list. No answer (`held` undefined): they are asked about again.
+function __mistrimulti_renown_checked(w, id, held) {
+    var names = w.asks[$ id];
+    if (names == undefined) return;
+    struct_remove(w.asks, id);
+    var list = ARI.pending_renown_entries;
+    for (var i = list.count() - 1; i >= 0; i--) {
+        var e = list.get(i);
+        if (!is_struct(e) || e[$ "mm_asked"] != true || !array_contains(names, e[$ "quest_key"])) continue;
+        if (held == undefined) e.mm_asked = false;
+        else if (array_contains(held, e.quest_key)) list.remove(i);
+    }
+}
+
 function __mistrimulti_renown_take(w, result) {
     if (is_struct(result) && result[$ "ok"] == true && __mistrimulti_renown_total(result[$ "p"])) __mistrimulti_renown_learn(w, result);
 }
@@ -288,6 +351,7 @@ function mistrimulti_renown_tx_result(from, result, ctx) {
         var w = __mistrimulti_renown();
         if (ctx.mine && struct_exists(w.pending, ctx.id)) struct_remove(w.pending, ctx.id);
         if (ctx.mine && ctx.id == w.ask) w.ask = undefined;
+        if (ctx.mine) __mistrimulti_renown_checked(w, ctx.id, is_struct(result) && __mistrimulti_renown_names(result[$ "q"]) ? result.q : undefined);
         __mistrimulti_renown_take(w, result);
         __mistrimulti_renown_sync(w);
     } catch (e) {
@@ -305,6 +369,7 @@ function mistrimulti_renown_tx_reply(from, result, ctx) {
         if (struct_exists(w.pending, ctx.id)) struct_remove(w.pending, ctx.id);
         if (ctx.id == w.ask) w.ask = undefined;
         if (!is_struct(result)) w.resync = true;
+        __mistrimulti_renown_checked(w, ctx.id, is_struct(result) && __mistrimulti_renown_names(result[$ "q"]) ? result.q : undefined);
         __mistrimulti_renown_sync(w);
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_renown", "mistrimulti", "A renown request could not be settled: " + string(e));
@@ -355,6 +420,7 @@ function mistrimulti_renown_tick() {
             if (w.dirty && (r.mask == 0 || mistrimulti_event_emit("renown_state", { p: w.pool, n: today }))) w.dirty = false;
         } else {
             __mistrimulti_renown_flush(w);
+            __mistrimulti_renown_check(w);
         }
         __mistrimulti_renown_sync(w);
     } catch (e) {

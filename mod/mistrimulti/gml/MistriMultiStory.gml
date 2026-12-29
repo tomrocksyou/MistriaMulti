@@ -1432,6 +1432,11 @@ function __mistrimulti_story_paid(name) {
     return is_real(level) ? level : 0;
 }
 
+// This game has finished the story quest and has been paid for it (its renown entry was filed; it may still wait for the day's end).
+function mistrimulti_story_quest_paid(name) {
+    return __mistrimulti_story_paid(name) >= MISTRIMULTI_STORY_DONE;
+}
+
 // Before a pass changes anything: a level that rose since the end of the last pass (a quest that was not there counts as rising
 // from nothing) was this player's own step, which the game has paid, so the ledger moves up with it. (A level this file raised is
 // recorded in `seen` at the end of its pass. In the first pass of a session nothing counts: the game was just loaded.)

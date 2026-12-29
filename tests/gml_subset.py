@@ -1018,6 +1018,11 @@ class Interpreter:
                 raise GmlError("array_push: not an array")
             a.extend(values)
 
+        def array_contains(a, value):
+            if not isinstance(a, list):
+                raise GmlError("array_contains: not an array")
+            return any(type(v) is type(value) and v == value for v in a)
+
         def array_delete(a, index, count):
             if not isinstance(a, list):
                 raise GmlError("array_delete: not an array")
@@ -1124,7 +1129,7 @@ class Interpreter:
             return None
 
         return {
-            "array_length": array_length, "array_push": array_push, "array_delete": array_delete, "array_insert": array_insert,
+            "array_length": array_length, "array_push": array_push, "array_contains": array_contains, "array_delete": array_delete, "array_insert": array_insert,
             "array_pop": array_pop, "array_create": array_create, "method": method,
             "string": gml_string, "string_copy": string_copy, "string_length": string_length,
             "string_byte_length": string_byte_length, "string_char_at": string_char_at,
