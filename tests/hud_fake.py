@@ -19,7 +19,8 @@ class FakeAnchor:
             n["freed"] = n["freed"] or free
             n["stale"] = True
         fields = dict(screen_canvas=GStruct(freed=False), text=self.text, nine_slice=self.nine_slice, wrap_for_local=lambda t: t,
-                      get_text_font=lambda: 0, popup_is_open=lambda: False)
+                      get_text_font=lambda: 0, popup_is_open=lambda: False,
+                      positional=lambda parent: self.make(parent, None, None, "positional"), width_for_text_container=lambda text, pad: len(text) * 6 + pad)
         fields.update(self.extras)
         self.struct = GStruct(**fields)
         if self.interp is not None:
@@ -45,6 +46,8 @@ class FakeAnchor:
                 return node
             return f
         node["set_text"] = setter("text")
+        node["set_key"] = setter("key")
+        node["set_lut"] = setter("lut")
         node["set_color"] = setter("color")
         node["set_alpha"] = setter("alpha")
         node["set_align"] = setter("align", lambda h, v: (h, v))

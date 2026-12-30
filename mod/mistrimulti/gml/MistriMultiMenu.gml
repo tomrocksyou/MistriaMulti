@@ -263,7 +263,7 @@ function mistrimulti_menu_begin(kind, arg, invite = undefined) {
     m.flow = {
         kind: kind, arg: arg, role: "", stage: "", next: "", next_arg: "", pause: 0, since: get_timer(), seq: 0, popup: undefined,
         input: undefined, input_kind: "", input_got: false, input_closed: 0, hosts: [], pass: "", room: "", ip: "", typed: false, port: 7777, steam: "", friend_name: "",
-        scan_before: 0, wait_text: "", err: 0, note: "", idle: 0, slot_tries: 0, friends: [], friends_page: 0, friends_wait: 0,
+        scan_before: 0, wait_text: "", err: 0, note: "", idle: 0, slot_tries: 0, friends: [], friends_wait: 0, rows: [], scroller: undefined,
     };
     __mistrimulti_savespace().choosing = true;
     if (invite != undefined) {

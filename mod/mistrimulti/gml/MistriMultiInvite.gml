@@ -1,6 +1,7 @@
 // Steam invites
 
-#macro MISTRIMULTI_INVITE_PAGE 5
+#macro MISTRIMULTI_INVITE_ROW 23
+#macro MISTRIMULTI_INVITE_VIEW 142
 #macro MISTRIMULTI_STEAM_IP "127.77.0.1"
 
 function mistrimulti_invite_request(text) {
@@ -19,7 +20,6 @@ function mistrimulti_invite_open() {
         var path = mistrimulti_menu_dir() + "/friends.json";
         if (file_exists(path)) file_delete(path);
         f.friends = [];
-        f.friends_page = 0;
         f.friends_wait = 120;
         f.note = "";
         f.stage = "invite_wait";
@@ -50,6 +50,7 @@ function mistrimulti_invite_flow_tick(f) {
         mistrimulti_menu_show_later("hosting", false);
         return true;
     }
+    if (f.stage == "invite" && f.popup != undefined && array_length(f.rows) > 0) mistrimulti_invite_clip(f);
     if (f.stage != "invite_wait") return false;
     var path = mistrimulti_menu_dir() + "/friends.json";
     f.friends_wait--;
@@ -65,31 +66,70 @@ function mistrimulti_invite_flow_tick(f) {
 function mistrimulti_menu_ui_invite() {
     var f = __mistrimulti_menu().flow;
     f.stage = "invite";
-    var mcp = new MultipleChoicePopup(mistrimulti_menu_t(f.note == "" ? "Invite a Steam friend" : f.note));
-    f.popup = mcp.popup;
-    var labels = [];
+    f.rows = [];
     var count = array_length(f.friends);
-    var from = f.friends_page * MISTRIMULTI_INVITE_PAGE;
-    for (var i = from; i < count && i < from + MISTRIMULTI_INVITE_PAGE; i++) {
-        var p = f.friends[i];
-        var label = p.name;
-        if (p.state == 2) label += "  (in this game)";
-        else if (p.state == 0 && f.friends[0].state != 0) label += "  (offline)";
-        array_push(labels, label);
-        mcp.option(mistrimulti_menu_t(label), mistrimulti_invite_pick, [i]);
+    if (count == 0) {
+        var mcp = new MultipleChoicePopup(mistrimulti_menu_t(f.note));
+        f.popup = mcp.popup;
+        mcp.option(mistrimulti_menu_t("Back"), mistrimulti_invite_back, []);
+        return;
     }
-    if (count > MISTRIMULTI_INVITE_PAGE) mcp.option(mistrimulti_menu_t("More friends"), mistrimulti_invite_more, []);
-    mcp.option(mistrimulti_menu_t("Back"), mistrimulti_invite_back, []);
-    mistrimulti_widen_choices(mcp, labels);
+    var width = 200;
+    for (var i = 0; i < count; i++) width = max(width, ANCHOR.width_for_text_container(f.friends[i].name + "  in this game", 50));
+    width = min(width, 380);
+    var full = count * (MISTRIMULTI_INVITE_ROW - 1);
+    var view = min(full, MISTRIMULTI_INVITE_VIEW);
+    var popup = popup_creator(mistrimulti_menu_t("Invite a Steam friend"));
+    f.popup = popup;
+    popup.backplate.set_width(width);
+    popup.backplate.set_height(view + 72);
+    popup.header.set_width(width - 30);
+    var root = ANCHOR.positional(popup.backplate)
+        .set_size(width - 20, view)
+        .set_align(Align.Center, Align.TopIn)
+        .set_xy(full > view ? 0 : 8, 34);
+    var scroller = create_scroller(root);
+    scroller.outline.enable();
+    scroller.subscribe_to_pilot(popup.pilot);
+    f.scroller = scroller;
+    for (var j = 0; j < count; j++) {
+        var row = scroller.new_element(MISTRIMULTI_INVITE_ROW)
+            .add_text_label(ANCHOR.wrap_for_local(f.friends[j].name))
+            .set_tap_callback(mistrimulti_invite_pick, [j]);
+        row.add_to_pilot(popup.pilot, true);
+        row.text_label.set_align(Align.LeftIn, Align.Middle).set_x(7);
+        var state = ANCHOR.text(row)
+            .set_align(Align.RightIn, Align.Middle)
+            .set_x(-7)
+            .set_lut(COMMON_LUT)
+            .set_key(ANCHOR.wrap_for_local(mistrimulti_invite_state(f, j)));
+        array_push(f.rows, { node: row, state: state, top: 0, bottom: 0 });
+    }
+    popup.create_button(mistrimulti_menu_t("Back"), mistrimulti_invite_back, []);
+    popup.spawn();
 }
 
-function mistrimulti_invite_more() {
-    var f = mistrimulti_menu_popup_gone();
-    if (f == undefined) return;
-    f.friends_page++;
-    if (f.friends_page * MISTRIMULTI_INVITE_PAGE >= array_length(f.friends)) f.friends_page = 0;
-    f.note = "";
-    mistrimulti_menu_show_later("invite", false);
+// Friends in the game come first; when nobody is online, the player is offline too and Steam knows nothing
+function mistrimulti_invite_state(f, index) {
+    var p = f.friends[index];
+    if (p.state == 2) return "in this game";
+    if (p.state == 1) return "online";
+    return f.friends[0].state != 0 ? "offline" : " ";
+}
+
+// The hidden part of a row must not take clicks: the Back button lies under it
+function mistrimulti_invite_clip(f) {
+    var y0 = f.scroller.root.get_y();
+    for (var i = 0; i < array_length(f.rows); i++) {
+        var r = f.rows[i];
+        var from = r.node.get_y() + y0;
+        var top = clamp(-from, 0, MISTRIMULTI_INVITE_ROW);
+        var bottom = clamp(from + MISTRIMULTI_INVITE_ROW - f.scroller.view_height, 0, MISTRIMULTI_INVITE_ROW);
+        if (top == r.top && bottom == r.bottom) continue;
+        r.top = top;
+        r.bottom = bottom;
+        r.node.set_bbox_offset(0, top, 0, -max(1, bottom));
+    }
 }
 
 function mistrimulti_invite_back() {
@@ -99,17 +139,12 @@ function mistrimulti_invite_back() {
 
 function mistrimulti_invite_pick(index) {
     try {
-        var f = mistrimulti_menu_popup_gone();
-        if (f == undefined || index < 0 || index >= array_length(f.friends)) return;
-        var p = f.friends[index];
-        mistrimulti_invite_request(p.id);
-        f.note = "Invited " + p.name;
+        var f = __mistrimulti_menu().flow;
+        if (f == undefined || f.stage != "invite" || index < 0 || index >= array_length(f.rows)) return;
+        mistrimulti_invite_request(f.friends[index].id);
+        f.rows[index].state.set_key(ANCHOR.wrap_for_local("invited"));
         mistrimulti_menu_log("invited a Steam friend");
-        mistrimulti_menu_show_later("invite", false);
-    } catch (e) {
-        mmapi_log_error("mistrimulti", "The invite could not be sent: " + string(e));
-        mistrimulti_menu_show_later("hosting", false);
-    }
+    } catch (e) { mmapi_log_error("mistrimulti", "The invite could not be sent: " + string(e)); }
 }
 
 // The button with Steam's mark, drawn from small bars

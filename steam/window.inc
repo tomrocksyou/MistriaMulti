@@ -5,6 +5,8 @@ align 2
 window_format_10 dw __utf16__('"%s" view %u'),0
 window_format dw __utf16__('"%s\conhost.exe" "%s" view %u'),0
 window_title dw __utf16__('MistriaMulti - Steam'),0
+game_class dw __utf16__('SDL_app'),0
+game_title dw __utf16__('Fields of Mistria'),0
 console_out dw __utf16__('CONOUT$'),0
 console_in dw __utf16__('CONIN$'),0
 window_hello db 27,'[96mMistriaMulti - Steam messenger',27,'[0m',13,10
@@ -37,12 +39,14 @@ view_length resd 1
 con_mode resd 1
 key_record resb 32
 key_count resd 1
+window_checks resd 1
 view_line resb 4200
 view_out resb 4400
 
 section .text
 ; Windows 11 needs conhost to keep the window behind the game, Windows 10 a plain new console.
-; It opens hidden: shown at once, it would come to the front.
+; It opens hidden: shown at once, it would come to the front. Started from the game, it may still take
+; the front; window_back gives it back during the first seconds.
 FN window_start
     cmp dword [want_window], 0
     je .done
@@ -153,7 +157,13 @@ FN window_main
     lea rcx, [window_hello]
     mov edx, window_hello_end-window_hello
     call window_write
+    mov dword [window_checks], 100
 .loop:
+    cmp dword [window_checks], 0
+    je .settled
+    dec dword [window_checks]
+    call window_back
+.settled:
     call window_lines
     cmp dword [view_done], 0
     jne .goodbye
@@ -173,6 +183,36 @@ FN window_main
     call window_write
     mov ecx, 6000
     call Sleep
+.done:
+END_FN
+
+; In front? Hand it back to the game
+FN window_back
+    call GetConsoleWindow
+    mov rbx, rax
+    test rax, rax
+    jz .done
+    call GetForegroundWindow
+    cmp rax, rbx
+    jne .done
+    lea rcx, [game_class]
+    lea rdx, [game_title]
+    call FindWindowW
+    test rax, rax
+    jz .done
+    mov rcx, rax
+    call SetForegroundWindow
+    test eax, eax
+    jz .done
+    mov dword [window_checks], 0
+    mov rcx, rbx
+    mov edx, 1
+    xor r8d, r8d
+    xor r9d, r9d
+    mov qword [rsp+32], 0
+    mov qword [rsp+40], 0
+    mov qword [rsp+48], 0x13
+    call SetWindowPos
 .done:
 END_FN
 

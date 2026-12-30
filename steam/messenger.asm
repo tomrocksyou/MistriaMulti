@@ -3,7 +3,7 @@
 extern GetTickCount64, CreateFileW, CloseHandle, Sleep, GetLocalTime, CreateEventW, SetEvent, ResetEvent
 extern GetCurrentProcessId, CreateFileMappingW, OpenFileMappingW, MapViewOfFile, OpenProcess, WaitForSingleObject
 extern GetModuleFileNameW, GetSystemDirectoryW, CreateProcessW, AllocConsole, SetConsoleMode, GetConsoleMode, SetConsoleTitleW
-extern SetConsoleOutputCP, PeekConsoleInputW, ReadConsoleInputW, GetConsoleWindow, SetWindowPos, wsprintfW
+extern SetConsoleOutputCP, PeekConsoleInputW, ReadConsoleInputW, GetConsoleWindow, SetWindowPos, SetForegroundWindow, GetForegroundWindow, FindWindowW, wsprintfW
 extern WSAStartup, WSAGetLastError, socket, bind, listen, accept, connect, send, recv, sendto, recvfrom
 extern ioctlsocket, closesocket, WSAPoll, timeBeginPeriod, ReadFile, DeleteFileW, MoveFileExW
 

@@ -91,6 +91,7 @@ try {
             'down' { [MMIn]::Key((Get-VK $rest), $true) }
             'up' { [MMIn]::Key((Get-VK $rest), $false) }
             'type' { foreach ($ch in $rest.ToCharArray()) { [MMIn]::Char($ch); Start-Sleep -Milliseconds 30 } }
+            'wheel' { for ($i = 0; $i -lt [Math]::Abs([int]$rest); $i++) { [MMIn]::mouse_event(0x800, 0, 0, [BitConverter]::ToUInt32([BitConverter]::GetBytes([int](120 * [Math]::Sign([int]$rest))), 0), [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 } }
             'wait' { Start-Sleep -Milliseconds ([int]$rest) }
             'shot' { [MMIn]::Shot([MMIn]::Client($h), $(if ($rest) { $rest } else { "$dir\shot.png" })) }
             default { throw "unknown op $op" }

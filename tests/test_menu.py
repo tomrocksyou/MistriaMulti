@@ -37,6 +37,8 @@ class Popup:
         self.struct["backplate"] = self.struct["header"] = self.plate = GStruct(w=180)
         self.plate["get_width"] = lambda: self.plate["w"]
         self.plate["set_width"] = lambda w: self.plate.update(w=w)
+        self.plate["set_height"] = lambda h: self.plate.update(h=h)
+        self.struct["pilot"] = GStruct()
         env.screens.append(self)
 
     def close(self):
@@ -94,6 +96,7 @@ class Env:
             "mistrimulti_data_dir": lambda: MOD if disk is None else str(disk),
             "file_exists": self.file_exists, "try_read_json_file": self.read_json, "save_text_file": self.save,
             "file_rename": self.rename, "file_delete": self.delete, "spr_pixel": "spr_pixel", "make_color_rgb": lambda r, g, b: r + g * 256 + b * 65536,
+            "create_scroller": self.create_scroller, "clamp": lambda v, lo, hi: max(lo, min(hi, v)), "COMMON_LUT": "lut",
             "MultipleChoicePopup": self.mcp, "popup_creator": self.popup_creator,
             "text_input_popup": self.text_input, "create_notification": self.notes.append,
             "Align": ALIGN, "AnchorLayer": LAYERS, "obj_ari": "obj_ari",
@@ -166,6 +169,32 @@ class Env:
 
     def popup_creator(self, title, body=None):
         return Popup(self, "popup", title, body).struct
+
+    def create_scroller(self, root):
+        """The game's Scroller: rows overlap by one pixel, the content starts at -1"""
+        inner = GStruct(y=-1)
+        inner["get_y"] = lambda: inner["y"]
+        s = GStruct(rows=[], root=inner, view_height=root["size"][1], outline=GStruct(enable=lambda: None), subscribe_to_pilot=lambda pilot: None)
+
+        def new_element(height):
+            row = GStruct(h=height, y=len(s["rows"]) * (height - 1), bbox=(0, 0, 0, -1), label="", tap=None, piloted=False)
+            text = GStruct()
+            text["set_align"] = text["set_x"] = lambda *a: text
+            row["text_label"] = text
+            row["get_y"] = lambda: row["y"]
+            row["add_text_label"] = lambda key: (row.update(label=key), row)[1]
+            row["set_tap_callback"] = lambda cb, args: (row.update(tap=(cb, list(args))), row)[1]
+            row["add_to_pilot"] = lambda pilot, newline=False: row.update(piloted=newline)
+            row["set_bbox_offset"] = lambda *box: row.update(bbox=box)
+            s["rows"].append(row)
+            return row
+        s["new_element"] = new_element
+        self.scroller = s
+        return s
+
+    def tap_row(self, i):
+        cb, args = self.scroller["rows"][i]["tap"]
+        self.interp.call_value(cb, args, 0)
 
     def text_input(self, title, start, width, cb, args):
         p = Popup(self, "input", title)
@@ -2384,23 +2413,32 @@ def invite_list(env, names, answers=True):
     return steam
 
 
+def rows(env):
+    state = lambda r: next(n["key"] for n in env.anchor.nodes if n["parent"] is r)
+    return [(env.local(r["label"]), state(r).strip()) for r in env.scroller["rows"]]
+
+
+def clickable(env, i):
+    """The part of a row that takes clicks, measured from the top of the list"""
+    r = env.scroller["rows"][i]
+    left, top, right, bottom = r["bbox"]
+    y = r["y"] + env.scroller["root"]["y"]
+    return y + top, y + r["h"] + bottom
+
+
 def test_invite_button():
     env = make()
     env.files[f"{MOD}/menu/friends.json"] = json.dumps({"v": 1, "friends": [friend(50, 2, "Old list")]})
     steam = invite_list(env, [friend(0, 2, "Anna"), friend(1, 1), friend(2, 1), friend(3, 1), friend(4, 0), friend(5, 0), {"id": "12", "s": 1, "name": "bad"}, 7])
-    assert env.screen_text()[0] == "Invite a Steam friend"
-    assert labels(env) == ["Anna  (in this game)", "Friend 1", "Friend 2", "Friend 3", "Friend 4  (offline)", "More friends", "Back"], labels(env)
-    env.tap("More friends")
-    env.frames(30)
-    assert labels(env) == ["Friend 5  (offline)", "More friends", "Back"], labels(env)
-    env.tap("More friends")
-    env.frames(30)
-    env.tap("Friend 2")
-    env.frames(30)
-    assert steam.asked == ["0", str(STEAM_ID + 2)] and env.screen_text()[0] == "Invited Friend 2", (steam.asked, env.screen_text())
-    env.tap("Anna")
-    env.frames(30)
-    assert steam.asked[-1] == str(STEAM_ID)
+    assert env.screen_text()[0] == "Invite a Steam friend" and labels(env) == ["Back"], env.screen_text()
+    assert rows(env) == [("Anna", "in this game"), ("Friend 1", "online"), ("Friend 2", "online"), ("Friend 3", "online"), ("Friend 4", "offline"), ("Friend 5", "offline")], rows(env)
+    shown = env.top()
+    env.tap_row(2)
+    env.frames(5)
+    env.tap_row(0)
+    env.frames(300)
+    assert steam.asked == ["0", str(STEAM_ID + 2), str(STEAM_ID)], steam.asked
+    assert env.top() is shown and [s for _, s in rows(env)] == ["invited", "online", "invited", "online", "offline", "offline"], "the list stays open for more invites"
     env.tap("Back")
     env.frames(30)
     assert env.screen_text()[0] == "You are hosting"
@@ -2409,13 +2447,16 @@ def test_invite_button():
     env.top().close()
     env.frames(30)
     assert env.screen_text()[0] == "You are hosting", "Escape on the friends list"
+    env.tap_row(0)
+    env.frames(5)
+    assert len(steam.asked) == 4, "a late click after the list closed invites nobody"
     assert [c["cmd"] for c in env.launcher.cmds if c["cmd"] == "stop"] == [], "the invite screens stopped the game"
     env.tap("Start playing")
     env.frames(5)
     assert env.entered == [("new", "state")] or env.entered, env.entered
     env = make()
     invite_list(env, [friend(0, 0), friend(1, 0)])
-    assert labels(env) == ["Friend 0", "Friend 1", "Back"], "a player who is offline on Steam sees everyone as offline"
+    assert rows(env) == [("Friend 0", ""), ("Friend 1", "")], "a player who is offline on Steam sees everyone as offline"
     for names, answers, wanted in (([], True, "No Steam friends found"), ([], False, "Steam did not answer")):
         env = make()
         invite_list(env, names, answers)
@@ -2423,7 +2464,29 @@ def test_invite_button():
         env.tap("Back")
         env.frames(30)
         assert env.screen_text()[0] == "You are hosting"
-    print("PASS: menu: Invite lists Steam friends five at a time, sends the invites and goes back to the hosting screen without stopping the game")
+    print("PASS: menu: Invite lists Steam friends, sends several invites from one list and goes back to the hosting screen without stopping the game")
+
+
+def test_invite_list_scrolls():
+    env = make()
+    steam = invite_list(env, [friend(i, 1, "W" * 31 if i == 7 else None) for i in range(60)])
+    s, plate = env.scroller, env.top().plate
+    assert len(s["rows"]) == 60 and plate["h"] <= 270 and plate["w"] <= 396, (plate["h"], plate["w"])
+    view, last = s["view_height"], s["rows"][-1]
+    for y in list(range(0, 400, 15)) + [int(last["y"] + last["h"] - view), 0]:
+        s["root"]["y"] = -1 - y
+        env.frames(1)
+        for i in range(60):
+            top, bottom = clickable(env, i)
+            assert bottom <= top or (top >= 0 and bottom <= view), ("a hidden part of a row takes clicks", y, i, top, bottom)
+            row_top = s["rows"][i]["y"] - 1 - y
+            if row_top >= 0 and row_top + s["rows"][i]["h"] <= view:
+                assert bottom - top == s["rows"][i]["h"] - 1, ("a visible row lost a part", y, i)
+    env.tap_row(59)
+    assert env.files[f"{MOD}/menu/invite.txt"] == str(STEAM_ID + 59)
+    env.frames(200)
+    assert steam.asked[-1] == str(STEAM_ID + 59) and "Back" in labels(env) and not env.errors_logged(), env.errors_logged()
+    print("PASS: menu: 60 Steam friends scroll in one list, and only the visible part of a row takes clicks")
 
 
 def invited(env, steam=STEAM_ID, flags=0, name="Anna"):
@@ -2523,7 +2586,7 @@ def test_accepted_invite():
     print("PASS: menu: an accepted Steam invite joins that friend from every title screen, waits while the player hosts or is in a world, and expires")
 
 
-ALL = [test_invite_button, test_accepted_invite, test_text_box_back_and_escape, test_host_password_can_be_removed, test_long_text_fits_the_box_in_every_language,
+ALL = [test_invite_button, test_invite_list_scrolls, test_accepted_invite, test_text_box_back_and_escape, test_host_password_can_be_removed, test_long_text_fits_the_box_in_every_language,
        test_unanswered_typed_address_is_kept, test_host_rows_widen_the_list, test_back_on_the_title_ends_multiplayer,
        test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_hosting_waits_for_steam, test_join_through_steam, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
        test_typed_address_and_errors, test_typed_address_with_leading_zeros,
