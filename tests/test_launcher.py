@@ -339,12 +339,19 @@ def test_backups_survive_lost_saves():
         assert sorted(p.name for p in root.iterdir()) == before, "an empty backup replaced a good one"
         (sb.saves / "game-1-autosave.sav").write_bytes(b"a")
         (sb.saves / "game-2-autosave.sav").write_bytes(b"b")
-        import ctypes
-        k = ctypes.WinDLL("kernel32")
-        k.CreateFileW.restype = ctypes.c_void_p
-        held = k.CreateFileW(str(sb.saves / "game-2-autosave.sav"), 0x80000000, 0, None, 3, 0, None)
+        locked = sb.saves / "game-2-autosave.sav"
+        if on_windows:
+            import ctypes
+            k = ctypes.WinDLL("kernel32")
+            k.CreateFileW.restype = ctypes.c_void_p
+            held = k.CreateFileW(str(locked), 0x80000000, 0, None, 3, 0, None)
+        else:
+            locked.chmod(0)
         finish(sb.steam(["--quick"]))
-        k.CloseHandle(ctypes.c_void_p(held))
+        if on_windows:
+            k.CloseHandle(ctypes.c_void_p(held))
+        else:
+            locked.chmod(0o600)
         assert sorted(p.name for p in root.iterdir()) == before, "a failed backup replaced a good one"
         assert "could not all be copied" in (sb.mod / "launcher.log").read_text(errors="replace")
         time.sleep(1.1)
@@ -601,7 +608,7 @@ def test_guest_refreshes_world():
         finish(proc)
         kept = sb.mp.parent / "kept" / "game-77-autosave.sav.1"
         assert kept.read_bytes() == b"this player's own world"
-        assert str(kept) in (sb.mod / "launcher.log").read_text(encoding="utf-8"), "the log does not say where the own world is"
+        assert "multiplayer\\kept\\" + kept.name in (sb.mod / "launcher.log").read_text(encoding="utf-8"), "the log does not say where the own world is"
         host.close()
         sb2 = Sandbox()
         try:
