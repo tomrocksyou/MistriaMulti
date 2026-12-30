@@ -48,6 +48,10 @@ API f_limit, 'SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter'
 API f_search, 'SteamAPI_ISteamMatchmaking_RequestLobbyList'
 API f_lobby, 'SteamAPI_ISteamMatchmaking_GetLobbyByIndex'
 API f_get_data, 'SteamAPI_ISteamMatchmaking_GetLobbyData'
+API f_ask_data, 'SteamAPI_ISteamMatchmaking_RequestLobbyData'
+API f_invite, 'SteamAPI_ISteamMatchmaking_InviteUserToLobby'
+API f_state, 'SteamAPI_ISteamFriends_GetFriendPersonaState'
+API f_played, 'SteamAPI_ISteamFriends_GetFriendGamePlayed'
 section .apitab data align=8
     dq 0
 section .data
@@ -73,6 +77,7 @@ i_friends resq 1
 i_user resq 1
 i_match resq 1
 steam_pipe resd 1
+no_network resd 1
 steam_error resb 1024
 
 section .text
@@ -143,6 +148,8 @@ FN api_open
     mov [i_match], rax
     test rax, rax
     jz .old_library
+    cmp dword [no_network], 0
+    jne .ready
     mov rcx, [i_utils]
     CALL_API f_relay
     mov rcx, [i_utils]
@@ -153,6 +160,7 @@ FN api_open
     mov edx, 11
     mov r8d, 1048576
     CALL_API f_config
+.ready:
     LOG_BEGIN 'g'
     LOG_TEXT "Connected to Steam"
     LOG_END

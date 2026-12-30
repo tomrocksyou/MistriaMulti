@@ -1123,6 +1123,259 @@ def test_leaving_and_entering_a_room_keeps_one_copy():
     print("PASS: leaving and entering a room (the game stores and restores loose items): one copy of every shared item")
 
 
+def unsettled(game):
+    """What still runs in the second after a room change: messages and the frame part, not the drops tick."""
+    node, tick = game.node, game.feature.tick
+
+    def frame_only(now):
+        node.interp.call("mistrimulti_drops_frame")
+        node.game_step()
+    game.feature.tick = frame_only
+    return lambda: setattr(game.feature, "tick", tick)
+
+
+def units_of(node, name):
+    return sum(1 for inst in node.instances.values() for i in range(inst["items"]["count"]())
+               if inst["items"]["get"](i)["name"] == name)
+
+
+def test_a_quick_step_through_a_door_keeps_one_copy():
+    for who in (0, 1, 2):
+        world = make_world(301, jitter=20)
+        settle(world, 4000)
+        world.games[1].node.drop("apple", 3, 100, 100)
+        settle(world, 5000)
+        node = world.games[who].node
+        for _ in range(3):
+            settled = unsettled(world.games[who])
+            node.leave_room()
+            world.run(600)
+            node.enter_room()
+            world.run(1000)
+            settled()
+        settle(world, 6000)
+        assert table_units(world, "apple") == 3, (who, table_units(world, "apple"))
+        assert [units_of(game.node, "apple") for game in world.games.values()] == [3, 3, 3], who
+        for inst in list(node.instances.values()):
+            node.chase(inst)
+        settle(world, 4000)
+        assert node.player.total("apple") == 3 and table_units(world, "apple") == 0
+        assert all(not game.node.instances for game in world.games.values())
+        clean(world, "door")
+    print("PASS: in and out of a door within a second: one copy of every shared item")
+
+
+def test_two_players_hopping_through_doors_lose_nothing():
+    for seed in (310, 314, 316, 317):
+        world = make_world(seed, jitter=60, loss=0.12, dup=0.12)
+        settle(world, 4000)
+        rng = random.Random(seed)
+        hoppers = rng.sample((0, 1, 2), 2)
+        total = {"apple": 0, "bread": 0, "coin": 0}
+        inside, settled, due = {}, {}, {s: 0 for s in hoppers}
+        for step in range(150):
+            for slot in hoppers:
+                if step < due[slot]:
+                    continue
+                game = world.games[slot]
+                if inside.get(slot, True):
+                    if rng.random() < 0.5:
+                        name = rng.choice(sorted(total))
+                        n = rng.randint(1, 5)
+                        game.node.drop(name, n, 90, 90)
+                        total[name] += n
+                        due[slot] = step + rng.choice((1, 8, 20, 22, 30))
+                        inside[slot] = True
+                        if slot in settled:
+                            settled.pop(slot)()
+                        if rng.random() < 0.3:
+                            game.node.chase(rng.choice(list(game.node.instances.values())))
+                        continue
+                    if slot not in settled:
+                        settled[slot] = unsettled(game)
+                    game.node.leave_room()
+                    inside[slot] = False
+                else:
+                    game.node.enter_room()
+                    inside[slot] = True
+                due[slot] = step + rng.randint(1, 9)
+            world.run(100)
+        for slot in hoppers:
+            if not inside.get(slot, True):
+                world.games[slot].node.enter_room()
+            if slot in settled:
+                settled[slot]()
+        settle(world, 20000)
+        for name, n in total.items():
+            conserved(world, name, n, f"hopping {seed}")
+            assert private_units(world, name) == 0 and lost_units(world, name) == 0
+            assert [units_of(game.node, name) for game in world.games.values()] == [table_units(world, name)] * 3, (seed, name)
+        clean(world, f"hopping {seed}")
+    print("PASS: 4 random runs, two players in and out of doors, throwing and picking up, 12% loss: nothing doubled or lost")
+
+
+def test_a_refused_drop_comes_back_after_leaving_the_room():
+    for back_first in (False, True):
+        world = make_world(305, guests=1, jitter=20)
+        settle(world, 4000)
+        host, g1 = world.games[0].node, world.games[1].node
+        g1.drop("apple", 3, 100, 100)
+        world.run(1500)
+        world.net.block(1, 0)
+        for _ in range(400):
+            world.run(10)
+            if g1.rt["dr"]["pending"]:
+                break
+        assert g1.rt["dr"]["pending"] == 1
+        settled = unsettled(world.games[1])
+        world.games[1].feature.room = "town:undefined"
+        g1.leave_room()
+        world.run(600)
+        if back_first:
+            g1.enter_room()
+            world.run(300)
+        world.net.block(1, 0, False)
+        world.run(2000)
+        assert table_units(world, "apple") == 0
+        if not back_first:
+            assert lost_units(world, "apple") == 3, "the refused items are gone"
+            g1.enter_room()
+        world.games[1].feature.room = ROOM
+        settled()
+        settle(world, 6000)
+        assert table_units(world, "apple") == 3 and [units_of(n, "apple") for n in (host, g1)] == [3, 3], back_first
+        clean(world, "refused drop")
+    print("PASS: items thrown just before leaving, refused by the host, lie there again")
+
+
+def test_items_on_the_ground_after_a_scene_in_the_same_room():
+    for who in (0, 1):
+        world = make_world(311, guests=1, jitter=20)
+        settle(world, 4000)
+        node = world.games[who].node
+        world.games[1].node.drop("apple", 3, 100, 100)
+        settle(world, 5000)
+        node.drop("bread", 2, 110, 100)
+        world.run(500)
+        running = [True]
+        node.interp.builtins["MIST"] = gml.GStruct(is_running=lambda: running[0])
+        node.leave_room()
+        node.grid["dyn_index"] = None
+        node.drop("sword", 1, 120, 100)
+        world.run(5000)
+        assert units_of(node, "apple") == 0, "shared items must not lie in the scene"
+        running[0] = False
+        node.enter_room()
+        settle(world, 6000)
+        assert [units_of(game.node, "apple") for game in world.games.values()] == [3, 3], who
+        assert [units_of(game.node, "bread") for game in world.games.values()] == [2, 2], who
+        assert table_units(world, "apple") == 3 and table_units(world, "bread") == 2
+        assert units_of(node, "sword") == 1 and table_units(world, "sword") == 0
+        clean(world, "scene")
+    print("PASS: after a scene in the same room the items on the ground are there again, thrown ones are shared")
+
+
+def test_a_drop_before_the_first_item_list_is_not_doubled():
+    world = make_world(303, guests=1, jitter=20)
+    driver = world.games[0].feature
+    tick, driver.tick = driver.tick, lambda now: None
+    world.run(1500)
+    world.games[1].node.drop("apple", 3, 100, 100)
+    world.run(4000)
+    assert table_units(world, "apple") == 3
+    driver.tick = tick
+    settle(world, 8000)
+    assert table_units(world, "apple") == 3
+    assert [units_of(game.node, "apple") for game in world.games.values()] == [3, 3]
+    clean(world, "late list")
+    print("PASS: a guest's drop that is shared before the host's first item list arrives stays one")
+
+
+def test_items_over_the_limit_are_shared_when_there_is_room():
+    for who in (0, 1):
+        world = make_world(306, guests=1, jitter=20)
+        settle(world, 4000)
+        nodes = [game.node for game in world.games.values()]
+        node, other = nodes[who], nodes[1 - who]
+        for n in nodes:
+            for i in range(249):
+                n.interp.call("__mistrimulti_dr_put", n.rt["dr"], gml.from_json(
+                    dict(id=5000 + i, loc=99, x=0, y=0, g=[[item_json("coin"), 1]], by=0, f="")))
+        asked = []
+        request = node.interp.functions["mistrimulti_event_request"]
+
+        def counted(kind, data, *rest):
+            asked.append(kind)
+            return request(kind, data, *rest)
+        node.interp.functions["mistrimulti_event_request"] = counted
+        for i in range(12):
+            node.drop("bread", 1, 100 + i, 100)
+        settle(world, 15000)
+        assert (units_of(node, "bread"), units_of(other, "bread"), table_units(world, "bread")) == (12, 7, 7), who
+        assert asked.count("item_drop") == 12, ("the host is asked again and again", asked.count("item_drop"))
+        for inst in list(other.instances.values())[:5]:
+            other.chase(inst)
+        settle(world, 15000)
+        assert other.player.total("bread") == 5
+        assert [units_of(n, "bread") for n in nodes] == [7, 7] and table_units(world, "bread") == 7
+        clean(world, "full table")
+    print("PASS: items thrown while the shared table is full are shared once there is room")
+
+
+def remove_chest(node):
+    chest = node.chests.pop(A)
+    node.chest_list.remove(chest)
+    return chest
+
+
+def test_a_chest_broken_while_a_guest_uses_it():
+    for kind in ("take", "put"):
+        for replaced in (False, True):
+            world = make_world(302, guests=1, chests={A: {0: ("apple", 10)}}, latency=60)
+            settle(world, 4000)
+            host, g1 = world.games[0].node, world.games[1].node
+            g1.player.add(make_item("bread"), 5)
+            host.drop("apple", remove_chest(host)["inv"].total("apple"), 100, 100)
+            world.run(20)
+            if kind == "take":
+                ui_take(world.games[1], A, 0, 6)
+            else:
+                ui_put(world.games[1], A, 1, "bread", 5)
+            world.run(100)
+            assert g1.rt["ct"]["txs"], "test bug: the answer came first"
+            for slot in remove_chest(g1)["inv"].slots:
+                slot["remove"](slot["count"])
+            if replaced:
+                g1.add_chest(A, {})
+                host.add_chest(A, {})
+            settle(world, 6000)
+            conserved(world, "apple", 10, f"broken {kind} {replaced}")
+            conserved(world, "bread", 5, f"broken {kind} {replaced}")
+            assert g1.player.total("apple") == 0 and (replaced or g1.player.total("bread") == 5), (kind, replaced)
+            assert not g1.rt["ct"]["owed"] and not g1.rt["ct"]["txs"]
+            clean(world, "broken chest")
+    print("PASS: a chest the host breaks while a guest's move is on the way: the move is undone, nothing doubled or lost")
+
+
+def test_a_chest_replaced_in_one_tick_is_noticed():
+    world = make_world(304, guests=1, chests={A: {}}, jitter=20)
+    settle(world, 4000)
+    host, g1 = world.games[0].node, world.games[1].node
+    ct = host.rt["ct"]
+    ct["indexed"] = host.ticks
+    for node in (host, g1):
+        remove_chest(node)
+        node.add_chest(A, {})
+    g1.player.add(make_item("bread"), 5)
+    host.call("mistrimulti_containers_tick")
+    g1.call("mistrimulti_containers_tick")
+    ui_put(world.games[1], A, 0, "bread", 5)
+    settle(world, 1000)
+    assert host.inv(A).total("bread") == 5, "the items went into the chest that is gone"
+    clean(world, "replaced chest")
+    print("PASS: a chest taken away and put back in one tick is the new one at once")
+
+
 def test_items_inside_a_building_are_shared():
     world = make_world(102, jitter=20, loss=0.05)
     host, g1, g2 = (world.games[i].node for i in (0, 1, 2))
@@ -1576,6 +1829,14 @@ def main():
     test_a_thrown_shared_item_is_not_taken_by_a_chest()
     test_day_change_and_lost_items()
     test_leaving_and_entering_a_room_keeps_one_copy()
+    test_a_quick_step_through_a_door_keeps_one_copy()
+    test_two_players_hopping_through_doors_lose_nothing()
+    test_a_refused_drop_comes_back_after_leaving_the_room()
+    test_items_on_the_ground_after_a_scene_in_the_same_room()
+    test_a_drop_before_the_first_item_list_is_not_doubled()
+    test_items_over_the_limit_are_shared_when_there_is_room()
+    test_a_chest_broken_while_a_guest_uses_it()
+    test_a_chest_replaced_in_one_tick_is_noticed()
     test_items_inside_a_building_are_shared()
     test_the_hosts_lost_items_are_not_made_again_by_a_guest()
     test_a_guest_sees_what_lies_in_a_place_the_host_is_not_in()
@@ -1593,7 +1854,36 @@ def main():
     test_loot_seed()
     test_loot_seed_names_the_floor()
     test_exact_conservation_under_faults()
+    test_photo_from_another_player_has_an_entry()
     print("all container tests passed")
+
+
+def test_photo_from_another_player_has_an_entry():
+    world = World(3, {0: ContainerNode})
+    it = world.games[0].node.interp
+    known = gml.GArray([gml.GStruct(npc=0)])
+
+    def ready(index):
+        if index > 5:
+            return False
+        while len(known) <= index:
+            known.append(gml.GStruct(npc=0))
+        return True
+
+    def live(data):
+        item = make_item(data["item_id"], data["infusion"])
+        item["date_photo"] = data["date_photo"]
+        return item
+    it.functions["mistrimulti_player_photo_ready"] = ready
+    it.builtins["deserialize_live_item"] = live
+
+    def photo(index):
+        return gml.from_json(dict(item_json("bread"), date_photo=index))
+    got = it.call("__mistrimulti_ct_live", photo(3))
+    assert got["date_photo"] == 3 and len(known) == 4, "the index stays, the list grows to hold it"
+    assert it.call("__mistrimulti_ct_live", photo(None)) is not None and len(known) == 4
+    assert it.call("__mistrimulti_ct_live", photo(99)) is None, "a made-up index is refused"
+    print("PASS: a photo from another player always has an entry in this game's list")
 
 
 if __name__ == "__main__":

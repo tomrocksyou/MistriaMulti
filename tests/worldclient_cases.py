@@ -98,6 +98,31 @@ def run(make_command, unsafe_names, check_unwritable):
 
         existing = (dest / "game-123-autosave.sav").read_bytes()
 
+        kept, own = dest.parent / "kept", dest / "game-55-autosave.sav"
+        copies = lambda: {p.name[-1]: p.read_bytes() for p in kept.glob("game-55-autosave.sav.[0-9]")}
+
+        def join(world):
+            code, _ = fetch(dest, lambda conn, h: h.handshake() and reply(conn, h, body=world, name=b"game-55-autosave.sav"))
+            assert code == 0 and own.read_bytes() == world, code
+        own.write_bytes(b"mine, day 90")
+        join(b"mine, day 90")
+        assert not copies(), "the same file needs no copy"
+        join(b"friend, day 40")
+        assert copies() == {"1": b"mine, day 90"}, copies()
+        for day in (41, 42, 42, 43):
+            join(b"friend, day %d" % day)
+        assert copies() == {"1": b"mine, day 90"}, "a download that nobody changed is not kept again"
+        for day in range(7):
+            own.write_bytes(b"mine again %d" % day)
+            join(b"friend, day %d" % (50 + day))
+        assert copies() == {str(n): b"mine again %d" % (7 - n) for n in range(1, 6)}, copies()
+        own.write_bytes(b"mine, no room to keep it")
+        (kept / "game-55-autosave.sav.tmp").mkdir()
+        code, _ = fetch(dest, lambda conn, h: h.handshake() and reply(conn, h, body=b"friend", name=b"game-55-autosave.sav"))
+        assert code == 5 and own.read_bytes() == b"mine, no room to keep it" and not list(dest.glob("*.part")), code
+        own.unlink()
+        print("fetch: this player's own world is kept aside (newest 5) before a download replaces it, or nothing is replaced; plain downloads are not kept")
+
         code, _ = fetch(dest, serve(digest=b"\x00" * 32))
         assert code == 4, code
         assert (dest / "game-123-autosave.sav").read_bytes() == existing and not list(dest.glob("*.part"))

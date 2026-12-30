@@ -9,17 +9,23 @@ section .text
 %include "sha256.inc"
 %include "config.inc"
 %include "net.inc"
+%define WS_NOW ticks_ms
 %include "worldserve.inc"
 %include "menu.inc"
 
 section .data
 s_steam db '--steam',0
+s_lobby db '+connect_lobby',0
 s_configure db '--configure',0
 s_direct db '--mistrimulti-direct',0
 s_gamename db 'fieldsofmistria',0
 n_log db '/launcher.log',0
 n_control db '/control.json',0
 n_identity db '/local_identity.json',0
+n_unused db '/local_identity.unused.json',0
+s_steamchar db '/characters/steam_',0
+s_worlds db '/worlds',0
+n_steamid db '/steam_identity.txt',0
 n_steamtmp db '/steamid.tmp',0
 n_probe db '/mistrimulti-steam-id-linux',0
 n_helper db '/mistrimulti-helper-linux',0
@@ -62,12 +68,20 @@ json_identity1 db '{"uid":"',0
 json_identity2 db '"}',0
 needle_local db '"uid":"local:'
 needle_local_len equ $ - needle_local
+needle_steam db '"uid":"steam:'
+needle_steam_len equ $ - needle_steam
+last_uid db 'steam:'
+last_id times 18 db 0
 t_stop db 'stop'
 t_stop_len equ $ - t_stop
 h_host db 'host',0
 h_join db 'join',0
 h_zero db '0',0
 h_idle db 'idle',0
+r_known db 'Steam did not give the identity of this player: the last one it gave is used.',10,0
+r_local db 'Steam did not give the identity of this player: this computer',39,'s own is used.',10,0
+r_kept db 'A world on this computer was about to be replaced by the host',39,'s copy. Yours is kept in ',0
+r_nobackup db 'The singleplayer saves could not all be copied. The earlier copies stay.',10,0
 r_exe db 'Multiplayer not started: the game command does not name FieldsOfMistria. The game was started normally.',10,0
 r_flag db 'Multiplayer not started: --mistrimulti-direct was given. The game was started normally.',10,0
 r_paths db 'Multiplayer not started: could not find the folder where the game keeps its files (set MISTRIMULTI_DATA_DIR). The game was started normally.',10,0
@@ -111,6 +125,8 @@ minname resb 32
 bk_dest resb 1100
 bk_dst resb 1100
 stampbuf resb 24
+log_path resb 1100
+log_open resd 1
 num1 resb 16
 num2 resb 16
 num3 resb 16
@@ -122,7 +138,7 @@ old_player resd 1
 ans resb 64
 disc_sock resq 1
 tcp_sock resq 1
-disc_pfds resb 16
+disc_pfds resb 80
 disc_from resb 32
 disc_fromlen resd 1
 disc_buf resb 128
@@ -153,7 +169,7 @@ FN a_cmp
 .d:
 END_FN
 
-FN get_uid
+FN probe_uid
     lea rcx, [p1]
     lea rdx, [exe_dir]
     lea r8, [n_probe]
@@ -161,10 +177,10 @@ FN get_uid
     lea rcx, [p1]
     call path_kind
     cmp eax, 1
-    jne .local
+    jne .none
     call find_steam_lib
     test eax, eax
-    jz .local
+    jz .none
     lea rcx, [p3]
     lea rdx, [mod_dir]
     lea r8, [n_steamtmp]
@@ -174,7 +190,7 @@ FN get_uid
     mov r8d, 0600o
     call sys_open
     test rax, rax
-    js .local
+    js .failed
     mov r12, rax
     lea rax, [p1]
     mov [probe_argv], rax
@@ -204,28 +220,37 @@ FN get_uid
 .read:
     lea rcx, [p3]
     lea rdx, [file_buf]
-    mov r8d, 200
+    mov r8d, 8000
     call read_file
     mov r13, rax
     lea rcx, [p3]
     call sys_unlink
-    cmp r13, 23
-    jl .local
+    test r13, r13
+    jle .failed
     lea rsi, [file_buf]
+    lea r14, [rsi+r13]
+    jmp .find
+.skip:
+    inc rsi
+.find:
+    lea rax, [rsi+23]
+    cmp rax, r14
+    ja .failed
     cmp dword [rsi], 'stea'
-    jne .local
+    jne .skip
     cmp word [rsi+4], 'm:'
-    jne .local
+    jne .skip
     mov ecx, 6
 .dig:
     movzx eax, byte [rsi+rcx]
     sub eax, '0'
     cmp eax, 9
-    ja .local
+    ja .skip
     inc ecx
     cmp ecx, 23
     jb .dig
-    cmp r13, 23
+    lea rax, [rsi+23]
+    cmp rax, r14
     je .copy
     movzx eax, byte [rsi+23]
     cmp al, 13
@@ -233,14 +258,64 @@ FN get_uid
     cmp al, 10
     je .copy
     test al, al
-    jnz .local
+    jnz .skip
 .copy:
     lea rdi, [uid_a]
     mov ecx, 23
     rep movsb
     mov byte [rdi], 0
-    jmp .done
-.local:
+    mov eax, 1
+    jmp .d
+.failed:
+    mov eax, 2
+    jmp .d
+.none:
+    xor eax, eax
+.d:
+END_FN
+
+FN log_add
+    mov r12, rcx
+    cmp byte [mod_dir], 0
+    je .d
+    lea rcx, [log_path]
+    lea rdx, [mod_dir]
+    lea r8, [n_log]
+    call path2
+    lea rcx, [log_path]
+    mov edx, 0x80241
+    cmp dword [log_open], 0
+    je .new
+    mov edx, 0x80441
+.new:
+    mov r8d, 0644o
+    call sys_open
+    test rax, rax
+    js .d
+    mov dword [log_open], 1
+    mov rbx, rax
+    mov rcx, r12
+    call str_len
+    mov r8, rax
+    mov rcx, rbx
+    mov rdx, r12
+    call write_all
+    mov rcx, rbx
+    call sys_close
+.d:
+END_FN
+
+FN log_kept
+    mov r12, rcx
+    lea rcx, [r_kept]
+    call log_add
+    mov rcx, r12
+    call log_add
+    lea rcx, [t_nl]
+    call log_add
+END_FN
+
+FN own_uid
     lea rcx, [p1]
     lea rdx, [mod_dir]
     lea r8, [n_identity]
@@ -250,25 +325,25 @@ FN get_uid
     mov r8d, 400
     call read_file
     cmp rax, 0
-    jle .make
+    jle .no
     mov rdx, rax
     lea rcx, [file_buf]
     lea r8, [needle_local]
     mov r9d, needle_local_len
     call find_bytes
     test rax, rax
-    jz .make
+    jz .no
     lea rsi, [rax+needle_local_len]
     xor ecx, ecx
 .h: movzx eax, byte [rsi+rcx]
     cmp al, '0'
-    jb .make
+    jb .no
     cmp al, '9'
     jbe .hok
     cmp al, 'a'
-    jb .make
+    jb .no
     cmp al, 'f'
-    ja .make
+    ja .no
 .hok:
     inc ecx
     cmp ecx, 32
@@ -280,8 +355,184 @@ FN get_uid
     mov ecx, 32
     rep movsb
     mov byte [rdi], 0
+    mov eax, 1
+    jmp .d
+.no:
+    xor eax, eax
+.d:
+END_FN
+
+; The identity the last session used was a Steam one, and a world or character was made with it
+FN steam_uid_used
+    lea rcx, [p1]
+    lea rdx, [mod_dir]
+    lea r8, [n_control]
+    call path2
+    lea rcx, [p1]
+    lea rdx, [file_buf]
+    mov r8d, 4000
+    call read_file
+    cmp rax, 0
+    jle .no
+    mov rdx, rax
+    lea rcx, [file_buf]
+    mov byte [rcx+rdx], 0
+    lea r8, [needle_steam]
+    mov r9d, needle_steam_len
+    call find_bytes
+    test rax, rax
+    jz .no
+    lea rsi, [rax+needle_steam_len]
+    lea rdi, [last_id]
+    xor ecx, ecx
+.n: movzx eax, byte [rsi+rcx]
+    lea edx, [rax-'0']
+    cmp edx, 9
+    ja .no
+    mov [rdi+rcx], al
+    inc ecx
+    cmp ecx, 17
+    jb .n
+    mov byte [rdi+rcx], 0
+    cmp byte [rsi+rcx], '"'
+    jne .no
+    lea rcx, [p2]
+    lea rdx, [s_steamchar]
+    lea r8, [last_id]
+    lea r9, [n_rx2]
+    call path3
+    lea rcx, [p1]
+    lea rdx, [mod_dir]
+    lea r8, [p2]
+    call path2
+    lea rcx, [p1]
+    call path_kind
+    test eax, eax
+    jnz .yes
+    lea rcx, [p1]
+    lea rdx, [mod_dir]
+    lea r8, [s_worlds]
+    call path2
+    lea rcx, [p1]
+    call dir_open
+    test rax, rax
+    js .no
+.world:
+    call dir_next
+    test rax, rax
+    jz .none
+    cmp dword [rax], 'stea'
+    jne .world
+    cmp word [rax+4], 'm_'
+    jne .world
+    lea rsi, [rax+6]
+    lea rdi, [last_id]
+    mov ecx, 17
+    repe cmpsb
+    jne .world
+    cmp byte [rsi], '_'
+    jne .world
+    call dir_close
+.yes:
+    mov eax, 1
+    jmp .d
+.none:
+    call dir_close
+.no:
+    xor eax, eax
+.d:
+END_FN
+
+FN get_uid
+    call own_uid
+    test eax, eax
+    jz .ask
+    call steam_uid_used
+    test eax, eax
+    jz .done
+    lea rcx, [p1]
+    lea rdx, [mod_dir]
+    lea r8, [n_identity]
+    call path2
+    lea rcx, [p2]
+    lea rdx, [mod_dir]
+    lea r8, [n_unused]
+    call path2
+    lea rcx, [p1]
+    lea rdx, [p2]
+    call sys_rename
+    lea rcx, [p1]
+    lea rdx, [mod_dir]
+    lea r8, [n_steamid]
+    call path2
+    lea rcx, [p1]
+    lea rdx, [last_uid]
+    mov r8d, 23
+    call write_file
+.ask:
+    call probe_uid
+    mov r14d, eax
+    cmp eax, 2
+    jne .asked
+    mov ecx, 500
+    call sleep_ms
+    call probe_uid
+    mov r14d, eax
+.asked:
+    lea rcx, [p1]
+    lea rdx, [mod_dir]
+    lea r8, [n_steamid]
+    call path2
+    lea rcx, [p1]
+    lea rdx, [file_buf]
+    mov r8d, 24
+    call read_file
+    lea rsi, [file_buf]
+    cmp r14d, 1
+    jne .known
+    cmp rax, 23
+    jne .remember
+    lea rdi, [uid_a]
+    mov ecx, 23
+    repe cmpsb
+    je .done
+.remember:
+    lea rcx, [p1]
+    lea rdx, [uid_a]
+    mov r8d, 23
+    call write_file
     jmp .done
-.make:
+.known:
+    cmp rax, 23
+    jne .own
+    cmp dword [rsi], 'stea'
+    jne .own
+    cmp word [rsi+4], 'm:'
+    jne .own
+    mov ecx, 6
+.k: movzx eax, byte [rsi+rcx]
+    sub eax, '0'
+    cmp eax, 9
+    ja .own
+    inc ecx
+    cmp ecx, 23
+    jb .k
+    lea rdi, [uid_a]
+    rep movsb
+    mov byte [rdi], 0
+    lea rcx, [r_known]
+    call log_add
+    jmp .done
+.own:
+    test r14d, r14d
+    jz .local
+    lea rcx, [r_local]
+    call log_add
+.local:
+    lea rcx, [p1]
+    lea rdx, [mod_dir]
+    lea r8, [n_identity]
+    call path2
     lea rdi, [uid_a]
     mov dword [rdi], 'loca'
     mov word [rdi+4], 'l:'
@@ -580,6 +831,35 @@ FN is_stamp
 .d:
 END_FN
 
+FN drop_backup
+    lea rcx, [p3]
+    call dir_open
+    test rax, rax
+    js .rmdir
+.del:
+    call dir_next
+    test rax, rax
+    jz .deldone
+    mov r13, rax
+    lea rcx, [p1]
+    lea rdx, [p3]
+    lea r8, [s_slash]
+    mov r9, r13
+    call path3
+    lea rcx, [p1]
+    call path_kind
+    cmp eax, 2
+    je .del
+    lea rcx, [p1]
+    call sys_unlink
+    jmp .del
+.deldone:
+    call dir_close
+.rmdir:
+    lea rcx, [p3]
+    call sys_rmdir
+END_FN
+
 FN prune_backups
     mov r15d, 64
 .again:
@@ -631,32 +911,7 @@ FN prune_backups
     lea r8, [s_slash]
     lea r9, [minname]
     call path3
-    lea rcx, [p3]
-    call dir_open
-    test rax, rax
-    js .rmdir
-.del:
-    call dir_next
-    test rax, rax
-    jz .deldone
-    mov r13, rax
-    lea rcx, [p1]
-    lea rdx, [p3]
-    lea r8, [s_slash]
-    mov r9, r13
-    call path3
-    lea rcx, [p1]
-    call path_kind
-    cmp eax, 2
-    je .del
-    lea rcx, [p1]
-    call sys_unlink
-    jmp .del
-.deldone:
-    call dir_close
-.rmdir:
-    lea rcx, [p3]
-    call sys_rmdir
+    call drop_backup
     test rax, rax
     jz .again
 .d:
@@ -689,10 +944,14 @@ FN backup_saves
     lea rcx, [bk_dest]
     mov edx, 0755o
     call sys_mkdir
+    test rax, rax
+    jnz .d
+    xor r14d, r14d
+    xor r15d, r15d
     lea rcx, [p1]
     call dir_open
     test rax, rax
-    js .prune
+    js .check
 .each:
     call dir_next
     test rax, rax
@@ -715,11 +974,29 @@ FN backup_saves
     lea rcx, [p3]
     lea rdx, [bk_dst]
     call copy_file
+    inc r14d
+    test eax, eax
+    jnz .each
+    inc r15d
     jmp .each
 .done:
     call dir_close
-.prune:
+.check:
+    test r15d, r15d
+    jz .copied
+    lea rcx, [r_nobackup]
+    call log_add
+    jmp .drop
+.copied:
+    test r14d, r14d
+    jz .drop
     call prune_backups
+    jmp .d
+.drop:
+    lea rcx, [p3]
+    lea rdx, [bk_dest]
+    call str_copy
+    call drop_backup
 .d:
 END_FN
 
@@ -1114,6 +1391,32 @@ FN world_find_newest
 .d:
 END_FN
 
+FN ws_try_send
+    mov r9d, MSG_NOSIGNAL | MSG_DONTWAIT
+    mov qword [rsp+32], 0
+    mov qword [rsp+40], 0
+    call sys_sendto
+    cmp rax, EAGAIN
+    je .later
+    cmp rax, EINTR
+    jne .d
+.later:
+    xor eax, eax
+.d:
+END_FN
+
+FN ws_let_go
+    mov rbx, rcx
+    mov rcx, rdx
+    mov edx, r8d
+    call sys_munmap
+    mov rcx, rbx
+    mov edx, 1
+    call sys_shutdown
+    mov rcx, rbx
+    call sys_close
+END_FN
+
 FN world_serve
     mov dword [ws_fromlen], 16
     mov rcx, [tcp_sock]
@@ -1139,7 +1442,11 @@ FN world_serve
     lea r9, [ws_tv]
     mov qword [rsp+32], 16
     call sys_setsockopt
+    call WS_NOW
+    add rax, WS_LOGIN_MS
+    mov [wf_limit], rax
     call wa_serve_auth
+    mov qword [wf_limit], 0
     test eax, eax
     jz .close
     lea rdi, [wf_hdr]
@@ -1185,10 +1492,12 @@ FN world_serve
     call wf_send_all
     test eax, eax
     jz .free
-    mov rcx, r12
-    mov edx, r13d
-    call wf_send_all
-    jmp .free
+    mov rcx, rbx
+    mov rdx, r12
+    mov r8d, r13d
+    call ws_out_start
+    mov qword [wf_sock], 0
+    jmp .d
 .nosave:
     mov byte [wf_hdr+5], 1
     cmp dword [wh_id], 0
@@ -1243,8 +1552,23 @@ FN disc_serve
     jne .poll
     mov dword [disc_pfds+8], -1
 .poll:
-    lea rcx, [disc_pfds]
     mov edx, 2
+    lea rsi, [ws_out]
+    lea rdi, [disc_pfds+16]
+    mov ecx, 8
+.out:
+    mov rax, [rsi]
+    test rax, rax
+    jz .no_out
+    mov [rdi], eax
+    mov dword [rdi+4], POLLOUT
+    add rdi, 8
+    inc edx
+.no_out:
+    add rsi, WS_ENTRY
+    dec ecx
+    jnz .out
+    lea rcx, [disc_pfds]
     mov r8d, 250
     call sys_poll
     test rax, rax
@@ -1282,6 +1606,7 @@ FN disc_serve
     mov [rsp+40], rax
     call sys_sendto
 .check:
+    call ws_out_pump
     call sv_poll
     mov edx, [sig_flag]
     test edx, edx
@@ -1300,6 +1625,7 @@ FN disc_serve
 END_FN
 
 FN disc_stop
+    call ws_out_drop
     mov rcx, [disc_sock]
     test rcx, rcx
     jz .t
@@ -1342,6 +1668,37 @@ FN install_signals
     xor r8d, r8d
     mov r9d, 8
     call sys_rt_sigaction
+END_FN
+
+; An accepted Steam invite adds "+connect_lobby <number>". The game would refuse to start with it.
+FN drop_lobby
+    mov rbx, [argv_v]
+    add rbx, 16
+.next:
+    mov rcx, [rbx]
+    test rcx, rcx
+    jz .d
+    lea rdx, [s_lobby]
+    call a_equal
+    test eax, eax
+    jnz .cut
+    add rbx, 8
+    jmp .next
+.cut:
+    dec qword [argc_v]
+    lea rdx, [rbx+8]
+    cmp qword [rdx], 0
+    je .move
+    dec qword [argc_v]
+    add rdx, 8
+.move:
+    mov rax, [rdx]
+    mov [rbx], rax
+    add rdx, 8
+    add rbx, 8
+    test rax, rax
+    jnz .move
+.d:
 END_FN
 
 FN launch_game
@@ -1633,18 +1990,8 @@ FN log_reason
     je .d
     mov rcx, [reason]
     call say_err
-    cmp byte [mod_dir], 0
-    je .d
-    lea rcx, [p1]
-    lea rdx, [mod_dir]
-    lea r8, [n_log]
-    call path2
     mov rcx, [reason]
-    call str_len
-    mov r8, rax
-    lea rcx, [p1]
-    mov rdx, [reason]
-    call write_plain
+    call log_add
 .d:
 END_FN
 
@@ -1700,6 +2047,9 @@ program_main:
     jb .exit1
     mov ecx, 1
     call sigpipe_set
+    call drop_lobby
+    lea rax, [log_kept]
+    mov [wf_log], rax
     call exe_init
     call find_datadir
     mov r12d, eax

@@ -6,6 +6,7 @@ extern GetEnvironmentVariableW, GetCommandLineW, CreateFileW, WriteFile, CloseHa
 section .data
 name dw __utf16__("ran.txt"), 0
 envname dw __utf16__("EXIT_ON_COMPLETE"), 0
+started dw __utf16__("MISTRIMULTI_LAUNCHER"), 0
 section .bss
 written resd 1
 envbuf resw 16
@@ -51,6 +52,12 @@ start:
 .iscli:
     cmp dword [rsi+8], '-' | ('f' << 16)
     je .exit5
+    lea rcx, [started]
+    lea rdx, [envbuf]
+    mov r8d, 8
+    call GetEnvironmentVariableW
+    test eax, eax
+    jnz .exit9
     lea rcx, [envname]
     lea rdx, [envbuf]
     mov r8d, 8

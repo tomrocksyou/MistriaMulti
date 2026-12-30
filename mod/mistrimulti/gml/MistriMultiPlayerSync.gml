@@ -245,7 +245,9 @@ function mistrimulti_player_choice(player, data) {
         if (saved == undefined) return mistrimulti_event_emit("profile_error", { peer_epoch: peer.epoch, message: "The host player record needs recovery." }, player);
         if (!mistrimulti_player_send("profile_record", player, peer.epoch, saved.revision, saved.data)) return false;
     } else {
-        mistrimulti_player_keep_replaced(data.uid);
+        if (!mistrimulti_player_keep_replaced(data.uid)) {
+            return mistrimulti_event_emit("profile_error", { peer_epoch: peer.epoch, message: "The host could not keep your old character, so no new one was made. The host's disk may be full." }, player);
+        }
         if (!mistrimulti_event_emit("profile_start", { peer_epoch: peer.epoch, uid: data.uid, world: r.world_key }, player)) return false;
         session.revision = 0;
         session.replaced = true;
@@ -255,7 +257,7 @@ function mistrimulti_player_choice(player, data) {
 }
 
 function mistrimulti_player_keep_replaced(uid) {
-    mistrimulti_history_demote(uid);
+    return mistrimulti_history_demote(uid);
 }
 
 function mistrimulti_player_peer(slot, joined, stream) {

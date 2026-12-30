@@ -341,10 +341,10 @@ def test_marrying_a_villager_housed_for_another_player():
 
 def test_romance_scene_filter():
     sf.SCENES.update({
-        "juniper_four": dict(target=sf.T_GENERAL, hearts=1),
+        "juniper_four": dict(target=sf.T_GENERAL, hearts={0: 1}),
         "juniper_choice": dict(target=sf.T_GENERAL, warning=2),
-        "juniper_errand": dict(target=sf.T_GENERAL, hearts=1, quest_to_start=["juniper_heart"]),
-        "juniper_gate": dict(target=sf.T_GENERAL, hearts=1),
+        "juniper_errand": dict(target=sf.T_GENERAL, hearts={0: 1}, quest_to_start=["juniper_heart"]),
+        "juniper_gate": dict(target=sf.T_GENERAL, hearts={0: 1}),
     })
     world = ts.make_world(77, guests=1, loss=0.0)
     ts.wait_ready(world)
@@ -353,7 +353,7 @@ def test_romance_scene_filter():
              "fire_seal", "narrows_secret", "not_a_scene"]
     kept = list(host.call("mistrimulti_story_new_character_scenes", gml.GArray(names)))
     assert kept == ["juniper_two", "heart_change", "wedding", "date_beach", "fire_seal", "narrows_secret", "not_a_scene"], kept
-    sf.SCENES["narrows_secret"] = dict(target=sf.T_GENERAL, hearts=1)
+    sf.SCENES["narrows_secret"] = dict(target=sf.T_GENERAL, hearts={0: 1})
     world2 = ts.make_world(78, guests=0, loss=0.0)
     h2 = ts.nodes(world2)[0]
     assert list(h2.call("mistrimulti_story_new_character_scenes", gml.GArray(["narrows_secret", "juniper_gate"]))) == ["narrows_secret"]

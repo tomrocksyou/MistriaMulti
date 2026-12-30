@@ -52,6 +52,7 @@ class FakeAnchor:
         node["set_x"] = setter("x")
         node["set_size"] = setter("size", lambda w, h: (w, h))
         node["set_sprites_from_key"] = setter("sprites")
+        node["set_sprite"] = setter("sprite")
         node["set_enabled"] = setter("enabled")
         node["set_tap_callback"] = setter("tap")
         self.nodes.append(node)

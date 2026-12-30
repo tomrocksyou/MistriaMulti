@@ -27,7 +27,7 @@ class Node:
         s["get_width"] = lambda: s["width"]
         s["get_y"] = lambda: s["y"]
         s["set_align"] = lambda *a: s
-        s["add_to_pilot"] = lambda pilot, *a: (s.__setitem__("pilot", pilot), s)[1]
+        s["add_to_pilot"] = lambda pilot, *a: (s.__setitem__("pilot", pilot), pilot["map"].append(GArray([s])), s)[2]
         s["set_sprites_from_key"] = lambda *a: s
         s["set_locked_sprite"] = lambda *a: s
         s["set_tap_callback"] = lambda f, args=None, *a: (s["event_callbacks"].__setitem__("tap", S(func=f, arg_array=args or GArray())), s)[1]
@@ -59,13 +59,14 @@ class Title:
     def __init__(self, can_load=True, faded=True):
         self.pressed = []
         self.root = Node()
-        self.menu = S(button_root=self.root.s, pilot=S(name="pilot"))
+        self.menu = S(button_root=self.root.s, pilot=S(name="pilot", map=GArray(), position=S(x=0, y=0)))
         keys = (["misc_local/continue"] if can_load else []) + ["misc_local/new_game"] + \
                (["misc_local/load_game"] if can_load else []) + ["misc_local/settings", "misc_local/credits", "misc_local/exit"]
         y = 0
         for k in keys:
             b = Node(self.root, k)
             b.s["y"] = y
+            self.menu["pilot"]["map"].append(GArray([b.s]))
             b.s["alpha"] = 1 if faded else 0.4
             b.s["unlocked"] = faded
             if k == "misc_local/new_game":
@@ -149,6 +150,20 @@ def test_continue_stays_locked_under_a_popup():
     assert cont["unlocked"] is True and len(runs) == 4, (cont["unlocked"], runs)
 
 
+def test_controller_order_is_the_order_on_screen():
+    for can_load in (True, False):
+        for at in range(6 if can_load else 4):
+            t, log = Title(can_load=can_load), []
+            it, s = make(t, log)
+            pilot = t.menu["pilot"]
+            pilot["position"]["y"] = at
+            chosen = pilot["map"][at][0]
+            it.call("mistrimulti_title_mp_button_tick")
+            rows = [row[0]["text_label"]["local_key"] for row in pilot["map"]]
+            assert rows == t.keys(), (rows, t.keys())
+            assert pilot["map"][pilot["position"]["y"]][0] is chosen, "the chosen button stays chosen"
+
+
 def test_no_saves_goes_after_new_game():
     t, log = Title(can_load=False), []
     it, s = make(t, log)
@@ -200,17 +215,17 @@ def test_popup_buttons_do_not_overlap():
     log = []
     it = gml.Interpreter({"mmapi_warn_rate_limited": lambda k, m, t: log.append(t)})
     it.load((GML / "MistriMultiMenu.gml").read_text(encoding="utf-8"), "MistriMultiMenu.gml")
-    a, b = Node(), Node()
-    a.s["width"], b.s["width"] = 118, 122
-    a.s["x"], b.s["x"] = -40, 40
-    back = Node()
-    back.s["width"] = 200
-    popup = S(buttons=S(first=lambda: a.s, last=lambda: b.s), backplate=back.s)
-    it.call("mistrimulti_menu_space_buttons", popup)
-    right_of_a = a.s["x"] + a.s["width"] / 2
-    left_of_b = b.s["x"] - b.s["width"] / 2
-    assert left_of_b - right_of_a == 8, (right_of_a, left_of_b)
-    assert back.s["width"] >= 118 + 122 + 8, back.s["width"]
+    for widths in ((118, 122), (90, 61, 88), (60, 60)):
+        nodes = [Node() for _ in widths]
+        for node, width, x in zip(nodes, widths, (-40, 40, 0)):
+            node.s["width"], node.s["x"] = width, x
+        back, header, body = Node(), Node(), Node()
+        back.s["width"] = 180
+        popup = S(buttons=S(count=lambda: len(nodes), get=lambda i: nodes[int(i)].s), backplate=back.s, header=header.s, body=body.s)
+        it.call("mistrimulti_menu_space_buttons", popup)
+        edges = [(n.s["x"] - n.s["width"] / 2, n.s["x"] + n.s["width"] / 2) for n in nodes]
+        assert all(7 <= b[0] - a[1] <= 9 for a, b in zip(edges, edges[1:])), edges
+        assert -edges[0][0] <= back.s["width"] / 2 - 10 and edges[-1][1] <= back.s["width"] / 2 - 10, (edges, back.s["width"])
     assert not log
 
 

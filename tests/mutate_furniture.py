@@ -84,6 +84,28 @@ MUTATIONS = [
      ['test_date_photo_host_saves_during_a_pick_up']),
     ("a removed chest is not emptied on guests", R, [('''                __mistrimulti_furn_empty_chests(grid.node_parent[ni]);\n''', "")],
      ["test_full_chest_taken_by_the_host_spills_once"]),
+    ("a piece put back is removed again with every resync", R, [("        g.re = __mistrimulti_ranch_looks(node);\n", "")],
+     ["test_chest_put_back_keeps_its_items"]),
+    ("a piece turned another way is kept as it was", R, [('return string(node[$ "cardinal_index"] ?? 0) + "/"', 'return "/"')],
+     ["test_replaced_chest_does_not_empty_the_shared_one"]),
+    ("a building site put back is removed again", R, [("            if (g.bp != rec.bp || g.x != rec.x || g.y != rec.y) continue;", "            continue;")],
+     ["test_building_site_put_back_keeps_its_materials"]),
+    ("the removal is told after the piece is back", R, [("    __mistrimulti_ranch_ledger_check(rc);\n    __mistrimulti_ranch_picks_check(rc);\n    __mist", "    __mist")],
+     ["test_piece_put_back_at_once_stays"]),
+    ("a removed piece still waits to be placed", R, [("    __mistrimulti_ranch_forget_retry(rc, rec);\n", "")],
+     ["test_removed_piece_is_not_placed_later"]),
+    ("a picked up piece is not in the guest's record", R, [("__mistrimulti_ranch_flow(flows, gv[j].i, gv[j].inf, 1);", "{}")],
+     ["test_picked_up_piece_is_in_the_record_of_a_guest_who_left"]),
+    ("a placed piece stays in the guest's record", R, [('__mistrimulti_ranch_flow(flows, its[p].i, d[$ "inf"], -its[p].n);', "{}")],
+     ["test_hand_overs_and_the_record"]),
+    ("a piece taken back is written to the record", R, [('d.a == "pick" && d[$ "nb"] != 1 && is_array', 'd.a == "pick" && is_array')],
+     ["test_hand_overs_and_the_record"]),
+    ("a photo on its way is written to the record too", R, [('if (res.gv[g][$ "dk"] == undefined) array_push', "array_push")],
+     ["test_photo_on_its_way_is_not_in_the_record"]),
+    ("an expired pick-up is not asked for again", R, [("    if (ctx.expired && ((p.a ==", "    if (false && ((p.a ==")],
+     ["test_expired_pick_up_is_claimed_once"]),
+    ("a parcel is given to another player", R, [(" || string_copy(d.w, 1, string_length(stream)) != stream)", ")")],
+     ["test_expired_pick_up_is_claimed_once"]),
     ("paid wait ends while unanswered", R, [(''' && !struct_exists(rc.pending, rc.busy)) rc.busy = "";''', ''') rc.busy = "";''')],
      ["test_no_second_placement_of_the_same_item_while_unanswered"]),
     ("guest pickaxe not taken over", R, [('''    if (r.mode == "join") return __mistrimulti_ranch_guest_pick(r, value, ctx);''',
@@ -95,8 +117,10 @@ MUTATIONS = [
         __mistrimulti_ranch_warn("A pickaxe swing could not be shared: "''')], ["test_two_players_pick_the_same_piece"]),
     ("item given twice", R, [('''        ARI.give_item(item, 1);
     }
+    mistrimulti_player_record_edited();
     return true;''', '''        ARI.give_item(item, 2);
     }
+    mistrimulti_player_record_edited();
     return true;''')], ["test_place_move_pick_up"]),
     ("host gives the item but keeps the piece", R, [('''            if (__mistrimulti_furn_is_rug(node)) erase_rug_node(g, ni);
             else erase_object_node(g, ni);''', '''            if (__mistrimulti_furn_is_rug(node)) erase_rug_node(g, ni);''')],

@@ -81,6 +81,7 @@ class Mine:
         self.player = I(x=40, y=40)
         self.in_mines = False
         self.aggro_radius, self.wander, self.struck = 48, False, 0
+        self.paused = False
         self.raw = None
         self.shots, self.ghosts = [], []
         self.split = {}
@@ -322,7 +323,8 @@ class Mine:
         for mon in list(self.monsters):
             if not mon.alive:
                 continue
-            self.ai(mon)
+            if not self.paused:
+                self.ai(mon)
             self.node.call("mistrimulti_dg_monster_step", mon)
             if mon.hit_points <= 0:
                 self.die(mon)
@@ -501,6 +503,7 @@ class Mine:
             "mmapi_guard": lambda *a: None,
             "try_string_to_asset": lambda name: name if isinstance(name, str) and name.endswith("_main") else None,
             "get_instance_depth": lambda y: -y,
+            "game_paused": lambda: e.paused,
             "DUNGEON": S(level_ranges=[["rm_b", "rm_a"], ["rm_c", "rm_a", "rm_b"]]),
         }
 
@@ -1182,6 +1185,70 @@ def test_leave_and_rejoin():
     print("PASS: leaving and re-entering keeps the floor's state; an empty mine ends the run and the next one is new")
 
 
+def test_quick_return_shares_the_run():
+    for delay in (1000, 3000, 4000, 4500, 5000, 5500, 6000, 7000):
+        world = make_world(61, guests=1, jitter=20)
+        host, g1 = nodes(world)
+        go(world, 1, 3, ms=300)
+        wait_live(world, (1,))
+        g1.mine.leave_mines()
+        world.run(delay)
+        g1.mine.enter_mines()
+        g1.mine.set_location(HOME)
+        world.run(1000)
+        host.mine.enter_mines()
+        host.mine.set_location(HOME)
+        world.run(1000)
+        g1.mine.enter_floor(0)
+        host.mine.enter_floor(0)
+        world.run(4000)
+        assert dg(host)["st"] == dg(g1)["st"] == "live", (delay, dg(host)["st"], dg(g1)["st"])
+        assert host.mine.room_key() == g1.mine.room_key(), delay
+        synced(world, (0, 1), "back after %d ms" % delay)
+        for slot in (0, 1):
+            world.games[slot].node.mine.leave_mines()
+        world.run(9000)
+        assert dg(host)["at"][0] is None and dg(host)["at"][1] is None
+        assert dg(host)["run"] != dg(g1)["my_run"], "an empty mine still ends the run"
+        clean(world, "quick return")
+    print("PASS: a player who leaves the mines and walks straight back in meets the others there")
+
+
+def test_slow_entry_keeps_the_run():
+    world = make_world(62, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    go(world, 1, 3, ms=300)
+    wait_live(world, (1,))
+    run = dg(host)["run"]
+    g1.mine.enter_mines()
+    g1.mine.set_location(HOME)
+    world.run(7000)
+    assert dg(host)["run"] == run, "the run must not end under a player who is on the way in"
+    g1.mine.enter_floor(5)
+    go(world, 0, 5, ms=300)
+    wait_live(world, (0, 1))
+    assert host.mine.room_key() == g1.mine.room_key()
+    clean(world, "slow entry")
+    print("PASS: a slow room load on the way into the mines does not end the run")
+
+
+def test_an_entry_the_host_missed_is_adopted():
+    world = make_world(63, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    g1.mine.enter_mines()
+    host.call("mistrimulti_dg_new_run", dg(host))
+    run = dg(g1)["my_run"]
+    assert run != dg(host)["run"]
+    world.run(1500)
+    assert dg(host)["run"] == run, "nobody used the new run: the guest's is taken over"
+    g1.mine.enter_floor(2)
+    go(world, 0, 2, ms=300)
+    wait_live(world, (0, 1))
+    assert host.mine.room_key() == g1.mine.room_key()
+    clean(world, "missed entry")
+    print("PASS: a guest who walked in as the run ended is not left alone")
+
+
 def test_host_away():
     world = make_world(19, guests=2, jitter=30)
     host, g1, g2 = nodes(world)
@@ -1556,6 +1623,50 @@ def test_authority_election():
     print("PASS: the authority is the host when it is on the floor, otherwise the lowest live slot, and is re-elected as games come and go")
 
 
+def test_a_paused_authority_steps_aside():
+    world = make_world(47, guests=2, jitter=20)
+    host, g1, g2 = nodes(world)
+    far(world)
+    for n in (host, g1, g2):
+        n.mine.wander = True
+    floor_with(world, (0, 1, 2))
+    world.run(1500)
+    assert [dg(n)["au"] for n in (host, g1, g2)] == [0, 0, 0]
+    host.mine.paused = True
+    world.run(500)
+    assert [dg(n)["au"] for n in (host, g1, g2)] == [1, 1, 1], [dg(n)["au"] for n in (host, g1, g2)]
+    before = positions(world.games[2])
+    world.run(6000)
+    after = positions(world.games[2])
+    assert all(after[k][0] - before[k][0] > 20 for k in before), "the monsters go on while the host is in a menu"
+    assert spread(world, 0, 1) < 8 and spread(world, 0, 2) < 8, "the paused game keeps its copies in place"
+    host.mine.paused = False
+    last = [positions(world.games[s]) for s in (0, 1, 2)]
+    for _ in range(40):
+        world.run(50)
+        now = [positions(world.games[s]) for s in (0, 1, 2)]
+        for s in (0, 1, 2):
+            step = max(abs(now[s][k][0] - last[s][k][0]) + abs(now[s][k][1] - last[s][k][1]) for k in now[s])
+            assert step < 16, (s, step)
+        last = now
+    assert [dg(n)["au"] for n in (host, g1, g2)] == [0, 0, 0]
+    assert spread(world, 0, 1) < 8 and spread(world, 0, 2) < 8
+    for n in (host, g1, g2):
+        n.mine.paused = True
+    world.run(1500)
+    g2.mine.paused = False
+    before = positions(world.games[2])
+    world.run(3000)
+    after = positions(world.games[2])
+    assert dg(g2)["au"] == 2 and all(after[k][0] - before[k][0] > 10 for k in before)
+    k = key_of(pick_monsters(g2.mine)[0])
+    g2.mine.strike(copy_of(world.games[2], k), 99)
+    world.run(2000)
+    assert all(copy_of(world.games[s], k) is None for s in (0, 1, 2)) and total(world, "drops") == 1
+    clean(world, "paused authority")
+    print("PASS: a paused authority hands the monsters over at once and takes them back without a jump")
+
+
 def test_follower_keeps_local_threats():
     world = make_world(43, guests=1, jitter=20)
     host, g1 = nodes(world)
@@ -1800,7 +1911,7 @@ def test_side_room_keeps_the_run():
 
 
 def test_special_room_after_host_restart():
-    for wait, settle in ((1000, False), (1500, False), (2000, True), (2500, True)):
+    for wait, settle in ((1000, False), (1250, False), (1500, False), (2000, True), (2500, True)):
         world = make_world(49, guests=1, jitter=20)
         host, g1 = nodes(world)
         far(world)
@@ -1913,6 +2024,77 @@ def test_host_mines_switched_off():
     assert g1.mine.items.get("loot", 0) == 1, g1.mine.items
     assert dg(g1)["errors"] == 0
     print("PASS: a host whose mines switched themselves off leaves every guest's floor to the game's own rules")
+
+
+def test_updates_after_leaving():
+    world = make_world(15, guests=1, latency=300)
+    go(world, 0, 3, ms=300)
+    wait_live(world, (0,))
+    guest = world.games[1].node
+    guest.mine.enter_mines()
+    guest.mine.enter_floor(3)
+    for _ in range(600):
+        world.run(10)
+        if dg(guest)["st"] == "ask":
+            break
+    assert dg(guest)["st"] == "ask"
+    guest.mine.leave_mines()
+    world.run(3000)
+    assert dg(guest)["errors"] == 0, world.games[1].warnings[:2]
+
+    world = make_world(15, guests=1)
+    for slot in (0, 1):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1))
+    host, guest = nodes(world)
+    key = key_of(pick_monsters(host.mine)[0])
+    host.mine.strike(copy_of(world.games[0], key), 99)
+    guest.mine.leave_mines()
+    world.run(3000)
+    assert dg(guest)["errors"] == 0, world.games[1].warnings[:2]
+    print("PASS: a floor or a kill that arrives after the player left the mines is ignored")
+
+
+def test_errors_are_forgotten_on_a_new_day_and_a_new_run():
+    world = make_world(56, guests=1, jitter=20)
+    host, g1 = nodes(world)
+    for slot in (0, 1):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1))
+    run = dg(host)["run"]
+    dg(host)["errors"] = 40
+    dg(host)["perr"] = 3
+    dg(g1)["perr"] = 3
+    for slot in (0, 1):
+        world.games[slot].node.mine.leave_mines()
+    world.run(3000)
+    for node in (host, g1):
+        node.call("mistrimulti_dg_new_day", S())
+    assert (dg(host)["errors"], dg(host)["perr"], dg(g1)["perr"]) == (0, 0, 0)
+    world.run(2000)
+    assert dg(host)["run"] != run and dg(host)["at"][1] is None, "who left while the mines were off is not kept inside"
+    for slot in (0, 1):
+        go(world, slot, 3, ms=300)
+    wait_live(world, (0, 1))
+    assert host.mine.room_key() == g1.mine.room_key()
+    synced(world, (0, 1), "the day after")
+    dg(g1)["errors"] = 40
+    dg(host)["perr"] = 3
+    world.run(500)
+    for slot in (0, 1):
+        world.games[slot].node.mine.leave_mines()
+    g1.mine.enter_mines()
+    run = dg(host)["run"]
+    g1.mine.leave_mines()
+    world.run(9000)
+    assert dg(host)["run"] != run
+    assert (dg(host)["perr"], dg(g1)["errors"]) == (0, 0), "a new run starts clean for everybody"
+    for slot in (0, 1):
+        go(world, slot, 4, ms=300)
+    wait_live(world, (0, 1))
+    synced(world, (0, 1), "the next run")
+    clean(world, "errors forgotten")
+    print("PASS: mines and projectiles that switched themselves off come back on a new day and with a new run")
 
 
 # Monster projectiles and monsters born on the
@@ -2348,11 +2530,13 @@ def test_a_floor_taken_up_again_is_held():
 TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit,
          test_last_health_point, test_species_own_damage, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_monsters_and_rocks_before_the_floor_is_live, test_a_frozen_host_releases_the_hold, test_projectiles_swatted_while_held, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
-         test_floors_apart, test_leave_and_rejoin, test_host_away, test_host_restart, test_unshared_floors, test_an_upload_the_host_forgot_starts_over, test_different_rooms_are_not_shared, test_hostile_input,
-         test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_follower_keeps_local_threats,
+         test_floors_apart, test_leave_and_rejoin, test_quick_return_shares_the_run, test_slow_entry_keeps_the_run,
+         test_an_entry_the_host_missed_is_adopted, test_host_away, test_host_restart, test_unshared_floors, test_an_upload_the_host_forgot_starts_over, test_different_rooms_are_not_shared, test_hostile_input,
+         test_loss_matrix, test_followers_move_with_the_authority, test_authority_election, test_a_paused_authority_steps_aside,
+         test_follower_keeps_local_threats,
          test_stream_budget_and_rotation, test_silent_authority_and_hostile_streams, test_kills_while_following,
          test_arena_floor_is_shared, test_arena_reward_once_a_day, test_special_rooms_keep_the_run, test_side_room_keeps_the_run,
-         test_special_room_after_host_restart, test_new_day_keeps_the_run_of_a_guest_inside, test_presence_during_room_changes, test_host_mines_switched_off,
+         test_special_room_after_host_restart, test_new_day_keeps_the_run_of_a_guest_inside, test_presence_during_room_changes, test_host_mines_switched_off, test_errors_are_forgotten_on_a_new_day_and_a_new_run, test_updates_after_leaving,
          test_projectiles_are_seen_by_everybody, test_hostile_projectile_streams, test_projectile_failures_stay_contained,
          test_monsters_born_on_the_floor_are_shared,
          test_children_survive_a_host_restart, test_lost_host_unshares_the_floor_in_the_real_tick,

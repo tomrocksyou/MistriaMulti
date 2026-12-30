@@ -45,7 +45,7 @@ class TrustNode(FeatureNode):
 
     def setup(self):
         super().setup()
-        self.rt.update(bridge="bridge", enabled=True)
+        self.rt.update(bridge="bridge", enabled=True, world_path="world")
         self.interp.call("mistrimulti_trust_initialize")
 
     def verdict(self, slot, fp, state=1, gen=1, reject=0):
@@ -217,7 +217,7 @@ def test_choice_requires_the_verified_install():
     host, guest, other = (world.games[i].node for i in range(3))
     connected(world, host)
     uid = guest.rt["uid"]
-    profile = {"v": 1, "uid": uid, "world": "world_1", "inventory": ["sword"]}
+    profile = {"v": 1, "uid": uid, "world": "world_1", "inventory": ["sword"], "day": 3, "character": {"name": "Old"}, "stats": {"gold": 5}}
     assert request(guest, uid)
     world.run(3000)
     host.store[uid] = {"revision": 1, "data": profile}
@@ -489,6 +489,52 @@ def hostile_item(rng, seq):
     return item
 
 
+def test_a_borrowed_stream_name_is_ignored():
+    world = make_world(52)
+    host, guest, other = (world.games[i].node for i in range(3))
+    connected(world, host)
+    done = []
+    host.call("mistrimulti_event_register", "count", host.handlers(on_request=lambda p, d, c: done.append((p, d["x"])) or {"ok": True}))
+    asked = 0
+
+    def count(node):
+        nonlocal asked
+        asked += 1
+        assert node.call("mistrimulti_event_request", "count", {"x": asked}) is not None
+        world.run(2000)
+        return (node.slot, asked) in done
+
+    assert count(host) and count(guest) and count(other)
+    for victim in (host, guest):
+        other.rt["ev"]["stream"] = victim.rt["ev"]["stream"]
+        other.rt["ev"]["next_request"] = 500
+        world.run(500)
+        assert not count(other), "a request under another player's stream name was taken"
+        assert count(victim) and count(victim), f"player {victim.slot} lost requests to a borrowed stream name"
+    other.interp.call("mistrimulti_events_reset")
+    world.run(3000)
+    assert count(other), "a player with a name of its own again is not heard"
+    print("PASS: a guest that uses another player's stream name is ignored; that player's requests still count")
+
+
+def test_long_names_and_a_full_ban_list():
+    world = make_world(53)
+    host, guest, other = (world.games[i].node for i in range(3))
+    connected(world, host)
+    host.rt["trust"]["denied"] = host.data([{"fp": f"{i:032x}", "name": ""} for i in range(63)])
+    host.rt["trust"]["bound"]["local:" + "7" * 32] = host.data({"fp": FP_A, "name": "Owner"})
+    for i, fp in enumerate((FP_B, FP_C)):
+        host.verdict(2, fp, gen=i + 2)
+        host.notes.clear()
+        host.interp.call("mistrimulti_trust_admit", 2, "local:" + "7" * 32, "N" * 5000, None)
+        assert len(host.notes) == 1 and "wants to use" in host.notes[0] and len(host.notes[0]) < 200, [len(n) for n in host.notes]
+        host.notes.clear()
+        assert host.call("mistrimulti_trust_refuse") is True
+        said, listed = host.notes[0], any(d["fp"] == fp for d in host.rt["trust"]["denied"])
+        assert listed == (i == 0) and ("Refused and banned" in said) == listed, (said[:80], listed)
+    print("PASS: the approval message cuts a long name; with a full ban list the host is not told that the player was banned")
+
+
 def test_hostile_frames():
     import random
     rng = random.Random(77)
@@ -500,12 +546,12 @@ def test_hostile_frames():
     errors = 0
     for n in range(4000):
         slot = rng.choice([1, 1, 2, 2, 3, 0, 7, 8])
-        stream = rng.choice(["stream-a", "stream-b", junk(rng), "x" * 100, ""])
+        stream = rng.choice([f"{slot}-a", f"{slot}-b", junk(rng), f"{slot}-" + "x" * 100, ""])
         base = rng.randrange(1, 6)
         items = [hostile_item(rng, base + i) for i in range(rng.randrange(0, 8))]
         ev = {"s": stream, "b": base if rng.random() < 0.9 else junk(rng), "q": items,
               "a": [rng.randrange(0, 4) for _ in range(8)] if rng.random() < 0.9 else junk(rng),
-              "c": [rng.choice(["", "stream-a", host.rt["ev"]["stream"]]) for _ in range(8)] if rng.random() < 0.9 else junk(rng)}
+              "c": [rng.choice(["", "1-a", host.rt["ev"]["stream"]]) for _ in range(8)] if rng.random() < 0.9 else junk(rng)}
         frame = {"v": 2, "id": slot if rng.random() < 0.9 else junk(rng), "epoch": rng.choice(["e1", "e2", junk(rng)]),
                  "uid": rng.choice([guest.rt["uid"], other.rt["uid"], junk(rng)]), "active": junk(rng) if rng.random() < 0.3 else True,
                  "name": junk(rng), "ev": ev if rng.random() < 0.95 else junk(rng)}
@@ -533,7 +579,8 @@ def test_hostile_frames():
 TESTS = [test_first_use_binds, test_claim_by_another_install, test_refuse_bans, test_legacy_record_needs_approval,
          test_upload_requires_the_verified_install, test_choice_requires_the_verified_install,
          test_a_crashed_player_comes_back_through_another_slot, test_snapshot_uid_is_only_a_claim, test_unverified_and_limits_on_identities, test_damaged_trust_file,
-         test_rate_limits, test_blob_rate, test_guest_pins_the_host, test_hostile_frames]
+         test_rate_limits, test_blob_rate, test_guest_pins_the_host, test_a_borrowed_stream_name_is_ignored,
+         test_long_names_and_a_full_ban_list, test_hostile_frames]
 
 if __name__ == "__main__":
     import sys

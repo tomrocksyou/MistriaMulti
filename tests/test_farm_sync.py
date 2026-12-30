@@ -1463,6 +1463,148 @@ def test_season_end_yield_once():
     print("PASS: a ripe crop that wilts at a season change gives its harvest once (the host's), not once per player")
 
 
+def reconcile(world, rounds=1):
+    asked = 0
+    for _ in range(rounds):
+        now = set()
+
+        def look():
+            for game in list(world.games.values())[1:]:
+                for ref, ls in game.node.rt["farm"]["locs"].items():
+                    now.update((game.slot, ref, c) for c in ls["asked"])
+        world.games[0].node.rt["farm"]["next_digest"] = 0
+        for game in list(world.games.values())[1:]:
+            game.node.rt["farm"]["tick"] += 1200
+        world.run(1500, look)
+        asked = len(now)
+    return asked
+
+
+def broken_spots(game, spots):
+    grid = game.node.engine.grids[0]
+    real, tries = grid.write_raw, []
+
+    def write(x, y, oid, ctx=None):
+        if (x, y) in spots:
+            tries.append((x, y))
+            raise gml.GmlError("no such object")
+        return real(x, y, oid, ctx)
+    grid.struct["write_node_without_initializing"] = write
+    return tries
+
+
+def notices(game):
+    shown = []
+    game.node.interp.builtins["ANCHOR"] = S(wrap_for_local=lambda text: text)
+    game.node.interp.builtins["create_notification"] = shown.append
+    return shown
+
+
+def test_a_broken_object_does_not_stop_the_farm():
+    world = setup_world(61, guests=1)
+    host, g1 = world.games[0].node, world.games[1].node
+    spots = {(14, 2)}
+    tries = broken_spots(world.games[1], spots)
+    host.engine.put(0, "stone", 14, 2, hitpoints=6)
+    world.run(4000)
+    reconcile(world, 7)
+    assert reconcile(world) == 0, "a chunk that never fits is asked for again and again"
+    assert len(tries) == 3 and g1.rt["farm"]["errors"] <= 3, (len(tries), g1.rt["farm"]["errors"])
+    for hp in (5, 4):
+        host.engine.at(0, 14, 2)["hitpoints"] = hp
+        world.run(500)
+    assert len(tries) == 3, "it is tried again on every hit"
+    host.engine.put(0, "turnip", 10, 8, stage=0)
+    world.run(1500)
+    assert g1.engine.at(0, 10, 8) is not None, "the other objects are still shared"
+    assert g1.call("mistrimulti_farm_interact", g1.engine.at(0, 2, 6)) is True, "a harvest still asks the host"
+    spots.clear()
+    for node in (host, g1):
+        node.call("mistrimulti_farm_new_day", S(total_days=2))
+    world.run(5000)
+    assert g1.engine.at(0, 14, 2) is not None, "a new day tries again"
+    assert g1.rt["farm"]["errors"] == 0
+    assert_same(world, "broken object")
+    print("PASS: an object the guest's game cannot create is given up after three tries; the rest goes on, a new day tries again")
+
+
+def test_many_broken_objects_of_one_kind():
+    world = setup_world(62, guests=1)
+    host, g1 = world.games[0].node, world.games[1].node
+    grids = [n.engine.grids[0].struct["node_object_id"] for n in (host, g1)]
+    spots = {(x, y) for y in range(W) for x in range(W) if all(g[y * W + x] is None for g in grids) and not (9 <= x <= 12 and 7 <= y <= 10)}
+    spots = set(sorted(spots)[:40])
+    broken_spots(world.games[1], spots)
+    for x, y in sorted(spots):
+        host.engine.put(0, "fence", x, y, cardinal_index=0)
+    world.run(4000)
+    reconcile(world, 5)
+    farm = g1.rt["farm"]
+    assert len(spots) == 40 and farm["errors"] <= 10 and not farm["off"], (len(spots), farm["errors"])
+    host.engine.put(0, "turnip", 10, 8, stage=0)
+    world.run(1500)
+    assert g1.engine.at(0, 10, 8) is not None
+    print("PASS: forty objects of a kind the guest's game cannot create do not stop the farm")
+
+
+def test_a_broken_object_on_the_host():
+    world = setup_world(63, guests=1)
+    host, g1 = world.games[0].node, world.games[1].node
+    bad = host.engine.at(0, 16, 6)
+    real = host.interp.functions["mistrimulti_farm_values"]
+
+    def values(cat, node):
+        if node is bad:
+            raise gml.GmlError("broken node")
+        return host.interp.invoke(real, [cat, node])
+    host.interp.functions["mistrimulti_farm_values"] = values
+    world.run(4000)
+    reconcile(world, 6)
+    assert host.rt["farm"]["errors"] <= 3 and not host.rt["farm"]["off"], host.rt["farm"]["errors"]
+    host.engine.put(0, "turnip", 10, 8, stage=0)
+    host.engine.put(0, "fence", 0, 19, cardinal_index=0)
+    world.run(2000)
+    assert g1.engine.at(0, 10, 8) is not None and g1.engine.at(0, 0, 19) is not None, "what lies behind it is still scanned"
+    print("PASS: an object the host's game cannot read is left out; everything before and behind it is still shared")
+
+
+def test_an_endless_error_pauses_the_farm():
+    world = setup_world(64, guests=1)
+    host, g1 = world.games[0].node, world.games[1].node
+    shown = notices(world.games[1])
+    world.run(4000)
+    farm, calls = g1.rt["farm"], []
+    farm["errors"] = 5
+    g1.rt["ticks"] += 3600
+    world.run(100)
+    assert farm["errors"] == 4, "old errors are forgotten slowly"
+    farm["errors"] = 0
+    real = g1.interp.functions["mistrimulti_farm_guest_tick"]
+
+    def broken(r, f):
+        calls.append(1)
+        raise gml.GmlError("always")
+    g1.interp.functions["mistrimulti_farm_guest_tick"] = broken
+    world.run(6000)
+    assert len(calls) == 40 and len(shown) == 1, (len(calls), shown)
+    g1.rt["ticks"] += 18000
+    world.run(6000)
+    assert len(calls) == 80 and len(shown) == 1, "it tries again after a pause, without a second notice"
+    host.engine.put(0, "turnip", 10, 8, stage=0)
+    host.engine.remove(0, 16, 2)
+    world.run(1500)
+    assert g1.engine.at(0, 10, 8) is None
+    g1.interp.functions["mistrimulti_farm_guest_tick"] = real
+    g1.rt["ticks"] += 18000
+    world.run(6000)
+    assert_same(world, "after the pause")
+    assert not farm["off"] and farm["errors"] == 0
+    farm.update(errors=40, off=True, stream="earlier", bad=S(x=3), bad_n=3)
+    g1.call("mistrimulti_farm_tick")
+    assert farm["errors"] == 0 and not farm["off"] and farm["bad_n"] == 0, "a new session starts clean"
+    print("PASS: an endless error pauses the farm with one notice, it tries again every 5 minutes and catches up; a new session starts clean")
+
+
 if __name__ == "__main__":
     import sys as _sys
     if len(_sys.argv) > 1:
@@ -1493,3 +1635,7 @@ if __name__ == "__main__":
     test_breakables_shared()
     test_season_end_yield_once()
     test_growth_spell()
+    test_a_broken_object_does_not_stop_the_farm()
+    test_many_broken_objects_of_one_kind()
+    test_a_broken_object_on_the_host()
+    test_an_endless_error_pauses_the_farm()

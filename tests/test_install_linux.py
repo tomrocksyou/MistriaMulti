@@ -35,7 +35,10 @@ VDF_NO_OPTION = VDF_PLAIN.replace('"220"', '"%s"' % APPID).replace('\t\t\t\t\t\t
 VDF_OLD_OPTION = VDF_PLAIN.replace('"220"', '"%s"' % APPID).replace("-novid", "gamemoderun %command%")
 
 
-def make_env(tmp, vdfs=None, manifest=True, library_extra=False):
+FLATPAK = ".var/app/com.valvesoftware.Steam"
+
+
+def make_env(tmp, vdfs=None, manifest=True, library_extra=False, flatpak=False):
     home = tmp / "home"
     repo = tmp / "repo"
     home.mkdir()
@@ -46,10 +49,11 @@ def make_env(tmp, vdfs=None, manifest=True, library_extra=False):
     (repo / "build").mkdir()
     for b in BINS:
         (repo / "build" / b).write_text("#!/bin/sh\necho %s\n" % b)
-    steam = home / ".local/share/Steam"
+    steam = (home / FLATPAK if flatpak else home) / ".local/share/Steam"
     (steam / "steamapps/common").mkdir(parents=True)
-    (home / ".steam").mkdir()
-    (home / ".steam/steam").symlink_to(steam)
+    if not flatpak:
+        (home / ".steam").mkdir()
+        (home / ".steam/steam").symlink_to(steam)
     libs = [steam]
     if library_extra:
         libs.append(tmp / "games")
@@ -251,6 +255,84 @@ class InstallTests(unittest.TestCase):
         (other / "manifest.toml").write_text('name = "SomethingElse"\n')
         run(home, repo)
         self.assertIn("SomethingElse", (other / "manifest.toml").read_text())
+
+    def test_flatpak_steam_gets_its_own_programs(self):
+        home, repo = make_env(self.tmp, {"1001": VDF_NO_OPTION}, flatpak=True)
+        inside = home / FLATPAK / ".local/share/mistrimulti"
+        r = run(home, repo, "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(inside.exists())
+        r = run(home, repo)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(self.line(home).replace('"', '\\"'), vdf_path(home / FLATPAK, "1001").read_text())
+        for b in BINS + ["mistrimulti-update.sh"]:
+            self.assertTrue(os.access(inside / b, os.X_OK), b)
+            self.assertEqual((inside / b).read_bytes(), (home / ".local/share/mistrimulti" / b).read_bytes(), b)
+        (inside / "mistrimulti-launcher").unlink()
+        self.assertEqual(run(home, repo).returncode, 0)
+        self.assertTrue((inside / "mistrimulti-launcher").exists())
+        r = run(home, repo, "--uninstall")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(inside.exists())
+        self.assertFalse((home / ".local/share/mistrimulti").exists())
+        self.assertEqual(vdf_path(home / FLATPAK, "1001").read_text(), VDF_NO_OPTION)
+
+    def test_flatpak_folder_only_for_flatpak_steam(self):
+        home, repo = make_env(self.tmp, {"1001": VDF_NO_OPTION})
+        self.assertEqual(run(home, repo).returncode, 0)
+        self.assertFalse((home / ".var").exists())
+
+    def test_older_download_keeps_the_newer_install(self):
+        home, repo = make_env(self.tmp, {"1001": VDF_NO_OPTION}, flatpak=True)
+        dirs = [home / ".local/share/mistrimulti", home / FLATPAK / ".local/share/mistrimulti"]
+        mod = home / FLATPAK / ".local/share/Steam/steamapps/common/Fields of Mistria/mods/mistrimulti"
+        self.assertEqual(run(home, repo).returncode, 0)
+        text = re.sub(r'(?m)^version = .*$', 'version = "99.0.0"', (mod / "manifest.toml").read_text())
+        (mod / "manifest.toml").write_text(text)
+        for d in dirs:
+            for b in BINS + ["mistrimulti-update.sh"]:
+                (d / b).write_text("newer\n")
+        vdf_path(home / FLATPAK, "1001").write_text(VDF_NO_OPTION)
+        r = run(home, repo)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("99.0.0", r.stdout)
+        self.assertEqual((mod / "manifest.toml").read_text(), text)
+        for d in dirs:
+            for b in BINS + ["mistrimulti-update.sh"]:
+                self.assertEqual((d / b).read_text(), "newer\n", b)
+        self.assertIn("mistrimulti-launcher", vdf_path(home / FLATPAK, "1001").read_text())
+        shutil.rmtree(dirs[1])
+        self.assertEqual(run(home, repo).returncode, 0)
+        self.assertEqual((dirs[1] / "mistrimulti-launcher").read_text(), "newer\n")
+        shutil.rmtree(dirs[0])
+        self.assertEqual(run(home, repo).returncode, 0)
+        self.assertTrue((dirs[0] / "mistrimulti-launcher").exists())
+        self.assertEqual((mod / "manifest.toml").read_text(), text)
+
+    def test_mod_goes_where_momi_looks(self):
+        for i, (have, link, want) in enumerate(((["home/mistria-mods"], None, "home/mistria-mods"),
+                                                (["home/Mistria-Mods"], None, "home/Mistria-Mods"),
+                                                (["game/Mods", "home/mistria-mods"], None, "game/Mods"),
+                                                (["game/mods", "game/Mods", "home/mistria-mods"], None, "game/mods"),
+                                                (["home/mistria-mods"], "game/mods", "home/mistria-mods"),
+                                                ([], None, "game/mods"))):
+            tmp = self.tmp / str(i)
+            tmp.mkdir()
+            home, repo = make_env(tmp, {"1001": VDF_NO_OPTION})
+            at = {"home": home, "game": home / ".local/share/Steam/steamapps/common/Fields of Mistria"}
+            where = lambda s: at[s.split("/")[0]] / s.split("/")[1]
+            for h in have:
+                (where(h) / "othermod").mkdir(parents=True)
+            if link:
+                (tmp / "elsewhere").mkdir()
+                where(link).symlink_to(tmp / "elsewhere")
+            r = run(home, repo)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue((where(want) / "mistrimulti/manifest.toml").exists(), (have, r.stdout))
+            for h in ("game/mods", "game/Mods", "home/mistria-mods", "home/Mistria-Mods"):
+                if h != want:
+                    self.assertFalse((where(h) / "mistrimulti").exists(), (have, h))
+                    self.assertEqual(where(h).exists(), h in have or h == link, (have, h))
 
 
 # Update from a  release server
@@ -481,6 +563,69 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("newer", r.stdout)
         self.assertIn("state=done", (self.tmp / "result.txt").read_text())
 
+    def test_update_stays_where_momi_looks(self):
+        home_mods = self.home / "mistria-mods"
+        shutil.move(str(self.mod.parent), str(home_mods))
+        (home_mods / "othermod").mkdir()
+        self.site.publish("0.9.0", MOD_V2)
+        r = self.upd("--update")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("0.9.0", (home_mods / "mistrimulti/manifest.toml").read_text())
+        self.assertTrue((home_mods / "othermod").is_dir())
+        self.assertFalse(self.mod.parent.exists())
+
+    def test_update_reaches_flatpak_steam(self):
+        steam = self.home / FLATPAK / ".local/share/Steam"
+        steam.parent.mkdir(parents=True)
+        shutil.move(str(self.home / ".local/share/Steam"), str(steam))
+        inside = steam.parent / "mistrimulti"
+        self.site.publish("0.9.0", MOD_V2)
+        self.assertEqual(self.upd("--update", "--dry-run").returncode, 0)
+        self.assertFalse(inside.exists())
+        r = self.upd("--update")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        mod = steam / "steamapps/common/Fields of Mistria/mods/mistrimulti"
+        self.assertIn("0.9.0", (mod / "manifest.toml").read_text())
+        for b in BINS + ["mistrimulti-update.sh"]:
+            self.assertEqual((inside / b).read_bytes(), (self.dir / b).read_bytes(), b)
+            self.assertTrue(os.access(inside / b, os.X_OK), b)
+        self.assertIn("0.9.0", (inside / "mistrimulti-launcher").read_text())
+        (inside / "momi-pending").write_text("")
+        r = self.upd("--update")
+        self.assertIn("still needs the MOMI step", r.stdout)
+        self.assertFalse((inside / "momi-pending").exists())
+        (inside / "mistrimulti-launcher").write_text("old\n")
+        r = self.upd("--update")
+        self.assertIn("Programs updated: 1", r.stdout)
+        self.assertIn("0.9.0", (inside / "mistrimulti-launcher").read_text())
+
+    def test_flatpak_folder_that_cannot_be_written(self):
+        steam = self.home / FLATPAK / ".local/share/Steam"
+        steam.parent.mkdir(parents=True)
+        shutil.move(str(self.home / ".local/share/Steam"), str(steam))
+        (steam.parent / "mistrimulti").write_text("in the way")
+        self.site.publish("0.9.0", MOD_V2)
+        for args in ((), ("--update",)):
+            r = self.upd(*args)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("Could not write", r.stdout, args)
+
+    def test_update_from_inside_flatpak_does_not_guess_the_mods_folder(self):
+        info = self.tmp / "flatpak-info"
+        info.write_text("")
+        inside = {"MISTRIMULTI_FLATPAK_INFO": str(info)}
+        self.site.publish("0.9.0", MOD_V2)
+        result = self.tmp / "result.txt"
+        shutil.move(str(self.mod.parent), str(self.tmp / "mods away"))
+        self.upd("--result", str(result), extra=inside)
+        self.assertIn("state=failed", result.read_text())
+        self.assertIn("install.sh --update", result.read_text())
+        self.assertFalse(self.mod.parent.exists())
+        shutil.move(str(self.tmp / "mods away"), str(self.mod.parent))
+        self.upd("--result", str(result), extra=inside)
+        self.assertIn("state=needs_momi", result.read_text())
+        self.assertIn("0.9.0", (self.mod / "manifest.toml").read_text())
+
     def test_foreign_mod_and_missing_game(self):
         self.site.publish("0.9.0", MOD_V2)
         (self.mod / "manifest.toml").write_text('name = "SomethingElse"\n')
@@ -507,6 +652,50 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn("[dry run]", r.stdout)
         self.assertEqual(self.snapshot(), before)
+
+    def broken(self, tool, pattern):
+        d = self.tmp / ("broken-" + tool)
+        d.mkdir(exist_ok=True)
+        (d / tool).write_text('#!/bin/sh\ncase "$*" in *%s*) echo "no space left" >&2; exit 1 ;; esac\nexec %s "$@"\n' % (pattern, shutil.which(tool)))
+        (d / tool).chmod(0o755)
+        return "%s:%s" % (d, os.environ["PATH"])
+
+    def test_a_file_that_cannot_be_written_changes_nothing(self):
+        self.site.publish("0.9.0", MOD_V2)
+        (self.dir / "mistrimulti-update.sh").write_text("older\n")
+        before = self.snapshot()
+        out = self.tmp / "result.txt"
+        for tool, pattern in (("cp", "mistrimulti-launcher.new"), ("cp", "mistrimulti-steam-id-linux.new"), ("cp", "mistrimulti-update.sh.new"),
+                              ("cp", "mods/mistrimulti.new"), ("chmod", "mistrimulti-helper-linux.new"), ("mv", "mods/mistrimulti.old")):
+            path = self.broken(tool, pattern)
+            r = self.upd("--update", path=path)
+            self.assertEqual(r.returncode, 1, (tool, pattern, r.stdout))
+            self.assertIn("Nothing was changed", r.stdout)
+            self.assertNotIn("Update done", r.stdout)
+            self.assertEqual(self.snapshot(), before, (tool, pattern))
+            r = self.upd("--update", "--result", str(out), path=path)
+            self.assertEqual(r.returncode, 23, (tool, pattern, r.stdout))
+            self.assertIn("state=failed", out.read_text())
+            self.assertFalse(list(self.mod.parent.glob("*.new")))
+        r = self.upd("--update", path=self.broken("mv", "mistrimulti-manager.new"))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("Could not replace every program", r.stdout)
+        self.assertEqual(self.upd("--update").returncode, 0)
+        self.assertIn("0.9.0", (self.dir / "mistrimulti-manager").read_text())
+
+    def test_install_stops_when_a_program_cannot_be_written(self):
+        (self.repo / "build/mistrimulti-launcher").write_text("changed\n")
+        r = run(self.home, self.repo, path=self.broken("cp", "mistrimulti-launcher.new"))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("Could not write", r.stdout)
+
+    def test_the_windows_start_file_line_is_ignored(self):
+        self.site.publish("0.9.0", MOD_V2)
+        text = self.site.files["/release/latest.txt"].decode()
+        self.site.publish("0.9.0", MOD_V2, raw=text.replace("\n", "\n#start-dll %s mistrimulti-start.dll\n" % ("a" * 64), 1))
+        r = self.upd("--update")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("0.9.0", (self.mod / "manifest.toml").read_text())
 
     def test_not_installed_yet(self):
         shutil.rmtree(self.dir)

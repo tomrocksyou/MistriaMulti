@@ -14,6 +14,12 @@ MUTATIONS = [
             ARI.modify_gold(-p.g);''', '''        if (p.a == "sell") {
             ARI.modify_gold(0);''', ["test_adopt_and_sell"]),
     ("no refund of a purchase", '''        else if (is_struct(p[$ "give"])) __mistrimulti_ranch_give(p.give);''', '''        else if (false) __mistrimulti_ranch_give(p.give);''', ["test_expansion_race"]),
+    ("an upgrade is refunded while the host counts the guest out", '''    if ((p.a == "world" || p.a == "claim") && !ctx.lost && (''', '''    if (p.a == "claim" && !ctx.lost && (''', ["test_upgrade_bought_while_counted_out"]),
+    ("an upgrade is refunded to its own buyer", ''' && rc.bought[$ d.w] == buyer) return''', ''' && false) return''', ["test_upgrade_with_expired_answer"]),
+    ("an upgrade is never refunded to a second buyer", ''' && rc.bought[$ d.w] == buyer) return''', ''') return''', ["test_upgrade_with_expired_answer"]),
+    ("rewards and products are not in the guest's record", '''__mistrimulti_ranch_flow(flows, items[i].i, "", items[i].n);''', "{}", ["test_hand_outs_are_in_the_record"]),
+    ("an old floor is not in the guest's record", '''        if (res[$ "ret"] != undefined) __mist''', '''        if (false) __mist''', ["test_hand_outs_are_in_the_record"]),
+    ("long names throw the update away", "MISTRIMULTI_RANCH_NAME_MAX 160", "MISTRIMULTI_RANCH_NAME_MAX 24", ["test_longest_names"]),
     ("feed not vetoed", '''    __mistrimulti_ranch_ask_paid(rc, data, {});
     return false;''', '''    __mistrimulti_ranch_ask_paid(rc, data, {});
     return undefined;''', ["test_feed_pays_once"]),

@@ -18,6 +18,7 @@ extern FindFirstFileW, FindNextFileW, FindClose, GetLocalTime, lstrlenW
 extern SHGetKnownFolderPath, CoTaskMemFree
 extern WinHttpOpen, WinHttpConnect, WinHttpOpenRequest, WinHttpSendRequest, WinHttpReceiveResponse
 extern WinHttpQueryHeaders, WinHttpReadData, WinHttpCloseHandle, WinHttpSetTimeouts, GetSystemTimeAsFileTime
+extern SetEnvironmentVariableW, TerminateProcess
 extern BCryptOpenAlgorithmProvider, BCryptHash, BCryptCloseAlgorithmProvider
 
 section .data
@@ -31,12 +32,13 @@ WSTR txt_update, "Update MistriMulti"
 WSTR txt_save, "Save Solo"
 WSTR txt_close, "Close"
 WSTR txt_start, "Looking for the game..."
-fmt_game_missing: dw __utf16__(`Fields of Mistria was not found.\r\n\r\nPass the game folder as the first argument, or install the game through Steam.`), 0
+fmt_game_missing: dw __utf16__(`Fields of Mistria was not found.\r\n\r\nInstall the game through Steam, then open this window again.`), 0
 fmt_status: dw __utf16__(`Game folder:\r\n%s\r\n\r\nMod installed:   %s\r\nLatest version:  %s\r\nTools:           %s\r\n\r\n`), 0
 WSTR msg_unknown, "Press Update MistriMulti."
 WSTR msg_uptodate, "You are up to date."
 WSTR msg_available, "An update is available. Press Update MistriMulti."
 WSTR msg_tools, "The mod is current, but a program (launcher, helper or this manager) has a newer version. Press Update MistriMulti."
+WSTR msg_repair, "Some mod files are missing or changed. Press Update MistriMulti to put them right."
 WSTR msg_newer, "The version installed here is newer than the published one. There is nothing to update."
 WSTR msg_notinstalled, "Not installed yet. Press Update MistriMulti to install."
 WSTR msg_offline, "Could not reach the update server (is the repository public yet?)."
@@ -46,7 +48,7 @@ WSTR msg_dlfail, "A download failed (or the file was too large). Nothing was cha
 WSTR msg_needcheck, "Check for updates first."
 WSTR msg_writefail, "Could not write a file next to the game or this program. Nothing was changed."
 WSTR msg_swapfail, "Could not replace a file (is the game or the launcher running?). Everything was put back as it was."
-WSTR msg_nogame, "Fields of Mistria was not found, so the mod cannot be updated. Pass the game folder as the first argument."
+WSTR msg_nogame, "Fields of Mistria was not found, so the mod cannot be updated. Install the game through Steam, then try again."
 WSTR msg_pending, "An update that was installed from inside the game still needs the MOMI step.\r\n\r\nClose the game, press Open MOMI, select MistriaMulti and click Install."
 WSTR msg_current, "Everything is already up to date."
 fmt_done: dw __utf16__(`Updated to %s.\r\n\r\nFiles installed: %d (mod %d, programs %d).`), 0
@@ -100,6 +102,8 @@ needle_version_len equ $ - needle_version
 WSTR txt_unavail, "unavailable"
 WSTR s_daily, "--daily"
 WSTR s_update, "--update"
+WSTR s_search, "-"
+WSTR e_started, "MISTRIMULTI_LAUNCHER"
 WSTR res_fmt, `state=%S\r\nversion=%s\r\nmessage=%s\r\nerror=%d\r\n`
 WSTR res_fmt_tmp, "%s.tmp"
 res_empty dw 0
@@ -203,22 +207,30 @@ global start
 %include "release.inc"
 %include "mp.inc"
 %include "momi.inc"
+%include "find.inc"
+%include "steamlog.inc"
 
 FN find_game
     cmp dword [argc], 2
     jb .search
     mov rax, [argv]
     mov rcx, [rax+8]
+    lea rdx, [s_search]
+    call wequal
+    test eax, eax
+    jnz .search
+    mov rax, [argv]
+    mov rcx, [rax+8]
     lea rdx, [game_dir]
     call wcopy
-    lea rcx, [game_dir]
-    lea rdx, [suffix_maybe]
-    lea r8, [path_tmp]
-    call join_wide
-    lea rcx, [path_tmp]
-    call file_exists
+    call game_here
     jmp .finish
 .search:
+    call steam_search
+    test eax, eax
+    jnz .finish
+    cmp dword [fg_only], 0
+    jne .finish
     mov r12d, 'C'
 .drive:
     xor r13d, r13d
@@ -631,7 +643,12 @@ FN do_check
     je .newer
     lea rcx, [msg_uptodate]
     cmp dword [tools_stale], 0
+    jne .tools
+    cmp dword [mods_stale], 0
     je .show
+    lea rcx, [msg_repair]
+    jmp .show
+.tools:
     lea rcx, [msg_tools]
     jmp .show
 .available:
@@ -885,13 +902,15 @@ FN do_oneclick
     je .d
     cmp eax, 2
     jne .go
-    cmp dword [tools_stale], 0
-    je .after
+    mov eax, [tools_stale]
+    add eax, [mods_stale]
+    jz .after
 .go:
     call do_update
     cmp dword [upd_ok], 0
     je .d
 .after:
+    call start_refresh
     call momi_pending_check
     mov r12d, eax
     cmp dword [n_mod], 0
@@ -1083,6 +1102,12 @@ FN update_result
     jb .scan
     mov rax, [argv]
     mov rcx, [rax+24]
+    lea rdx, [s_search]
+    call wequal
+    test eax, eax
+    jnz .scan
+    mov rax, [argv]
+    mov rcx, [rax+24]
     lea rdx, [game_dir]
     call wcopy
     lea rcx, [game_dir]
@@ -1121,8 +1146,10 @@ FN update_result
     je .newer
     cmp eax, 2
     jne .go
-    cmp dword [tools_stale], 0
-    jne .go
+    mov eax, [tools_stale]
+    add eax, [mods_stale]
+    jnz .go
+    call start_refresh
     call momi_pending_check
     test eax, eax
     jnz .momi
@@ -1166,8 +1193,12 @@ FN update_result
     lea rdx, [rs_untouched]
     jmp .fail
 .updated:
+    call start_refresh
     cmp dword [n_mod], 0
     jne .momi
+    call momi_pending_check
+    test eax, eax
+    jnz .momi
     lea rcx, [st_done]
     lea rdx, [rs_programs]
     xor r8d, r8d
@@ -1462,6 +1493,7 @@ FN do_logs
     lea rcx, [lg_launcher_mp]
     lea rdx, [lgn_launcher_mp]
     call copy_one_log
+    call copy_steam_log
     cmp dword [copied], 0
     je .nologs
     lea rcx, [done_msg]
@@ -1567,6 +1599,13 @@ FN wndproc
 .done:
 END_FN
 
+; ExitProcess can crash while a download thread is still closing
+FN quit
+    mov edx, ecx
+    mov rcx, -1
+    call TerminateProcess
+END_FN
+
 start:
     sub rsp, 8
     and rsp, -16
@@ -1576,6 +1615,9 @@ start:
     lea rdx, [argc]
     call CommandLineToArgvW
     mov [argv], rax
+    lea rcx, [e_started]
+    xor edx, edx
+    call SetEnvironmentVariableW
     xor ecx, ecx
     call GetModuleHandleW
     mov [h_inst], rax
@@ -1644,7 +1686,7 @@ start:
 .dl_run:
     call daily_check
     xor ecx, ecx
-    call ExitProcess
+    call quit
 .nodaily:
     cmp dword [argc], 3
     jb .noresult
@@ -1689,7 +1731,7 @@ start:
     call cut_last_component
     call update_result
     mov ecx, eax
-    call ExitProcess
+    call quit
 .noresult:
     xor ecx, ecx
     lea rdx, [self_path]
@@ -1992,7 +2034,7 @@ start:
     mov rcx, [rax+56]
     call write_file
     xor ecx, ecx
-    call ExitProcess
+    call quit
 .interactive:
     mov rcx, [h_wnd]
     mov edx, 5

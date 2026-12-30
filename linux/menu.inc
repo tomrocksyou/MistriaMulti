@@ -542,17 +542,16 @@ FN sv_join
     jz .pick
     cmp dword [sv_slot_busy], 0
     je .slot
-.pick:
-    lea rcx, [sv_tmp]
-    call guid_hex
-    movzx eax, byte [guid]
+    mov eax, edx
     xor edx, edx
     mov ecx, 7
     div ecx
     inc edx
-    cmp edx, [sv_prev_slot]
-    jne .slot
-    mov eax, edx
+    jmp .slot
+.pick:
+    lea rcx, [sv_tmp]
+    call guid_hex
+    movzx eax, byte [guid]
     xor edx, edx
     mov ecx, 7
     div ecx

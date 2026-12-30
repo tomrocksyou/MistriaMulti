@@ -308,6 +308,134 @@ def test_dragon_story_scene_with_forced_hearts_reaches_everybody():
     print("PASS: a dragon story scene that forces the dragons' hearts (a seal broken) reaches every player: gate, door, spell, mana")
 
 
+def hearts(node):
+    return [node.fake.npcs[i]["heart_points"] for i in range(2)]
+
+
+def test_forced_hearts_reach_everybody_and_lower_nobody():
+    saves = {1: {**default_save(), "hearts": {0: 8, 1: 1.5}}}
+    world = make_world(33, saves=saves, loss=0.05, jitter=30)
+    wait_ready(world)
+    play(world, 0, "break_seal", 2)
+    settle(world, 6000)
+    host, g1, g2 = nodes(world)
+    assert hearts(host) == [600, 400] and hearts(g2) == [600, 400], (hearts(host), hearts(g2))
+    assert hearts(g1) == [800, 400], ("raised to the scene's level, never lowered", hearts(g1))
+    assert all(n.fake.npcs[2]["heart_points"] == 0 for n in (host, g1, g2)), "nobody else's hearts move"
+    print("PASS: the hearts a story scene forces are the least every player has; nobody is lowered")
+
+
+class SharedHeartsNode(StoryNode):
+    extra_files = StoryNode.extra_files + ("MistriMultiHearts.gml",)
+
+    def builtins(self):
+        out = super().builtins()
+        out.setdefault("npc_heart_level_to_points", lambda level: int(level) * 100)
+        out.setdefault("refresh_achievements", lambda which: None)
+        out.setdefault("Requirement", G(ReachedHeartLevel=5))
+        out.setdefault("Menu", G(Dingaling=1))
+        out["ANCHOR"] = G(get_menu=lambda which: G(create_heart_dingaling=lambda i, old: None))
+        return out
+
+
+class SharedHeartsDriver(Driver):
+    def __init__(self, game):
+        super().__init__(game)
+        self.node.interp.call("mistrimulti_hearts_register_events")
+        if game.slot == 0:
+            self.node.rt["world_opts"] = G(v=1, hearts="shared", build="all", marriage="separate")
+
+    def frame(self):
+        out = super().frame()
+        if self.game.slot == 0:
+            out["o"] = {"v": 1, "hearts": "shared", "build": "all", "marriage": "separate"}
+        return out
+
+    def tick(self, now):
+        super().tick(now)
+        self.node.interp.call("mistrimulti_hearts_tick")
+
+
+def test_forced_hearts_with_shared_hearts():
+    for viewer in (0, 1):
+        sf.POOL.clear()
+        impls = {i: (lambda slot, epoch, clock, log: SharedHeartsNode(slot, epoch, clock, log, {})) for i in range(3)}
+        world = World(37 + viewer, impls, loss=0.05, jitter=30)
+        for game in world.games.values():
+            game.feature = SharedHeartsDriver(game)
+        wait_ready(world)
+        nodes(world)[0].fake.npcs[1]["heart_points"] = 530
+        settle(world, 3000)
+        assert [hearts(n) for n in nodes(world)] == [[0, 530]] * 3, [hearts(n) for n in nodes(world)]
+        play(world, viewer, "seal_door", 2)
+        settle(world, 6000)
+        assert [hearts(n) for n in nodes(world)] == [[400, 530]] * 3, (viewer, [hearts(n) for n in nodes(world)])
+    print("PASS: with shared hearts a scene's level is given once, not once per player")
+
+
+def test_forced_hearts_of_the_past():
+    old = {**default_save(), "scenes": ["tutorial_intro", "break_seal"], "ledger": {"init": True}}
+    saves = {0: {**old, "hearts": {0: 7, 1: 5}}, 1: {**old, "hearts": {1: 9}}, 2: {**old, "ledger": {}}}
+    world = make_world(34, saves=saves)
+    wait_ready(world)
+    settle(world, 3000)
+    assert [hearts(n) for n in nodes(world)] == [[700, 500], [600, 900], [600, 400]], [hearts(n) for n in nodes(world)]
+    print("PASS: a character whose history holds such a scene is brought up to its hearts, an old one and a new one")
+
+
+def test_held_scene_does_not_lower_hearts():
+    saves = {i: {**default_save(), "ledger": {"init": True, "arrival": 1}} for i in range(2)}
+    world = make_world(35, guests=1, saves=saves)
+    wait_ready(world)
+    settle(world, 3000)
+    host, g1 = nodes(world)
+    play(world, 1, "seal_door", 2)
+    settle(world, 4000)
+    assert held(host) == ["seal_door"] and hearts(host)[0] == 400
+    play(world, 1, "break_seal", 2)
+    settle(world, 4000)
+    host.fake.npcs[0]["heart_points"] = 655
+    play(world, 0, "seal_door", 2)
+    settle(world, 4000)
+    assert held(host) == [] and hearts(host) == [655, 400], ("the older scene took hearts away", hearts(host))
+    print("PASS: watching an older scene late does not take the dragons' hearts back")
+
+
+def test_step_done_as_the_save_opens_is_paid_once():
+    for slot in (0, 1):
+        save = {**default_save(), "ledger": {"init": True, "arrival": 1}}
+        world = make_world(36 + slot, guests=1, saves={0: save, 1: save})
+        n = nodes(world)[slot]
+        n.fake.scene_running = True
+        world.run(5000)
+        n.fake.scene_running = False
+        n.fake.hand_in("arrival")
+        n.fake.hand_in("arrival")
+        settle(world, 8000)
+        for m in nodes(world):
+            assert m.fake.items == {"trophy": 1} and m.fake.renown == ["arrival"], (slot, m.slot, m.fake.items, m.fake.renown)
+    print("PASS: a step done in a scene that runs as the save opens is paid once")
+
+
+def test_finished_story_quest_does_not_come_back():
+    saves = {0: {**default_save(), "done": ["bridge"], "ledger": {"init": True, "bridge": 1000000}}}
+    world = make_world(38, saves=saves)
+    wait_ready(world)
+    settle(world, 3000)
+    for n in nodes(world):
+        n.fake.quest_start("bridge")
+        n.fake.quest_start("spring_quest")
+        n.fake.completed.append("spring_quest")
+        n.fake.completed.append("crown_1")
+    settle(world, 4000)
+    for n in nodes(world):
+        f = n.fake
+        assert "bridge" not in f.active and "bridge" in f.completed and not f.boxes, (n.slot, f.active.keys(), f.boxes)
+        assert f.facts["quest_bridge_in_progress"] is False and f.facts["quest_bridge_complete"] is True
+        assert "spring_quest" in f.active and "crown_1" in f.active, "a festival's or a personal quest may be done again"
+    print("PASS: a finished story quest that the game starts again leaves the journal; festival and personal quests stay")
+
+
 def test_facts_and_counters():
     saves = {}
     world = make_world(4, saves=saves, loss=0.05, jitter=30)

@@ -30,6 +30,8 @@ MUTATIONS = [
      ["test_save_attempt_with_an_item_on_the_cursor"]),
     ("a record while a menu holds items", D, '''    return array_length(mistrimulti_player_menu_items()) > 0;''', '''    return false;''',
      ["test_player_record.py"]),
+    ("a photo without a picture points past the list", D, "    mistrimulti_player_photos_ready(data.inventory);\n", "", ["test_player_record.py"]),
+    ("a made-up photo number is filled up", D, "    if (index >= 1000) return false;\n", "", ["test_player_record.py"]),
     ("the Donate basket is not looked at", D, '''array_push(held, menu.left);''', '''held = held;''', ["test_player_record.py"]),
     ("the wings menu is taken for a basket", D, '''is_struct(menu[$ "left"]) && ''', '''''', ["test_player_record.py"]),
     ("a record while a donation is unanswered", D, '''mm.pending != "") return true;''', '''mm.pending != "") held = 0;''', ["test_player_record.py"]),
@@ -46,8 +48,10 @@ MUTATIONS = [
     ("an item this game does not know refuses the record", D, '''try_string_to_item_id(s.item.item_id) ?? ItemId.UnknownItem;
         if (s.count < 1''', '''try_string_to_item_id(s.item.item_id);
         if (id == undefined || s.count < 1''', ["test_player_record.py"]),
-    ("the gift history is saved by number", D, '''gifts: mistrimulti_player_item_names(npc.gifts_given), preferences: mistrimulti_player_item_names(npc.known_gift_preferences) });''',
-     '''gifts: npc.gifts_given.keys(), preferences: npc.known_gift_preferences.keys() });''', ["test_player_record.py"]),
+    ("the gift history is saved by number", D, '''numbers ? npc.gifts_given.keys() : mistrimulti_player_item_names(npc.gifts_given),''',
+     '''npc.gifts_given.keys(),''', ["test_player_record.py"]),
+    ("a guest of an older host sends gift names", D, '''var numbers = r.mode == "join" &&''',
+     '''var numbers = false &&''', ["test_player_record.py"]),
     ("a saved gift name is restored without looking it up", D, '''            if (id != undefined) array_push(ids, id);''',
      '''            array_push(ids, value);''', ["test_player_record.py"]),
     ("a gift name this game does not know is restored", D, '''            if (id != undefined) array_push(ids, id);''',

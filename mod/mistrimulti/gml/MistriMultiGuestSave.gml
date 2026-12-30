@@ -353,9 +353,9 @@ function mistrimulti_guestsave_register_hooks() {
 function mistrimulti_guestsave_local_missing(value, ctx) {
     switch (ctx.key) {
         case "mistrimulti/guest_gone_title": return "Disconnected from the host";
-        case "mistrimulti/guest_lost_body": return "The connection to the host was lost. Your character was saved on the host's computer a few seconds ago, and nothing was saved here. Join again from MistriaMulti to continue.";
+        case "mistrimulti/guest_lost_body": return "The connection to the host was lost. Your character is kept on the host's computer. If the host's game closed without saving, everyone goes back to the last save. Join again from Multiplayer to continue.";
         case "mistrimulti/guest_wrong_body": return "The host is playing a different world than the one you downloaded (it may have started a new world that is not saved yet). Your character was not changed. Ask the host to sleep or save once, then join again.";
-        case "mistrimulti/guest_closed_body": return "The host closed or restarted the world. Your character stays on the host's computer. Join again from MistriaMulti to continue.";
+        case "mistrimulti/guest_closed_body": return "The host closed or restarted the world. Your character stays on the host's computer. Join again from Multiplayer to continue.";
     }
     return undefined;
 }

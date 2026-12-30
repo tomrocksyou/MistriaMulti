@@ -329,6 +329,104 @@ def check_server_slow(mp, bridge, wait_for, linux):
 
 
 
+def begin(slot, key):
+    sock = socket.create_connection(ADDRESS, timeout=20)
+    cnonce = os.urandom(16)
+    sock.sendall(mmauth.world_request(slot, cnonce))
+    hnonce = mmauth.recv_exact(sock, 32)[16:]
+    sock.sendall(mmauth.world_proof(key, slot, cnonce, hnonce))
+    return sock, cnonce, hnonce
+
+
+def rest_of(sock):
+    got = b""
+    try:
+        while chunk := sock.recv(1 << 20):
+            got += chunk
+    except OSError:
+        pass
+    sock.close()
+    return got
+
+
+def big_world(mp, bridge, wait_for):
+    _, wk2, wk6 = prepare(mp, bridge, False)
+    data = os.urandom(20_000_000)
+    (mp / "game-2-autosave.sav").write_bytes(data)
+    assert wait_for(lambda: probe(2)[:4] == b"MSWR", 10), "the world server never started"
+    return data, wk2, wk6
+
+
+def check_server_busy(mp, bridge, wait_for, heartbeat, stop):
+    data, wk2, wk6 = big_world(mp, bridge, wait_for)
+    slow, cn, hn = begin(6, wk6)
+    beats, last, longest = heartbeat(), time.time(), 0.0
+    until = time.time() + 5
+    fetched = False
+    while time.time() < until:
+        now = heartbeat()
+        if now != beats:
+            beats, last = now, time.time()
+        longest = max(longest, time.time() - last)
+        if not fetched and time.time() > until - 4:
+            assert query_flags() is not None, "a game with a download in progress is not found in the list"
+            t0 = time.time()
+            challenge, answer, cnonce = download(2, wk2)
+            assert is_world(answer, wk2, 2, cnonce, challenge[16:32], data), "a slow friend shuts the next friend out"
+            assert time.time() - t0 < 5, time.time() - t0
+            fetched = True
+        time.sleep(0.1)
+    assert longest < 3, f"the launcher's heartbeat stood still for {longest:.1f} s during a download"
+    assert is_world(rest_of(slow), wk6, 6, cn, hn, data), "the slow friend did not get the whole world"
+    print("world server: while a slow friend downloads, the launcher's heartbeat goes on, the game is found and another friend gets the world; "
+          "the slow friend gets it whole")
+
+    old, _, _ = begin(6, wk6)
+    again, cn, hn = begin(6, wk6)
+    assert is_world(rest_of(again), wk6, 6, cn, hn, data) and len(rest_of(old)) < len(data), "a new try of the same friend must take the old one's place"
+
+    drip = socket.create_connection(ADDRESS, timeout=10)
+    t0 = time.time()
+    try:
+        for byte in mmauth.world_request(2, os.urandom(16)):
+            drip.sendall(bytes([byte]))
+            drip.settimeout(0.4)
+            try:
+                if drip.recv(1) == b"":
+                    break
+            except socket.timeout:
+                pass
+    except OSError:
+        pass
+    drip.close()
+    assert time.time() - t0 < 8, f"a login sent byte by byte held the launcher for {time.time() - t0:.0f} s"
+    assert len(probe(2)) == 112
+    print("world server: one download per friend; a login has 5 seconds in all")
+
+    left, _, _ = begin(6, wk6)
+    time.sleep(0.5)
+    t0 = time.time()
+    stop()
+    assert time.time() - t0 < 5, f"stop waited {time.time() - t0:.0f} s for a download"
+    assert len(rest_of(left)) < len(data), "stop must end the downloads"
+    print("world server: stop is obeyed at once and ends a download in progress")
+
+
+def check_server_stalled(mp, bridge, wait_for):
+    data, wk2, wk6 = big_world(mp, bridge, wait_for)
+    dead, _, _ = begin(6, wk6)
+    slow, cn, hn = begin(2, wk2)
+    got = b""
+    until = time.time() + 17.5
+    while time.time() < until:
+        got += slow.recv(300_000)
+        time.sleep(0.5)
+    got += rest_of(slow)
+    assert is_world(got, wk2, 2, cn, hn, data), "a friend who keeps reading slowly was cut off"
+    assert len(rest_of(dead)) < 144 + len(data), "a friend who reads nothing for 15 seconds must be dropped"
+    print("world server: a slow friend who keeps reading gets the whole world; one who takes nothing for 15 seconds is dropped")
+
+
 def check_server_junk(mp, bridge, wait_for, linux):
     new, wk2, wk6 = prepare(mp, bridge, linux)
     assert wait_for(lambda: served(new, wk2), 10), "the world server never served an authenticated client"

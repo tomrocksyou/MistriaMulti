@@ -12,7 +12,7 @@ from gml_subset import GStruct, GArray
 ROOT = Path(__file__).resolve().parent.parent
 GML_DIR = ROOT / "mod/mistrimulti/gml"
 FILES = ("MistriMultiSaveSpace.gml", "MistriMultiStatus.gml", "MistriMultiMenu.gml", "MistriMultiHudText.gml", "MistriMultiUpdateUI.gml",
-         "MistriMultiIdentity.gml")
+         "MistriMultiIdentity.gml", "MistriMultiInvite.gml")
 MOD = "mod"
 FRAME_US = 16667
 
@@ -31,6 +31,12 @@ class Popup:
         self.struct = GStruct(close_requested=False, close=self.close, create_button=self.create_button,
                               spawn=self.spawn, option=self.option, popup=None)
         self.struct["popup"] = self.struct
+        self.nodes = []
+        self.struct["buttons"] = GStruct(count=lambda: len(self.buttons), get=lambda i: self.nodes[int(i)] if self.nodes else GStruct(set_width=lambda w: None))
+        self.struct["body"] = GStruct(set_width=lambda w: None)
+        self.struct["backplate"] = self.struct["header"] = self.plate = GStruct(w=180)
+        self.plate["get_width"] = lambda: self.plate["w"]
+        self.plate["set_width"] = lambda w: self.plate.update(w=w)
         env.screens.append(self)
 
     def close(self):
@@ -39,9 +45,28 @@ class Popup:
         self.closed = True
         self.struct["close_requested"] = True
 
-    def create_button(self, label, cb=None, args=None):
+    def create_button(self, label, cb=None, args=None, sound=None, input_id=None, auto_position=True):
         self.buttons.append((label, cb, list(args) if args else []))
-        return GStruct()
+        glyph = GStruct(control="point", input=input_id)
+        glyph["board_set"] = lambda name, value: glyph.update(control=value) if name == "specific_control" else None
+        self.glyph = glyph
+        node = GStruct(glyph_node=glyph, w=60, x=0, text_label=GStruct(add_x=lambda v: None), get_height=lambda: 20)
+        node["get_width"], node["set_width"], node["set_x"] = lambda: node["w"], lambda w: node.update(w=w), lambda x: node.update(x=x)
+        self.nodes.append(node)
+        return node
+
+    def text_box(self, start, width, limit):
+        box = GStruct(text=start, max_width=width, max_characters=None)
+        if limit is not None:
+            box.update(max_width=None, max_characters=limit)
+
+        def set_max_width(w):
+            box.update(max_width=w, max_characters=None)
+            return box
+        box["set_max_width"] = set_max_width
+        box["allow_line_breaks"] = lambda *a: box
+        box["set_text"] = lambda t: box.update(text=t)
+        self.struct["name_input"] = self.box = box
 
     def spawn(self):
         return self.struct
@@ -58,6 +83,8 @@ class Env:
     def __init__(self, disk=None, clock=None):
         self.disk = disk
         self.files = {}
+        self.char_limit = None
+        self.escape = False
         self.us = 5_000_000
         self.clock = clock
         self.screens, self.notes, self.logs, self.errors, self.entered = [], [], [], [], []
@@ -66,7 +93,8 @@ class Env:
             "get_timer": self.get_timer, "mmapi_mod_data_dir": lambda name: MOD if disk is None else str(disk),
             "mistrimulti_data_dir": lambda: MOD if disk is None else str(disk),
             "file_exists": self.file_exists, "try_read_json_file": self.read_json, "save_text_file": self.save,
-            "file_rename": self.rename, "MultipleChoicePopup": self.mcp, "popup_creator": self.popup_creator,
+            "file_rename": self.rename, "file_delete": self.delete, "spr_pixel": "spr_pixel", "make_color_rgb": lambda r, g, b: r + g * 256 + b * 65536,
+            "MultipleChoicePopup": self.mcp, "popup_creator": self.popup_creator,
             "text_input_popup": self.text_input, "create_notification": self.notes.append,
             "Align": ALIGN, "AnchorLayer": LAYERS, "obj_ari": "obj_ari",
             "mmapi_log_info": lambda mod, text: self.logs.append(("info", text)),
@@ -77,6 +105,7 @@ class Env:
             "Menu": GStruct(Load=3), "string_width": lambda t: len(t) * 6, "string_height": lambda t: 12,
             "NORMAL_MINSPEC_WIDTH": 480, "NORMAL_MINSPEC_HEIGHT": 270,
             "mistrimulti_savespace_enter": lambda kind, arg: self.entered.append((kind, arg)),
+            "InputId": GStruct(MenuBack=9, Interact=6, SecondaryInteract=7), "vk_escape": 27, "keyboard_check_pressed": lambda key: key == 27 and self.escape,
             "Game": GStruct(unique_identifier=123456), "LoadStateId": GStruct(New=1, Load=2),
         }
         self.interp = gml.Interpreter(b)
@@ -122,6 +151,12 @@ class Env:
         else:
             os.replace(old, new)
 
+    def delete(self, path):
+        if self.disk is None:
+            del self.files[path]
+        else:
+            os.remove(path)
+
     def local(self, key):
         out = self.interp.call("mistrimulti_local_missing", None, GStruct(key=key, fallback=key))
         return key if out is None else out
@@ -135,6 +170,8 @@ class Env:
     def text_input(self, title, start, width, cb, args):
         p = Popup(self, "input", title)
         p.input_cb, p.input_args = cb, list(args)
+        p.text_box(start, width, self.char_limit)
+        p.buttons.append(("misc_local/confirm", None, []))
         return p.struct
 
     def savespace_popup(self, title, body):
@@ -160,22 +197,29 @@ class Env:
             if label_part.lower() in self.local(label).lower():
                 if t.kind == "choice":
                     t.close()
-                elif t.kind == "popup":
+                elif t.kind in ("popup", "input"):
                     t.close()
                 self.interp.call_value(cb, args, 0)
+                if t.kind == "input":
+                    self.submit(t)
                 return
         raise AssertionError(f"no button {label_part!r} in {self.screen_text()}")
 
     def type(self, text):
         t = self.top()
         assert t.kind == "input", t.kind
+        t.box["text"] = text if t.box["max_characters"] is None else text[:t.box["max_characters"]]
         t.close()
-        self.interp.call_value(t.input_cb, [text] + t.input_args, 0)
+        self.submit(t)
+
+    def submit(self, t):
+        if t.box["text"].strip() != "":
+            self.interp.call_value(t.input_cb, [t.box["text"].strip()] + t.input_args, 0)
 
     def dismiss_input(self):
         t = self.top()
         assert t.kind == "input"
-        t.close()
+        self.tap("Back")
 
     def frames(self, n=1):
         for _ in range(n):
@@ -302,7 +346,7 @@ def test_unavailable_launcher():
     env.files.pop(f"{MOD}/menu/status.json")
     env.begin()
     title, body, _ = env.screen_text()
-    assert "offline" in title.lower() and "Start the game from Steam" in body, (title, body)
+    assert "offline" in title.lower() and "start the game from Steam" in body, (title, body)
     env.screens.clear()
     env.files[f"{MOD}/menu/status.json"] = "{ not json"
     env.begin()
@@ -426,7 +470,7 @@ def test_join_flow():
 
 
 def test_hosting_waits_for_steam():
-    for steam, wanted in ((0, "Give one of these"), (1, "Give one of these"), (2, "Your Steam friends can join now")):
+    for steam, wanted in ((0, "Give one of these"), (1, "Give one of these"), (2, "Invite a Steam friend")):
         env = make()
         env.launcher.steam = steam
         env.begin("load", None)
@@ -436,6 +480,8 @@ def test_hosting_waits_for_steam():
         env.tap("Start hosting")
         env.until(lambda: env.screen_text()[0] == "You are hosting")
         assert wanted in env.screen_text()[1], (steam, env.screen_text())
+        assert labels(env) == ["Stop hosting"] + ["Invite"] * (steam == 2) + ["Start playing"], (steam, labels(env))
+        assert not [t for k, t in env.logs if k in ("error", "warn")], env.logs
     print("PASS: menu: the hosting screen says Steam friends can join only once the game is open to them")
 
 
@@ -624,7 +670,7 @@ def test_slot_in_use_is_retried_without_starting_over():
         if env.entered:
             break
         top = env.open_screens()[-1] if env.open_screens() else None
-        if top is not None and (top.kind == "input" or "in use" in env.local(top.body or "")):
+        if top is not None and (top.kind == "input" or "is full" in env.local(top.body or "")):
             asked.append(env.screen_text())
             break
     assert env.entered and not asked, ("the guest had to start over after error 23", asked)
@@ -640,7 +686,7 @@ def test_slot_in_use_is_retried_without_starting_over():
     env.tap("PC")
     env.frames(30)
     env.type("tops3cret")
-    env.until(lambda: "in use" in env.screen_text()[1], 4000)
+    env.until(lambda: "is full" in env.screen_text()[1], 4000)
     n = len([c for c in env.launcher.cmds if c["cmd"] == "join"])
     assert 2 <= n <= 8, n
     env.tap("Try again")
@@ -1259,6 +1305,164 @@ def test_stuck_flags_heal_themselves():
     print("PASS: menu: a stale choosing flag, a flow whose popup was closed by the game and a flow with nothing on screen all heal; New Game works")
 
 
+def test_text_box_back_and_escape():
+    for way in ("Back", "escape"):
+        for kind, home in (("ip", "Join a game: pick a host"), ("host_pass", "Host a game")):
+            env = make()
+            at_text_box(kind)(env)
+            box = env.top()
+            assert box.glyph["control"] is None and box.glyph["input"] == 9, "the controller's back button works in the box"
+            box.box["text"] = "half typed"
+            if way == "Back":
+                env.tap("Back")
+            else:
+                env.escape = True
+                env.frames(1)
+                env.escape = False
+                assert box.closed
+                env.submit(box)
+            env.frames(60)
+            assert env.screen_text()[0] == home, (way, kind, env.screen_text())
+            assert env.interp.call("__mistrimulti_menu")["flow"]["pass"] == ""
+    print("PASS: menu: Back and Escape leave a text box without using what was typed")
+
+
+def test_host_password_can_be_removed():
+    env = make()
+    at_text_box("host_pass")(env)
+    env.type("oops")
+    env.frames(30)
+    assert labels(env) == ["Start hosting", "Change the password", "Remove the password", "Back"], labels(env)
+    env.tap("Remove")
+    env.frames(30)
+    assert labels(env) == ["Start hosting", "Set a password (optional)", "Back"], labels(env)
+    env.launcher.script["host"] = [("hosting", 0, "host")]
+    env.tap("Start hosting")
+    env.until(lambda: env.screen_text()[0] == "You are hosting")
+    assert "password" not in env.launcher.cmds[-1], env.launcher.cmds[-1]
+    print("PASS: menu: a host password can be removed again")
+
+
+def test_long_text_fits_the_box_in_every_language():
+    env = make()
+    env.char_limit = 6
+    env.launcher.script["join"] = [("joining", 0, "join")] * 400
+    at_text_box("ip")(env)
+    env.type("100.101.102.103")
+    env.frames(40)
+    assert env.launcher.cmds[-1].get("host") == "100.101.102.103", (env.launcher.cmds[-1], env.screen_text())
+    print("PASS: menu: an address can be typed in a language whose text boxes are short")
+
+
+def test_unanswered_typed_address_is_kept():
+    env = make()
+    at_text_box("ip")(env)
+    env.launcher.script["join"] = [("error", 4, "none")]
+    env.type("100.101.102.103")
+    env.until(lambda: "did not answer" in env.screen_text()[1])
+    env.tap("Try again")
+    env.frames(30)
+    assert env.top().kind == "input" and env.top().box["text"] == "100.101.102.103", env.screen_text()
+    sent = len(env.launcher.cmds)
+    env.type(env.top().box["text"])
+    env.until(lambda: len(env.launcher.cmds) > sent)
+    assert env.launcher.cmds[-1]["cmd"] == "join" and env.launcher.cmds[-1]["host"] == "100.101.102.103", env.launcher.cmds[-1]
+    env = make()
+    at_error(4)(env)
+    sent = len(env.launcher.cmds)
+    env.tap("Try again")
+    env.until(lambda: len(env.launcher.cmds) > sent)
+    assert env.launcher.cmds[-1]["cmd"] == "scan", "a host from the list is searched again"
+    print("PASS: menu: Try again after an unanswered typed address shows it again, ready to correct or send")
+
+
+def test_host_rows_widen_the_list():
+    env = make()
+    env.anchor.struct["width_for_text_container"] = lambda text, pad=8: 6 * len(text) + pad
+    env.launcher.hosts = hosts(("192.168.178.101", "DESKTOP-4F7K2QX", 2))
+    at_choose(env)
+    env.tap("Join a game")
+    env.until(lambda: env.screen_text()[0].startswith("Join a game: pick"))
+    assert env.top().plate["w"] - 16 >= 6 * len(labels(env)[0]), (env.top().plate["w"], labels(env)[0])
+    print("PASS: menu: the host list is as wide as its longest row")
+
+
+def at_title(env):
+    title = GStruct(type=1, menu_target=1, top_menu=None, close_requested=False)
+    env.interp.builtins["Menu"] = GStruct(Title=1, Load=3)
+    env.loading = False
+    env.interp.builtins["LOAD_SEQUENCE"] = GStruct(is_active=lambda: env.loading)
+    env.anchor.struct["popup_is_open"] = lambda: bool(env.open_screens())
+    env.interp.functions["mistrimulti_title_mp_button_tick"] = lambda: None
+    sp = env.interp.call("__mistrimulti_savespace")
+    sp["title_menu"] = title
+    return title
+
+
+def host_until_playing(env, kind):
+    env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+    env.launcher.script["host"] = [("hosting", 0, "host")]
+    env.begin(kind, "STATE")
+    env.tap("Host a game")
+    env.frames(20)
+    env.tap("Start hosting")
+    env.until(lambda: env.screen_text()[0] == "You are hosting")
+    env.tap("Start playing")
+
+
+def test_back_on_the_title_ends_multiplayer():
+    def gone(env, sp, where):
+        env.frames(60)
+        assert sp["active"] is False, (where, "Continue would open a multiplayer world")
+        assert env.launcher.cmds[-1]["cmd"] == "stop" and env.launcher.session == "none", (where, env.launcher.cmds)
+        assert env.rt["enabled"] is False
+        sent = len(env.launcher.cmds)
+        env.frames(200)
+        assert len(env.launcher.cmds) == sent, (where, "stop is sent once")
+
+    def kept(env, sp, where, frames=300):
+        env.frames(frames)
+        assert sp["active"] is True and env.launcher.session == "host", (where, "a host who is still choosing was sent out")
+
+    steps = ["Multiplayer world", "Hearts with villagers", "Marrying a villager", "Furniture and buildings"]
+    picks = ["New world", "Own", "Separate", "Everyone"]
+    for leave_at in range(len(steps) + 1):
+        env = make()
+        env.interp.load((GML_DIR / "MistriMultiHearts.gml").read_text(encoding="utf-8"), "MistriMultiHearts.gml")
+        at_title(env)
+        sp = real_space(env, [7])
+        host_until_playing(env, "new")
+        for i, step in enumerate(steps):
+            kept(env, sp, step)
+            assert env.screen_text()[0] == step, env.screen_text()
+            if i == leave_at:
+                env.top().close()
+                gone(env, sp, step)
+                break
+            if i == len(steps) - 1:
+                env.loading = True
+            env.tap(picks[i])
+        else:
+            assert env.title_calls == [("enter_game", "STATE")], env.title_calls
+            kept(env, sp, "loading")
+            sp["title_menu"]["close_requested"] = True
+            env.loading = False
+            kept(env, sp, "in the world")
+    env = make()
+    title = at_title(env)
+    sp = real_space(env, [7])
+    sp["orig_transition_to"] = lambda target: title.update(menu_target=target)
+    host_until_playing(env, "load")
+    kept(env, sp, "the load menu opens", 30)
+    title["top_menu"] = GStruct()
+    kept(env, sp, "in the load menu")
+    title["menu_target"] = 1
+    kept(env, sp, "the load menu closes", 10)
+    title["top_menu"] = None
+    gone(env, sp, "back from the load menu")
+    print("PASS: menu: backing out to the title ends the session and brings the solo saves back; choosing and loading are left alone")
+
+
 def test_mutation_probe_cancel():
     env = make()
     at_hosting(env)
@@ -1709,7 +1913,7 @@ def e2e_world(launcher, helper, fake):
             join(g2, saved=False)
             if g2.open_screens() and "not saved it yet" in g2.screen_text()[1]:
                 break
-            if g2.open_screens() and "already in use" in g2.screen_text()[1]:
+            if g2.open_screens() and "is full" in g2.screen_text()[1]:
                 g2.tap("Close")
                 time.sleep(2)
         assert not g2.entered and g2.open_screens(), g2.entered
@@ -1884,6 +2088,25 @@ def test_continue_world_is_the_hosts_own():
     env.tap("Continue world")
     assert env.title_calls == [("enter_game", ("load", 222))], env.title_calls
     print("PASS: menu: Continue world continues the host's own world, never a friend's world downloaded to join it")
+
+
+def test_another_world():
+    def ask(worlds, joined):
+        env = make()
+        real_space(env, worlds)
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+        env.files[f"{MOD}/characters/worlds.json"] = json.dumps({"v": 1, "worlds": joined})
+        env.interp.call("mistrimulti_savespace_enter", "new", "STATE")
+        return env
+    env = ask([333, 111], {})
+    assert env.screen_text()[2] == ["Continue world", "Another world", "New world"], env.screen_text()
+    env.tap("Another world")
+    env.frames(20)
+    assert env.title_calls == [("transition_to", 3)], env.title_calls
+    for worlds, joined in (([111], {}), ([111, 222], {"222": "steam_76561190000000002_222"})):
+        env = ask(worlds, joined)
+        assert env.screen_text()[2] == ["Continue world", "New world"], env.screen_text()
+    print("PASS: menu: a host with several worlds of their own can open an older one")
 
 
 def versioned_space(env, version, mode):
@@ -2128,7 +2351,181 @@ def test_abandoned_new_world_options():
     print("PASS: menu: the options of an abandoned New world never reach another world")
 
 
-ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_hosting_waits_for_steam, test_join_through_steam, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
+STEAM_ID = 76561190000000011
+
+
+class Friends:
+    """The Steam program next to the launcher: answers the menu's requests"""
+
+    def __init__(self, env, names, answers=True):
+        self.env, self.names, self.answers, self.asked = env, names, answers, []
+        step = env.launcher.frame
+
+        def frame(e):
+            step(e)
+            text = e.files.pop(f"{MOD}/menu/invite.txt", None)
+            if text is not None:
+                self.asked.append(text)
+                if text == "0" and self.answers:
+                    e.files[f"{MOD}/menu/friends.json"] = json.dumps({"v": 1, "friends": self.names})
+        env.launcher.frame = frame
+
+
+def friend(i, state, name=None):
+    return {"id": str(STEAM_ID + i), "s": state, "name": name or f"Friend {i}"}
+
+
+def invite_list(env, names, answers=True):
+    env.launcher.steam = 2
+    at_hosting(env)
+    steam = Friends(env, names, answers)
+    env.tap("Invite")
+    env.until(lambda: "Back" in labels(env))
+    return steam
+
+
+def test_invite_button():
+    env = make()
+    env.files[f"{MOD}/menu/friends.json"] = json.dumps({"v": 1, "friends": [friend(50, 2, "Old list")]})
+    steam = invite_list(env, [friend(0, 2, "Anna"), friend(1, 1), friend(2, 1), friend(3, 1), friend(4, 0), friend(5, 0), {"id": "12", "s": 1, "name": "bad"}, 7])
+    assert env.screen_text()[0] == "Invite a Steam friend"
+    assert labels(env) == ["Anna  (in this game)", "Friend 1", "Friend 2", "Friend 3", "Friend 4  (offline)", "More friends", "Back"], labels(env)
+    env.tap("More friends")
+    env.frames(30)
+    assert labels(env) == ["Friend 5  (offline)", "More friends", "Back"], labels(env)
+    env.tap("More friends")
+    env.frames(30)
+    env.tap("Friend 2")
+    env.frames(30)
+    assert steam.asked == ["0", str(STEAM_ID + 2)] and env.screen_text()[0] == "Invited Friend 2", (steam.asked, env.screen_text())
+    env.tap("Anna")
+    env.frames(30)
+    assert steam.asked[-1] == str(STEAM_ID)
+    env.tap("Back")
+    env.frames(30)
+    assert env.screen_text()[0] == "You are hosting"
+    env.tap("Invite")
+    env.until(lambda: "Back" in labels(env))
+    env.top().close()
+    env.frames(30)
+    assert env.screen_text()[0] == "You are hosting", "Escape on the friends list"
+    assert [c["cmd"] for c in env.launcher.cmds if c["cmd"] == "stop"] == [], "the invite screens stopped the game"
+    env.tap("Start playing")
+    env.frames(5)
+    assert env.entered == [("new", "state")] or env.entered, env.entered
+    env = make()
+    invite_list(env, [friend(0, 0), friend(1, 0)])
+    assert labels(env) == ["Friend 0", "Friend 1", "Back"], "a player who is offline on Steam sees everyone as offline"
+    for names, answers, wanted in (([], True, "No Steam friends found"), ([], False, "Steam did not answer")):
+        env = make()
+        invite_list(env, names, answers)
+        assert env.screen_text()[0] == wanted and labels(env) == ["Back"], env.screen_text()
+        env.tap("Back")
+        env.frames(30)
+        assert env.screen_text()[0] == "You are hosting"
+    print("PASS: menu: Invite lists Steam friends five at a time, sends the invites and goes back to the hosting screen without stopping the game")
+
+
+def invited(env, steam=STEAM_ID, flags=0, name="Anna"):
+    env.files[f"{MOD}/menu/invited.json"] = json.dumps({"v": 1, "id": str(steam), "flags": flags, "name": name})
+
+
+def on_title(env, yes=True):
+    setup = env.interp.builtins["Setup"]
+    env.interp.builtins["instance_exists"] = lambda o: (o is setup) == yes
+    env.interp.functions["mistrimulti_game_supported"] = lambda: True
+
+
+def joins(env):
+    return [c for c in env.launcher.cmds if c["cmd"] == "join"]
+
+
+def test_accepted_invite():
+    def fresh(yes=True):
+        env = make()
+        at_title(env)
+        on_title(env, yes)
+        env.launcher.script["join"] = [("joining", 0, "join"), ("ready", 0, "join")]
+        return env
+    env = fresh()
+    invited(env)
+    env.until(lambda: env.entered)
+    assert [(c["host"], c["steam"], c.get("password")) for c in joins(env)] == [("127.77.0.1", str(STEAM_ID), None)], env.launcher.cmds
+    assert f"{MOD}/menu/invited.json" not in env.files and env.interp.call("__mistrimulti_menu")["joined_steam"] == str(STEAM_ID)
+
+    env = fresh()
+    invited(env, flags=2)
+    env.until(lambda: env.top().kind == "input")
+    assert "password" in env.local(env.top().title)
+    env.type("secret")
+    env.until(lambda: env.entered)
+    assert joins(env)[0]["password"] == "secret"
+
+    env = fresh()
+    invited(env, steam=0, name="")
+    env.until(lambda: "not open any more" in env.screen_text()[1])
+    env.top().close()
+    env.frames(60)
+    assert not env.open_screens() and not joins(env)
+
+    for reach in (sp_mp_question, at_choose, at_host, at_join_list, at_text_box("ip")):
+        env = fresh()
+        reach(env)
+        env.launcher.script["join"] = [("joining", 0, "join"), ("ready", 0, "join")]
+        invited(env)
+        env.until(lambda: env.entered)
+        assert len(joins(env)) == 1 and not env.open_screens(), reach
+
+    env = fresh()
+    at_hosting(env)
+    invited(env)
+    env.frames(400)
+    assert env.screen_text()[0] == "You are hosting" and not joins(env), "an accepted invite closed the player's own game"
+    env.tap("Stop hosting")
+    env.until(lambda: env.entered)
+    assert len(joins(env)) == 1
+
+    env = fresh(False)
+    invited(env)
+    env.frames(200)
+    assert len(env.notes) == 1 and "Anna" in env.notes[0] and not joins(env), env.notes
+    on_title(env)
+    env.until(lambda: env.entered)
+
+    env = fresh(False)
+    invited(env, steam=0)
+    env.frames(200)
+    assert len(env.notes) == 1 and "no longer open" in env.notes[0]
+    on_title(env)
+    env.frames(200)
+    assert not env.open_screens() and not joins(env)
+
+    env = fresh(False)
+    env.rt.update(enabled=True, mode="join")
+    env.interp.call("__mistrimulti_menu")["joined_steam"] = str(STEAM_ID)
+    invited(env)
+    env.frames(200)
+    assert not env.notes, "an invite to the game being played"
+
+    env = fresh(False)
+    invited(env)
+    env.frames(100)
+    env.us += 601_000_000
+    on_title(env)
+    env.frames(200)
+    assert not joins(env), "an old invite was used"
+
+    for text in ("", "[]", '{"v":1}', '{"v":1,"id":5,"flags":0}', '{"v":1,"id":"5","flags":"x"}'):
+        env = fresh()
+        env.files[f"{MOD}/menu/invited.json"] = text
+        env.frames(100)
+        assert not env.open_screens() and not joins(env) and not env.errors_logged(), text
+    print("PASS: menu: an accepted Steam invite joins that friend from every title screen, waits while the player hosts or is in a world, and expires")
+
+
+ALL = [test_invite_button, test_accepted_invite, test_text_box_back_and_escape, test_host_password_can_be_removed, test_long_text_fits_the_box_in_every_language,
+       test_unanswered_typed_address_is_kept, test_host_rows_widen_the_list, test_back_on_the_title_ends_multiplayer,
+       test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_hosting_waits_for_steam, test_join_through_steam, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
        test_typed_address_and_errors, test_typed_address_with_leading_zeros,
        test_slot_in_use_is_retried_without_starting_over, test_cancel_and_timeouts, test_commands_are_queued_in_order, test_refresh_and_scan_failure, test_hostile_status_file,
        test_title_entered_stops_sessions, test_title_entered_stops_a_busy_host, test_texts_and_keys, test_failure_never_reaches_the_game, test_badge,
@@ -2139,7 +2536,7 @@ ALL = [test_unavailable_launcher, test_host_flow, test_host_password_and_cancel,
        test_the_downloaded_world_is_the_one_loaded, test_continue_world_is_the_hosts_own, test_guest_with_another_game_version_is_told,
        test_guest_load_menu_enters_only_the_downloaded_world,
        test_guest_silent_launcher_is_not_blamed_on_the_host, test_switching_role_without_the_title_screen, test_continue_world_is_never_a_friends_world,
-       test_continue_world_keeps_a_world_this_player_hosted, test_abandoned_new_world_options]
+       test_continue_world_keeps_a_world_this_player_hosted, test_another_world, test_abandoned_new_world_options]
 
 if __name__ == "__main__":
     only = [n for n in os.environ.get("ONLY", "").split(",") if n]

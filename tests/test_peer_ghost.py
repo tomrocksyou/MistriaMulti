@@ -386,6 +386,7 @@ def test_a_frame_never_names_the_character_instance_or_its_look():
     interp = gml.Interpreter(builtins)
     interp.load(body, "MistriMultiBoot.gml")
     interp.load(FUNCS, "MistriMultiPeers.gml")
+    interp.functions["mistrimulti_version_check"] = lambda *a: None
     interp.globals["__mistrimulti_peer_object"] = "obj_mistrimulti_peer"
     host_player, an_object = 100001, 7
     alive[key(host_player)] = "obj_ari"
@@ -436,24 +437,37 @@ def test_a_frame_with_a_number_that_is_not_a_number_is_ignored():
     interp = gml.Interpreter(builtins)
     interp.load(body, "MistriMultiBoot.gml")
     interp.load(FUNCS, "MistriMultiPeers.gml")
+    interp.functions["mistrimulti_version_check"] = lambda *a: None
     interp.globals["__mistrimulti_peer_object"] = "obj_mistrimulti_peer"
     frames["b/rx_2.json"] = '{"v": 2, "id": 2, "epoch": "f1", "active": true, "room": "town:0", "x": 5, "y": 5, "c": 0, "ba": 0}'
     good = '{"v": 2, "id": 1, "epoch": "e1", "active": true, "room": "farm:0", "x": 40, "y": 50, "c": 1, "ba": 2}'
     frames["b/rx_1.json"] = good
     interp.call("mistrimulti_read_peers")
-    for field in ("ba", "c", "x", "y"):
+    for field, value in (("ba", "NaN"), ("c", "NaN"), ("x", "NaN"), ("y", "NaN"), ("ba", "1.5"), ("c", "0.5")):
         received.clear()
         for n in range(3):
-            frames["b/rx_1.json"] = good.replace('"%s": ' % field, '"%s": NaN, "was_%s": ' % (field, field)).replace("e1", "n%d" % n)
+            frames["b/rx_1.json"] = good.replace('"%s": ' % field, '"%s": %s, "was_%s": ' % (field, value, field)).replace("e1", "n%d" % n)
             try:
                 interp.call("mistrimulti_read_peers")
             except gml.GmlError as e:
-                raise AssertionError("NaN as the frame's %s stopped the bridge tick: %s" % (field, e))
+                raise AssertionError("%s as the frame's %s stopped the bridge tick: %s" % (value, field, e))
             peer = rt["peers"][1]
             assert peer["x"] == 40 and peer["y"] == 50 and peer["c"] == 1 and peer["ba"] == 2, \
-                ("a frame with NaN as its %s was taken as the player's" % field, dict(peer))
+                ("a frame with %s as its %s was taken as the player's" % (value, field), dict(peer))
         assert received.count(2) == 3, ("the next player was not read every tick", field, received)
-    print("PASS: a frame with NaN as a number (animation, direction, position) is ignored and the tick goes on")
+    frames["b/rx_1.json"] = good
+    received.clear()
+
+    def broken(slot, p):
+        received.append(slot)
+        if slot == 1:
+            raise gml.GmlError("this frame cannot be used")
+
+    interp.builtins["mistrimulti_events_receive"] = broken
+    for _ in range(3):
+        interp.call("mistrimulti_read_peers")
+    assert received == [1, 2] * 3, ("one player's bad frame kept the next player from being read", received)
+    print("PASS: a frame with NaN or half a number (animation, direction, position) is ignored, and one that fails stops only its own player")
 
 
 if __name__ == "__main__":

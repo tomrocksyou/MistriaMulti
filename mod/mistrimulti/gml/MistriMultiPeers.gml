@@ -199,6 +199,22 @@ function mistrimulti_peer_mount_place(ghost, teleport) {
     }
 }
 
+function mistrimulti_version_check(id, p) {
+    var r = __mistrimulti_runtime();
+    if (id != 0 && r.id != 0) return;
+    var theirs = mistrimulti_version_valid(p[$ "mv"]) ? p.mv : "";
+    if (theirs == mistrimulti_mod_version()) return;
+    if (!is_struct(r[$ "version_told"])) r.version_told = {};
+    var key = mistrimulti_valid_uid(p[$ "uid"]) ? p.uid : "slot " + string(id);
+    if (r.version_told[$ key] == true || array_length(struct_get_names(r.version_told)) >= 32) return;
+    r.version_told[$ key] = true;
+    var name = is_string(p[$ "name"]) && p.name != "" ? string_copy(p.name, 1, 32) : (id == 0 ? "The host" : "A player");
+    var text = theirs != "" ? name + " has a different MistriaMulti version (" + theirs + "). Update so you all have the same."
+        : name + " has an old MistriaMulti version. Some things may not save or match until everyone updates.";
+    mmapi_log_warn("mistrimulti", text);
+    try { create_notification(ANCHOR.wrap_for_local(text)); } catch (e) {}
+}
+
 function mistrimulti_attachment_name(attachment) {
     if (is_string(attachment)) return attachment;
     if (is_struct(attachment) && is_string(attachment[$ "name"])) return attachment.name;

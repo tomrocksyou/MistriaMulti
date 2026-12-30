@@ -264,8 +264,8 @@ class Engine:
         a["bell_sound"] = "school_bell"
         a["date_unlocks"] = bools(3, (0, 2))
         a["date_history"] = GArray([GStruct(date=0, npc=1, timestamp=77)])
-        a["wedding_date"] = 300
-        a["proposal_date"] = 290
+        a["wedding_date"] = 60
+        a["proposal_date"] = 50
         a["disable_break_ups"] = True
         a["festival_date_partner"] = 1
         a["pending_child"] = GStruct(utero=1, due_date=400)
@@ -1500,6 +1500,29 @@ def test_big_record():
     print(f"PASS: a {size // 1000} KB progress record is stored and restored exactly (multi-chunk blobs)")
 
 
+def test_many_dates_do_not_stop_the_romance_record():
+    world = make_world(24, guests=1)
+    host, alice = nodes(world)
+    world.run(4000)
+    wait_ready(world, alice)
+    history = alice.engine.ari["date_history"]
+    history.append(GStruct(date=2, npc=3, timestamp=1))
+    for count in (300, 700):
+        while len(history) < count:
+            history.append(GStruct(date=len(history) % 2, npc=1, timestamp=1000 + len(history)))
+        alice.engine.ari["proposal_date"] = count
+        world.run(15000)
+        romance = stored(host, ALICE)["data"]["sections"]["romance"]
+        assert romance.get("proposal_date") == count, (count, "the romance section is not stored any more")
+        kept = romance["history"]
+        assert len(kept) == min(count, 512), (count, len(kept))
+        assert kept[0] == {"date": "beach", "npc": "dan", "timestamp": 1}, "the only date of its kind stays"
+        assert [h["timestamp"] for h in kept[-50:]] == list(range(1000 + count - 50, 1000 + count)), "the newest stay, in order"
+    assert len(history) == 700, "the player's own list is not cut"
+    no_errors(world)
+    print("PASS: a long list of dates keeps being stored; past 512 only old repeats are left out")
+
+
 def test_restore_failure_is_contained():
     world = make_world(24, guests=1)
     host, alice = nodes(world)
@@ -1558,6 +1581,49 @@ def test_missed_wedding_is_held_the_next_day():
     e = restore(110, 130, status="spouse")
     assert e.ari["wedding_date"] == 110
     print("PASS: a wedding a guest missed (away, or joined on the morning) is held on the next eligible morning")
+
+
+def test_half_stored_engagement_is_repaired():
+    FILESYSTEMS.clear(); ENGINES.clear()
+    world = make_world(1, guests=1)
+    node = world.games[1].node
+    node.engine.play()
+    node.rt["uid"], node.rt["world_key"] = ALICE, WORLD
+
+    def restore(status, proposal, wedding, today=130, banned=()):
+        node.engine.ari["proposal_date"], node.engine.ari["wedding_date"] = proposal, wedding
+        record = json.loads(gml.to_json(node.call("mistrimulti_progress_capture")))
+        other = ProgressNode(5, "epoch0005", world.clock, lambda *a: None)
+        other.rt["uid"], other.rt["world_key"] = ALICE, WORLD
+        e = other.engine
+        e.calendar["time"] = today
+        e.facts["cara_status"] = status
+        e.banned_days = set(banned)
+        e.spouse_index = 2 if status == "spouse" else None
+        e.calls.clear()
+        other.interp.call("mistrimulti_progress_restore", other.data(record))
+        assert other.warnings == [], other.warnings[:3]
+        return e
+
+    def weddings(e):
+        for day in range(131, 150):
+            e.calendar["time"] = day
+            e.wake_up()
+        return e.calls.count("wedding")
+
+    e = restore("fiance", None, None)
+    assert (e.ari["proposal_date"], e.ari["wedding_date"]) == (130, 135), (e.ari["proposal_date"], e.ari["wedding_date"])
+    assert weddings(e) == 1, "an engagement without a day gets its wedding"
+    e = restore("fiance", None, None, banned=(135, 136))
+    assert e.ari["wedding_date"] == 137, e.ari["wedding_date"]
+    for wedding in (130, 135):
+        e = restore("dating", 130, wedding)
+        assert e.ari["wedding_date"] is None and weddings(e) == 0, "no wedding without a fiance"
+    e = restore("spouse", 125, 130)
+    assert e.ari["wedding_date"] == 130, "a married player keeps the day"
+    e = restore("dating", 100, 110)
+    assert e.ari["wedding_date"] == 110, "a day long past is left as the game leaves it"
+    print("PASS: an engagement stored without its wedding day gets one; a wedding day without a fiance is dropped")
 
 
 def test_guest_load_skips_the_hosts_wedding():
@@ -1709,8 +1775,10 @@ def main():
     test_commit_robustness()
     test_spouse_registry()
     test_big_record()
+    test_many_dates_do_not_stop_the_romance_record()
     test_restore_failure_is_contained()
     test_missed_wedding_is_held_the_next_day()
+    test_half_stored_engagement_is_repaired()
     test_guest_load_skips_the_hosts_wedding()
     test_guest_load_skips_the_hosts_wedding_photo()
     test_guest_load_skips_the_hosts_wedding_photo_at_the_next_wake_up()

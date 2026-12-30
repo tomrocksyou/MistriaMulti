@@ -35,6 +35,8 @@ WSTR n_addrfile, "\menu\addrs.txt"
 WSTR n_steamlist, "\menu\steam.txt"
 WSTR f_steamcmd, `"%s\\mistrimulti-steam-id.exe" %s "%s\\steam_api64.dll" %s %s "%s\\steam.log" %u`
 WSTR f_steamfriends, `"%s\\mistrimulti-steam-id.exe" friends "%s\\steam_api64.dll" "%s"`
+WSTR f_steamwait, `"%s\\mistrimulti-steam-id.exe" wait "%s\\steam_api64.dll" %I64u "%s\\menu\\invited.json" %u`
+WSTR n_invited, "\menu\invited.json"
 WSTR f_steamstop, "Local\MMSteamStop-%u"
 WSTR f_steamready, "Local\MMSteamReady-%u"
 WSTR f_number, "%u"
@@ -49,6 +51,7 @@ WSTR f_mgrcmd, `"%s\\MistriMulti.exe" %s "%s"`
 WSTR s_optscan, "--scan"
 WSTR s_optaddrs, "--addrs"
 WSTR s_optupdate, "--update"
+WSTR e_gamedir, "MISTRIMULTI_GAME_DIR"
 WSTR n_updcfg, "\update.cfg"
 WSTR n_updchk, "\update_check.txt"
 WSTR n_updres, "\menu\update.txt"
@@ -133,6 +136,7 @@ sv_steam_exit resd 1
 sv_steam_lines resd 1
 alignb 8
 steam_list resq 1
+lobby resq 1
 steam_path resw 1040
 steam_ok resd 1
 alignb 8
@@ -340,6 +344,7 @@ FN sv_status_tick
 END_FN
 
 FN disc_stop
+    call ws_out_drop
     mov rcx, [disc_sock]
     test rcx, rcx
     jz .t
@@ -491,6 +496,42 @@ FN steam_look
     call file_exists
 .d:
     mov [steam_ok], eax
+END_FN
+
+; Listens for accepted Steam invites until the launcher ends
+FN steam_wait_start
+    lea rcx, [p1]
+    lea rdx, [f_cat]
+    lea r8, [mod_dir]
+    lea r9, [n_invited]
+    call wsprintfW
+    lea rcx, [p1]
+    call DeleteFileW
+    cmp dword [steam_ok], 0
+    je .d
+    call GetCurrentProcessId
+    mov [rsp+48], rax
+    mov rax, [lobby]
+    mov [rsp+32], rax
+    lea rax, [mod_dir]
+    mov [rsp+40], rax
+    lea rcx, [cmd_buf]
+    lea rdx, [f_steamwait]
+    lea r8, [exe_dir]
+    lea r9, [game_dir]
+    call wsprintfW
+    cmp eax, 1000
+    jae .d
+    lea rcx, [cmd_buf]
+    lea rdx, [exe_dir]
+    xor r8d, r8d
+    mov r9d, 0x08000000
+    call spawn
+    test rax, rax
+    jz .d
+    mov rcx, rax
+    call CloseHandle
+.d:
 END_FN
 
 ; rcx host or join, rdx port or friend, r8 flags
@@ -957,17 +998,16 @@ FN sv_join
     jz .pick
     cmp dword [sv_slot_busy], 0
     je .slot
-.pick:
-    lea rcx, [sv_tmp]
-    call guid_hex
-    movzx eax, byte [guid]
+    mov eax, edx
     xor edx, edx
     mov ecx, 7
     div ecx
     inc edx
-    cmp edx, [sv_prev_slot]
-    jne .slot
-    mov eax, edx
+    jmp .slot
+.pick:
+    lea rcx, [sv_tmp]
+    call guid_hex
+    movzx eax, byte [guid]
     xor edx, edx
     mov ecx, 7
     div ecx
@@ -1621,6 +1661,7 @@ FN menu_prepare
     call DeleteFileW
     call sv_world_clear
     call wh_forget
+    call steam_wait_start
     lea rcx, [p1]
     lea rdx, [f_slash]
     lea r8, [exe_dir]
@@ -1839,14 +1880,24 @@ FN plat_up_start
     lea rax, [up_wres]
     mov [rsp+32], rax
     call wsprintfW
+    cmp word [game_dir], 0
+    je .run
+    lea rcx, [e_gamedir]
+    lea rdx, [game_dir]
+    call SetEnvironmentVariableW
+.run:
     lea rcx, [cmd_buf]
     lea rdx, [exe_dir]
     xor r8d, r8d
     mov r9d, 0x08000000
     call spawn
-    test rax, rax
+    mov r12, rax
+    lea rcx, [e_gamedir]
+    xor edx, edx
+    call SetEnvironmentVariableW
+    test r12, r12
     jz .no
-    mov [up_proc], rax
+    mov [up_proc], r12
     mov eax, 1
     jmp .d
 .no:

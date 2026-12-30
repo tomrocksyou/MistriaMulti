@@ -68,6 +68,8 @@ function __mistrimulti_story_reset(st) {
     st.miss = {};
     st.want_at = -1000000;
     st.seen_ok = false;
+    st.hearts_ok = false;
+    st.kept = {};
     st.seen = {};
     st.homes = {};
     st.tries = {};
@@ -417,6 +419,53 @@ function __mistrimulti_story_scene_effects(name, c) {
         fix_plaza_footsteps();
     }
     __mistrimulti_story_scene_spell(c);
+    __mistrimulti_story_scene_hearts(name, c);
+}
+
+function __mistrimulti_story_scene_hearts(name, c) {
+    try {
+        var changes = c[$ "heart_level_changes"];
+        if (!is_array(changes)) return;
+        for (var i = 0; i < array_length(changes); i++) {
+            var npc = NPCS[changes[i].npc_id];
+            if (npc.heart_level() < changes[i].heart_level) npc.set_heart_level(changes[i].heart_level);
+        }
+    } catch (e) {
+        __mistrimulti_story_warn("The hearts of scene " + name + " could not be given: " + string(e));
+    }
+}
+
+function __mistrimulti_story_history_hearts(st) {
+    if (st.hearts_ok) return;
+    st.hearts_ok = true;
+    var seen = MIST.scene_history.keys();
+    for (var i = 0; i < array_length(seen); i++) {
+        if (CUTSCENES.contains_key(seen[i])) __mistrimulti_story_scene_hearts(seen[i], CUTSCENES.get(seen[i]));
+    }
+}
+
+function __mistrimulti_story_hearts_keep(st, name) {
+    if (st.kept[$ name] != undefined) return;
+    var kept = [];
+    st.kept[$ name] = kept;
+    var changes = CUTSCENES.get(name)[$ "heart_level_changes"];
+    if (!is_array(changes)) return;
+    for (var i = 0; i < array_length(changes); i++) {
+        array_push(kept, { npc: changes[i].npc_id, points: NPCS[changes[i].npc_id].heart_points });
+    }
+}
+
+function __mistrimulti_story_hearts_back(st, name) {
+    var kept = st.kept[$ name];
+    if (!is_array(kept)) return;
+    struct_remove(st.kept, name);
+    for (var i = 0; i < array_length(kept); i++) {
+        var npc = NPCS[kept[i].npc];
+        if (npc.heart_points >= kept[i].points) continue;
+        npc.heart_points = kept[i].points;
+        npc.report_hearts();
+        T2R.write_most_liked_npc();
+    }
 }
 
 function __mistrimulti_story_scene_spell(c) {
@@ -734,6 +783,7 @@ function __mistrimulti_story_views_watch(st) {
     var active = MIST.active_cutscene;
     if (!is_struct(active) || !is_string(active[$ "id"]) || st.view[$ active.id] == undefined) return;
     st.watching[$ active.id] = true;
+    __mistrimulti_story_hearts_keep(st, active.id);
     __mistrimulti_story_view_arm(active.id, false);
     MIST.blackboard.set("removed_scene_objects", true);
 }
@@ -743,6 +793,7 @@ function __mistrimulti_story_view_finish(st, name, how) {
     __mistrimulti_story_view_arm(name, false);
     struct_remove(st.view, name);
     struct_remove(st.watching, name);
+    __mistrimulti_story_hearts_back(st, name);
     if (how == "viewed") {
         if (c[$ "give_items_once"] == true) __mistrimulti_story_scene_gifts(name, c, true, false);
         st.stats.viewed++;
@@ -1081,6 +1132,26 @@ function __mistrimulti_story_npc_guest(st) {
 
 // The pass
 
+function __mistrimulti_story_start_levels(st) {
+    if (st.seen_ok || T2R.read("mm_paid_init") != true) return;
+    var local = __mistrimulti_story_local(st);
+    if (!st.data_ok) return;
+    st.seen = local.q;
+    st.seen_ok = true;
+}
+
+function __mistrimulti_story_drop_repeats(st) {
+    var names = QUEST_LOG.active.keys();
+    for (var i = 0; i < array_length(names); i++) {
+        if (!QUEST_LOG.completed.contains(names[i]) || !__mistrimulti_story_quest_world(st, names[i])) continue;
+        var quest = QUESTS.get(names[i]);
+        QUEST_LOG.active.remove(names[i]);
+        T2R.write("quest_" + names[i] + "_in_progress", false);
+        T2R.write("quest_" + names[i] + "_complete", true);
+        __mistrimulti_story_clear_boxes(quest, quest.tasks.count());
+    }
+}
+
 function __mistrimulti_story_snapshot(st) {
     var up = { q: [], sc: [], f: [], k: st.k, se: STORY_ENABLED == true };
     var names = struct_get_names(st.q);
@@ -1109,6 +1180,7 @@ function mistrimulti_story_tick() {
     try {
         var st = __mistrimulti_story();
         st.ticks++;
+        __mistrimulti_story_start_levels(st);
         if (MIST.is_running()) __mistrimulti_story_views_watch(st);
         if (st.ticks mod MISTRIMULTI_STORY_PASS != 0) return;
         if (r.mode == "host" && st.ready) __mistrimulti_story_send_snapshots(st);
@@ -1128,6 +1200,8 @@ function mistrimulti_story_tick() {
 }
 
 function __mistrimulti_story_host_pass(st) {
+    __mistrimulti_story_drop_repeats(st);
+    __mistrimulti_story_history_hearts(st);
     var local = __mistrimulti_story_local(st);
     __mistrimulti_story_own_steps(st, local);
     __mistrimulti_story_views(st, local);
@@ -1203,6 +1277,8 @@ function __mistrimulti_story_guest_pass(st) {
         if (st.ticks - st.want_at >= MISTRIMULTI_STORY_RETRY && mistrimulti_event_emit("story_sync", {}, 0)) st.want_at = st.ticks;
         return;
     }
+    __mistrimulti_story_drop_repeats(st);
+    __mistrimulti_story_history_hearts(st);
     var local = __mistrimulti_story_local(st);
     __mistrimulti_story_own_steps(st, local);
     __mistrimulti_story_views(st, local);

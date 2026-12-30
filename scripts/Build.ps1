@@ -51,7 +51,7 @@ if ($Target -in @('Windows','Both')) {
     $taskUpdaterExe = Join-Path $taskBuildRoot 'MistriMulti.exe'
     $taskUpdaterArgs = @('/nologo','/machine:x64','/subsystem:windows','/entry:start','/nodefaultlib','/incremental:no',
         "/out:$taskUpdaterExe", $taskUpdaterObject, "/libpath:$taskLibraries",
-        'kernel32.lib','user32.lib','shell32.lib','gdi32.lib','ole32.lib','winhttp.lib','bcrypt.lib','ws2_32.lib','iphlpapi.lib','comdlg32.lib')
+        'kernel32.lib','user32.lib','shell32.lib','gdi32.lib','ole32.lib','winhttp.lib','bcrypt.lib','ws2_32.lib','iphlpapi.lib','comdlg32.lib','advapi32.lib')
     if (-not $Release) { $taskUpdaterArgs += '/debug' }
     & $taskLinker @taskUpdaterArgs
     if ($LASTEXITCODE -ne 0) { throw 'Updater linking failed.' }
@@ -67,6 +67,14 @@ if ($Target -in @('Windows','Both')) {
     & $taskLinker @taskLauncherArgs
     if ($LASTEXITCODE -ne 0) { throw 'Launcher linking failed.' }
     Write-Host 'Windows launcher built.'
+    $taskStarterObject = Join-Path $taskBuildRoot 'starter-win.obj'
+    & $taskNasm -f win64 @taskDebugFlags -I $taskIncludes -I ((Join-Path $taskProjectRoot 'common').Replace('\','/') + '/') (Join-Path $taskProjectRoot 'starter\version.asm') -o $taskStarterObject
+    if ($LASTEXITCODE -ne 0) { throw 'Starter assembly failed.' }
+    $taskStarterArgs = @('/nologo','/dll','/machine:x64','/subsystem:windows','/entry:dll_main','/nodefaultlib','/incremental:no','/noimplib',
+        "/def:$(Join-Path $taskProjectRoot 'starter\version.def')", "/out:$(Join-Path $taskBuildRoot 'mistrimulti-start.dll')", $taskStarterObject, "/libpath:$taskLibraries", 'kernel32.lib')
+    & $taskLinker @taskStarterArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Starter linking failed.' }
+    Write-Host 'Windows starter built.'
 }
 if ($Target -in @('Linux','Both')) {
     $taskObject = Join-Path $taskBuildRoot 'helper-linux.o'

@@ -11,7 +11,7 @@ function Find-MistriMultiGame([string]$Directory) {
     foreach ($taskSteamRoot in ($taskSteamRoots | Select-Object -Unique)) {
         $taskVdf = Join-Path $taskSteamRoot 'steamapps\libraryfolders.vdf'
         if (Test-Path -LiteralPath $taskVdf) {
-            $taskText = Get-Content -LiteralPath $taskVdf -Raw
+            $taskText = Get-Content -LiteralPath $taskVdf -Raw -Encoding UTF8
             foreach ($taskMatch in [regex]::Matches($taskText, '"path"\s+"([^"]+)"')) {
                 $taskLibraries += $taskMatch.Groups[1].Value.Replace('\\','\')
             }

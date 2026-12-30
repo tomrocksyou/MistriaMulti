@@ -11,6 +11,17 @@ HEAL = ["test_stuck_flags_heal_themselves"]
 CHECK = ["test_world_check_before_entering"]
 
 MENU_MUTATIONS = [
+    ("backing out to the title keeps multiplayer on", V, "    mistrimulti_menu_leave_multiplayer();\n    mistrimulti_savespace_try_set(false);\n}", "}", ["test_back_on_the_title_ends_multiplayer"]),
+    ("a host still choosing is sent out", V, "    if (ANCHOR.popup_is_open() || LOAD_SEQUENCE.is_active()) return;", "    if (LOAD_SEQUENCE.is_active()) return;", ["test_back_on_the_title_ends_multiplayer"]),
+    ("a loading host is sent out", V, "    if (ANCHOR.popup_is_open() || LOAD_SEQUENCE.is_active()) return;", "    if (ANCHOR.popup_is_open()) return;", ["test_back_on_the_title_ends_multiplayer"]),
+    ("a host in its world is sent out", V, " || menu.close_requested ||", " ||", ["test_back_on_the_title_ends_multiplayer"]),
+    ("a host in the load menu is sent out", V, " || menu.menu_target != Menu.Title || menu.top_menu != undefined) return;", ") return;", ["test_back_on_the_title_ends_multiplayer"]),
+    ("Back submits the text box", M, "    popup.name_input.set_text(\"\");\n", "", ["test_text_box_back_and_escape"]),
+    ("Escape does not leave the text box", M, "keyboard_check_pressed(vk_escape)", "false", ["test_text_box_back_and_escape"]),
+    ("the text box keeps the short limit", M, "        f.input.name_input.set_max_width(110).allow_line_breaks(false);\n", "", ["test_long_text_fits_the_box_in_every_language"]),
+    ("a removed password is still used", M, "        f.pass = \"\";\n        mistrimulti_menu_show_later(\"host\", false);", "        mistrimulti_menu_show_later(\"host\", false);", ["test_host_password_can_be_removed"]),
+    ("Try again forgets the typed address", M, "if (f.err == 4 && f.typed)", "if (false)", ["test_unanswered_typed_address_is_kept"]),
+    ("long host rows do not widen the list", M, "mistrimulti_widen_choices(mcp, labels);", "mistrimulti_widen_choices(mcp);", ["test_host_rows_widen_the_list"]),
     ("Escape / click outside a popup is not a Cancel", M, 'if (f.stage != "input" && f.popup != undefined && f.popup[$ "close_requested"] == true) {', "if (false) {", WALK + HEAL + ["test_mutation_probe_cancel"],
      (V, "    if (s.choosing) mistrimulti_savespace_choosing_live();\n", "")),
     ("reset leaves the choosing flag set", M, "    m.flow = undefined;\n    __mistrimulti_savespace().choosing = false;\n    if (f != undefined) {", "    m.flow = undefined;\n    if (f != undefined) {", WALK,
@@ -43,7 +54,7 @@ MENU_MUTATIONS = [
     ("a guest cannot see another world", M, "    if (string(Game.unique_identifier) != theirs) {", "    if (false) {", ["test_guest_notices_another_world"]),
     ("a busy launcher is not told to stop at the title", M, 'if (m.status != undefined && m.status.state != "stopped" && m.status.session != "none") {', 'if (m.status != undefined && m.alive && m.status.session != "none") {', ["test_title_entered_stops_a_busy_host"]),
     ("Singleplayer leaves the session running", V, '    mistrimulti_menu_leave_multiplayer();\n    if (!mistrimulti_savespace_try_set(false)) return;', '    if (!mistrimulti_savespace_try_set(false)) return;', ["test_singleplayer_ends_the_session"]),
-    ("Singleplayer leaves the runtime on", M, "    rt.enabled = false;\n    rt.initialized = false;\n    try {\n        mistrimulti_menu_poll();", "    try {\n        mistrimulti_menu_poll();", ["test_singleplayer_ends_the_session"]),
+    ("Singleplayer leaves the runtime on", V, "    rt.enabled = false;\n    rt.initialized = false;\n    rt.mode = \"off\";", "", ["test_singleplayer_ends_the_session"]),
     ("the guest loads the first world listed", V, "        world = mistrimulti_savespace_joined_world();\n", "", ["test_the_downloaded_world_is_the_one_loaded"]),
     ("an abandoned New world keeps its options", V, "    global.__mistrimulti_new_world_options = undefined;\n", "", ["test_abandoned_new_world_options"]),
     ("an abandoned New world keeps its early save", V, '    s.new_world = false;\n    global.__mistrimulti_new_world_options = undefined;', '    global.__mistrimulti_new_world_options = undefined;', ["test_abandoned_new_world_options"]),

@@ -1,0 +1,18 @@
+EXPORTS
+    GetFileVersionInfoA=my_GetFileVersionInfoA @1
+    GetFileVersionInfoByHandle=my_GetFileVersionInfoByHandle @2
+    GetFileVersionInfoExA=my_GetFileVersionInfoExA @3
+    GetFileVersionInfoExW=my_GetFileVersionInfoExW @4
+    GetFileVersionInfoSizeA=my_GetFileVersionInfoSizeA @5
+    GetFileVersionInfoSizeExA=my_GetFileVersionInfoSizeExA @6
+    GetFileVersionInfoSizeExW=my_GetFileVersionInfoSizeExW @7
+    GetFileVersionInfoSizeW=my_GetFileVersionInfoSizeW @8
+    GetFileVersionInfoW=my_GetFileVersionInfoW @9
+    VerFindFileA=my_VerFindFileA @10
+    VerFindFileW=my_VerFindFileW @11
+    VerInstallFileA=my_VerInstallFileA @12
+    VerInstallFileW=my_VerInstallFileW @13
+    VerLanguageNameA=my_VerLanguageNameA @14
+    VerLanguageNameW=my_VerLanguageNameW @15
+    VerQueryValueA=my_VerQueryValueA @16
+    VerQueryValueW=my_VerQueryValueW @17

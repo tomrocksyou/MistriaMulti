@@ -30,7 +30,7 @@ function __mistrimulti_dr() {
     var dr = r[$ "dr"];
     if (!is_struct(dr) || dr.stream != r.ev.stream) {
         dr = { stream: r.ev.stream, table: {}, ids: [], next: 1, recs: {}, bound: {}, rids: {}, claims: {}, gives: {}, pending: 0, parcels: {},
-            snaps: array_create(8, undefined), room: -1, seed: 0, reseed: 0, respawn: 0, day: false, scene_until: -1, moved: 0, stored: [] };
+            snaps: array_create(8, undefined), room: -1, seed: 0, reseed: 0, respawn: 0, day: false, scene_until: -1, moved: 0, stored: [], kept: [] };
         if (r.mode == "host") dr.seed = irandom_range(1, 2147483000);
         r.dr = dr;
     }
@@ -74,21 +74,43 @@ function __mistrimulti_dr_untrack(dr, rec) {
     if (rec.wid != 0 && dr.bound[$ string(rec.wid)] == rec.inst) struct_remove(dr.bound, string(rec.wid));
     struct_remove(dr.recs, string(rec.inst));
     if (rec.wid != 0) __mistrimulti_dr_unlost(rec);
-    else if (rec.state == "pub") rec.gone = true;
+    else if (rec.state == "pub") {
+        rec.gone = true;
+        rec.back = __mistrimulti_dr_unlost(rec);
+    }
 }
 
 function __mistrimulti_dr_unlost(rec) {
-    if (!__mistrimulti_dr_shared(rec.loc) || rec.items == undefined) return;
+    if (!__mistrimulti_dr_shared(rec.loc) || rec.items == undefined) return undefined;
     var grid = __mistrimulti_dr_grid(rec.loc);
-    if (grid == undefined) return;
+    if (grid == undefined) return undefined;
+    var found = undefined;
     var lost = grid.lost_items;
     for (var i = lost.count() - 1; i >= 0; i--) {
         var e = lost.get(i);
         if (is_struct(e) && e[$ "items"] == rec.items) {
             mistrimulti_trace("item", "shared item " + string(rec.wid) + " left with the room: not kept as a lost item", 200);
+            found = e;
             lost.remove(i);
         }
     }
+    return found;
+}
+
+function __mistrimulti_dr_give_back(rec) {
+    var e = rec[$ "back"];
+    if (e == undefined) return;
+    rec.back = undefined;
+    if (__mistrimulti_dr_same(__mistrimulti_dr_room(), rec.loc)) {
+        var inst = instance_create_layer(e.x, e.y, "Instances", obj_item);
+        inst.setup(e.items);
+        inst.final_x = e.x;
+        inst.final_y = e.y;
+        inst.v_counter = 60;
+        return;
+    }
+    var grid = __mistrimulti_dr_grid(rec.loc);
+    if (grid != undefined) grid.lost_items.push(e);
 }
 
 // Entries
@@ -171,6 +193,8 @@ function __mistrimulti_dr_remove(dr, id) {
     var inst = dr.bound[$ key];
     struct_remove(dr.bound, key);
     if (inst == undefined) return;
+    var rec = dr.recs[$ string(inst)];
+    if (rec != undefined && !instance_exists(inst)) __mistrimulti_dr_unlost(rec);
     struct_remove(dr.recs, string(inst));
     mistrimulti_trace("item", "remove shared item " + key + " instance " + string(inst), 200);
     if (instance_exists(inst)) instance_destroy(inst);
@@ -260,26 +284,36 @@ function __mistrimulti_dr_scan(dr) {
     var alive = {};
     if (__mistrimulti_dr_scene()) dr.scene_until = r.ticks + 60;
     var scene_drop = r.ticks <= dr.scene_until;
+    if (!scene_drop) dr.kept = [];
     for (var i = 0; i < array_length(list); i++) {
         var inst = list[i];
         var key = string(inst);
         alive[$ key] = true;
         var rec = dr.recs[$ key];
-        if (rec == undefined) rec = __mistrimulti_dr_track(dr, inst, __mistrimulti_dr_shared(room) && !scene_drop ? "new" : "local");
+        if (rec == undefined) rec = __mistrimulti_dr_track(dr, inst, __mistrimulti_dr_shared(room) && (!scene_drop || __mistrimulti_dr_was_new(dr, inst)) ? "new" : "local");
         if (rec.state == "new" && __mistrimulti_dr_shared(room) && r.mask != 0 && r.ticks - rec.born >= MISTRIMULTI_DR_PUBLISH_TICKS
+            && (rec[$ "full"] != true || array_length(dr.ids) < MISTRIMULTI_DR_TABLE)
             && dr.pending < MISTRIMULTI_DR_PENDING && inst.kill_timer == -1 && inst.mist_id == undefined) {
             __mistrimulti_dr_publish(dr, rec);
         }
     }
     var names = struct_get_names(dr.recs);
     for (var j = 0; j < array_length(names); j++) {
-        if (alive[$ names[j]] == undefined) __mistrimulti_dr_untrack(dr, dr.recs[$ names[j]]);
+        if (alive[$ names[j]] != undefined) continue;
+        if (scene_drop && dr.recs[$ names[j]].state == "new") array_push(dr.kept, dr.recs[$ names[j]].items);
+        __mistrimulti_dr_untrack(dr, dr.recs[$ names[j]]);
     }
+}
+
+// The game puts loose items away for a scene and brings the same lists back after it
+function __mistrimulti_dr_was_new(dr, inst) {
+    for (var i = 0; i < array_length(dr.kept); i++) if (dr.kept[i] == inst.items) return true;
+    return false;
 }
 
 function __mistrimulti_dr_enter(dr) {
     var room = __mistrimulti_dr_room();
-    if (__mistrimulti_dr_same(room, dr.room)) return;
+    if (__mistrimulti_dr_same(room, dr.room) || __mistrimulti_dr_scene()) return;
     dr.room = room;
     dr.moved = __mistrimulti_runtime().ticks;
     if (!__mistrimulti_dr_shared(room)) return;
@@ -391,7 +425,13 @@ function mistrimulti_drops_frame() {
         var names = struct_get_names(dr.recs);
         for (var i = 0; i < array_length(names); i++) {
             var rec = dr.recs[$ names[i]];
-            if (rec.state == "new" || rec.state == "local" || !instance_exists(rec.inst)) continue;
+            if (rec.state == "new" || rec.state == "local") continue;
+            if (!instance_exists(rec.inst)) {
+                if (!is_array(GRIDS)) continue;
+                __mistrimulti_dr_untrack(dr, rec);
+                dr.room = -2;
+                continue;
+            }
             var inst = rec.inst;
             if (inst.kill_timer == -1 || inst.kill_target != obj_ari) continue;
             mistrimulti_trace("item", "cancel pickup of " + string(rec.wid) + " state " + rec.state, 200);
@@ -575,7 +615,17 @@ function __mistrimulti_dr_created(dr, result, ctx) {
     var give = ctx.mine ? dr.gives[$ ctx.id] : undefined;
     if (give != undefined) struct_remove(dr.gives, ctx.id);
     if (result[$ "ok"] != true || e == undefined) {
-        if (rec != undefined) rec.state = "local";
+        if (rec != undefined) {
+            rec.state = "local";
+            if (result[$ "why"] == "full" && !rec.gone) {
+                if (rec[$ "full"] != true) mistrimulti_player_record_edited();
+                rec.full = true;
+                rec.state = "new";
+                rec.rid = "";
+                rec.born = __mistrimulti_runtime().ticks;
+            }
+            __mistrimulti_dr_give_back(rec);
+        }
         if (give != undefined) __mistrimulti_ct_player_give(give.it, give.n);
         return;
     }
@@ -624,7 +674,7 @@ function mistrimulti_drops_drop_reply(player, result, ctx) {
                 rec.state = "new";
                 rec.rid = "";
                 rec.born = r.ticks;
-            }
+            } else if (rec != undefined) __mistrimulti_dr_give_back(rec);
             if (give != undefined) __mistrimulti_ct_player_give(give.it, give.n);
         } else {
             mistrimulti_player_record_edited();
@@ -687,6 +737,7 @@ function mistrimulti_drops_peer(slot, joined, stream) {
         dr.snaps[slot] = joined ? { stream: stream, ids: undefined, pos: 0, first: true } : undefined;
     } else if (slot == 0 && joined && dr[$ "hs"] != stream) {
         __mistrimulti_dr_clear(dr, true);
+        dr.hs = stream;
     }
 }
 

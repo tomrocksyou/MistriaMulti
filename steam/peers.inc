@@ -141,6 +141,17 @@ FN steam_events
     mov rcx, [ready_event]
     call ResetEvent
 .status:
+    cmp dword [callback+4], 333
+    jne .data
+    mov rcx, [callback+8]
+    mov rcx, [rcx]
+    call invite_accepted
+.data:
+    cmp dword [callback+4], 505
+    jne .closed
+    mov rcx, [callback+8]
+    call invite_data
+.closed:
     cmp dword [callback+4], 704
     jne .change
     mov dword [steam_gone], 1
@@ -199,6 +210,24 @@ FN connection_changed
     LOG_TEXT "The host turned you away: be friends on Steam, or wait for a free place."
     LOG_END
     jmp .drop
+.goodbye:
+    cmp dword [hosting], 0
+    jne .left
+    cmp dword [rbx+P_STATE], 3
+    jne .turned_away
+    LOG_BEGIN 'i'
+    lea rcx, [rbx+P_NAME]
+    call log_z
+    LOG_TEXT " stopped hosting."
+    LOG_END
+    jmp .drop
+.left:
+    LOG_BEGIN 'i'
+    lea rcx, [rbx+P_NAME]
+    call log_z
+    LOG_TEXT " left."
+    LOG_END
+    jmp .drop
 .connected:
     mov dword [rbx+P_STATE], 3
     LOG_BEGIN 'g'
@@ -209,7 +238,7 @@ FN connection_changed
     jmp .done
 .lost:
     cmp dword [rsi+188], 1000
-    je .turned_away
+    je .goodbye
     LOG_BEGIN 'e'
     lea rcx, [rbx+P_NAME]
     call log_z

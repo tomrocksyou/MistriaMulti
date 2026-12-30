@@ -730,6 +730,27 @@ def test_pick_keeps_everything_when_writes_fail():
     print("PASS: a disk that fails at any step of a swap loses no character; the guest is told and asks again")
 
 
+def test_no_new_character_when_the_old_one_cannot_be_kept():
+    for step in (1, 2):
+        world, host, alice = first_world(500 + step)
+        alice = restart(world, 1, "new")
+        run_until(world, lambda: alice.question() is not None, 30000, "the question")
+        host.writes, host.fail_write_at = 0, step
+        alice.question().tap("New character")
+        run_until(world, lambda: alice.question() is not None, 20000, "asked again")
+        host.fail_write_at = None
+        assert alice.editor is None and host_name(host) == "Alice the first"
+        assert "could not keep your old character" in alice.rt["player_error"], alice.rt["player_error"]
+        alice.question().tap("New character")
+        finish(world, alice, "Bea")
+        for gold in (10, 20, 30):
+            alice.engine.ari["gold"] = gold
+            world.run(7000)
+        assert host_name(host) == "Bea" and names_of(host) == ["Alice the first"], (step, names_of(host))
+        no_errors(world)
+    print("PASS: a host that cannot keep the old character starts no new one; the guest is told and asked again")
+
+
 def test_swap_is_not_repeated_when_the_answer_is_retried():
     world, host = three_characters(15)
     alice, q = ask_pick(world)
@@ -1036,7 +1057,7 @@ def test_no_ghosts_while_the_guest_is_not_playing():
     rt = interp.call("__mistrimulti_runtime")
     rt.update(id=1, mask=1, peer_epoch=GArray([""] * 8), peers=GArray([None] * 8), bridge="bridge")
     for name, tag in (("mistrimulti_update_peer", "show"), ("mistrimulti_hide_peer", "hide"), ("mistrimulti_events_receive", None),
-                      ("mistrimulti_remember_peer", None)):
+                      ("mistrimulti_remember_peer", None), ("mistrimulti_version_check", None)):
         interp.functions[name] = (lambda tag: lambda *a: peers.append((tag, a[0])) if tag else None)(tag)
     for pending, ready, settled, expect in ((True, True, True, "hide"), (False, False, True, "hide"), (False, True, False, "hide"), (False, True, True, "show")):
         del peers[:]
@@ -1283,7 +1304,7 @@ def test_wiring():
 
 TESTS = [test_history_keeps_five_generations, test_picker_lists_own_characters, test_no_list_for_a_single_character,
          test_pick_an_earlier_character_swaps, test_pick_the_current_character, test_pick_keeps_everything_when_writes_fail,
-         test_swap_is_not_repeated_when_the_answer_is_retried, test_forged_generation_choices,
+         test_no_new_character_when_the_old_one_cannot_be_kept, test_swap_is_not_repeated_when_the_answer_is_retried, test_forged_generation_choices,
          test_unfinished_new_character_is_not_listed_twice, test_same_name_same_day_is_another_character,
          test_host_reload_keeps_characters_changed_after_the_save,
          test_character_of_version_045_is_in_the_history,

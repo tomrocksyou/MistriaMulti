@@ -252,10 +252,13 @@ function mistrimulti_charpicker_ask(r, ask) {
 
 function mistrimulti_charpicker_failed(r) {
     var ask = r[$ "character_ask"];
-    if (!is_struct(ask) || ask.choice != 2 || r.character_phase != "keep") return;
+    if (!is_struct(ask)) return;
+    var earlier = ask.choice == 2 && r.character_phase == "keep";
+    var fresh = ask.choice == 0 && r.character_phase == "edit" && r.progress_core_loaded != true;
+    if (!earlier && !fresh) return;
     r.character_ask = undefined;
     r.character_phase = "ask";
-    mistrimulti_character_log("the host could not load that character; asking again.");
+    mistrimulti_character_log(earlier ? "the host could not load that character; asking again." : "the host could not keep the old character; asking again.");
 }
 
 // Guest

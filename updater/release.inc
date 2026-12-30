@@ -5,6 +5,7 @@ extern lstrcmpiW
 MAX_ENTRIES equ 200
 HTTP_MAX equ 1048576
 BIN_COUNT equ 4
+BIN_FILES equ 5
 
 section .data
 WSTR host_raw, "raw.githubusercontent.com"
@@ -32,12 +33,22 @@ bin_n2 db 'bin/mistrimulti-helper.exe'
 bin_n2_len equ $ - bin_n2
 bin_n3 db 'bin/mistrimulti-steam-id.exe'
 bin_n3_len equ $ - bin_n3
+bin_n4 db 'bin/mistrimulti-start.dll'
+bin_n4_len equ $ - bin_n4
+start_key db '#start-dll '
+start_key_len equ $ - start_key
+WSTR start_name, "mistrimulti-start.dll"
+WSTR start_game, "version.dll"
+WSTR start_new, "mistrimulti-start.new"
+WSTR start_old, "mistrimulti-start.old"
+start_mark dw __utf16__("mistrimulti-folder.txt")
+start_mark_len equ $ - start_mark
 urls_mod db 'mod/mistrimulti/gml/A.gml'
 urls_mod_len equ $ - urls_mod
 urls_bin db 'bin/MistriMulti.exe'
 urls_bin_len equ $ - urls_bin
 align 8
-bin_table dq bin_n0, bin_n0_len, bin_n1, bin_n1_len, bin_n2, bin_n2_len, bin_n3, bin_n3_len
+bin_table dq bin_n0, bin_n0_len, bin_n1, bin_n1_len, bin_n2, bin_n2_len, bin_n3, bin_n3_len, bin_n4, bin_n4_len
 
 section .bss
 ent_n resd 1
@@ -55,9 +66,11 @@ ent_plen resq MAX_ENTRIES
 ent_kind resb MAX_ENTRIES
 ent_flag resb MAX_ENTRIES
 ent_host resq 1
+start_hex resq 1
 srv_override resd 1
 have_game resd 1
 tools_stale resd 1
+mods_stale resd 1
 tools_text resq 1
 n_mod resd 1
 n_bin resd 1
@@ -337,8 +350,53 @@ FN parse_uint
 .d:
 END_FN
 
+; rcx = line, rdx = length: "#start-dll <checksum> mistrimulti-start.dll"
+FN start_line
+    cmp rdx, start_key_len
+    jb .ok
+    mov r12, rcx
+    mov rsi, rcx
+    lea rdi, [start_key]
+    mov ecx, start_key_len
+    repe cmpsb
+    jne .ok
+    cmp qword [start_hex], 0
+    jne .bad
+    cmp rdx, start_key_len + 65 + bin_n4_len - 4
+    jne .bad
+    add r12, start_key_len
+    xor ecx, ecx
+.hex:
+    movzx eax, byte [r12+rcx]
+    lea edx, [rax-'0']
+    cmp edx, 9
+    jbe .hex_ok
+    lea edx, [rax-97]
+    cmp edx, 5
+    ja .bad
+.hex_ok:
+    inc ecx
+    cmp ecx, 64
+    jb .hex
+    cmp byte [r12+64], ' '
+    jne .bad
+    lea rsi, [r12+65]
+    lea rdi, [bin_n4+4]
+    mov ecx, bin_n4_len - 4
+    repe cmpsb
+    jne .bad
+    mov [start_hex], r12
+.ok:
+    mov eax, 1
+    jmp .d
+.bad:
+    xor eax, eax
+.d:
+END_FN
+
 FN manifest_validate
     mov dword [ent_n], 0
+    mov qword [start_hex], 0
     mov byte [v_seen_ver], 0
     mov byte [v_seen_end], 0
     mov byte [v_manifest], 0
@@ -371,7 +429,7 @@ FN manifest_validate
     test r13, r13
     jz .next
     cmp byte [rbx], '#'
-    je .next
+    je .comment
     cmp byte [v_seen_end], 0
     jne .bad
     cmp byte [v_seen_ver], 0
@@ -386,6 +444,13 @@ FN manifest_validate
     cmp eax, [ent_n]
     jne .bad
     mov byte [v_seen_end], 1
+    jmp .next
+.comment:
+    mov rcx, rbx
+    mov rdx, r13
+    call start_line
+    test eax, eax
+    jz .bad
     jmp .next
 .version:
     cmp r13, 9
@@ -481,8 +546,25 @@ FN manifest_validate
     je .bad
     cmp byte [v_manifest], 0
     je .bad
-    cmp dword [ent_n], 1
+    mov r8d, [ent_n]
+    cmp r8d, 1
     jb .bad
+    mov rdx, [start_hex]
+    test rdx, rdx
+    jz .ok
+    cmp r8d, MAX_ENTRIES
+    jae .bad
+    lea rax, [ent_hex]
+    mov [rax+r8*8], rdx
+    lea rax, [ent_path]
+    lea rdx, [bin_n4]
+    mov [rax+r8*8], rdx
+    lea rax, [ent_plen]
+    mov qword [rax+r8*8], bin_n4_len
+    lea rax, [ent_kind]
+    mov byte [rax+r8], 2
+    inc dword [ent_n]
+.ok:
     mov eax, 1
     jmp .d
 .bad:
@@ -627,14 +709,23 @@ END_FN
 
 FN count_tools
     mov dword [tools_stale], 0
+    mov dword [mods_stale], 0
     xor r12d, r12d
 .l: cmp r12d, [ent_n]
     jae .done
     mov ecx, r12d
     call entry_load
-    cmp dword [cur_kind], 2
-    jne .n
     call entry_paths
+    cmp dword [cur_kind], 2
+    je .tool
+    cmp dword [have_game], 0
+    je .n
+    call installed_matches
+    test eax, eax
+    jnz .n
+    inc dword [mods_stale]
+    jmp .n
+.tool:
     call installed_matches
     test eax, eax
     jnz .n
@@ -650,9 +741,98 @@ FN count_tools
     mov [tools_text], rax
 END_FN
 
+; a new version.dll for the game, only when the one there is ours
+FN start_refresh
+    cmp dword [have_game], 0
+    je .d
+    cmp qword [start_hex], 0
+    je .d
+    mov rax, [start_hex]
+    mov [m_hex], rax
+    lea rcx, [wpath1]
+    lea rdx, [fmt_bin_dest]
+    lea r8, [game_dir]
+    lea r9, [start_game]
+    call wsprintfW
+    lea rcx, [wold]
+    lea rdx, [fmt_bin_dest]
+    lea r8, [game_dir]
+    lea r9, [start_old]
+    call wsprintfW
+    lea rcx, [wpath1]
+    lea rdx, [http_buf]
+    mov r8d, HTTP_MAX + 1
+    call read_file
+    cmp rax, 1
+    jl .d
+    cmp rax, HTTP_MAX
+    ja .d
+    lea rcx, [http_buf]
+    mov rdx, rax
+    lea r8, [start_mark]
+    mov r9d, start_mark_len
+    call find_bytes
+    test rax, rax
+    jz .d
+    lea rcx, [wold]
+    call DeleteFileW
+    call installed_matches
+    test eax, eax
+    jnz .d
+    lea rcx, [wpath1]
+    lea rdx, [fmt_bin_dest]
+    lea r8, [app_dir]
+    lea r9, [start_name]
+    call wsprintfW
+    call installed_matches
+    test eax, eax
+    jz .d
+    mov r12d, [q_len]
+    lea rcx, [wpath1]
+    lea rdx, [fmt_bin_dest]
+    lea r8, [game_dir]
+    lea r9, [start_game]
+    call wsprintfW
+    lea rcx, [wpath2]
+    lea rdx, [fmt_bin_dest]
+    lea r8, [game_dir]
+    lea r9, [start_new]
+    call wsprintfW
+    lea rcx, [wpath2]
+    lea rdx, [http_buf]
+    mov r8d, r12d
+    call write_file
+    test eax, eax
+    jz .drop
+    lea rcx, [wpath1]
+    lea rdx, [wold]
+    mov r8d, 1
+    call MoveFileExW
+    test eax, eax
+    jz .drop
+    lea rcx, [wpath2]
+    lea rdx, [wpath1]
+    xor r8d, r8d
+    call MoveFileExW
+    test eax, eax
+    jnz .clean
+    lea rcx, [wold]
+    lea rdx, [wpath1]
+    mov r8d, 1
+    call MoveFileExW
+.drop:
+    lea rcx, [wpath2]
+    call DeleteFileW
+    jmp .d
+.clean:
+    lea rcx, [wold]
+    call DeleteFileW
+.d:
+END_FN
+
 FN startup_cleanup
     xor r12d, r12d
-.l: cmp r12d, BIN_COUNT
+.l: cmp r12d, BIN_FILES
     jae .d
     mov eax, r12d
     shl eax, 4

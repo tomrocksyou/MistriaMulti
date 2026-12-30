@@ -16,6 +16,7 @@ SELF=$SRC/$(basename -- "$0")
 DEFAULT_APPID=2142790          # Fields of Mistria; also the compatdata id used in tests/test_launcher_linux.py
 GAME_NAME='Fields of Mistria'
 DIR=${MISTRIMULTI_DIR:-$HOME/.local/share/mistrimulti}
+FLATHOME=$HOME/.var/app/com.valvesoftware.Steam
 BINS='mistrimulti-launcher mistrimulti-manager mistrimulti-helper-linux mistrimulti-steam-id-linux'
 BACKUP_SUFFIX=.mistrimulti-backup
 APPLIED_SUFFIX=.mistrimulti-applied
@@ -48,6 +49,28 @@ SUMMARY=$TMP/summary
 : > "$SUMMARY"
 note() { printf '  - %s\n' "$*" >> "$SUMMARY"; }
 
+have_all() { for b in $BINS; do [ -f "$1/$b" ] || return 1; done; }
+
+put_prog() {    # file, folder, name
+    if cmp -s "$1" "$2/$3" 2>/dev/null; then chmod 755 "$2/$3"; return 0; fi
+    if mkdir -p "$2" && stage "$1" "$2/$3" && place "$2/$3"; then return 0; fi
+    rm -f "$2/$3.new"
+    say "Could not write $2/$3 (is the disk full, or the folder read-only?)."
+    return 1
+}
+
+# Flatpak Steam sees its own folder in place of the home folder
+case $DIR in "$HOME"/*) FLATDIR=$FLATHOME${DIR#"$HOME"} ;; *) FLATDIR='' ;; esac
+FLATPAK=0
+put_flatpak() {    # 1 = also replace programs that are already there
+    [ "$FLATPAK" = 1 ] && [ -n "$FLATDIR" ] || return 0
+    [ "$1" = 1 ] || ! have_all "$FLATDIR" || return 0
+    for b in $BINS mistrimulti-update.sh; do
+        [ -f "$DIR/$b" ] || continue
+        put_prog "$DIR/$b" "$FLATDIR" "$b" || return 1
+    done
+}
+
 LAUNCH_LINE="\"$DIR/mistrimulti-launcher\" --steam %command%"
 
 # Steam discovery
@@ -64,9 +87,9 @@ steam_running() {
 find_steam() {
     : > "$TMP/roots"; : > "$TMP/libs"
     for cand in "$HOME/.steam/steam" "$HOME/.steam/debian-installation" "$HOME/.local/share/Steam" \
-                "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam" \
-                "$HOME/.var/app/com.valvesoftware.Steam/.steam/steam"; do
+                "$FLATHOME/.local/share/Steam" "$FLATHOME/.steam/steam"; do
         [ -d "$cand/steamapps" ] || [ -d "$cand/userdata" ] || continue
+        case $cand in "$FLATHOME"/*) FLATPAK=1 ;; esac
         real=$(CDPATH= cd -P -- "$cand" 2>/dev/null && pwd -P) || continue
         grep -qxF -- "$real" "$TMP/roots" 2>/dev/null || printf '%s\n' "$real" >> "$TMP/roots"
     done
@@ -104,6 +127,14 @@ find_game() {
         if [ -d "$lib/steamapps/common/$inst" ]; then GAMEDIR=$lib/steamapps/common/$inst; return 0; fi
     done < "$TMP/libs.u"
     return 0
+}
+
+# The mods folder that MOMI uses: the first of these that exists and is not a link
+find_mods() {
+    for MODS in "$GAMEDIR/mods" "$GAMEDIR/Mods" "$HOME/mistria-mods" "$HOME/Mistria-Mods"; do
+        if [ -d "$MODS" ] && [ ! -L "$MODS" ]; then return 0; fi
+    done
+    MODS=$GAMEDIR/mods
 }
 
 # Localconfig.vdf editing
@@ -237,7 +268,8 @@ do_uninstall() {
         act "remove $link"; [ "$DRY" = 1 ] || rm -f "$link"
     fi
     if [ -d "$DIR" ]; then act "remove $DIR"; [ "$DRY" = 1 ] || rm -rf "$DIR"; else say "$DIR does not exist."; fi
-    say 'The game mod (mods/mistrimulti in the game folder) was left alone: remove it with MOMI if you want it gone.'
+    if [ -n "$FLATDIR" ] && [ -d "$FLATDIR" ]; then act "remove $FLATDIR"; [ "$DRY" = 1 ] || rm -rf "$FLATDIR"; fi
+    say 'The game mod (mistrimulti in your mods folder) was left alone: remove it with MOMI if you want it gone.'
     say 'Uninstalled.'
 }
 
@@ -269,6 +301,9 @@ fetch() {
 }
 
 sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+
+stage() { cp "$1" "$2.new" && chmod 755 "$2.new"; }
+place() { mv -f "$1.new" "$1"; }
 
 ver_cmp() { awk -v a="$1" -v b="$2" 'BEGIN { na = split(a, x, "."); nb = split(b, y, "."); for (i = 1; i <= 4; i++) { p = (i <= na) ? x[i] + 0 : 0; q = (i <= nb) ? y[i] + 0 : 0; if (p < q) { print -1; exit } if (p > q) { print 1; exit } } print 0 }'; }
 
@@ -451,7 +486,8 @@ do_update() {
         MODNOTE='Game folder not found: the mod files were not updated (use MOMI with the downloaded mod folder).'
         MODFAIL='The game folder was not found, so nothing was updated.'
     else
-        dest=$GAMEDIR/mods/mistrimulti
+        find_mods
+        dest=$MODS/mistrimulti
         have=$(installed_mod_version "$dest/manifest.toml")
         if [ -f "$dest/manifest.toml" ] && ! grep -Eq 'name = "Mistria?Multi"' "$dest/manifest.toml"; then
             MODNOTE="Another mod is in $dest: the mod files were not touched."; dest=''
@@ -459,6 +495,9 @@ do_update() {
         elif [ -n "$have" ] && [ "$(ver_cmp "$have" "$latest")" = 1 ]; then
             MODNOTE="The mod installed here ($have) is newer than the published $latest: the mod files were not touched."; dest=''
             NEWER=$have
+        elif [ -f "${MISTRIMULTI_FLATPAK_INFO:-/.flatpak-info}" ] && [ ! -d "$MODS" ]; then
+            MODFAIL='The mods folder cannot be seen from Flatpak Steam. Close the game and run ./install.sh --update instead.'
+            MODNOTE=$MODFAIL; dest=''
         fi
     fi
     if [ -n "$RESULT" ] && [ -n "$MODFAIL" ]; then say "$MODFAIL"; ec 13; fi
@@ -511,7 +550,8 @@ do_update() {
         done
         TAR=1
         for b in $BINS; do
-            cmp -s "$TMP/tar/MistriaMulti/$b" "$DIR/$b" 2>/dev/null || { PROGS="$PROGS $b"; PROGCHANGED=$((PROGCHANGED + 1)); }
+            if [ "$FLATPAK" = 1 ] && [ -n "$FLATDIR" ] && ! cmp -s "$TMP/tar/MistriaMulti/$b" "$FLATDIR/$b" 2>/dev/null; then flat=0; else flat=1; fi
+            { [ "$flat" = 1 ] && cmp -s "$TMP/tar/MistriaMulti/$b" "$DIR/$b" 2>/dev/null; } || { PROGS="$PROGS $b"; PROGCHANGED=$((PROGCHANGED + 1)); }
         done
     else
         PROGNOTE='This release lists no Linux programs: the programs were not changed.'
@@ -523,22 +563,39 @@ do_update() {
         say "[dry run] would update the programs:${PROGS:- (none)}"
         [ -n "$dest" ] && say "[dry run] would update the mod files in $dest ($MODCOUNT changed, $MODSTALE removed)"
     else
-        for b in $PROGS; do
-            cp "$TMP/tar/MistriaMulti/$b" "$DIR/$b.new" && chmod 755 "$DIR/$b.new" && mv -f "$DIR/$b.new" "$DIR/$b"
-        done
+        ready=1
+        for b in $PROGS; do stage "$TMP/tar/MistriaMulti/$b" "$DIR/$b" || ready=0; done
+        newscript=0
         if [ "$TAR" = 1 ] && ! cmp -s "$TMP/tar/MistriaMulti/install.sh" "$DIR/mistrimulti-update.sh" 2>/dev/null; then
-            cp "$TMP/tar/MistriaMulti/install.sh" "$DIR/mistrimulti-update.sh.new" && chmod 755 "$DIR/mistrimulti-update.sh.new" \
-                && mv -f "$DIR/mistrimulti-update.sh.new" "$DIR/mistrimulti-update.sh"
+            newscript=1
+            stage "$TMP/tar/MistriaMulti/install.sh" "$DIR/mistrimulti-update.sh" || ready=0
         fi
         if [ -n "$dest" ] && [ "$MODCHANGED" = 1 ]; then
-            for n in LICENSE CONTACT.md; do [ -f "$dest/$n" ] && cp "$dest/$n" "$newmod/$n"; done
-            mkdir -p "$GAMEDIR/mods"
-            rm -rf "$dest.new" "$dest.old"
-            cp -R "$newmod" "$dest.new"
-            if [ -d "$dest" ]; then mv "$dest" "$dest.old"; fi
-            if mv "$dest.new" "$dest"; then rm -rf "$dest.old"
-            else [ -d "$dest.old" ] && mv "$dest.old" "$dest"; say 'Could not put the new mod files in place; the old ones were put back.'; ec 23; fi
+            for n in LICENSE CONTACT.md; do if [ -f "$dest/$n" ]; then cp "$dest/$n" "$newmod/$n" || ready=0; fi; done
+            { mkdir -p "$MODS" && rm -rf "$dest.new" "$dest.old" && cp -R "$newmod" "$dest.new"; } || ready=0
         fi
+        if [ "$ready" = 0 ]; then
+            for b in $BINS mistrimulti-update.sh; do rm -f "$DIR/$b.new" || true; done
+            if [ -n "$dest" ]; then rm -rf "$dest.new" || true; fi
+            say 'Could not write the new files (is the disk full, or a folder read-only?). Nothing was changed.'; ec 23
+        fi
+        if [ -n "$dest" ] && [ "$MODCHANGED" = 1 ]; then
+            if [ -d "$dest" ] && ! mv "$dest" "$dest.old"; then
+                for b in $BINS mistrimulti-update.sh; do rm -f "$DIR/$b.new" || true; done
+                rm -rf "$dest.new" || true
+                say 'Could not replace the mod files. Nothing was changed.'; ec 23
+            fi
+            if mv "$dest.new" "$dest"; then rm -rf "$dest.old" || true
+            else
+                if [ -d "$dest.old" ]; then mv "$dest.old" "$dest" || true; fi
+                for b in $BINS mistrimulti-update.sh; do rm -f "$DIR/$b.new" || true; done
+                say 'Could not put the new mod files in place; the old ones were put back.'; ec 23
+            fi
+        fi
+        for b in $PROGS; do place "$DIR/$b" || ready=0; done
+        if [ "$newscript" = 1 ]; then place "$DIR/mistrimulti-update.sh" || ready=0; fi
+        if [ "$ready" = 0 ]; then say 'Could not replace every program. Close the game and run the update again.'; ec 23; fi
+        put_flatpak "$TAR" || ec 23
     fi
 
     say ''
@@ -568,9 +625,9 @@ do_update() {
         exit 0
     fi
     if [ -z "$MODNOTE" ]; then
-        if [ -f "$DIR/momi-pending" ] && [ "$MODCHANGED" != 1 ]; then say 'An earlier update (from the game) still needs the MOMI step.'; MODCHANGED=1; fi
+        if { [ -f "$DIR/momi-pending" ] || [ -f "${FLATDIR:-$DIR}/momi-pending" ]; } && [ "$MODCHANGED" != 1 ]; then say 'An earlier update (from the game) still needs the MOMI step.'; MODCHANGED=1; fi
         momi_step "$MODCHANGED"
-        [ "$DRY" = 1 ] || rm -f "$DIR/momi-pending"
+        [ "$DRY" = 1 ] || rm -f "$DIR/momi-pending" "${FLATDIR:-$DIR}/momi-pending"
     fi
     exit 0
 }
@@ -583,7 +640,6 @@ if [ "$UNINSTALL" = 1 ]; then do_uninstall; exit 0; fi
 
 say "MistriaMulti installer"; [ "$DRY" = 1 ] && say '(dry run: nothing will be changed)'
 
-have_all() { for b in $BINS; do [ -f "$1/$b" ] || return 1; done; }
 PROGDIR=''
 for cand in "$SRC" "$SRC/build"; do
     if have_all "$cand"; then PROGDIR=$cand; break; fi
@@ -627,16 +683,30 @@ else
     fi
 fi
 
-act "copy the four programs into $DIR"
-if [ "$DRY" != 1 ]; then
-    mkdir -p "$DIR"
-    for b in $BINS; do
-        if [ -f "$DIR/$b" ] && cmp -s "$PROGDIR/$b" "$DIR/$b"; then chmod 755 "$DIR/$b"; continue; fi
-        cp "$PROGDIR/$b" "$DIR/$b.new" && chmod 755 "$DIR/$b.new" && mv -f "$DIR/$b.new" "$DIR/$b"
-    done
-    if ! cmp -s "$SELF" "$DIR/mistrimulti-update.sh" 2>/dev/null; then
-        cp "$SELF" "$DIR/mistrimulti-update.sh.new" && chmod 755 "$DIR/mistrimulti-update.sh.new" && mv -f "$DIR/mistrimulti-update.sh.new" "$DIR/mistrimulti-update.sh"
+find_steam
+find_game
+find_mods
+MODSRC=$SRC/mod/mistrimulti
+KEEP=0
+if [ -n "$GAMEDIR" ] && grep -Eqs 'name = "Mistria?Multi"' "$MODS/mistrimulti/manifest.toml"; then
+    have=$(installed_mod_version "$MODS/mistrimulti/manifest.toml")
+    mine=$(installed_mod_version "$MODSRC/manifest.toml")
+    if [ -n "$have" ] && [ -n "$mine" ] && [ "$(ver_cmp "$have" "$mine")" = 1 ]; then
+        KEEP=1
+        say "The installed MistriaMulti ($have) is newer than this download ($mine), so it stays as it is."
     fi
+fi
+
+if [ "$KEEP" = 0 ] || ! have_all "$DIR"; then
+    act "copy the four programs into $DIR"
+    if [ "$DRY" != 1 ]; then
+        for b in $BINS; do put_prog "$PROGDIR/$b" "$DIR" "$b" || exit 1; done
+        put_prog "$SELF" "$DIR" mistrimulti-update.sh || exit 1
+    fi
+fi
+if [ "$FLATPAK" = 1 ] && [ -n "$FLATDIR" ]; then
+    act "copy the programs for Flatpak Steam into $FLATDIR"
+    [ "$DRY" = 1 ] || put_flatpak $((1 - KEEP)) || exit 1
 fi
 note "Programs are in $DIR"
 link=$HOME/.local/bin/mistrimulti
@@ -647,8 +717,6 @@ if [ -d "$HOME/.local/bin" ]; then
     fi
 fi
 
-find_steam
-find_game
 printf '%s\n' "$APPID" > "$TMP/appid"
 MANUAL=0 EDITED=0
 if [ ! -s "$TMP/roots" ]; then
@@ -681,21 +749,23 @@ else
     elif [ "$EDITED" -gt 0 ]; then note "Steam launch option set for $EDITED Steam user(s); original settings backed up (*$BACKUP_SUFFIX)."; fi
 fi
 
-MODSRC=$SRC/mod/mistrimulti
 MODDONE=0
 if [ ! -d "$MODSRC" ]; then
     note 'No mod folder next to install.sh; install the mod with MOMI.'
 elif [ -z "$GAMEDIR" ]; then
     note 'Game folder not found; install the mod with MOMI (below).'
+elif [ "$KEEP" = 1 ]; then
+    MODDONE=1
+    note "The newer mod files in $MODS/mistrimulti were kept."
 else
-    dest=$GAMEDIR/mods/mistrimulti
+    dest=$MODS/mistrimulti
     if [ -f "$dest/manifest.toml" ] && ! grep -Eq 'name = "Mistria?Multi"' "$dest/manifest.toml"; then
         say "Another mod already occupies $dest; not touched."
         note "Mod NOT copied: another mod is in $dest."
     else
         act "copy the mod to $dest"
         if [ "$DRY" != 1 ]; then
-            mkdir -p "$GAMEDIR/mods"
+            mkdir -p "$MODS"
             rm -rf "$dest.new"; cp -R "$MODSRC" "$dest.new"
             for n in LICENSE CONTACT.md; do [ -f "$SRC/$n" ] && cp "$SRC/$n" "$dest.new/"; done
             rm -rf "$dest"; mv "$dest.new" "$dest"

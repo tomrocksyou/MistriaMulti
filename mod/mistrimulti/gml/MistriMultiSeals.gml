@@ -96,6 +96,14 @@ function __mistrimulti_seals_at_stage(info) {
     return quest != undefined && quest.current_stage == info.stage;
 }
 
+function __mistrimulti_seals_world_at_stage(info) {
+    if (QUEST_LOG.completed.contains(info.quest)) return false;
+    var level = __mistrimulti_story().q[$ info.quest] ?? -1;
+    var quest = QUEST_LOG.active.get(info.quest);
+    if (quest != undefined) level = max(level, quest.current_stage);
+    return level == info.stage;
+}
+
 function __mistrimulti_seals_complete(s, recipe) {
     var inv = SEAL_INVENTORIES[s];
     var count = 0;
@@ -266,7 +274,7 @@ function __mistrimulti_seals_holder(sl, s) {
 }
 
 function __mistrimulti_seals_decide(sl, s, info, recipe, from) {
-    if (!__mistrimulti_seals_at_stage(info) || !__mistrimulti_seals_complete(s, recipe)) return false;
+    if (!__mistrimulti_seals_world_at_stage(info) || !__mistrimulti_seals_complete(s, recipe)) return false;
     var holder = __mistrimulti_seals_holder(sl, s);
     if (holder >= 0 && holder != from) return false;
     var peer = __mistrimulti_runtime().peers[from];
@@ -311,7 +319,7 @@ function mistrimulti_seals_request(from, data, ctx) {
         return { ok: true, k: data.k, a: e.a, done: __mistrimulti_seals_decide(sl, s, info, recipe, from),
             st: __mistrimulti_seals_publish_state(sl) };
     }
-    if (s == Seal.Ruins || !__mistrimulti_seals_at_stage(info)) {
+    if (s == Seal.Ruins || !__mistrimulti_seals_world_at_stage(info)) {
         sl.stats.refused++;
         return { ok: false, why: "stage", st: __mistrimulti_seals_publish_state(sl) };
     }
@@ -543,7 +551,7 @@ function __mistrimulti_seals_host_tick(sl) {
     if (text != sl.sent && mistrimulti_event_emit("seal_state", { st: st })) sl.sent = text;
     var names = struct_get_names(sl.grant);
     for (var i = 0; i < array_length(names); i++) {
-        if (!__mistrimulti_seals_at_stage(__mistrimulti_seals_info(sl, sl.grant[$ names[i]].s))) struct_remove(sl.grant, names[i]);
+        if (!__mistrimulti_seals_world_at_stage(__mistrimulti_seals_info(sl, sl.grant[$ names[i]].s))) struct_remove(sl.grant, names[i]);
     }
 }
 

@@ -30,7 +30,7 @@ function __mistrimulti_ct() {
     var r = __mistrimulti_runtime();
     var ct = r[$ "ct"];
     if (!is_struct(ct) || ct.stream != r.ev.stream) {
-        ct = { stream: r.ev.stream, chests: {}, keys: [], count: -1, indexed: -100000, cursor: 0,
+        ct = { stream: r.ev.stream, chests: {}, keys: [], nodes: [], count: -1, indexed: -100000, cursor: 0,
             txs: {}, owed: [], snaps: array_create(8, undefined), crafted: false,
             craft_seen: "", craft_item: -1 };
         r.ct = ct;
@@ -70,11 +70,18 @@ function __mistrimulti_ct_chest(key, loc, node, size, host) {
     return c;
 }
 
+function __mistrimulti_ct_replaced(ct, nodes) {
+    for (var i = 0; i < ct.count; i++) if (nodes.get(i) != ct.nodes[i]) return true;
+    return false;
+}
+
 function __mistrimulti_ct_index(ct) {
     var r = __mistrimulti_runtime();
     var nodes = STORAGE_NODES;
-    if (nodes == undefined || (nodes.count() == ct.count && r.ticks - ct.indexed < MISTRIMULTI_CT_INDEX_TICKS)) return;
+    if (nodes == undefined || (nodes.count() == ct.count && r.ticks - ct.indexed < MISTRIMULTI_CT_INDEX_TICKS && !__mistrimulti_ct_replaced(ct, nodes))) return;
     ct.count = nodes.count();
+    ct.nodes = [];
+    for (var n = 0; n < ct.count; n++) array_push(ct.nodes, nodes.get(n));
     ct.indexed = r.ticks;
     var chests = {};
     var keys = [];
@@ -168,7 +175,11 @@ function __mistrimulti_ct_wire(it) {
 }
 
 function __mistrimulti_ct_live(it) {
-    try { return deserialize_live_item(__mistrimulti_ct_norm(it)); }
+    try {
+        var live = deserialize_live_item(__mistrimulti_ct_norm(it));
+        var photo = live[$ "date_photo"];
+        return photo == undefined || mistrimulti_player_photo_ready(photo) ? live : undefined;
+    }
     catch (e) { return undefined; }
 }
 
@@ -859,7 +870,7 @@ function __mistrimulti_ct_send(ct, groups) {
     var rec = { parts: [] };
     for (var b = 0; b < array_length(groups); b++) {
         var c = groups[b].c;
-        var sub = { k: c.k, slots: [], pre: [], exp: [] };
+        var sub = { k: c.k, c: c, slots: [], pre: [], exp: [] };
         for (var n = 0; n < array_length(groups[b].dirty); n++) {
             var d = groups[b].dirty[n];
             array_push(sub.slots, d.i);
@@ -959,7 +970,12 @@ function __mistrimulti_ct_finish(ct, rid, result, how) {
     for (var p = 0; p < array_length(tx.parts); p++) {
         var part = tx.parts[p];
         var c = ct.chests[$ part.k];
-        if (!is_struct(c)) continue;
+        if (c != part.c) {
+            if (how == 1 || how == 2) {
+                for (var g = 0; g < array_length(part.slots); g++) __mistrimulti_ct_unflow(part.exp[g], part.pre[g], acc);
+            }
+            continue;
+        }
         for (var j = 0; j < array_length(part.slots); j++) c.hold[part.slots[j]] = false;
         var sub = subs[$ part.k];
         var auth = {};

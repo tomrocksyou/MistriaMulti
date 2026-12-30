@@ -111,6 +111,8 @@ class SealNode(GmlNode):
         self.progressed = []
         self.store = {}
         self.quests = {}
+        self.done = set()
+        self.story = gml.GStruct(q=gml.GStruct())
         for s, d in SEALS.items():
             q = gml.GStruct(current_stage=d["stage"], name=d["quest"])
 
@@ -168,7 +170,9 @@ class SealNode(GmlNode):
             "fiddle_get": fiddle, "format": lambda text, value: text.replace("{Seal}", str(value)),
             "CONTENT_REGISTRY": gml.GStruct(validate_quest=lambda q: q, validate_cutscene=lambda c: c),
             "QUESTS": gml.GStruct(get=lambda name: quests_db.get(name)),
-            "QUEST_LOG": gml.GStruct(active=gml.GStruct(get=lambda name: self.quests.get(name))),
+            "QUEST_LOG": gml.GStruct(active=gml.GStruct(get=lambda name: self.quests.get(name)),
+                                     completed=gml.GStruct(contains=lambda name: name in self.done)),
+            "__mistrimulti_story": lambda: self.story,
             "MIST": self.mist, "obj_ari": self.ari_obj, "obj_seal_tablet": TABLET, "drop_item": drop,
             "ARI": gml.GStruct(inventory=self.player.struct, name="test"),
             "ANCHOR": gml.GStruct(wrap_for_local=lambda t: t), "create_notification": lambda t: self.notes.append(t),
@@ -444,6 +448,30 @@ def test_completion_once_and_handover():
     print("PASS: a full tablet is finished by one player; the host and others stay out; a player who leaves hands it over")
 
 
+def test_host_that_has_not_seen_the_scene_yet():
+    world = start(16)
+    host, g1 = world.games[0], world.games[1]
+    own = host.node.quests.pop("water_quest")
+    offer(g1, WATER, {PEARL: 1})
+    run_until(world, lambda: settled(world), 5000, "too early")
+    assert host_seal(world, WATER) == {} and g1.node.player.quantity(PEARL) == 3, "the world is not at the tablet's step"
+    host.node.story["q"]["water_quest"] = own["current_stage"]
+    offer(g1, WATER, {PEARL: 1, CORAL: 2})
+    run_until(world, lambda: settled(world), 5000, "the world's step")
+    world.run(1000)
+    assert fires(world, WATER) == {0: 0, 1: 1, 2: 0}, (fires(world, WATER), g1.node.notes)
+    assert seals_debug(host)["grants"] != "{}", "the grant holds while the world is at the step"
+    host.node.story["q"]["water_quest"] = own["current_stage"] + 1
+    world.run(1000)
+    assert seals_debug(host)["grants"] == "{}"
+    host.node.story["q"]["water_quest"] = own["current_stage"]
+    host.node.done.add("water_quest")
+    offer(world.games[2], WATER, {CORAL: 1})
+    run_until(world, lambda: settled(world), 5000, "finished")
+    assert fires(world, WATER)[2] == 0
+    print("PASS: a guest can use a tablet the host's own story has not reached yet")
+
+
 def test_guest_away_mid_request():
     world = start(5)
     g1 = world.games[1]
@@ -677,7 +705,7 @@ def test_offer_key_is_not_taken_under_another_identity():
 
 
 TESTS = [test_offer_needs_the_bound_install, test_guest_offer_applied_once, test_more_than_needed_and_refusals, test_lossy_network, test_race_for_the_last_slot,
-         test_completion_once_and_handover, test_guest_away_mid_request, test_guest_game_dies_mid_request,
+         test_completion_once_and_handover, test_host_that_has_not_seen_the_scene_yet, test_guest_away_mid_request, test_guest_game_dies_mid_request,
          test_host_restart_lost_request, test_host_restart_rolls_back, test_host_restart_from_saved_ledger,
          test_join_sees_host_tablets_and_host_vanilla, test_single_player_untouched, test_guest_held_until_synced,
          test_hostile_requests, test_offer_waits_for_the_last_record, test_offer_key_is_not_taken_under_another_identity]

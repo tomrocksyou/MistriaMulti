@@ -5,7 +5,7 @@ extern GetCurrentProcessId, CreateFileMappingW, OpenFileMappingW, MapViewOfFile,
 extern GetModuleFileNameW, GetSystemDirectoryW, CreateProcessW, AllocConsole, SetConsoleMode, GetConsoleMode, SetConsoleTitleW
 extern SetConsoleOutputCP, PeekConsoleInputW, ReadConsoleInputW, GetConsoleWindow, SetWindowPos, wsprintfW
 extern WSAStartup, WSAGetLastError, socket, bind, listen, accept, connect, send, recv, sendto, recvfrom
-extern ioctlsocket, closesocket, WSAPoll, timeBeginPeriod
+extern ioctlsocket, closesocket, WSAPoll, timeBeginPeriod, ReadFile, DeleteFileW, MoveFileExW
 
 %include "layout.inc"
 %include "log.inc"
@@ -14,6 +14,7 @@ extern ioctlsocket, closesocket, WSAPoll, timeBeginPeriod
 %include "peers.inc"
 %include "lobby.inc"
 %include "friends.inc"
+%include "invite.inc"
 %include "window.inc"
 
 section .data
@@ -22,6 +23,7 @@ mode_host_w dw __utf16__('host'),0
 mode_join_w dw __utf16__('join'),0
 mode_view_w dw __utf16__('view'),0
 mode_friends_w dw __utf16__('friends'),0
+mode_wait_w dw __utf16__('wait'),0
 stop_name_format dw __utf16__('Local\MMSteamStop-%u'),0
 ready_name_format dw __utf16__('Local\MMSteamReady-%u'),0
 
@@ -52,6 +54,11 @@ FN messenger_main
     test eax, eax
     jnz .friends
     mov rcx, [rbx+8]
+    lea rdx, [mode_wait_w]
+    call same_w
+    test eax, eax
+    jnz .wait
+    mov rcx, [rbx+8]
     lea rdx, [mode_host_w]
     call same_w
     mov [hosting], eax
@@ -74,6 +81,8 @@ FN messenger_main
     jb .started
     mov rcx, [rbx+40]
     call open_log_file
+    mov rcx, [rbx+40]
+    call invite_open
     cmp dword [argc], 7
     jb .started
     mov rcx, [rbx+48]
@@ -102,6 +111,12 @@ FN messenger_main
 .friends:
     mov rcx, [rbx+24]
     call friends_main
+    mov ecx, eax
+    call ExitProcess
+.wait:
+    cmp dword [argc], 6
+    jb .usage
+    call wait_main
     mov ecx, eax
     call ExitProcess
 .usage:
@@ -203,6 +218,7 @@ FN session
     call local_receive
     call peers_report
     call peers_reconnect
+    call invite_look
     cmp dword [steam_gone], 0
     jne .steam_closed
     mov rcx, [stop_event]

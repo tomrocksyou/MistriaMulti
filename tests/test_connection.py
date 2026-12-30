@@ -31,7 +31,7 @@ class Boot:
             "__mistrimulti_savespace": lambda: gml.GStruct(active=True, entry="load"),
         })
         self.interp = gml.Interpreter(builtins)
-        for name in ("MistriMultiGuestSave.gml", "MistriMultiBoot.gml"):
+        for name in ("MistriMultiGuestSave.gml", "MistriMultiUpdateUI.gml", "MistriMultiBoot.gml"):
             self.interp.load((GML / name).read_text(encoding="utf-8"), name)
         self.rt = self.interp.call("__mistrimulti_runtime")
 
@@ -114,10 +114,92 @@ def test_a_frame_cannot_name_an_instance():
     print("PASS: a frame that names an instance as its character changes nothing in this game")
 
 
+def test_different_mod_versions_are_told_once():
+    import json
+    import re
+    boot = (GML / "MistriMultiBoot.gml").read_text(encoding="utf-8")
+    assert re.search(r"var frame = \{ v: 2,[^\n]*mv: mistrimulti_mod_version\(\)", boot), "a game does not send its mod version"
+    files = {}
+    notes = []
+    no = lambda *a: None
+    builtins = {"instance_exists": lambda o: True, "obj_ari": 1, "ARI": gml.GStruct(), "GRID": gml.GStruct(),
+                "file_exists": lambda p: p in files, "try_read_json_file": lambda p: gml.from_json(json.loads(files[p])),
+                "Cardinal": gml.GStruct(LEN=4), "AnimationName": gml.GStruct(LEN=20), "abs": abs, "object_create": lambda *a: "obj",
+                "ANCHOR": gml.GStruct(wrap_for_local=lambda t: t), "create_notification": notes.append,
+                "mistrimulti_trace": no, "mmapi_warn_rate_limited": no, "mmapi_log_warn": no}
+    interp = gml.Interpreter(builtins)
+    for name in ("MistriMultiIdentity.gml", "MistriMultiUpdateUI.gml", "MistriMultiBoot.gml", "MistriMultiPeers.gml"):
+        interp.load((GML / name).read_text(encoding="utf-8"), name)
+    for name in ("mistrimulti_events_receive", "mistrimulti_remember_peer", "mistrimulti_update_peer", "mistrimulti_hide_peer",
+                 "mistrimulti_remove_ghosts"):
+        interp.functions[name] = no
+    mine = interp.call("mistrimulti_mod_version")
+    rt = interp.call("__mistrimulti_runtime")
+
+    def session(me, mask):
+        interp.call("mistrimulti_forget_session_peers")
+        rt.update(id=me, mode="host" if me == 0 else "join", mask=mask, bridge="b", character_pending=False, player_ready=True,
+                  room_settled=True)
+        files.clear()
+        notes.clear()
+
+    def frame(slot, name="", epoch="e", active=True, **more):
+        files[f"b/rx_{slot}.json"] = json.dumps({"v": 2, "id": slot, "epoch": epoch, "active": active, "uid": "local:" + str(slot) * 32,
+                                                 "name": name, "room": "farm", "x": 1, "y": 1, "c": 0, "ba": 0, **more})
+
+    def ticks(n=3):
+        for _ in range(n):
+            interp.call("mistrimulti_read_peers")
+
+    old = "Anna has a different MistriaMulti version (0.4.1). Update so you all have the same."
+    unknown = "Bob has an old MistriaMulti version. Some things may not save or match until everyone updates."
+    session(0, 0b11110)
+    frame(1, active=False, mv="0.4.1")
+    ticks()
+    assert notes == [], notes
+    frame(1, "Anna", mv="0.4.1")
+    frame(2, "Bob")
+    frame(3, "Cleo", mv=mine)
+    ticks()
+    assert notes == [old, unknown], notes
+    frame(1, "Anna", epoch="again", mv="0.4.1")
+    ticks()
+    rt.update(mask=0)
+    ticks()
+    rt.update(mask=0b11110)
+    ticks()
+    assert notes == [old, unknown], ("told again after a reconnect", notes)
+    for bad in (5, None, "x" * 500, {"a": 1}):
+        session(0, 0b10)
+        frame(1, "Bob", mv=bad)
+        ticks()
+        assert notes == [unknown], (bad, notes)
+    session(0, 0b10)
+    frame(1, mv="0.4.1")
+    ticks()
+    assert notes == ["A player has a different MistriaMulti version (0.4.1). Update so you all have the same."], notes
+    session(1, 0b101)
+    frame(0, "Anna", mv="0.4.1")
+    frame(2, "Bob")
+    ticks()
+    assert notes == [old], ("a guest is told about its host only", notes)
+    session(1, 1)
+    frame(0, "Anna", mv="0.4.1")
+    ticks()
+    assert notes == [old], ("a new session tells again", notes)
+    assert rt["mask"] == 1 and is_struct_peer(rt["peers"][0]), "a different version must not cut the connection"
+    print("PASS: a different or unknown mod version is told once per player and session on both sides, and nobody is cut off")
+
+
+def is_struct_peer(peer):
+    return isinstance(peer, dict) and peer["active"] is True
+
+
 def main():
     test_unreadable_status()
     test_new_session_forgets_peers()
     test_a_frame_cannot_name_an_instance()
+    test_different_mod_versions_are_told_once()
 
 
 if __name__ == "__main__":

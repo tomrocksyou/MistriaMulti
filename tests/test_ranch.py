@@ -1590,6 +1590,134 @@ def test_animal_festival_ribbon():
     assert_clean(world)
     print("PASS: an Animal Festival ribbon won by any player is on the farm's animal in every game and in the host's save")
 
+def _upgrade(world, guest, kind, version=1):
+    if kind == "house":
+        guest.gold -= {1: 500, 2: 800}[version]
+        guest.decor.apply_house_upgrade(None, version)
+    else:
+        guest.gold -= 700
+        guest.items[ITEM_HAY] -= 3
+        guest.expand_farm()
+
+
+def _upgraded(fake, kind):
+    return fake.decor.size_upgrade == 1 if kind == "house" else fake.expanded is True
+
+
+def _upgrade_world(seed):
+    world = make_world(seed, plan=dict(PLAN, gold=5000))
+    go(world, TOWN_LOCATION)
+    settle(world, 4000)
+    for f in fakes(world):
+        f.items[ITEM_HAY] = 5
+    return world
+
+
+def test_upgrade_bought_while_counted_out():
+    for seed, kind in ((71, "house"), (72, "farm")):
+        world = _upgrade_world(seed)
+        host, g1, g2 = fakes(world)
+        driver = world.games[1].feature
+        frame, state = driver.frame, {"away": True}
+        driver.frame = lambda: dict(frame(), active=False) if state["away"] else frame()
+        settle(world, 500)
+        _upgrade(world, g1, kind)
+        settle(world, 1500)
+        assert not _upgraded(host, kind), "the host counted the guest in: nothing is tested"
+        state["away"] = False
+        settle(world, 3000)
+        world.games[1].node.hook("mistrimulti_ranch_new_day", None)
+        settle(world, 6000)
+        assert all(_upgraded(f, kind) for f in (host, g1, g2))
+        paid = (4500, 5) if kind == "house" else (4300, 2)
+        assert (g1.gold, g1.items[ITEM_HAY]) == paid, (kind, g1.gold, g1.items[ITEM_HAY])
+        assert g1.notes == [], g1.notes
+        assert_clean(world)
+    print("PASS: an upgrade bought while the host counts the guest out is made once and paid once")
+
+
+def test_upgrade_with_expired_answer():
+    for seed, kind, other in ((73, "house", False), (74, "farm", False), (75, "house", True)):
+        world = _upgrade_world(seed)
+        host, g1, g2 = fakes(world)
+        if other:
+            _upgrade(world, g2, kind)
+            settle(world, 100)
+        world.net.block(0, 1)
+        _upgrade(world, g1, kind)
+        settle(world, 1500)
+        assert _upgraded(host, kind)
+        gnode = world.games[1].node
+        pending = gnode.interp.call("__mistrimulti_ranch")["pending"]
+        rids = [k for k in pending.keys() if pending[k]["a"] == "world"]
+        assert len(rids) == 1, dict(pending)
+        gnode.interp.call("mistrimulti_ranch_reply", 0, None, G(id=rids[0], kind="ranch_act", lost=False, expired=True, mine=True))
+        world.net.block(0, 1, False)
+        settle(world, 8000)
+        assert all(_upgraded(f, kind) for f in (host, g1, g2))
+        golds = [g1.gold, g2.gold]
+        if other:
+            assert sorted(golds) == [4500, 5000], golds
+        else:
+            assert (g1.gold, g1.items[ITEM_HAY]) == ((4500, 5) if kind == "house" else (4300, 2)), (kind, golds)
+        assert_clean(world)
+    print("PASS: an upgrade whose answer never came is paid once; it is refunded only when another player made it")
+
+
+def test_hand_outs_are_in_the_record():
+    world = make_world(76, plan=dict(PLAN, factories=[(20, 20)]))
+    host, g1, g2 = fakes(world)
+    settle(world, 4000)
+    n0 = world.games[0].node
+
+    def ask(data, slot=1):
+        host.records.clear()
+        out = n0.interp.call("mistrimulti_ranch_request", slot, data, G(id="%s:%d" % (n0.interp.call("__mistrimulti_ev_stream_of", slot), 900 + slot)))
+        return out, {k: n for k, n in host.records.get(slot, {}).items() if n}
+    machine = host.factories.data[0]
+    machine.production_request, machine.production_tier = ITEM_APPLE, 0
+    host.records[1] = {}
+    out, record = ask(G(a="fgive", l=FARM, x=20, y=20, it=ITEM_APPLE))
+    assert out["ok"] is True and record.get((ITEM_EGG, None)) == 1, record
+    out, record = ask(G(a="claim", w="%s:901" % n0.interp.call("__mistrimulti_ev_stream_of", 1)))
+    assert out["ok"] is True and out["res"]["items"][0]["i"] == ITEM_EGG and record == {}, "a claim writes the record a second time"
+    n0.hook("mistrimulti_ranch_product_drops", G(normal_products=make_list_of([ITEM_EGG, ITEM_EGG]), golden_products=make_list_of([ITEM_MILK])),
+            G(stable=host.buildings[1].stable))
+    n0.interp.functions["__mistrimulti_ranch_here"] = lambda *a: True
+    bid = n0.interp.call("__mistrimulti_ranch_bid", host.buildings[1])
+    out, record = ask(G(a="collect", b=bid))
+    assert out["ok"] is True and record == {(ITEM_EGG, None): 2, (ITEM_MILK, None): 1}, record
+    host.decor.floorings[LOCATION_NAMES[HOME]].flooring = "slate"
+    out, record = ask(G(a="place", t="fl", l=HOME, it=ITEM_FLOOR_A, inf=""))
+    assert out["ok"] is True and record == {(ITEM_FLOOR_B, None): 1}, (out, record)
+    print("PASS: machine rewards, animal products and an old floor are written to the record of the guest who gets them, once")
+
+
+def test_longest_names():
+    for name in ("!" * 40, "." * 80, "Il" * 40):
+        world = make_world(77, loss=0.05, jitter=30)
+        host, g1, g2 = fakes(world)
+        host.find_animal(1001).name = name
+        host.pet_state.name = name
+        host.find_animal(1002).heart_points = 77
+        settle(world, 5000)
+        for f in (g1, g2):
+            assert f.find_animal(1001).name == name and f.pet_state.name == name and f.find_animal(1002).heart_points == 77, "the update was thrown away"
+        g1.find_animal(2001).name = name[1:]
+        settle(world, 5000)
+        assert host.find_animal(2001).name == name[1:] and g2.find_animal(2001).name == name[1:]
+        assert_clean(world)
+    world = make_world(78)
+    host, g1, g2 = fakes(world)
+    node = host.grids[FARM].write_node(24, 24, O_BARN, 0)
+    node.name = "!" * 69
+    settle(world, 5000)
+    for f in (g1, g2):
+        assert any(b.top_left_x == 24 and b.name == "!" * 69 for b in f.buildings), "a building with a long name is missing"
+    assert_clean(world)
+    print("PASS: the longest names the game's text box takes are shared for animals, the farm pet and buildings")
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     only = sys.argv[1:]

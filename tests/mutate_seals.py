@@ -6,6 +6,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiSeals.gml"
 
 MUTATIONS = [
+    ("the host's own story decides", "    var level = __mistrimulti_story().q[$ info.quest] ?? -1;", "    var level = -1;",
+     ["test_host_that_has_not_seen_the_scene_yet"]),
     ("a real instance refused by a type test first (0.4.19)", "return mistrimulti_is_instance_of(subject, obj_seal_tablet);",
      "return is_struct(subject) && subject.object_index == obj_seal_tablet;", ["test_guest_offer_applied_once"]),
     ("charge one too many", "if (take > 0) ARI.inventory.remove(id, take);", "if (take > 0) ARI.inventory.remove(id, take + 1);",
@@ -30,7 +32,7 @@ MUTATIONS = [
     ("no snapshot to a joining guest", "    array_push(sl.snaps, slot);\n", "", ["test_join_sees_host_tablets_and_host_vanilla"]),
     ("tablets accepted from a guest", "!__mistrimulti_seals_on(\"join\") || from != 0 ||", "!__mistrimulti_seals_on(\"join\") ||",
      ["test_hostile_requests"]),
-    ("donation stage not checked", "if (s == Seal.Ruins || !__mistrimulti_seals_at_stage(info)) {", "if (s == Seal.Ruins) {",
+    ("donation stage not checked", "if (s == Seal.Ruins || !__mistrimulti_seals_world_at_stage(info)) {", "if (s == Seal.Ruins) {",
      ["test_more_than_needed_and_refusals"]),
     ("guest not held before the host's tablets", "if (r.mode == \"join\" && !__mistrimulti_seals().synced) {", "if (false) {",
      ["test_guest_held_until_synced"]),

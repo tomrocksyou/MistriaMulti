@@ -10,6 +10,7 @@ friends_body db '76561190000000001 2 Anna "the" best',13,10
     db '76561190000000002 0 Bob',13,10
 friends_len equ $ - friends_body
 args_name dw __utf16__('steam_args.txt'),0
+wait_name dw __utf16__('steam_wait.txt'),0
 once_name dw __utf16__('steam_once.txt'),0
 fail_name dw __utf16__('steam_fail.txt'),0
 ready_format dw __utf16__('Local\MMSteamReady-%u'),0
@@ -49,6 +50,16 @@ FN fake_main
     cmp dword [count], 4
     jb .quit
     mov rax, [rdi+8]
+    cmp word [rax], 'w'
+    jne .friends
+    mov rcx, rsi
+    call lstrlenW
+    lea r8d, [rax+rax]
+    lea rcx, [wait_name]
+    mov rdx, rsi
+    call put_file
+    jmp .quit
+.friends:
     cmp word [rax], 'f'
     jne .session
     mov rcx, [rdi+24]

@@ -104,7 +104,7 @@ function mistrimulti_initialize() {
         mmapi_debug_register_fn("mistrimulti.trust", mistrimulti_trust_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.unlock_mines", mistrimulti_devtools_unlock_mines, { mod_name: "mistrimulti" });
     }
-    mmapi_log_info("mistrimulti", "MistriaMulti 0.4.9 loaded: " + r.mode);
+    mmapi_log_info("mistrimulti", "MistriaMulti 0.5.0 loaded: " + r.mode);
     mmapi_log_flush("mistrimulti");
 }
 
@@ -118,6 +118,7 @@ function mistrimulti_forget_session_peers() {
     r.status = undefined;
     r.status_heartbeat = -1;
     r.status_seen_at = 0;
+    r.version_told = {};
 }
 
 function mistrimulti_register_events() {
@@ -241,7 +242,7 @@ function mistrimulti_tick() {
     } else {
         mistrimulti_remove_ghosts();
     }
-    var frame = { v: 2, epoch: r.epoch, id: r.id, uid: r.uid, active: active, world: r.world_key };
+    var frame = { v: 2, epoch: r.epoch, id: r.id, uid: r.uid, active: active, world: r.world_key, mv: mistrimulti_mod_version() };
     if (r.mode == "host" && is_struct(r[$ "world_opts"])) frame.o = r.world_opts;
     if (active) {
         var ari = instance_find(obj_ari, 0);
@@ -330,6 +331,26 @@ function mistrimulti_nan(v) {
     return is_real(v) && v != v;
 }
 
+function mistrimulti_read_peer(i, p) {
+    var r = __mistrimulti_runtime();
+    var old = r.peers[i];
+    if (r.peer_epoch[i] != p.epoch) {
+        mistrimulti_hide_peer(i);
+        r.peer_epoch[i] = p.epoch;
+        old = undefined;
+    }
+    p.ghost = is_struct(old) ? old[$ "ghost"] : undefined;
+    p.look = is_struct(old) ? old[$ "look"] : undefined;
+    var remember = !is_struct(old) || old[$ "name"] != p[$ "name"] || old[$ "uid"] != p[$ "uid"];
+    r.peers[i] = p;
+    mistrimulti_events_receive(i, p);
+    if (remember) mistrimulti_remember_peer(i);
+    if (p[$ "active"] == true && mistrimulti_local_active()) {
+        mistrimulti_update_peer(i);
+        mistrimulti_version_check(i, p);
+    } else mistrimulti_hide_peer(i);
+}
+
 function mistrimulti_read_peers() {
     var r = __mistrimulti_runtime();
     for (var i = 0; i < 8; i++) {
@@ -348,21 +369,11 @@ function mistrimulti_read_peers() {
             if (!is_string(p[$ "room"]) || !is_real(p[$ "x"]) || !is_real(p[$ "y"]) || !is_real(p[$ "c"]) || !is_real(p[$ "ba"])) continue;
             if (mistrimulti_nan(p.x) || mistrimulti_nan(p.y) || mistrimulti_nan(p.c) || mistrimulti_nan(p.ba)) continue;
             if (p.c < 0 || p.c >= Cardinal.LEN || p.ba < 0 || p.ba >= AnimationName.LEN) continue;
+            if (p.c != floor(p.c) || p.ba != floor(p.ba)) continue;
             if (abs(p.x) > 100000 || abs(p.y) > 100000) continue;
         }
-        var old = r.peers[i];
-        if (r.peer_epoch[i] != p.epoch) {
-            mistrimulti_hide_peer(i);
-            r.peer_epoch[i] = p.epoch;
-            old = undefined;
-        }
-        p.ghost = is_struct(old) ? old[$ "ghost"] : undefined;
-        p.look = is_struct(old) ? old[$ "look"] : undefined;
-        var remember = !is_struct(old) || old[$ "name"] != p[$ "name"] || old[$ "uid"] != p[$ "uid"];
-        r.peers[i] = p;
-        mistrimulti_events_receive(i, p);
-        if (remember) mistrimulti_remember_peer(i);
-        if (p[$ "active"] == true && mistrimulti_local_active()) mistrimulti_update_peer(i); else mistrimulti_hide_peer(i);
+        try { mistrimulti_read_peer(i, p); }
+        catch (e) { mmapi_warn_rate_limited("mistrimulti_peer_" + string(i), "mistrimulti", "A frame of player " + string(i) + " could not be used: " + string(e)); }
     }
 }
 
@@ -543,5 +554,5 @@ function mistrimulti_register() {
     mistrimulti_marry_register_hooks();
 }
 
-mmapi_mod_declare("mistrimulti", "0.4.9");
+mmapi_mod_declare("mistrimulti", "0.5.0");
 mistrimulti_register();

@@ -154,6 +154,7 @@ function mistrimulti_events_receive(slot, frame) {
     var ev = r.ev;
     var e = is_struct(frame) ? frame[$ "ev"] : undefined;
     if (slot == r.id || !__mistrimulti_ev_valid(e)) return;
+    if (string_copy(e.s, 1, 2) != string(slot) + "-") return;
     var rx = ev.rx[slot];
     var gate = r[$ "trust_gate"];
     if (rx.s != e.s) {
@@ -430,7 +431,7 @@ function __mistrimulti_ev_result_in(sender, d, targeted) {
     if (!is_struct(d) || !is_string(d[$ "k"]) || !is_string(d[$ "i"]) || !is_real(d[$ "f"])) return true;
     var mine = d.f == r.id;
     if (targeted && !mine) return true;
-    var ctx = { kind: d.k, id: d.i, from: d.f, mine: mine, lost: false, expired: d[$ "x"] == true };
+    var ctx = { kind: d.k, id: d.i, from: d.f, mine: mine, lost: false, expired: d[$ "x"] == true, again: targeted };
     var h = ev.handlers[$ d.k];
     if (mine) {
         if (!struct_exists(ev.pending, d.i)) return true;

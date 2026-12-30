@@ -6,6 +6,7 @@
 #macro MISTRIMULTI_PROGRESS_INTERVAL 5000000
 #macro MISTRIMULTI_PROGRESS_MIN_GAP 1000000
 #macro MISTRIMULTI_PROGRESS_RETRY 2000000
+#macro MISTRIMULTI_PROGRESS_DATES 512
 
 function mistrimulti_progress_sections() {
     return ["recipes", "almanac", "seen", "cosmetics", "romance", "inbox", "quests", "counters", "misc", "daily", "story_rewards", "gifts"];
@@ -513,10 +514,26 @@ function mistrimulti_progress_romance_facts() {
         ["post_10h_progression", false], ["pending_stork_visit", false], ["disabled_break_up_content", false]];
 }
 
+// The game asks which dates a player had with whom, and when the latest was: only repeats are left out.
+function mistrimulti_progress_dates() {
+    var all = ARI.date_history;
+    var extra = array_length(all) - MISTRIMULTI_PROGRESS_DATES;
+    if (extra <= 0) return all;
+    var latest = {};
+    for (var i = 0; i < array_length(all); i++) latest[$ string(all[i].npc) + "." + string(all[i].date)] = i;
+    var out = [];
+    for (var i = 0; i < array_length(all); i++) {
+        if (extra > 0 && latest[$ string(all[i].npc) + "." + string(all[i].date)] != i) extra--;
+        else array_push(out, all[i]);
+    }
+    return out;
+}
+
 function mistrimulti_progress_capture_romance() {
     var history = [];
-    for (var i = 0; i < array_length(ARI.date_history); i++) {
-        var entry = ARI.date_history[i];
+    var dates = mistrimulti_progress_dates();
+    for (var i = 0; i < array_length(dates); i++) {
+        var entry = dates[i];
         array_push(history, { date: date_to_string(entry.date), npc: npc_id_to_string(entry.npc), timestamp: entry.timestamp });
     }
     var met = [];
@@ -562,7 +579,7 @@ function mistrimulti_progress_valid_romance(v) {
     var partner = v[$ "festival_partner"];
     if (!is_nullish(partner) && !mistrimulti_progress_text_valid(partner, 96)) return false;
     var history = v[$ "history"];
-    if (!is_array(history) || array_length(history) > 256) return false;
+    if (!is_array(history) || array_length(history) > MISTRIMULTI_PROGRESS_DATES) return false;
     for (var i = 0; i < array_length(history); i++) {
         var h = history[i];
         if (!is_struct(h) || !mistrimulti_progress_text_valid(h[$ "date"], 96) || !mistrimulti_progress_text_valid(h[$ "npc"], 96)
@@ -642,9 +659,14 @@ function mistrimulti_progress_restore_romance(v) {
 }
 
 function mistrimulti_progress_missed_wedding() {
-    if (is_nullish(ARI.wedding_date) || ARI.wedding_date > CALENDAR.time || !ARI.has_fiance()) return;
-    var proposed = ARI.proposal_date;
-    var day = CALENDAR.time + days(1);
+    var none = is_nullish(ARI.wedding_date);
+    if (!ARI.has_fiance()) {
+        if (!none && ARI.wedding_date >= CALENDAR.time && ARI.spouse() == undefined) ARI.wedding_date = undefined;
+        return;
+    }
+    if (!none && ARI.wedding_date > CALENDAR.time) return;
+    var proposed = is_nullish(ARI.proposal_date) ? CALENDAR.time : ARI.proposal_date;
+    var day = CALENDAR.time + days(none ? 5 : 1);
     try {
         for (var i = 0; i < 60; i++) {
             ARI.proposal_date = day - days(5);
@@ -652,7 +674,7 @@ function mistrimulti_progress_missed_wedding() {
             day += days(1);
         }
     } catch (e) {
-        day = CALENDAR.time + days(1);
+        day = CALENDAR.time + days(none ? 5 : 1);
         mmapi_warn_rate_limited("mistrimulti_progress_wedding", "mistrimulti", "The wedding day could not be checked: " + string(e));
     }
     ARI.proposal_date = proposed;

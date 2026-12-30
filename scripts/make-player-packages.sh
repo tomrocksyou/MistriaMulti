@@ -18,16 +18,21 @@ common() {    # $1: staging folder
     cp "$project/LICENSE" "$project/CONTACT.md" "$1/"
 }
 
+plain() {    # the page without its web marks
+    sed -E -e '/^<\/?details>$/d' -e 's/<[^>]*summary>//g; s/<\/?b>//g' \
+        -e 's/\[([^]]*)\]\((https?:[^)]*)\)/\1 (\2)/g; s/\*\*//g; s/`//g; s/^#+ //' "$1" | cat -s
+}
+
 w=$stage/win/$name
 mkdir -p "$w/scripts"
 common "$w"
-for f in MistriMulti.exe MistriMultiLauncher.exe mistrimulti-helper.exe mistrimulti-steam-id.exe; do
+for f in MistriMulti.exe MistriMultiLauncher.exe mistrimulti-helper.exe mistrimulti-steam-id.exe mistrimulti-start.dll; do
     [ -f "$winbin/$f" ] || { echo "missing $winbin/$f" >&2; exit 1; }
     cp "$winbin/$f" "$w/"
 done
 cp "$project/Install-Mod.bat" "$w/"
 cp "$project/scripts/Install-Mod.ps1" "$project/scripts/Find-Game.ps1" "$w/scripts/"
-sed 's/$/\r/' "$project/README.md" > "$w/HOW-TO-PLAY.txt"
+plain "$project/README.md" | sed 's/$/\r/' > "$w/HOW-TO-PLAY.txt"
 rm -f "$out/MistriaMulti-$version-Windows.zip"
 (cd "$stage/win" && zip -q -r -X "$out/MistriaMulti-$version-Windows.zip" "$name")
 
@@ -41,7 +46,7 @@ for f in mistrimulti-launcher mistrimulti-manager mistrimulti-helper-linux mistr
 done
 cp "$project/install.sh" "$l/"
 chmod 755 "$l/install.sh"
-cp "$project/README.md" "$l/HOW-TO-PLAY.txt"
+plain "$project/README.md" > "$l/HOW-TO-PLAY.txt"
 tar -C "$stage/lin" -czf "$out/MistriaMulti-$version-Linux.tar.gz" "$name"
 
 echo "$out/MistriaMulti-$version-Windows.zip"

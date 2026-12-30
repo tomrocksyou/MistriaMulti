@@ -1,6 +1,7 @@
 // Animals and furniture
 
-#macro MISTRIMULTI_RANCH_NAME_MAX 24
+#macro MISTRIMULTI_RANCH_NAME_MAX 160
+#macro MISTRIMULTI_RANCH_PARCELS 128
 #macro MISTRIMULTI_RANCH_TEXT_MAX 6500
 #macro MISTRIMULTI_RANCH_ANIMALS_MAX 48
 #macro MISTRIMULTI_RANCH_MACHINES_MAX 256
@@ -41,6 +42,7 @@ function __mistrimulti_ranch_carry(rc) {
             var keys = struct_get_names(rc.redo);
             for (var i = 0; i < array_length(keys); i++) {
                 var e = rc.redo[$ keys[i]];
+                if (e.d.a == "world" || e.d.a == "claim") continue;
                 carry[$ keys[i]] = { d: e.d, tries: 0, asked_day: e[$ "asked_day"], asked_world: e[$ "asked_world"] };
             }
         }
@@ -85,6 +87,8 @@ function __mistrimulti_ranch_reset(rc) {
     rc.snaps = [];
     rc.led = [];
     rc.gone = [];
+    rc.bought = {};
+    rc.parcels = [];
     rc.picks = [];
     rc.watch = [];
     rc.pool = {};
@@ -793,13 +797,51 @@ function mistrimulti_ranch_request(from, data, ctx) {
         else if (a == "place") res = __mistrimulti_ranch_do_place(rc, data, from);
         else if (a == "pick") res = __mistrimulti_ranch_do_pick(rc, data, from, ctx.id);
         else if (a == "fgive") res = __mistrimulti_ranch_do_factory(rc, data, from);
-        else if (a == "world") res = __mistrimulti_ranch_do_world(rc, data);
+        else if (a == "world") res = __mistrimulti_ranch_world_request(rc, data, from);
+        else if (a == "claim") res = __mistrimulti_ranch_do_claim(rc, data, from);
     } catch (err) {
         __mistrimulti_ranch_warn("A shared request failed: " + string(err));
         res = { ok: false, why: "error" };
     }
     res.a = a;
+    if (from != r.id && res.ok == true) __mistrimulti_ranch_hand_over(rc, data, res, from, ctx.id);
     return res;
+}
+
+function __mistrimulti_ranch_flow(flows, item_id, infusion, n) {
+    var item = mistrimulti_ranch_make_item(item_id);
+    if (is_string(infusion) && infusion != "") item.infusion = try_string_to_infusion(infusion);
+    array_push(flows, { it: __mistrimulti_ct_norm(item.serialize()), n: n });
+}
+
+function __mistrimulti_ranch_hand_over(rc, d, res, from, rid) {
+    var gv = [];
+    if (d.a == "pick" && d[$ "nb"] != 1 && is_array(res[$ "gv"])) {
+        for (var g = 0; g < array_length(res.gv); g++) if (res.gv[g][$ "dk"] == undefined) array_push(gv, res.gv[g]);
+    }
+    var items = res[$ "items"] ?? [];
+    if (array_length(gv) + array_length(items) > 0) {
+        if (array_length(rc.parcels) >= MISTRIMULTI_RANCH_PARCELS) array_delete(rc.parcels, 0, 1);
+        array_push(rc.parcels, { w: rid, res: { ok: true, gv: gv, items: items, pay: res[$ "pay"] } });
+    }
+    try {
+        var flows = [];
+        var its = is_struct(res[$ "pay"]) && d[$ "pk"] == undefined ? (res.pay[$ "it"] ?? []) : [];
+        for (var p = 0; p < array_length(its); p++) __mistrimulti_ranch_flow(flows, its[p].i, d[$ "inf"], -its[p].n);
+        for (var j = 0; j < array_length(gv); j++) __mistrimulti_ranch_flow(flows, gv[j].i, gv[j].inf, 1);
+        for (var i = 0; i < array_length(items); i++) __mistrimulti_ranch_flow(flows, items[i].i, "", items[i].n);
+        if (res[$ "ret"] != undefined) __mistrimulti_ranch_flow(flows, res.ret, res[$ "ri"], 1);
+        if (array_length(flows) > 0) mistrimulti_ct_record_apply(from, flows);
+    } catch (e) {
+        __mistrimulti_ranch_warn("A player record could not follow the farm: " + string(e));
+    }
+}
+
+function __mistrimulti_ranch_do_claim(rc, d, from) {
+    var stream = __mistrimulti_ev_stream_of(from) + ":";
+    if (!is_string(d[$ "w"]) || string_copy(d.w, 1, string_length(stream)) != stream) return __mistrimulti_ranch_no("bad_request");
+    for (var i = 0; i < array_length(rc.parcels); i++) if (rc.parcels[i].w == d.w) return { ok: true, res: rc.parcels[i].res };
+    return __mistrimulti_ranch_no("gone");
 }
 
 function __mistrimulti_ranch_here(from, room) {
@@ -1110,12 +1152,26 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
     struct_remove(rc.pending, ctx.id);
     if (p.key != "") struct_remove(rc.inflight, p.key);
     if (rc.busy == ctx.id) rc.busy = "";
+    if (ctx.expired && ((p.a == "pick" && p.d[$ "nb"] != 1) || p.a == "collect" || p.a == "fgive")) {
+        rc.redo[$ "claim:" + ctx.id] = { d: { a: "claim", w: ctx.id }, tries: 0, of: p };
+        if (p.a == "pick") array_push(rc.photo_acks, { a: "lost", r: ctx.id, j: -1 });
+        mistrimulti_event_emit("ranch_resync", {}, 0);
+        return true;
+    }
+    if (p.a == "claim" && is_struct(result) && result[$ "ok"] == true && is_struct(result[$ "res"])) {
+        p = p.of;
+        result = result.res;
+    }
     if (p.a == "pick") return __mistrimulti_ranch_pick_answer(rc, p, result, ctx);
     var reported = p.a == "pet" || p.a == "rename" || p.a == "move" || p.a == "look" || p.a == "ribbon";
     if (reported) mistrimulti_trace("ranch", "answer " + p.key + ": lost " + string(ctx.lost) + " expired " + string(ctx.expired)
         + " result " + (is_struct(result) ? json_stringify(result) : string(result)), 100);
     if (reported && p.key != "" && (ctx.lost || ctx.expired || !is_struct(result) || result[$ "why"] == "not_in_world")) {
         rc.redo[$ p.key] = { d: p.d, tries: p[$ "tries"] ?? 0, asked_day: p[$ "asked_day"], asked_world: p[$ "asked_world"] };
+    }
+    if ((p.a == "world" || p.a == "claim") && !ctx.lost && (ctx.expired || !is_struct(result) || result[$ "why"] == "not_in_world")) {
+        rc.redo[$ p.key] = { d: p.d, tries: p[$ "tries"] ?? 0, asked_day: p[$ "asked_day"], asked_world: p[$ "asked_world"], give: p[$ "give"], w: p[$ "w"], v: p[$ "v"], of: p[$ "of"] };
+        return true;
     }
     if (ctx.lost || ctx.expired || !is_struct(result)) {
         if (p.a == "sell") {
@@ -1151,6 +1207,7 @@ function mistrimulti_ranch_reply(zero, result, ctx) {
         rc.charged++;
     }
     __mistrimulti_ranch_reply_effects(rc, p, result);
+    mistrimulti_player_record_edited();
     return true;
 }
 
@@ -1233,7 +1290,7 @@ function __mistrimulti_ranch_reply_effects(rc, p, result) {
 function mistrimulti_ranch_result(zero, result, ctx) {
     if (!is_struct(result) || result[$ "ok"] != true) return true;
     var rc = __mistrimulti_ranch();
-    if (result[$ "a"] == "place") __mistrimulti_ranch_apply_placement(rc, result[$ "rec"]);
+    if (result[$ "a"] == "place" && ctx[$ "again"] != true) __mistrimulti_ranch_apply_placement(rc, result[$ "rec"]);
     if (result[$ "a"] == "pick" && is_array(result[$ "del"]) && __mistrimulti_ranch_on("join")) {
         for (var i = 0; i < min(array_length(result.del), MISTRIMULTI_RANCH_PICK_MAX); i++) __mistrimulti_ranch_remove_local(result.del[i]);
     }
@@ -1326,6 +1383,7 @@ function __mistrimulti_ranch_pool_add(rc, bid, item_id, count) {
 }
 
 function mistrimulti_ranch_new_day(ctx) {
+    if (!__mistrimulti_runtime().enabled) return;
     var rc = __mistrimulti_ranch();
     if (__mistrimulti_ranch_on("host")) {
         rc.sent = {};
@@ -1666,8 +1724,38 @@ function __mistrimulti_ranch_find_site(grid, x, y, bp) {
 function __mistrimulti_ranch_ledger_add(rc, grid, rec, node) {
     if (is_struct(node) && __mistrimulti_furn_farm_owned(node)) return;
     if (is_struct(node) && is_struct(node[$ "parent_grid"])) grid = node.parent_grid;
+    __mistrimulti_ranch_ledger_check(rc);
+    __mistrimulti_ranch_picks_check(rc);
+    __mistrimulti_ranch_gone_back(rc, rec, node);
     if (array_length(rc.led) >= MISTRIMULTI_RANCH_LEDGER_MAX) array_delete(rc.led, 0, 1);
     array_push(rc.led, { rec: rec, node: node, grid: grid });
+}
+
+function __mistrimulti_ranch_looks(node) {
+    return string(node[$ "cardinal_index"] ?? 0) + "/" + string(node[$ "infusion"] ?? "") + "/" + string(node[$ "blueprint_spawner"] ?? "");
+}
+
+function __mistrimulti_ranch_gone_back(rc, rec, node) {
+    if (!is_struct(node) || rec[$ "dk"] != undefined) return;
+    var at = rec.k == "f" ? __mistrimulti_furn_where({}, node) : {};
+    var path = json_stringify(at[$ "p"] ?? []);
+    for (var i = 0; i < array_length(rc.gone); i++) {
+        var g = rc.gone[i];
+        if (g.k != rec.k || string(g.l) != string(rec.l)) continue;
+        if (rec.k == "b") {
+            if (g.bp != rec.bp || g.x != rec.x || g.y != rec.y) continue;
+        } else if (g.o != node.object_id || g.tx != node.top_left_x || g.ty != node.top_left_y || g[$ "rg"] != at[$ "rg"]
+            || json_stringify(g[$ "p"] ?? []) != path) continue;
+        g.re = __mistrimulti_ranch_looks(node);
+    }
+}
+
+function __mistrimulti_ranch_forget_retry(rc, del) {
+    for (var i = array_length(rc.retry) - 1; i >= 0; i--) {
+        var rec = rc.retry[i][$ "rec"];
+        if (!is_struct(rec) || rec.k != del[$ "k"] || string(rec.l) != string(del.l) || rec.x != del[$ "x"] || rec.y != del[$ "y"]) continue;
+        if (rec.k == "f" ? rec.o == del[$ "o"] : rec.bp == del[$ "bp"]) array_delete(rc.retry, i, 1);
+    }
 }
 
 function __mistrimulti_ranch_watch_own(rc) {
@@ -1903,6 +1991,7 @@ function __mistrimulti_ranch_revert_applied(rc) {
 function __mistrimulti_ranch_remove_local(rec) {
     var rc = __mistrimulti_ranch();
     if (!is_struct(rec) || rec[$ "no"] == 1 || !__mistrimulti_ranch_place_ok(rec[$ "l"])) return;
+    __mistrimulti_ranch_forget_retry(rc, rec);
     var grid = mistrimulti_grid_by_ref(rec.l);
     if (grid != undefined && rec[$ "k"] == "f") grid = __mistrimulti_furn_grid(grid, rec[$ "p"]);
     if (grid == undefined || !__mistrimulti_ranch_int(rec[$ "tx"], 0, grid.dims.x - 1) || !__mistrimulti_ranch_int(rec[$ "ty"], 0, grid.dims.y - 1)) return;
@@ -1913,14 +2002,15 @@ function __mistrimulti_ranch_remove_local(rec) {
             if (rec[$ "rg"] == 1) {
                 if (ni != undefined && grid.node_rug_id[ni] == rec[$ "o"] && grid.node_rug_parent[ni].top_left_x == rec.tx
                     && grid.node_rug_parent[ni].top_left_y == rec.ty) erase_rug_node(grid, ni);
-            } else if (ni != undefined && grid.node_object_id[ni] == rec[$ "o"]) {
+            } else if (ni != undefined && grid.node_object_id[ni] == rec[$ "o"] && rec[$ "re"] != __mistrimulti_ranch_looks(grid.node_parent[ni])) {
                 var farms = __mistrimulti_furn_farm_owned(grid.node_parent[ni]);
                 __mistrimulti_furn_empty_chests(grid.node_parent[ni]);
                 erase_object_node(grid, ni);
                 if (farms) mistrimulti_farm_seen(rec.l, rec.tx, rec.ty);
             }
         } else if (rec.k == "b" && __mistrimulti_ranch_int(rec[$ "bp"], 0, Blueprint.LEN - 1)) {
-            if (__mistrimulti_ranch_find_site(grid, rec.x, rec.y, rec.bp) != undefined) {
+            var site = __mistrimulti_ranch_find_site(grid, rec.x, rec.y, rec.bp);
+            if (site != undefined && rec[$ "re"] != __mistrimulti_ranch_looks(site)) {
                 __mistrimulti_ranch_empty_site(grid, rec.x, rec.y, rec.bp);
                 remove_blueprint_from_location(grid, rec.x, rec.y, rec.bp);
             }
@@ -1936,7 +2026,7 @@ function __mistrimulti_ranch_build_local(rec) {
     if (!is_struct(rec) || !__mistrimulti_ranch_int(rec[$ "o"], 0, ObjectId.LEN - 1) || object_id_to_object_category(rec.o) != ObjectCategory.Building) return true;
     var farm = GRIDS[LocationId.Farm];
     if (!__mistrimulti_ranch_int(rec[$ "x"], 0, farm.dims.x - 1) || !__mistrimulti_ranch_int(rec[$ "y"], 0, farm.dims.y - 1)) return true;
-    if (!__mistrimulti_ranch_int(rec[$ "vr"], 0, 16) || !__mistrimulti_ranch_text(rec[$ "n"], 64)) return true;
+    if (!__mistrimulti_ranch_int(rec[$ "vr"], 0, 16) || !__mistrimulti_ranch_text(rec[$ "n"], MISTRIMULTI_RANCH_NAME_MAX)) return true;
     for (var w = 0; w < array_length(rc.retry); w++) {
         var raze = rc.retry[w][$ "raze"];
         if (raze != undefined && raze.x == rec.x && raze.y == rec.y) return false;
@@ -2153,6 +2243,8 @@ function __mistrimulti_furn_is_rug(node) {
 }
 
 function __mistrimulti_furn_empty_chests(node) {
+    var ct = __mistrimulti_runtime()[$ "ct"];
+    if (is_struct(ct)) ct.count = -1;
     var all = [{ node: node }];
     if (is_struct(node[$ "child_grid"])) __mistrimulti_furn_collect(node.child_grid, 1, all);
     for (var k = 0; k < array_length(all); k++) {
@@ -2387,6 +2479,11 @@ function __mistrimulti_ranch_do_pick(rc, d, from, rid) {
             var g = layer[j].grid;
             var rem = { k: "f", l: d.l, x: node.top_left_x, y: node.top_left_y, o: node.object_id, bp: -1, tx: node.top_left_x, ty: node.top_left_y };
             __mistrimulti_furn_where(rem, node);
+            for (var q = 0; q < array_length(rc.led); q++) {
+                if (rc.led[q].node != node) continue;
+                rem.x = rc.led[q].rec.x;
+                rem.y = rc.led[q].rec.y;
+            }
             var item = __mistrimulti_furn_item(node);
             if (item != undefined && layer[j].dk != "") {
                 item.dk = layer[j].dk;
@@ -2443,6 +2540,7 @@ function __mistrimulti_ranch_pick_answer(rc, p, result, ctx) {
         if (e.inf != "") item.infusion = try_string_to_infusion(e.inf);
         ARI.give_item(item, 1);
     }
+    mistrimulti_player_record_edited();
     return true;
 }
 
@@ -3003,7 +3101,7 @@ function __mistrimulti_ranch_watch_world(rc) {
     var fields = ["fx", "hu", "uf", "hv"];
     for (var i = 0; i < 4; i++) {
         var f = fields[i];
-        if (now[$ f] == known[$ f]) continue;
+        if (now[$ f] == known[$ f] || struct_exists(rc.redo, "world:" + f)) continue;
         var give = __mistrimulti_ranch_world_cost(f, now[$ f]);
         __mistrimulti_ranch_ask(rc, "world:" + f, { a: "world", w: f, v: now[$ f] }, { give: give, w: f, v: now[$ f] });
     }
@@ -3016,6 +3114,14 @@ function __mistrimulti_ranch_house_size(rc) {
 function __mistrimulti_ranch_house_due(rc, now) {
     if (rc.hu_due <= DECOR.size_upgrade || (!now && is_home_location(CURRENT_LOCATION_ID))) return;
     DECOR.apply_house_upgrade(GRIDS[LocationId.PlayerHome], rc.hu_due);
+}
+
+function __mistrimulti_ranch_world_request(rc, d, from) {
+    var buyer = __mistrimulti_ev_stream_of(from) + ":" + string(d[$ "v"]);
+    var res = __mistrimulti_ranch_do_world(rc, d);
+    if (res.ok) rc.bought[$ d.w] = buyer;
+    else if (res.why == "already" && is_string(d[$ "w"]) && rc.bought[$ d.w] == buyer) return { ok: true };
+    return res;
 }
 
 function __mistrimulti_ranch_do_world(rc, d) {
@@ -3307,7 +3413,8 @@ function __mistrimulti_ranch_redo_tick(rc) {
         if (struct_exists(rc.inflight, key)) continue;
         var e = rc.redo[$ key];
         e.tries++;
-        var rid = __mistrimulti_ranch_ask(rc, key, e.d, { tries: e.tries, asked_day: e[$ "asked_day"], asked_world: e[$ "asked_world"] });
+        var rid = __mistrimulti_ranch_ask(rc, key, e.d, { tries: e.tries, asked_day: e[$ "asked_day"], asked_world: e[$ "asked_world"],
+            give: e[$ "give"], w: e[$ "w"], v: e[$ "v"], of: e[$ "of"] });
         if (is_string(rid) && rid != "") struct_remove(rc.redo, key);
         else if (e.tries > MISTRIMULTI_RANCH_REDO_TRIES) {
             struct_remove(rc.redo, key);

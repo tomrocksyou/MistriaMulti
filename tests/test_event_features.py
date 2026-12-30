@@ -1118,6 +1118,25 @@ def test_shared_hearts_set_directly():
     print("PASS: shared hearts: a value a guest's game sets directly reaches everyone")
 
 
+def test_shared_hearts_during_a_lost_connection():
+    world = World(35, {i: FeatureNode for i in range(3)}, loss=0.0, jitter=20)
+    for game in world.games.values():
+        game.feature = HeartsDriver(game, {"v": 1, "hearts": "shared"})
+    host, guest, other = (world.games[i].node for i in range(3))
+    world.run(6000)
+    world.net.partition(0, 1)
+    world.run(13000)
+    assert int(guest.rt["mask"]) & 1 == 0, "the guest must have noticed that the host is silent"
+    gain(other, 1, 40)
+    gain(guest, 1, 20)
+    gain(guest, 1, 5)
+    world.run(1000)
+    world.net.partition(0, 1, False)
+    world.run(15000)
+    assert [hearts(n)[1] for n in (host, guest, other)] == [65] * 3, [hearts(n) for n in (host, guest, other)]
+    print("PASS: shared hearts: a gift given while the connection was gone is added to the others' gifts")
+
+
 def test_shared_hearts_refuse_nan():
     world = World(34, {i: FeatureNode for i in range(2)}, loss=0.0, jitter=10)
     for game in world.games.values():
@@ -1190,6 +1209,7 @@ if __name__ == "__main__":
     test_shared_hearts()
     test_shared_hearts_like_the_game()
     test_shared_hearts_set_directly()
+    test_shared_hearts_during_a_lost_connection()
     test_shared_hearts_refuse_nan()
     test_shared_hearts_set_stays_in_the_heart_table()
     test_own_hearts()

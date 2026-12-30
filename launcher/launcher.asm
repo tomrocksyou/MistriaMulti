@@ -14,14 +14,18 @@ extern CreateProcessW, WaitForSingleObject, TerminateProcess, GetExitCodeProcess
 extern DeleteFileW, CopyFileW, FindFirstFileW, FindNextFileW, FindClose, RemoveDirectoryW, GetLocalTime
 extern WideCharToMultiByte, lstrlenW, lstrlenA, lstrcmpiW, wsprintfW, wsprintfA
 extern CreateJobObjectW, SetInformationJobObject, AssignProcessToJobObject
-extern CreateWindowExW
+extern CreateWindowExW, OpenProcess, SetEnvironmentVariableW, CreateMutexW, WaitForMultipleObjects
 extern OpenClipboard, EmptyClipboard, SetClipboardData, CloseClipboard, GlobalAlloc, GlobalLock, GlobalUnlock
 extern WSAStartup, WSACleanup, socket, bind, WSAPoll, recvfrom, sendto, closesocket, GetComputerNameA
-extern listen, accept, inet_addr, setsockopt
+extern listen, accept, inet_addr, setsockopt, WSAGetLastError
 extern CoCreateGuid, GetStdHandle, AllocConsole, SetConsoleOutputCP, Sleep, GetExitCodeProcess, ReadFile, WriteFile, CloseHandle
 
 section .data
 WSTR s_steam, "--steam"
+WSTR s_attach, "--attach"
+WSTR e_started, "MISTRIMULTI_LAUNCHER"
+WSTR s_one, "1"
+WSTR f_only, "Local\MistriMultiLauncher-%08x"
 WSTR s_configure, "--configure"
 WSTR s_direct, "--mistrimulti-direct"
 WSTR s_gameexe, "FieldsOfMistria.exe"
@@ -48,6 +52,10 @@ WSTR n_authcfg, "auth.cfg"
 WSTR n_log, "\launcher.log"
 WSTR n_control, "\control.json"
 WSTR n_identity, "\local_identity.json"
+WSTR n_unused, "\local_identity.unused.json"
+WSTR f_steamchar, "%s\characters\steam_%S.json"
+WSTR f_steamworld, "%s\worlds\steam_%S_*"
+WSTR n_steamid, "\steam_identity.txt"
 WSTR n_steamtmp, "\steamid.tmp"
 WSTR n_probe, "mistrimulti-steam-id.exe"
 WSTR n_dll, "steam_api64.dll"
@@ -59,6 +67,11 @@ WSTR n_txframe, "tx.frame"
 WSTR n_txtmp, "tx.tmp"
 WSTR n_pid, "helper.pid"
 WSTR f_rx, "rx_%d.json"
+r_known db 'Steam did not give the identity of this player: the last one it gave is used.',13,10,0
+r_local db 'Steam did not give the identity of this player: this computer',39,'s own is used.',13,10,0
+r_kept db 'A world on this computer was about to be replaced by the host',39,'s copy. Yours is kept in ',0
+r_nobackup db 'The singleplayer saves could not all be copied. The earlier copies stay.',13,10,0
+r_nl db 13,10,0
 r_exe db 'Multiplayer not started: the game executable is not FieldsOfMistria.exe. The game was started normally.',13,10,0
 r_flag db 'Multiplayer not started: --mistrimulti-direct was given. The game was started normally.',13,10,0
 r_paths db 'Multiplayer not started: could not work out the folders (LOCALAPPDATA?). The game was started normally.',13,10,0
@@ -79,6 +92,10 @@ a_join_s db 'join',0
 a_idle_s db 'idle',0
 needle_local db '"uid":"local:'
 needle_local_len equ $ - needle_local
+needle_steam db '"uid":"steam:'
+needle_steam_len equ $ - needle_steam
+last_uid db 'steam:'
+last_id times 18 db 0
 hexdigits db '0123456789abcdef'
 json_control db '{"enabled":%s,"mode":"%s","id":%d,"uid":"%s","epoch":"%s","bridge":"%s"}',0
 json_true db 'true',0
@@ -122,7 +139,8 @@ ws_path resw 1040
 ws_from resb 32
 ws_fromlen resd 1
 ws_timeout resd 1
-disc_pfds resb 32
+ws_one resd 1
+disc_pfds resb 160
 disc_sock resq 1
 disc_pfd resb 16
 disc_from resb 32
@@ -144,6 +162,11 @@ ans resb 64
 minname resw 24
 argc resd 1
 argv resq 1
+attached resq 1
+only_one resq 2
+log_path resw 1040
+log_text resb 3200
+log_open resd 1
 cmd_rest resq 1
 game_exit resd 1
 q_len resd 1
@@ -191,7 +214,9 @@ names resw 1600
 section .text
 global start
 %include "winutil.inc"
+%include "lobbyarg.inc"
 %include "world.inc"
+%define WS_NOW GetTickCount64
 %include "worldserve.inc"
 %include "menu.inc"
 
@@ -477,7 +502,7 @@ FN load_config
 .d:
 END_FN
 
-FN get_uid
+FN probe_uid
     lea rcx, [p1]
     lea rdx, [f_slash]
     lea r8, [exe_dir]
@@ -486,7 +511,7 @@ FN get_uid
     lea rcx, [p1]
     call file_exists
     test eax, eax
-    jz .local
+    jz .none
     lea rcx, [p2]
     lea rdx, [f_slash]
     lea r8, [game_dir]
@@ -495,7 +520,7 @@ FN get_uid
     lea rcx, [p2]
     call file_exists
     test eax, eax
-    jz .local
+    jz .none
     lea rcx, [p3]
     lea rdx, [f_cat]
     lea r8, [mod_dir]
@@ -513,7 +538,7 @@ FN get_uid
     mov qword [rsp+48], 0
     call CreateFileW
     cmp rax, -1
-    je .local
+    je .failed
     mov r12, rax
     lea rcx, [cmd_buf]
     lea rdx, [f_probecmd]
@@ -547,28 +572,37 @@ FN get_uid
     call CloseHandle
     lea rcx, [p3]
     lea rdx, [file_buf]
-    mov r8d, 200
+    mov r8d, 8000
     call read_file
     mov r13, rax
     lea rcx, [p3]
     call DeleteFileW
-    cmp r13, 23
-    jl .local
+    test r13, r13
+    jle .failed
     lea rsi, [file_buf]
+    lea r14, [rsi+r13]
+    jmp .find
+.skip:
+    inc rsi
+.find:
+    lea rax, [rsi+23]
+    cmp rax, r14
+    ja .failed
     cmp dword [rsi], 'stea'
-    jne .local
+    jne .skip
     cmp word [rsi+4], 'm:'
-    jne .local
+    jne .skip
     mov ecx, 6
 .dig:
     movzx eax, byte [rsi+rcx]
     sub eax, '0'
     cmp eax, 9
-    ja .local
+    ja .skip
     inc ecx
     cmp ecx, 23
     jb .dig
-    cmp r13, 23
+    lea rax, [rsi+23]
+    cmp rax, r14
     je .copy
     movzx eax, byte [rsi+23]
     cmp al, 13
@@ -576,14 +610,87 @@ FN get_uid
     cmp al, 10
     je .copy
     test al, al
-    jnz .local
+    jnz .skip
 .copy:
     lea rdi, [uid_a]
     mov ecx, 23
     rep movsb
     mov byte [rdi], 0
-    jmp .done
-.local:
+    mov eax, 1
+    jmp .d
+.failed:
+    mov eax, 2
+    jmp .d
+.none:
+    xor eax, eax
+.d:
+END_FN
+
+FN log_add
+    mov r12, rcx
+    cmp word [mod_dir], 0
+    je .d
+    lea rcx, [log_path]
+    lea rdx, [f_cat]
+    lea r8, [mod_dir]
+    lea r9, [n_log]
+    call wsprintfW
+    mov rcx, r12
+    call lstrlenA
+    mov r13d, eax
+    lea rcx, [log_path]
+    mov edx, 4
+    mov r8d, 1
+    xor r9d, r9d
+    mov eax, 2
+    cmp dword [log_open], 0
+    je .new
+    mov eax, 4
+.new:
+    mov [rsp+32], rax
+    mov qword [rsp+40], 0x80
+    mov qword [rsp+48], 0
+    call CreateFileW
+    cmp rax, -1
+    je .d
+    mov dword [log_open], 1
+    mov rbx, rax
+    mov rcx, rbx
+    mov rdx, r12
+    mov r8d, r13d
+    lea r9, [q_len]
+    mov qword [rsp+32], 0
+    call WriteFile
+    mov rcx, rbx
+    call CloseHandle
+.d:
+END_FN
+
+FN log_kept
+    mov r12, rcx
+    mov ecx, 65001
+    xor edx, edx
+    mov r8, r12
+    mov r9d, -1
+    lea rax, [log_text]
+    mov [rsp+32], rax
+    mov qword [rsp+40], 3200
+    mov qword [rsp+48], 0
+    mov qword [rsp+56], 0
+    call WideCharToMultiByte
+    mov r13d, eax
+    lea rcx, [r_kept]
+    call log_add
+    test r13d, r13d
+    jz .d
+    lea rcx, [log_text]
+    call log_add
+.d:
+    lea rcx, [r_nl]
+    call log_add
+END_FN
+
+FN own_uid
     lea rcx, [p1]
     lea rdx, [f_cat]
     lea r8, [mod_dir]
@@ -594,25 +701,25 @@ FN get_uid
     mov r8d, 400
     call read_file
     cmp rax, 0
-    jle .make
+    jle .no
     mov rdx, rax
     lea rcx, [file_buf]
     lea r8, [needle_local]
     mov r9d, needle_local_len
     call find_bytes
     test rax, rax
-    jz .make
+    jz .no
     lea rsi, [rax+needle_local_len]
     xor ecx, ecx
 .h: movzx eax, byte [rsi+rcx]
     cmp al, '0'
-    jb .make
+    jb .no
     cmp al, '9'
     jbe .hok
     cmp al, 'a'
-    jb .make
+    jb .no
     cmp al, 'f'
-    ja .make
+    ja .no
 .hok:
     inc ecx
     cmp ecx, 32
@@ -624,8 +731,173 @@ FN get_uid
     mov ecx, 32
     rep movsb
     mov byte [rdi], 0
+    mov eax, 1
+    jmp .d
+.no:
+    xor eax, eax
+.d:
+END_FN
+
+; The identity the last session used was a Steam one, and a world or character was made with it
+FN steam_uid_used
+    lea rcx, [p1]
+    lea rdx, [f_cat]
+    lea r8, [mod_dir]
+    lea r9, [n_control]
+    call wsprintfW
+    lea rcx, [p1]
+    lea rdx, [file_buf]
+    mov r8d, 4000
+    call read_file
+    cmp rax, 0
+    jle .no
+    mov rdx, rax
+    lea rcx, [file_buf]
+    mov byte [rcx+rdx], 0
+    lea r8, [needle_steam]
+    mov r9d, needle_steam_len
+    call find_bytes
+    test rax, rax
+    jz .no
+    lea rsi, [rax+needle_steam_len]
+    lea rdi, [last_id]
+    xor ecx, ecx
+.n: movzx eax, byte [rsi+rcx]
+    lea edx, [rax-'0']
+    cmp edx, 9
+    ja .no
+    mov [rdi+rcx], al
+    inc ecx
+    cmp ecx, 17
+    jb .n
+    mov byte [rdi+rcx], 0
+    cmp byte [rsi+rcx], '"'
+    jne .no
+    lea rcx, [p1]
+    lea rdx, [f_steamchar]
+    lea r8, [mod_dir]
+    lea r9, [last_id]
+    call wsprintfW
+    lea rcx, [p1]
+    call file_exists
+    test eax, eax
+    jnz .yes
+    lea rcx, [p1]
+    lea rdx, [f_steamworld]
+    lea r8, [mod_dir]
+    lea r9, [last_id]
+    call wsprintfW
+    lea rcx, [p1]
+    lea rdx, [fd]
+    call FindFirstFileW
+    cmp rax, -1
+    je .no
+    mov rcx, rax
+    call FindClose
+.yes:
+    mov eax, 1
+    jmp .d
+.no:
+    xor eax, eax
+.d:
+END_FN
+
+FN get_uid
+    call own_uid
+    test eax, eax
+    jz .ask
+    call steam_uid_used
+    test eax, eax
+    jz .done
+    lea rcx, [p1]
+    lea rdx, [f_cat]
+    lea r8, [mod_dir]
+    lea r9, [n_identity]
+    call wsprintfW
+    lea rcx, [p2]
+    lea rdx, [f_cat]
+    lea r8, [mod_dir]
+    lea r9, [n_unused]
+    call wsprintfW
+    lea rcx, [p1]
+    lea rdx, [p2]
+    mov r8d, 1
+    call MoveFileExW
+    lea rcx, [p1]
+    lea rdx, [f_cat]
+    lea r8, [mod_dir]
+    lea r9, [n_steamid]
+    call wsprintfW
+    lea rcx, [p1]
+    lea rdx, [last_uid]
+    mov r8d, 23
+    call write_file
+.ask:
+    call probe_uid
+    mov r14d, eax
+    cmp eax, 2
+    jne .asked
+    mov ecx, 500
+    call Sleep
+    call probe_uid
+    mov r14d, eax
+.asked:
+    lea rcx, [p1]
+    lea rdx, [f_cat]
+    lea r8, [mod_dir]
+    lea r9, [n_steamid]
+    call wsprintfW
+    lea rcx, [p1]
+    lea rdx, [file_buf]
+    mov r8d, 24
+    call read_file
+    lea rsi, [file_buf]
+    cmp r14d, 1
+    jne .known
+    cmp rax, 23
+    jne .remember
+    lea rdi, [uid_a]
+    mov ecx, 23
+    repe cmpsb
+    je .done
+.remember:
+    lea rcx, [p1]
+    lea rdx, [uid_a]
+    mov r8d, 23
+    call write_file
     jmp .done
-.make:
+.known:
+    cmp rax, 23
+    jne .own
+    cmp dword [rsi], 'stea'
+    jne .own
+    cmp word [rsi+4], 'm:'
+    jne .own
+    mov ecx, 6
+.k: movzx eax, byte [rsi+rcx]
+    sub eax, '0'
+    cmp eax, 9
+    ja .own
+    inc ecx
+    cmp ecx, 23
+    jb .k
+    lea rdi, [uid_a]
+    rep movsb
+    mov byte [rdi], 0
+    lea rcx, [r_known]
+    call log_add
+    jmp .done
+.own:
+    test r14d, r14d
+    jz .local
+    lea rcx, [r_local]
+    call log_add
+.local:
+    lea rcx, [p1]
+    lea rdx, [f_cat]
+    lea r8, [mod_dir]
+    lea r9, [n_identity]
+    call wsprintfW
     lea rdi, [uid_a]
     mov dword [rdi], 'loca'
     mov word [rdi+4], 'l:'
@@ -847,6 +1119,40 @@ FN is_stamp
 .d:
 END_FN
 
+FN drop_backup
+    lea rcx, [names]
+    lea rdx, [f_star]
+    lea r8, [p3]
+    call wsprintfW
+    lea rcx, [names]
+    lea rdx, [fd]
+    call FindFirstFileW
+    cmp rax, -1
+    je .rmdir
+    mov r13, rax
+.del:
+    test dword [fd], 0x10
+    jnz .dn
+    lea rcx, [p1]
+    lea rdx, [f_slash]
+    lea r8, [p3]
+    lea r9, [fd+44]
+    call wsprintfW
+    lea rcx, [p1]
+    call DeleteFileW
+.dn:
+    mov rcx, r13
+    lea rdx, [fd]
+    call FindNextFileW
+    test eax, eax
+    jnz .del
+    mov rcx, r13
+    call FindClose
+.rmdir:
+    lea rcx, [p3]
+    call RemoveDirectoryW
+END_FN
+
 FN prune_backups
     mov r15d, 64
 .again:
@@ -898,37 +1204,7 @@ FN prune_backups
     lea r8, [p2]
     lea r9, [minname]
     call wsprintfW
-    lea rcx, [names]
-    lea rdx, [f_star]
-    lea r8, [p3]
-    call wsprintfW
-    lea rcx, [names]
-    lea rdx, [fd]
-    call FindFirstFileW
-    cmp rax, -1
-    je .rmdir
-    mov r13, rax
-.del:
-    test dword [fd], 0x10
-    jnz .dn
-    lea rcx, [p1]
-    lea rdx, [f_slash]
-    lea r8, [p3]
-    lea r9, [fd+44]
-    call wsprintfW
-    lea rcx, [p1]
-    call DeleteFileW
-.dn:
-    mov rcx, r13
-    lea rdx, [fd]
-    call FindNextFileW
-    test eax, eax
-    jnz .del
-    mov rcx, r13
-    call FindClose
-.rmdir:
-    lea rcx, [p3]
-    call RemoveDirectoryW
+    call drop_backup
     test eax, eax
     jnz .again
 .d:
@@ -974,6 +1250,10 @@ FN backup_saves
     lea rcx, [cmd_buf]
     xor edx, edx
     call CreateDirectoryW
+    test eax, eax
+    jz .d
+    xor r14d, r14d
+    xor r15d, r15d
     lea rcx, [p3]
     lea rdx, [f_star]
     lea r8, [p1]
@@ -982,7 +1262,7 @@ FN backup_saves
     lea rdx, [fd]
     call FindFirstFileW
     cmp rax, -1
-    je .prune
+    je .check
     mov r13, rax
 .each:
     test dword [fd], 0x10
@@ -1001,6 +1281,10 @@ FN backup_saves
     lea rdx, [names]
     xor r8d, r8d
     call CopyFileW
+    inc r14d
+    test eax, eax
+    jnz .nx
+    inc r15d
 .nx:
     mov rcx, r13
     lea rdx, [fd]
@@ -1009,8 +1293,23 @@ FN backup_saves
     jnz .each
     mov rcx, r13
     call FindClose
-.prune:
+.check:
+    test r15d, r15d
+    jz .copied
+    lea rcx, [r_nobackup]
+    call log_add
+    jmp .drop
+.copied:
+    test r14d, r14d
+    jz .drop
     call prune_backups
+    jmp .d
+.drop:
+    lea rcx, [cmd_buf]
+    lea rdx, [p3]
+    call wcopy
+    call drop_backup
+.d:
 END_FN
 
 FN join_refresh_world
@@ -1354,6 +1653,32 @@ FN world_find_newest
 .d:
 END_FN
 
+FN ws_try_send
+    xor r9d, r9d
+    call send
+    test eax, eax
+    jns .d
+    call WSAGetLastError
+    cmp eax, 10035
+    mov eax, 0
+    je .d
+    dec eax
+.d:
+END_FN
+
+FN ws_let_go
+    mov rbx, rcx
+    mov rcx, rdx
+    xor edx, edx
+    mov r8d, 0x8000
+    call VirtualFree
+    mov rcx, rbx
+    mov edx, 1
+    call shutdown
+    mov rcx, rbx
+    call closesocket
+END_FN
+
 FN world_serve
     mov dword [ws_fromlen], 32
     mov rcx, [tcp_sock]
@@ -1377,7 +1702,11 @@ FN world_serve
     lea r9, [ws_timeout]
     mov qword [rsp+32], 4
     call setsockopt
+    call WS_NOW
+    add rax, WS_LOGIN_MS
+    mov [wf_limit], rax
     call wa_serve_auth
+    mov qword [wf_limit], 0
     test eax, eax
     jz .close
     lea rdi, [wf_hdr]
@@ -1423,10 +1752,18 @@ FN world_serve
     call wf_send_all
     test eax, eax
     jz .free
-    mov rcx, r12
-    mov edx, r13d
-    call wf_send_all
-    jmp .free
+    mov dword [ws_one], 1
+    mov rcx, rbx
+    mov edx, 0x8004667E
+    lea r8, [ws_one]
+    call ioctlsocket
+    test eax, eax
+    jnz .free
+    mov rcx, rbx
+    mov rdx, r12
+    mov r8d, r13d
+    call ws_out_start
+    jmp .d
 .nosave:
     mov byte [wf_hdr+5], 1
     cmp dword [wh_id], 0
@@ -1489,6 +1826,21 @@ FN disc_serve
     cmp qword [tcp_sock], 0
     je .poll
     mov edx, 2
+    lea rsi, [ws_out]
+    lea rdi, [disc_pfds+32]
+    mov ecx, 8
+.out:
+    mov rax, [rsi]
+    test rax, rax
+    jz .no_out
+    mov [rdi], rax
+    mov dword [rdi+8], 0x0010
+    add rdi, 16
+    inc edx
+.no_out:
+    add rsi, WS_ENTRY
+    dec ecx
+    jnz .out
 .poll:
     lea rcx, [disc_pfds]
     mov r8d, 250
@@ -1528,6 +1880,7 @@ FN disc_serve
     mov [rsp+40], rax
     call sendto
 .check:
+    call ws_out_pump
     call sv_poll
     mov rcx, r12
     xor edx, edx
@@ -1540,6 +1893,9 @@ END_FN
 
 FN launch_game
     mov dword [game_exit], 1
+    mov rax, [attached]
+    test rax, rax
+    jnz .running
     mov rsi, [cmd_rest]
     lea rdi, [cmd_buf]
     xor ecx, ecx
@@ -1564,6 +1920,7 @@ FN launch_game
     call spawn
     test rax, rax
     jz .d
+.running:
     mov rbx, rax
     cmp dword [sv_serving], 0
     jne .serve
@@ -2049,22 +2406,57 @@ FN game_exe_ok
     movzx eax, al
 END_FN
 
-FN log_reason
-    cmp qword [reason], 0
-    je .d
-    cmp word [mod_dir], 0
-    je .d
+; one launcher at a time per player folder, eax 0 = the game ended while waiting
+FN wait_turn
+    lea rsi, [mod_dir]
+    mov r8d, 2166136261
+.hash:
+    movzx eax, word [rsi]
+    add rsi, 2
+    test eax, eax
+    jz .hashed
+    xor r8d, eax
+    imul r8d, r8d, 16777619
+    jmp .hash
+.hashed:
     lea rcx, [p1]
-    lea rdx, [f_cat]
-    lea r8, [mod_dir]
-    lea r9, [n_log]
+    lea rdx, [f_only]
     call wsprintfW
+    xor ecx, ecx
+    xor edx, edx
+    lea r8, [p1]
+    call CreateMutexW
+    test rax, rax
+    jz .go
+    mov [only_one], rax
+    mov rcx, [attached]
+    test rcx, rcx
+    jnz .both
+    mov rcx, rax
+    mov edx, 8000
+    call WaitForSingleObject
+    jmp .go
+.both:
+    mov [only_one+8], rcx
+    mov ecx, 2
+    lea rdx, [only_one]
+    xor r8d, r8d
+    mov r9d, -1
+    call WaitForMultipleObjects
+    cmp eax, 1
+    jne .go
+    xor eax, eax
+    jmp .d
+.go:
+    mov eax, 1
+.d:
+END_FN
+
+FN log_reason
     mov rcx, [reason]
-    call lstrlenA
-    mov r8d, eax
-    lea rcx, [p1]
-    mov rdx, [reason]
-    call write_file
+    test rcx, rcx
+    jz .d
+    call log_add
 .d:
 END_FN
 
@@ -2072,6 +2464,10 @@ start:
     sub rsp, 8
     and rsp, -16
     sub rsp, 160
+    call GetCommandLineW
+    mov rcx, rax
+    call take_lobby
+    mov [lobby], rax
     call GetCommandLineW
     mov rcx, rax
     lea rdx, [argc]
@@ -2090,7 +2486,42 @@ start:
     lea rdx, [s_steam]
     call wequal
     test eax, eax
+    jnz .steam
+    mov rax, [argv]
+    mov rcx, [rax+8]
+    lea rdx, [s_attach]
+    call wequal
+    test eax, eax
     jz .exit1
+    cmp dword [argc], 4
+    jne .exit1
+    mov rax, [argv]
+    mov rsi, [rax+24]
+    xor r8d, r8d
+.pid:
+    movzx eax, word [rsi]
+    add rsi, 2
+    test eax, eax
+    jz .pid_end
+    sub eax, '0'
+    cmp eax, 9
+    ja .exit1
+    imul r8d, r8d, 10
+    add r8d, eax
+    jmp .pid
+.pid_end:
+    mov ecx, 0x101000
+    xor edx, edx
+    call OpenProcess
+    test rax, rax
+    jz .exit1
+    mov [attached], rax
+.steam:
+    lea rax, [log_kept]
+    mov [wf_log], rax
+    lea rcx, [e_started]
+    lea rdx, [s_one]
+    call SetEnvironmentVariableW
     cmp dword [argc], 3
     jb .exit1
     call skip_to_game_cmd
@@ -2109,6 +2540,9 @@ start:
     lea rbx, [r_paths]
     test r12d, r12d
     jz .direct
+    call wait_turn
+    test eax, eax
+    jz .exit1
     call load_config
     mov [sv_legacy], eax
     call get_uid

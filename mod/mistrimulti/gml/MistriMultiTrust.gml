@@ -153,7 +153,7 @@ function __mistrimulti_trust_pending(player, uid, name, request, fp, why) {
     }
     array_push(list, { uid: uid, fp: fp, name: is_string(name) ? string_copy(name, 1, 64) : "", slot: player,
         epoch: r.peers[player][$ "epoch"], request: request, why: why });
-    __mistrimulti_trust_notify((is_string(name) && name != "" ? name : "A player") + " wants to use "
+    __mistrimulti_trust_notify((is_string(name) && name != "" ? string_copy(name, 1, 32) : "A player") + " wants to use "
         + (why == "bound" ? "an identity bound to another install" : "a saved identity")
         + " (code " + code + "). F7 approves, Shift+F7 refuses.");
     return __mistrimulti_trust_refuse("This player identity needs the host's approval (code " + code + ").");
@@ -191,8 +191,9 @@ function mistrimulti_trust_refuse() {
     if (array_length(list) == 0) return false;
     var item = list[0];
     array_delete(list, 0, 1);
-    mistrimulti_trust_deny(item.fp, item.name);
-    __mistrimulti_trust_notify("Refused and banned " + (item.name != "" ? item.name : item.uid) + " (code " + string_copy(item.fp, 1, 8) + ").");
+    var banned = mistrimulti_trust_deny(item.fp, item.name);
+    __mistrimulti_trust_notify((banned ? "Refused and banned " : "Refused ") + (item.name != "" ? item.name : item.uid)
+        + " (code " + string_copy(item.fp, 1, 8) + ")." + (banned ? "" : " The ban list is full, so they can ask again."));
     return true;
 }
 

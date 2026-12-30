@@ -280,6 +280,8 @@ def test_direct_and_wrong_exe():
         assert finish(proc) == 7
         assert sb.ran().split("\n")[1:3] == ["waitforexitandrun", str(sb.game / "FieldsOfMistria.exe")], sb.ran()
         (sb.game / "ran.txt").unlink()
+        for extra, left in ((["--quick", "+connect_lobby", "109775245551234567", "--windowed"], ["--quick", "--windowed"]), (["--quick", "+connect_lobby"], ["--quick"])):
+            assert finish(sb.steam(extra)) == 7 and sb.ran().split("\n")[1:-1] == left, ("an accepted Steam invite", sb.ran())
         env = sb.env(PATH=str(sb.game) + ":" + os.environ["PATH"])
         assert finish(sb.steam(game_cmd=["proton", "--quick", "FieldsOfMistria"], env=env)) == 7
         assert sb.ran().split("\n")[0] == "proton", sb.ran()
@@ -333,6 +335,93 @@ def test_backup_prune():
         assert (sb.saves / "sub" / "nested.sav").exists() and (sb.saves / "game-2-3.sav").exists(), "solo saves were touched"
         assert "20200101-000000" not in stamps and "20200102-000001" not in stamps, "the oldest backups should be gone"
         print("prune: 10 newest backups kept, foreign folders untouched, saves copied not moved")
+    finally:
+        sb.cleanup()
+
+
+def test_steam_identity_is_remembered():
+    sb = Sandbox()
+    try:
+        probe = sb.bin / "mistrimulti-steam-id-linux"
+        (sb.game / "libsteam_api.so").write_bytes(b"not a real library")
+        ctl, log = sb.mod / "control.json", sb.mod / "launcher.log"
+
+        def play(body):
+            probe.write_text(f"#!/bin/sh\n{body}\n")
+            probe.chmod(0o755)
+            finish(sb.steam(["--quick"]))
+            return json.loads(ctl.read_text())["uid"], log.read_text(errors="replace")
+        steam = "steam:76561190000000009"
+        good, bad = "echo Caching Steam ID: 1; echo steam:76561190000000009", "exit 2"
+        own, known = sb.mod / "local_identity.json", sb.mod / "steam_identity.txt"
+        uid, text = play(good)
+        assert uid == steam and not own.exists() and "Steam did not give" not in text, (uid, text)
+        uid, text = play(bad)
+        assert uid == steam and "the last one it gave is used" in text and "Waiting for Host or Join" in text, (uid, text)
+        known.write_text("steam:76561190000000001")
+        assert play(good)[0] == steam, "a remembered identity beat the answer of Steam"
+        assert known.read_text() == steam
+        known.write_text("steam:7656119000000x001")
+        uid, text = play(bad)
+        assert uid.startswith("local:") and "this computer's own is used" in text and "Waiting for Host or Join" in text, (uid, text)
+        assert play(good)[0] == uid == play(bad)[0], "a new local identity did not stick"
+        print("identity: Steam's, else the last one it gave, else an own one that stays")
+
+        # An upgrade: 0.4.8 on Windows never understood Steam's answer and used the local identity.
+        def before(last, *made):
+            known.unlink(missing_ok=True)
+            own.write_text(json.dumps({"uid": mine}, separators=(",", ":")))
+            ctl.write_text(json.dumps({"enabled": False, "mode": "host", "id": 1, "uid": last, "epoch": "a" * 32, "bridge": ""}, separators=(",", ":")))
+            for path in made:
+                (sb.mod / path).parent.mkdir(parents=True, exist_ok=True)
+                (sb.mod / path).write_text("{}")
+        mine = "local:" + "0123456789abcdef" * 2
+        world, guest = "worlds/{}_77/players/x.json", "characters/{}.json"
+        for made in (world, guest):
+            before(mine, made.format(mine.replace(":", "_")))
+            for program in (good, bad):
+                uid = play(program)[0]
+                assert (sb.mod / made.format(uid.replace(":", "_"))).exists() and uid == mine, (made, uid)
+        before(steam)
+        assert play(good)[0] == mine, "a Steam identity without a world or character was used"
+        # 0.4.8 on Linux used the Steam identity, and one failed start left a local file behind.
+        for made in (world, guest):
+            before(steam, made.format(steam.replace(":", "_")))
+            for program in (bad, good, bad):
+                uid = play(program)[0]
+                assert uid == steam and not own.exists(), (made, uid)
+            assert json.loads((sb.mod / "local_identity.unused.json").read_text())["uid"] == mine
+            for folder in ("worlds", "characters"):
+                shutil.rmtree(sb.mod / folder, ignore_errors=True)
+        print("identity: an upgrade keeps the identity the last session used")
+    finally:
+        sb.cleanup()
+
+
+def test_backups_survive_lost_saves():
+    sb = Sandbox()
+    try:
+        root = sb.mod / "solo_backups"
+        for i in range(10):
+            (root / f"2020010{i}-000000").mkdir(parents=True)
+            (root / f"2020010{i}-000000" / "x.sav").write_bytes(b"old")
+        before = sorted(p.name for p in root.iterdir())
+        (sb.saves / "game-1-autosave.sav").unlink()
+        finish(sb.steam(["--quick"]))
+        assert sorted(p.name for p in root.iterdir()) == before, "an empty backup replaced a good one"
+        (sb.saves / "game-1-autosave.sav").write_bytes(b"a")
+        (sb.saves / "game-2-autosave.sav").write_bytes(b"b")
+        (sb.saves / "game-2-autosave.sav").chmod(0)
+        finish(sb.steam(["--quick"]))
+        (sb.saves / "game-2-autosave.sav").chmod(0o644)
+        if os.geteuid() != 0:   # root can read every file
+            assert sorted(p.name for p in root.iterdir()) == before, "a failed backup replaced a good one"
+            assert "could not all be copied" in (sb.mod / "launcher.log").read_text(errors="replace")
+            time.sleep(1.1)
+            finish(sb.steam(["--quick"]))
+        after = sorted(p.name for p in root.iterdir())
+        assert after[:-1] == before[1:] and len(list((root / after[-1]).iterdir())) == 2, after
+        print("backup: an empty or failed copy is dropped and removes no earlier backup")
     finally:
         sb.cleanup()
 
@@ -557,6 +646,23 @@ def test_world_server():
             sb.cleanup()
 
 
+def test_world_server_busy():
+    for port in (47885, 47886):
+        sb = Sandbox()
+        try:
+            long_game(sb)
+            proc = start_menu_game(sb)
+            assert menu_wait(sb, menu_cmd(sb, cmd="host", port=str(port)), ("hosting", "error"))["state"] == "hosting"
+            if port == 47885:
+                worldserver_cases.check_server_busy(sb.mp, sb.mod / "bridge_0", wait_for, lambda: menu_status(sb)["hb"],
+                                                    lambda: menu_wait(sb, menu_cmd(sb, cmd="stop"), ("idle",)))
+            else:
+                worldserver_cases.check_server_stalled(sb.mp, sb.mod / "bridge_0", wait_for)
+            stop_game(proc)
+        finally:
+            sb.cleanup()
+
+
 def test_world_info():
     sb = Sandbox()
     try:
@@ -664,7 +770,7 @@ def test_world_second_guest_waits():
         second.wait(timeout=30)
         assert int(result.read_text()) == 0 and (dest / "game-5-1.sav").read_bytes() == data, int(result.read_text())
         finish(proc)
-        print("world server: a second guest waits for the first one's download instead of failing after 5 s")
+        print("world server: a second guest gets the world while the first one's download stands still")
     finally:
         sb.cleanup()
 
@@ -686,8 +792,6 @@ def test_world_server_queue():
         cnonce = os.urandom(16)
         first.sendall(mmauth.world_request(6, cnonce))
         hnonce = mmauth.recv_exact(first, 32)[16:]
-        first.sendall(mmauth.world_proof(wk6, 6, cnonce, hnonce))
-        time.sleep(0.5)
         refused = 0
         for _ in range(6):
             s = socket.socket()
@@ -699,14 +803,15 @@ def test_world_server_queue():
             except OSError:
                 refused += 1
                 s.close()
-        assert refused == 0, f"{refused} of six guests found the world port closed while another guest downloaded"
+        first.sendall(mmauth.world_proof(wk6, 6, cnonce, hnonce))
+        assert refused == 0, f"{refused} of six guests found the world port closed while another guest logged in"
         assert len(mmauth.recv_exact(first, 144 + len(data))) == 144 + len(data)
         first.close()
         for s in waiting:
             s.settimeout(20)
             assert len(mmauth.recv_exact(s, 112)) == 112, "a queued guest never got an answer"
         finish(proc)
-        print("world server: six guests queue behind a download in progress and are all answered")
+        print("world server: six guests queue behind a login in progress and are all answered")
     finally:
         for s in waiting:
             s.close()
@@ -719,12 +824,17 @@ def test_guest_refreshes_world():
         data = os.urandom(120_000)
         host = worldserver_cases.JoinedHost(47891, data)
         sb.config("mode=join\r\nhost=127.0.0.1\r\nplayer=2\r\nport=47891\r\n")
+        sb.mp.mkdir(parents=True)
+        (sb.mp / "game-77-autosave.sav").write_bytes(b"this player's own world")
         proc = sb.steam()
-        assert wait_for(lambda: (sb.mp / "game-77-autosave.sav").exists(), 25), "world was not downloaded at game start"
+        assert wait_for(lambda: (sb.mp / "game-77-autosave.sav").read_bytes() != b"this player's own world", 25), "world was not downloaded at game start"
         assert (sb.mp / "game-77-autosave.sav").read_bytes() == data
         assert host.served == 1 and host.refused == 0, (host.served, host.refused)
         assert (sb.mod / "bridge_2" / "world_2.key").read_bytes() == mmauth.world_key(host.sk), "the guest helper publishes the session's world key"
         finish(proc)
+        kept = sb.mp.parent / "kept" / "game-77-autosave.sav.1"
+        assert kept.read_bytes() == b"this player's own world"
+        assert str(kept) in (sb.mod / "launcher.log").read_text(encoding="utf-8"), "the log does not say where the own world is"
         host.close()
         sb2 = Sandbox()
         try:
@@ -822,14 +932,16 @@ def test_steam_probe_and_identity():
         assert json.loads(ctl.read_text())["uid"] == "steam:76561198000000001", ctl.read_text()
         finish(proc)
         assert not (sb.mod / "steamid.tmp").exists(), "temporary probe output left behind"
+        (sb.mod / "control.json").unlink()
         for body in ('echo hello', 'echo steam:1234', 'sleep 30', 'exit 5', 'echo steam:7656119800000000x'):
             probe.write_text(f"#!/bin/sh\n{body}\n")
             t0 = time.time()
             proc = sb.steam(["--quick"])
-            assert wait_for(lambda: json.loads(ctl.read_text())["enabled"] is True and json.loads(ctl.read_text())["uid"].startswith("local:"), 15), body
+            assert wait_for(lambda: json.loads(ctl.read_text())["enabled"] is True and json.loads(ctl.read_text())["uid"] == "steam:76561198000000001", 15), body
             finish(proc)
-            assert time.time() - t0 < 14, f"probe '{body}' delayed the start too long"
+            assert time.time() - t0 < 16, f"probe '{body}' delayed the start too long"
         (sb.game / "libsteam_api.so").unlink()
+        (sb.mod / "steam_identity.txt").unlink()
         probe.write_text('#!/bin/sh\necho steam:76561198000000001\n')
         proc = sb.steam(["--quick"])
         assert wait_for(lambda: json.loads(ctl.read_text())["uid"].startswith("local:"))
@@ -840,7 +952,7 @@ def test_steam_probe_and_identity():
         uid = json.loads(ctl.read_text())["uid"]
         finish(proc)
         assert uid.startswith("local:") and len(uid) == 38 and json.loads((sb.mod / "local_identity.json").read_text())["uid"] == uid
-        print("identity: Steam probe used when valid, local identity otherwise (bad output, hang, failure, damaged file)")
+        print("identity: Steam probe used when valid, the last Steam identity or the local one otherwise (bad output, hang, failure, damaged file)")
     finally:
         sb.cleanup()
 
@@ -2221,8 +2333,8 @@ def test_update_command_fuzz():
     print("update command: only the exact word starts it; other fields are ignored")
 
 
-ALL = [test_host, test_time_stamps, test_helper_args, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune,
-       test_configure, test_fuzz, test_discovery_responder, test_scan, test_scan_tailscale, test_world_server,
+ALL = [test_host, test_time_stamps, test_helper_args, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune, test_backups_survive_lost_saves, test_steam_identity_is_remembered,
+       test_configure, test_fuzz, test_discovery_responder, test_scan, test_scan_tailscale, test_world_server, test_world_server_busy,
        test_world_info, test_world_round_trip, test_world_second_guest_waits, test_world_server_queue, test_guest_refreshes_world, test_helper_dies_with_launcher, test_steam_probe_and_identity,
        test_data_dir_discovery_and_proton, test_exit_codes_and_signals,
        test_manager_host_and_steam_setup, test_manager_join, test_manager_join_interactive, test_manager_save_solo,

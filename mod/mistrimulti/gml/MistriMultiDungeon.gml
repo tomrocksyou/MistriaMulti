@@ -55,11 +55,12 @@ function mistrimulti_dungeon_register_hooks() {
 function mistrimulti_dg_state() {
     var r = __mistrimulti_runtime();
     var d = r[$ "dg"];
-    if (!is_struct(d) || d.stream != r.ev.stream) {
+    var stream = is_struct(r[$ "ev"]) ? r.ev.stream : -1;
+    if (!is_struct(d) || d.stream != stream) {
         if (is_struct(d) && is_struct(d[$ "pg"])) {
             try { mistrimulti_dg_shots_clear(d); } catch (e) {}
         }
-        d = { stream: r.ev.stream, errors: 0,
+        d = { stream: stream, errors: 0,
             run: 0, seed: 0, used: false, empty_at: 0, dirty: false, floors: {}, at: array_create(8, undefined), snaps: [],
             my_run: 0, my_seed: 0, f: -1, st: "off", key: "", rid: "", asked: 0, retry: 0, build_at: 0, rejoin: false, held_at: -100000,
             offline: 0, up: undefined, rx: undefined, pend: [], gq: [], lad: undefined, reconciling: false, spawning: false,
@@ -83,6 +84,13 @@ function mistrimulti_dg_ok(d) {
 function mistrimulti_dg_fail(d, e) {
     d.errors++;
     mmapi_warn_rate_limited("mistrimulti_dungeon", "mistrimulti", "A mines update failed: " + string(e));
+}
+
+function mistrimulti_dg_fresh(d) {
+    var was = !mistrimulti_dg_ok(d);
+    d.errors = 0;
+    d.perr = 0;
+    return was;
 }
 
 function mistrimulti_dg_online(r) {
@@ -202,6 +210,7 @@ function mistrimulti_dg_node_at(node) {
 // The run
 
 function mistrimulti_dg_new_run(d) {
+    if (mistrimulti_dg_fresh(d)) mistrimulti_dg_unsync(d);
     d.run = irandom_range(1, 2147483000);
     d.seed = irandom_range(1, 2147483000);
     d.used = false;
@@ -216,6 +225,7 @@ function mistrimulti_dg_run_event(player, data, ctx) {
     var d = mistrimulti_dg_state();
     if (r.mode != "join" || player != 0 || !is_struct(data)) return true;
     if (mistrimulti_dg_int(data[$ "run"], 1, 2147483647) && mistrimulti_dg_int(data[$ "seed"], 1, 2147483647)) {
+        if (data.run != d.run && mistrimulti_dg_fresh(d)) mistrimulti_dg_unsync(d);
         d.run = data.run;
         d.seed = data.seed;
     }
@@ -225,8 +235,10 @@ function mistrimulti_dg_run_event(player, data, ctx) {
 function mistrimulti_dg_new_day(ctx) {
     var r = __mistrimulti_runtime();
     var d = mistrimulti_dg_state();
+    var was = mistrimulti_dg_fresh(d);
+    if (was) mistrimulti_dg_unsync(d);
     if (r.mode != "host") return;
-    for (var i = 1; i < 8; i++) if (d.at[i] != undefined) return;
+    for (var i = 1; i < 8 && !was; i++) if (d.at[i] != undefined) return;
     mistrimulti_dg_new_run(d);
 }
 
@@ -285,6 +297,7 @@ function mistrimulti_dg_runner_created(ctx) {
         runner.itinerary = itinerary;
         d.my_run = d.run;
         d.my_seed = d.seed;
+        mistrimulti_event_request("dg_act", { o: "here", run: d.my_run, seed: d.my_seed, f: 0, sp: true, rj: true });
     } catch (e) {
         if (seen != undefined) ARI.has_seen_arena_level_today = seen;
         randomize();
@@ -1080,6 +1093,7 @@ function mistrimulti_dg_capture(d) {
 }
 
 function mistrimulti_dg_enter_live(d, nodes, mons, header) {
+    if (!mistrimulti_dg_in_dungeon()) return;
     d.reconciling = true;
     d.bypass++;
     try {
@@ -1223,6 +1237,7 @@ function mistrimulti_dg_silent_kill(d, mon) {
 
 function mistrimulti_dg_apply(d, res) {
     if (d.f < 0 || d.st != "live" || res[$ "f"] != d.f || res[$ "run"] != d.my_run) return;
+    if (!mistrimulti_dg_in_dungeon()) return;
     var o = res[$ "o"];
     if (o == "hit" || (o == "gone" && res[$ "m"] != undefined)) mistrimulti_dg_apply_hit(d, res);
     else if (o == "pick" || o == "dig" || o == "use" || o == "gone") mistrimulti_dg_apply_node(d, res);
@@ -1415,12 +1430,12 @@ function mistrimulti_dg_monster_step(mon) {
 // Monsters
 
 function mistrimulti_dg_elect(r, d) {
-    var best = d.st == "live" ? r.id : -1;
+    var best = d.st == "live" && !game_paused() ? r.id : -1;
     for (var i = 0; i < 8; i++) {
         if (i == r.id || (r.mask & (1 << i)) == 0 || (best >= 0 && i > best)) continue;
         var p = r.peers[i];
         var dm = is_struct(p) ? p[$ "dm"] : undefined;
-        if (!is_struct(dm) || p[$ "active"] != true || dm[$ "k"] != d.key || !is_real(dm[$ "t"])) continue;
+        if (!is_struct(dm) || p[$ "active"] != true || dm[$ "k"] != d.key || !is_real(dm[$ "t"]) || dm[$ "z"] == 1) continue;
         var seen = d.seen[i];
         if (seen == undefined || seen.t != dm.t || seen.k != d.key) {
             seen = { t: dm.t, k: d.key, at: r.ticks };
@@ -1472,6 +1487,7 @@ function mistrimulti_dungeon_frame(frame) {
     var d = r[$ "dg"];
     if (!is_struct(d) || d.f < 0 || d.st != "live" || d.key == "" || !mistrimulti_dg_ok(d)) return;
     var dm = { t: d.cnt, k: d.key, q: d.pq };
+    if (game_paused()) dm.z = 1;
     if (d.au == r.id) {
         dm.a = 1;
         dm.m = d.out;

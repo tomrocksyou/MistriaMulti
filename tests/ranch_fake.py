@@ -126,6 +126,7 @@ class Fake:
         self.notes = []
         self.files = {}
         self.items = {}
+        self.records, self.records_written, self.edited = {}, 0, 0
         self.gold = plan.get("gold", 1000)
         self.xp = 0
         self.perks = set(plan.get("perks", ()))
@@ -412,6 +413,22 @@ class Fake:
                     return a
         return None
 
+    def make_item(self, i):
+        item = G(item_id=i, prototype=self.protos[i], infusion=None)
+        item.serialize = lambda: G(item_id=i, infusion=item.infusion)
+        return item
+
+    def record_apply(self, player, flows):
+        record = self.records.setdefault(int(player), {})
+        for flow in flows:
+            key = (flow["it"]["item_id"], flow["it"]["infusion"])
+            record[key] = max(record.get(key, 0) + int(flow["n"]), 0)
+        self.records_written += 1
+        return True
+
+    def record_edited(self):
+        self.edited += 1
+
     def make_animal(self, kind, variant, sex):
         a = G(idx=1000000 + len(self.rolls), kind=kind, variant=variant, sex=sex, name="Anon", heart_points=0, days_old=0,
               unhappy_days=0, has_eaten=False, has_been_pat=False, has_been_outside=False, production_days=0,
@@ -535,7 +552,7 @@ class Fake:
         interp = node.interp
         interp.builtins.update(ENUMS)
         interp.functions["mistrimulti_ranch_make_animal"] = self.make_animal
-        interp.functions["mistrimulti_ranch_make_item"] = lambda i: G(item_id=i, prototype=self.protos[i])
+        interp.functions["mistrimulti_ranch_make_item"] = self.make_item
         self.grids[FARM].write_node = lambda x, y, o, r: (
             self.write_building(self.grids[FARM], x, y, o, r) if o == O_BARN else self.write_node(self.grids[FARM], x, y, o, r))
 
@@ -571,6 +588,8 @@ class Fake:
             "object_id_to_object_category": lambda o: self.node_protos()[int(o)].category,
             "object_id_to_string": lambda o: str(int(o)), "item_id_to_string": lambda i: "item" + str(int(i)),
             "try_infusion_to_string": lambda inf: None if inf is None else str(inf)[4:] if str(inf).startswith("inf:") else str(inf), "erase_object_node": self.erase,
+            "mistrimulti_ct_record_apply": self.record_apply, "__mistrimulti_ct_norm": lambda it: it,
+            "mistrimulti_player_record_edited": self.record_edited,
             "write_blueprint_to_location": self.write_blueprint, "remove_blueprint_from_location": self.remove_blueprint,
             "expand_farm": self.expand_farm, "save_text_file": lambda p, t: self.files.__setitem__(p, t),
             "file_exists": lambda p: p in self.files,

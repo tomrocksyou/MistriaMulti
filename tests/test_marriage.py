@@ -440,6 +440,35 @@ def test_hostile_requests():
     print("PASS: marriage: forged requests and answers change nothing, and one player can hold one villager at most")
 
 
+def test_an_engagement_and_its_day_are_stored_together():
+    for off in (0, 1500, 3000, 4500):
+        world, ns = start(500 + off, guests=1, mode="one")
+        host, alice = ns
+        dating(world, ns)
+        world.run(off)
+        alice.propose()
+        for _ in range(100):
+            if alice.scene is not None:
+                break
+            world.run(50)
+        alice.answer()
+        today = alice.engine.calendar["time"]
+        alice.engine.ari["proposal_date"], alice.engine.ari["wedding_date"] = today, today + 5
+        half = 0
+        for _ in range(100):
+            status = tp.core_file(host, ALICE)["data"]["relations"][CARA]["status"]
+            day = tp.stored(host, ALICE)["data"]["sections"]["romance"].get("wedding_date")
+            if (status, day) == ("fiance", today + 5):
+                break
+            half += (status == "fiance") != (day is not None)
+            world.run(100)
+        else:
+            raise AssertionError((off, status, day))
+        assert half <= 5, (off, half, "the status and the wedding day reached the host far apart")
+        tp.no_errors(world)
+    print("PASS: marriage: a guest's engagement and its wedding day reach the host together")
+
+
 if __name__ == "__main__":
     tests = [value for name, value in list(globals().items()) if name.startswith("test_")]
     only = sys.argv[1:]

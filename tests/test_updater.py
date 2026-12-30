@@ -2,6 +2,7 @@ import hashlib
 import http.server
 import os
 from pathlib import Path
+import re
 import getpass
 import shutil
 import subprocess
@@ -230,9 +231,9 @@ def test_not_installed():
 
 
 def test_versions():
-    cases = [("0.9.0", "0.10.0", "update is available"), ("0.10.0", "0.9.0", "newer"), ("0.2", "0.2.0", "up to date"),
+    cases = [("0.9.0", "0.10.0", "update is available"), ("0.10.0", "0.9.0", "newer"), ("0.2", "0.2.0", "missing or changed"),
              ("1.0.0", "0.2.0", "newer"), ("0.2.1", "0.2.0", "newer"), ("0.1.0-dev", "0.2.0", "update is available"),
-             ("0.2.0", "0.2.0.0", "up to date"), ("0.2.0", "0.2.0.1", "update is available")]
+             ("0.2.0", "0.2.0.0", "missing or changed"), ("0.2.0", "0.2.0.1", "update is available")]
     for installed, published, expect in cases:
         e = Env(installed=installed)
         try:
@@ -715,7 +716,7 @@ def update_run(e, port=None, game=None, extra_env=None, name="result.txt"):
     out = e.tmp / name
     out.unlink(missing_ok=True)
     cmd = [str(e.exe)] if on_windows else ["xvfb-run", "-a", WINE, str(e.exe)]
-    args = ["--update", wpath(out), wpath(game or e.game), "127.0.0.1", str(port if port is not None else e.port), "0", "/p"]
+    args = ["--update", wpath(out), "-" if game == "-" else wpath(game or e.game), "127.0.0.1", str(port if port is not None else e.port), "0", "/p"]
     res = subprocess.run(cmd + args, capture_output=True, timeout=120,
                          env=dict(os.environ, WINEDEBUG="-all", WINEPREFIX=PREFIX, **(extra_env or {})))
     fields = {}
@@ -773,6 +774,12 @@ def test_result_update():
         e.publish()
         code, r = update_run(e)
         check("result: programs only is done", code == 0 and r.get("state") == "done" and not (cfg_dir / "momi-pending").exists(), (code, r))
+        (cfg_dir / "momi-pending").write_text("1\n")
+        e.bins["mistrimulti-helper.exe"] = b"MZ a third helper " * 50
+        e.publish()
+        code, r = update_run(e)
+        check("result: programs only keeps the MOMI reminder", code == 0 and r.get("state") == "needs_momi" and (cfg_dir / "momi-pending").exists(), (code, r))
+        (cfg_dir / "momi-pending").unlink(missing_ok=True)
         code, r = update_run(e, port=1)
         check("result: no network is failed / 20", code == 20 and r.get("state") == "failed" and r.get("error") == "20", (code, r))
         e.publish(raw="version 0.2.0\n")
@@ -804,12 +811,227 @@ def test_result_update():
         restore_momi_cfg(cfg_dir, saved)
 
 
+OUR_START = b"MZ start file " + "mistrimulti-folder.txt".encode("utf-16-le")
+
+
+def start_env():
+    e = tools_env()
+    e.mod_start = OUR_START + b" new"
+    e.put("bin/mistrimulti-start.dll", e.mod_start)
+    e.publish(extra=[f"#start-dll {sha(e.mod_start)} mistrimulti-start.dll"])
+    return e
+
+
+def test_start_file():
+    cfg_dir, saved = clear_momi_cfg()
+    e = start_env()
+    ours, theirs = e.tools / "mistrimulti-start.dll", e.game / "version.dll"
+    try:
+        code, r = update_run(e)
+        check("start: stored next to the programs", code == 0 and r.get("state") == "done" and ours.read_bytes() == e.mod_start, (code, r))
+        check("start: never put into a game that has none", not theirs.exists())
+        theirs.write_bytes(b"MZ another mod")
+        update_run(e)
+        check("start: another mod's version.dll stays", theirs.read_bytes() == b"MZ another mod")
+        for old in (OUR_START, b"x" + OUR_START):
+            theirs.write_bytes(old)
+            code, r = update_run(e)
+            check("start: our old version.dll is replaced", code == 0 and theirs.read_bytes() == e.mod_start, (code, r))
+        check("start: nothing left in the game folder", sorted(p.name for p in e.game.iterdir()) == ["Maybe.toml", "mods", "version.dll"])
+        e.requests.clear()
+        update_run(e)
+        check("start: not downloaded again", e.requests == ["/p/release/latest.txt"], e.requests)
+        theirs.write_bytes(OUR_START)
+        before = e.snapshot()
+        e.put("bin/mistrimulti-start.dll", b"evil")
+        ours.write_bytes(b"old")
+        code, r = update_run(e)
+        check("start: a wrong checksum changes nothing", code == 22 and theirs.read_bytes() == OUR_START and ours.read_bytes() == b"old", (code, r))
+        good = f"#start-dll {sha(e.mod_start)} mistrimulti-start.dll"
+        for label, extra in (("twice", [good, good]), ("another name", [good.replace("mistrimulti-start", "mistrimulti-stort")]),
+                             ("a path", [good.replace("mistrimulti-start.dll", "../../../evil/start.dl")]), ("a short checksum", [good.replace(sha(e.mod_start), "a" * 63)]),
+                             ("no hex", [good.replace(sha(e.mod_start), "g" * 64)]), ("cut", ["#start-dll abc"])):
+            e.publish(extra=extra)
+            code, r = update_run(e)
+            check(f"start: {label} is rejected", code == 21, (code, r))
+    finally:
+        e.close()
+        restore_momi_cfg(cfg_dir, saved)
+
+
+def test_start_file_in_use():
+    dll = exe.parent / "mistrimulti-start.dll"
+    if not on_windows or not dll.exists():
+        print("skip: start file in use")
+        return
+    cfg_dir, saved = clear_momi_cfg()
+    e = start_env()
+    target = e.game / "version.dll"
+    shutil.copy(dll, target)
+    user = subprocess.Popen([sys.executable, "-c", "import ctypes, sys; ctypes.WinDLL(sys.argv[1]); print('ok', flush=True); sys.stdin.read()", str(target)],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        user.stdout.readline()
+        code, r = update_run(e)
+        check("start: replaced while the game uses the old one", code == 0 and target.read_bytes() == e.mod_start, (code, r))
+        user.communicate()
+        update_run(e)
+        check("start: the old one is removed at the next update", not (e.game / "mistrimulti-start.old").exists())
+    finally:
+        user.kill()
+        e.close()
+        restore_momi_cfg(cfg_dir, saved)
+
+
+def test_repair():
+    cfg_dir, saved = clear_momi_cfg()
+    e = tools_env()
+    try:
+        e.publish()
+        update_run(e)
+        lost = e.game / "mods/mistrimulti/gml/A.gml"
+        lost.unlink()
+        text = e.run("c")
+        check("repair: a missing mod file is reported", "missing or changed" in text, text)
+        code, r = update_run(e)
+        check("repair: it comes back with an equal version", code == 0 and r.get("state") == "needs_momi" and lost.read_bytes() == e.mod["mod/mistrimulti/gml/A.gml"], (code, r))
+        lost.write_bytes(b"broken")
+        text = e.run("a")
+        check("repair: the window's button repairs too", "Updated to 0.2.0" in text and lost.read_bytes() == e.mod["mod/mistrimulti/gml/A.gml"], text)
+    finally:
+        e.close()
+        restore_momi_cfg(cfg_dir, saved)
+
+
+def test_find_game():
+    cfg_dir, saved = clear_momi_cfg()
+    e = tools_env(installed="0.1.0")
+    try:
+        e.publish()
+        steam = e.tmp / "My Steam"
+        library = e.tmp / "Spiele \u00f6\u65e5"
+        game = library / "steamapps/common/Fields of Mistria"
+        shutil.copytree(e.game, game)
+        (steam / "steamapps").mkdir(parents=True)
+        listed = "".join(f'\t"{i}"\n\t{{\n\t\t"path"\t\t"{p}"\n\t\t"apps"\n\t\t{{\n\t\t}}\n\t}}\n' for i, p in enumerate(
+            wpath(p).replace("\\", "\\\\") for p in (steam, e.tmp / "gone", library)))
+        (steam / "steamapps/libraryfolders.vdf").write_bytes(('"libraryfolders"\n{\n' + listed + "}\n").encode())
+        env = {"MISTRIMULTI_STEAM_DIR": wpath(steam), "MISTRIMULTI_GAME_DIR": ""}
+        code, r = update_run(e, game="-", extra_env=env)
+        check("find: a game in any Steam library", code == 0 and 'version = "0.2.0"' in (game / "mods/mistrimulti/manifest.toml").read_text(), (code, r))
+        code, r = update_run(e, game="-", extra_env=dict(env, MISTRIMULTI_GAME_DIR=wpath(e.game)))
+        check("find: the folder from the launcher comes first", code == 0 and 'version = "0.2.0"' in installed_version(e), (code, r))
+        for vdf in (b"", b'"path"', b'"path" "', b'"path" "' + b"x" * 5000 + b'"', b'"path" "\xff\xfe"'):
+            (steam / "steamapps/libraryfolders.vdf").write_bytes(vdf)
+            code, r = update_run(e, game="-", extra_env=env)
+            check("find: a damaged Steam list is no game", code == 13, (code, r))
+    finally:
+        e.close()
+        restore_momi_cfg(cfg_dir, saved)
+
+
+def test_started_mark():
+    if not fake.exists():
+        print("skip: MISTRIMULTI_LAUNCHER (build/fakegame.exe not built)")
+        return
+    cfg_dir, saved = clear_momi_cfg()
+    e = tools_env(installed="0.1.0")
+    try:
+        cli = e.tmp / "ModsOfMistriaInstaller-cli.exe"
+        shutil.copy(fake, cli)
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        (cfg_dir / "momi-cli.auto").write_bytes(b"y\0")
+        e.publish()
+        code, r = update_run(e, extra_env={"MISTRIMULTI_MOMI_CLI_EXE": wpath(cli), "MISTRIMULTI_LAUNCHER": "1"})
+        check("mark: MOMI does not get the launcher's mark", code == 0 and r.get("state") == "done", (code, r))
+    finally:
+        e.close()
+        restore_momi_cfg(cfg_dir, saved)
+
+
+STEAM_LOG = """[12:00:00] Connected to Steam
+[12:00:01] Hosting. Friends can join through Steam now.
+[12:00:01] Invited Bob Secret.
+[12:00:01] Steam did not send the invite to Bob Secret.
+[12:00:02] Bob Secret is joining...
+[12:00:03] Connected with Bob Secret
+[12:00:04] Bob: sent 5 asks for the world
+[12:00:05] : sent 1, received 2 messages, delay 3 ms: sent 40, received 50 messages, delay 6 ms
+[12:00:06] Bob Secret: the connection ended (Steam code 4001)
+[12:00:07] Joining 76561198000000000...
+[12:00:08] World downloaded (812 KB)
+[12:00:09] Something new about Bob Secret
+      76561198000000000 Bob Secret
+[12:00:10] World downloaded (76561198000000000 KB)
+[12:00:1x] Session ended.
+Bob\u00e9
+[12:00:11] Session ended.
+[12:00:12] Bob Secret left"""
+STEAM_CLEAN = """[12:00:00] Connected to Steam
+[12:00:01] Hosting. Friends can join through Steam now.
+[12:00:01] Invited a friend.
+[12:00:01] Steam did not send the invite to a friend.
+[12:00:02] a friend is joining...
+[12:00:03] Connected with a friend
+[12:00:04] a friend asks for the world
+[12:00:05] a friend: sent 40, received 50 messages, delay 6 ms
+[12:00:06] a friend: the connection ended (Steam code 4001)
+[12:00:07] Joining a friend...
+[12:00:08] World downloaded (812 KB)
+[12:00:11] Session ended.
+"""
+
+
+def test_steam_log():
+    root = Path(__file__).resolve().parent.parent
+    known = re.findall(r'^    LINE "(.*)"$', (root / "updater/steamlog.inc").read_text(encoding="utf-8"), re.M)
+    for f in sorted((root / "steam").glob("*.*")):
+        for kind, body in re.findall(r"LOG_BEGIN '(.)'\n(.*?)LOG_END", f.read_text(encoding="utf-8"), re.S):
+            if kind == "m":
+                continue
+            line = "".join(text or ("*" if call == "log_z" else "#") for text, call in re.findall(r'LOG_TEXT "(.*)"|(LOG_NUM|log_num|log_z)\b', body))
+            check(f"steam log: the updater knows '{line}'", line in known)
+    e = Env()
+    source = local_appdata() / "FieldsOfMistria/mod_data/mistrimulti/steam.log"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    had = source.read_bytes() if source.exists() else None
+
+    def collect(data):
+        source.write_bytes(data)
+        shutil.rmtree(e.docs / "MistriMulti Backups", ignore_errors=True)
+        out = e.run("l")
+        found = list((e.docs / "MistriMulti Backups").rglob("steam.log"))
+        return out, found[0].read_bytes().decode().replace("\r\n", "\n") if found else None
+
+    try:
+        out, got = collect(STEAM_LOG.encode())
+        check("steam log: copied without names and Steam IDs", got == STEAM_CLEAN, f"{out} {got}")
+        out, got = collect(b"[12:00:00] unknown\n" * 3)
+        check("steam log: left out when nothing is known", got is None and "No MistriMulti logs" in out, f"{out} {got}")
+        out, got = collect(b"[12:00:00] Connected to Steam\n" + b"[12:00:01] A left.\n" * 100000)
+        check("steam log: a huge log gives its end", got is not None and "Connected" not in got and got.count("a friend left.") > 40000, out)
+    finally:
+        source.unlink()
+        if had is not None:
+            source.write_bytes(had)
+        e.close()
+
+
 def main():
+    if on_windows:
+        os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="mm-updater-")
     for t in (test_basic_flow, test_not_installed, test_versions, test_tools_and_self_update, test_mod_and_tools_together,
-              test_startup_cleanup, test_failure_paths, test_hostile_downloads, test_hostile_lists, test_production_urls, test_momi, test_one_button, test_daily_check, test_result_update):
+              test_startup_cleanup, test_failure_paths, test_hostile_downloads, test_hostile_lists, test_production_urls, test_momi, test_one_button, test_daily_check, test_result_update,
+              test_start_file, test_start_file_in_use, test_repair, test_find_game, test_started_mark, test_steam_log):
+        if os.environ.get("ONLY") and t.__name__ not in os.environ["ONLY"].split(","):
+            continue
         print(f"--- {t.__name__}")
         t()
     print("PASS")
 
 
-main()
+try:
+    main()
+finally:
+    if on_windows and "mm-updater-" in os.environ["LOCALAPPDATA"]:
+        shutil.rmtree(os.environ["LOCALAPPDATA"], ignore_errors=True)

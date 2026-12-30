@@ -5,7 +5,7 @@ function __mistrimulti_menu() {
         global.__mistrimulti_menu = {
             frames: 0, seq: 0, status: undefined, hb: -1, hb_at: 0, alive: false, why: "", logged_why: "",
             texts: {}, text_n: 0, flow: undefined, warned: false, outbox: [],
-            published: "", publish_at: 0, save_tried: false, save_next: 0, save_since: 0, save_told: false,
+            published: "", publish_at: 0, save_tried: false, save_next: 0, save_since: 0, save_told: false, invited: undefined, joined_steam: "",
         };
     }
     return global.__mistrimulti_menu;
@@ -177,8 +177,8 @@ function mistrimulti_menu_error_text(code) {
         case 12: return "Your friend did not answer through Steam. Check that they are still hosting, and that you are friends on Steam.";
         case 21: return "Wrong password. Ask your host for the password and try again.";
         case 22: return "The host has blocked this computer.";
-        case 23: return "That player slot is already in use on the host. Try again.";
-        case 24: return "The host's game is full.";
+        case 23: return "The host's game is full. If you were just in it, wait a few seconds and try again.";
+        case 24: return "The host's key store is full. The host can close the game and delete trust_keys.txt in mod_data/mistrimulti; friends keep their characters.";
         case 26: return "This host needs a password. Type it in.";
         case 41: return "Could not reach the host's world download. The host's firewall may block port 7775.";
         case 42: return "The host has no saved world yet. Ask the host to sleep in bed once (this saves the game), then try again.";
@@ -195,7 +195,7 @@ function mistrimulti_menu_error_text(code) {
 
 function mistrimulti_menu_unavailable() {
     var m = __mistrimulti_menu();
-    if (m.status == undefined) return "MistriaMulti is not running. Start the game from Steam with the MistriaMulti launch option (the installer sets it; see the README).";
+    if (m.status == undefined) return "MistriaMulti is not running. Close the game, run Install-Mod.bat again (Linux: install.sh), then start the game from Steam.";
     if (!m.alive) return "The MistriaMulti launcher stopped answering. Close the game and start it again from Steam.";
     if (!m.status.helper) return mistrimulti_menu_error_text(1);
     return "";
@@ -229,7 +229,7 @@ function mistrimulti_menu_close_popup(popup) {
 function mistrimulti_menu_flow_alive() {
     var f = __mistrimulti_menu().flow;
     if (f == undefined) return false;
-    if (f.next != "" || f.pause > 0 || f.stage == "input") return true;
+    if (f.next != "" || f.pause > 0 || f.stage == "input" || f.stage == "invite_wait") return true;
     if (f.popup != undefined && f.popup[$ "close_requested"] != true) return true;
     if (f.input != undefined && f.input[$ "close_requested"] != true) return true;
     return false;
@@ -249,7 +249,8 @@ function mistrimulti_menu_reset(stop) {
     }
 }
 
-function mistrimulti_menu_begin(kind, arg) {
+// invite: the friend's game to join at once
+function mistrimulti_menu_begin(kind, arg, invite = undefined) {
     var m = __mistrimulti_menu();
     if (m.flow != undefined) mistrimulti_menu_reset(true);
     mistrimulti_menu_poll();
@@ -261,10 +262,16 @@ function mistrimulti_menu_begin(kind, arg) {
     }
     m.flow = {
         kind: kind, arg: arg, role: "", stage: "", next: "", next_arg: "", pause: 0, since: get_timer(), seq: 0, popup: undefined,
-        input: undefined, input_kind: "", input_got: false, input_closed: 0, hosts: [], pass: "", room: "", ip: "", port: 7777, steam: "", friend_name: "",
-        scan_before: 0, wait_text: "", err: 0, note: "", idle: 0, slot_tries: 0,
+        input: undefined, input_kind: "", input_got: false, input_closed: 0, hosts: [], pass: "", room: "", ip: "", typed: false, port: 7777, steam: "", friend_name: "",
+        scan_before: 0, wait_text: "", err: 0, note: "", idle: 0, slot_tries: 0, friends: [], friends_page: 0, friends_wait: 0,
     };
     __mistrimulti_savespace().choosing = true;
+    if (invite != undefined) {
+        m.flow.role = "join";
+        m.flow.hosts = [invite];
+        mistrimulti_menu_pick_host(0);
+        return;
+    }
     mistrimulti_menu_ui("choose");
 }
 
@@ -279,6 +286,7 @@ function mistrimulti_menu_ui(name) {
             case "host": mistrimulti_menu_ui_host(); break;
             case "wait": mistrimulti_menu_ui_wait(); break;
             case "hosting": mistrimulti_menu_ui_hosting(); break;
+            case "invite": mistrimulti_menu_ui_invite(); break;
             case "list": mistrimulti_menu_ui_list(); break;
             case "error": mistrimulti_menu_ui_error(); break;
             case "input": mistrimulti_menu_ui_input(); break;
@@ -315,6 +323,7 @@ function mistrimulti_menu_ui_host() {
     f.popup = mcp.popup;
     mcp.option(mistrimulti_menu_t("Start hosting"), mistrimulti_menu_host_go, []);
     mcp.option(mistrimulti_menu_t(f.pass == "" ? "Set a password (optional)" : "Change the password"), mistrimulti_menu_ask, ["host_pass"]);
+    if (f.pass != "") mcp.option(mistrimulti_menu_t("Remove the password"), mistrimulti_menu_remove_pass, []);
     mcp.option(mistrimulti_menu_t("Back"), mistrimulti_menu_back, []);
     mistrimulti_widen_choices(mcp);
 }
@@ -340,16 +349,22 @@ function mistrimulti_menu_address_lines(st) {
 
 function mistrimulti_menu_space_buttons(popup) {
     try {
-        var a = popup.buttons.first();
-        var b = popup.buttons.last();
-        if (a == b) return;
         var gap = 8;
-        var wa = a.get_width();
-        var wb = b.get_width();
-        a.add_x(40 - (wa + gap) / 2);
-        b.add_x((wb + gap) / 2 - 40);
-        var need = wa + wb + gap + 24;
-        if (popup.backplate.get_width() < need) popup.backplate.set_width(need);
+        var count = popup.buttons.count();
+        if (count < 2) return;
+        var total = -gap;
+        for (var i = 0; i < count; i++) total += popup.buttons.get(i).get_width() + gap;
+        var left = -floor(total / 2);
+        for (var j = 0; j < count; j++) {
+            var b = popup.buttons.get(j);
+            b.set_x(left + floor(b.get_width() / 2));
+            left += b.get_width() + gap;
+        }
+        if (popup.backplate.get_width() >= total + 24) return;
+        popup.backplate.set_width(total + 24);
+        if (count < 3) return;
+        popup.header.set_width(total - 6);
+        popup.body.set_width(total + 4);
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_menu_space", "mistrimulti", "Could not space the popup buttons: " + string(e));
     }
@@ -363,13 +378,15 @@ function mistrimulti_menu_ui_hosting() {
     f.stage = "hosting";
     var body = "Give one of these addresses to your friends:\n" + mistrimulti_menu_address_lines(m.status)
         + "\nThey choose Join a game. Your world is shared as of your last save.";
-    if (m.status.steam == 2) {
-        body = "Your Steam friends can join now: they choose Join a game and pick your name.\nWithout Steam, they can type one of these addresses:\n"
+    var steam = m.status.steam == 2;
+    if (steam) {
+        body = "Invite a Steam friend, or they choose Join a game and pick your name.\nWithout Steam, they can type one of these addresses:\n"
             + mistrimulti_menu_address_lines(m.status) + "\nYour world is shared as of your last save.";
     }
     var popup = popup_creator(mistrimulti_menu_t("You are hosting"), mistrimulti_menu_t(body));
-    popup.create_button(mistrimulti_menu_t("Stop hosting"), mistrimulti_menu_cancel, []);
-    popup.create_button(mistrimulti_menu_t("Start playing"), mistrimulti_menu_play, []);
+    popup.create_button(mistrimulti_menu_t("Stop hosting"), mistrimulti_menu_cancel, [], undefined, InputId.MenuBack, false);
+    if (steam) mistrimulti_invite_icon(popup.create_button(mistrimulti_menu_t("Invite"), mistrimulti_invite_open, [], undefined, InputId.SecondaryInteract, false));
+    popup.create_button(mistrimulti_menu_t("Start playing"), mistrimulti_menu_play, [], undefined, InputId.Interact, false);
     mistrimulti_menu_space_buttons(popup);
     f.popup = popup.spawn();
 }
@@ -390,13 +407,15 @@ function mistrimulti_menu_ui_list() {
     if (f.note != "") title = f.note;
     var mcp = new MultipleChoicePopup(mistrimulti_menu_t(title));
     f.popup = mcp.popup;
+    var labels = [];
     for (var i = 0; i < array_length(f.hosts) && i < 4; i++) {
-        mcp.option(mistrimulti_menu_t(mistrimulti_menu_host_label(f.hosts[i])), mistrimulti_menu_pick_host, [i]);
+        array_push(labels, mistrimulti_menu_host_label(f.hosts[i]));
+        mcp.option(mistrimulti_menu_t(labels[i]), mistrimulti_menu_pick_host, [i]);
     }
     mcp.option(mistrimulti_menu_t("Type an address"), mistrimulti_menu_ask, ["ip"]);
     mcp.option(mistrimulti_menu_t("Refresh"), mistrimulti_menu_scan, []);
     mcp.option(mistrimulti_menu_t("Cancel"), mistrimulti_menu_cancel, []);
-    mistrimulti_widen_choices(mcp);
+    mistrimulti_widen_choices(mcp, labels);
 }
 
 function mistrimulti_menu_ui_error() {
@@ -419,7 +438,19 @@ function mistrimulti_menu_ui_input() {
     if (kind == "password") title = "Type the host's password";
     if (kind == "host_pass") title = "Choose a password for your game (1 to 64 characters, no spaces)";
     if (kind == "room") title = "Type the room code (8 letters or digits)";
-    f.input = text_input_popup(mistrimulti_menu_t(title), "", 110, mistrimulti_menu_input_done, [kind]);
+    f.input = text_input_popup(mistrimulti_menu_t(title), kind == "ip" && f.typed ? f.ip : "", 110, mistrimulti_menu_input_done, [kind]);
+    try {
+        f.input.name_input.set_max_width(110).allow_line_breaks(false);
+        if (f.input.buttons.count() == 0) return;
+        var back = f.input.create_button(mistrimulti_menu_t("Back"), mistrimulti_menu_input_back, [f.input], undefined, InputId.MenuBack);
+        back.glyph_node.board_set("specific_control", undefined);
+    } catch (e) {
+        mmapi_warn_rate_limited("mistrimulti_menu_input", "mistrimulti", "The text box has no Back button: " + string(e));
+    }
+}
+
+function mistrimulti_menu_input_back(popup) {
+    popup.name_input.set_text("");
 }
 
 // Button callbacks
@@ -469,6 +500,15 @@ function mistrimulti_menu_ask(kind) {
         if (f == undefined) return;
         f.input_kind = kind;
         mistrimulti_menu_show_later("input", false);
+    } catch (e) { mistrimulti_menu_reset(true); }
+}
+
+function mistrimulti_menu_remove_pass() {
+    try {
+        var f = mistrimulti_menu_popup_gone();
+        if (f == undefined) return;
+        f.pass = "";
+        mistrimulti_menu_show_later("host", false);
     } catch (e) { mistrimulti_menu_reset(true); }
 }
 
@@ -526,6 +566,7 @@ function mistrimulti_menu_pick_host(index) {
         if (f == undefined || index < 0 || index >= array_length(f.hosts)) return;
         var h = f.hosts[index];
         f.ip = h.ip;
+        f.typed = false;
         f.port = h.port;
         f.steam = h.steam;
         f.friend_name = h.name;
@@ -548,6 +589,7 @@ function mistrimulti_menu_input_done(text, kind) {
             if (!mistrimulti_menu_valid_ip(text)) { f.err = 3; mistrimulti_menu_show_later("error", false); return; }
             text = mistrimulti_menu_plain_ip(text);
             f.ip = text;
+            f.typed = true;
             f.port = 7777;
             f.steam = "";
             f.pass = "";
@@ -580,6 +622,7 @@ function mistrimulti_menu_retry() {
         if ((f.err == 48 || f.err == 49 || f.err == 23) && f.role == "join" && mistrimulti_menu_valid_ip(f.ip)) { mistrimulti_menu_join(f.ip, f.port); return; }
         if (f.role == "host") { mistrimulti_menu_show_later("host", false); return; }
         if (f.err == 3 || f.err == 5) { f.input_kind = f.input_kind == "" ? "ip" : f.input_kind; mistrimulti_menu_show_later("input", false); return; }
+        if (f.err == 4 && f.typed) { f.input_kind = "ip"; mistrimulti_menu_show_later("input", false); return; }
         mistrimulti_menu_scan();
     } catch (e) { mistrimulti_menu_reset(true); }
 }
@@ -591,6 +634,7 @@ function mistrimulti_menu_play() {
         if (f == undefined) return;
         var kind = f.kind;
         var arg = f.arg;
+        m.joined_steam = f.role == "join" ? f.steam : "";
         m.flow = undefined;
         __mistrimulti_savespace().choosing = false;
         mistrimulti_savespace_enter(kind, arg);
@@ -620,10 +664,13 @@ function mistrimulti_menu_tick() {
     if (m.frames mod (f == undefined ? 60 : 10) == 1) mistrimulti_menu_poll();
     try { mistrimulti_menu_world_tick(); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_menu_world", "mistrimulti", "World note / early save failed: " + string(e)); }
-    if (f == undefined) return;
+    try { mistrimulti_invite_tick(m); }
+    catch (e) { m.invited = undefined; mmapi_log_error("mistrimulti", "The Steam invite could not be used: " + string(e)); }
+    if (f == undefined || f != m.flow) return;
     try {
         if (f.pause > 0) { f.pause--; return; }
         if (f.next != "") { mistrimulti_menu_ui(f.next); return; }
+        if (mistrimulti_invite_flow_tick(f)) return;
         var now = get_timer();
         if (f.stage != "input" && f.popup != undefined && f.popup[$ "close_requested"] == true) {
             mistrimulti_menu_log("a popup was dismissed on screen " + f.stage + ": cancelled");
@@ -634,6 +681,11 @@ function mistrimulti_menu_tick() {
             f.idle++;
             if (f.idle > 180) { mistrimulti_menu_log("the flow had nothing on screen (" + f.stage + "): reset"); mistrimulti_menu_reset(true); return; }
         } else f.idle = 0;
+        if (f.stage == "input" && f.input != undefined && f.input[$ "close_requested"] != true && keyboard_check_pressed(vk_escape)) {
+            mistrimulti_menu_input_back(f.input);
+            mistrimulti_menu_close_popup(f.input);
+            return;
+        }
         if (f.stage == "input" && !f.input_got && f.input != undefined && f.input[$ "close_requested"] == true) {
             f.input_closed++;
             if (f.input_closed > 20) {
@@ -705,9 +757,7 @@ function mistrimulti_menu_tick() {
 }
 
 function mistrimulti_menu_leave_multiplayer() {
-    var rt = __mistrimulti_runtime();
-    rt.enabled = false;
-    rt.initialized = false;
+    mistrimulti_session_over();
     try {
         mistrimulti_menu_poll();
         if (mistrimulti_menu_session_running(undefined)) mistrimulti_menu_send("stop", undefined);

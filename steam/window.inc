@@ -41,7 +41,8 @@ view_line resb 4200
 view_out resb 4400
 
 section .text
-; Windows 11 needs conhost to keep the window behind the game, Windows 10 a plain new console
+; Windows 11 needs conhost to keep the window behind the game, Windows 10 a plain new console.
+; It opens hidden: shown at once, it would come to the front.
 FN window_start
     cmp dword [want_window], 0
     je .done
@@ -75,7 +76,7 @@ FN window_start
 .start:
     mov dword [startup_info], 104
     mov dword [startup_info+60], 1
-    mov word [startup_info+64], 4
+    mov word [startup_info+64], 0
     xor ecx, ecx
     lea rdx, [window_command]
     xor r8d, r8d
@@ -147,7 +148,7 @@ FN window_main
     xor r9d, r9d
     mov qword [rsp+32], 0
     mov qword [rsp+40], 0
-    mov qword [rsp+48], 0x13
+    mov qword [rsp+48], 0x53
     call SetWindowPos
     lea rcx, [window_hello]
     mov edx, window_hello_end-window_hello

@@ -6,6 +6,20 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GML = ROOT / "mod/mistrimulti/gml/MistriMultiStory.gml"
 
 MUTATIONS = [
+    ("a scene's hearts lower a player",
+     [("if (npc.heart_level() < changes[i].heart_level) npc.set", "npc.set")], ["test_forced_hearts_reach_everybody_and_lower_nobody"]),
+    ("a scene's hearts stay the viewer's",
+     [("    __mistrimulti_story_scene_hearts(name, c);\n", "")], ["test_forced_hearts_reach_everybody_and_lower_nobody"]),
+    ("no hearts for the scenes of the past",
+     [("    if (st.hearts_ok) return;", "    return;")], ["test_forced_hearts_of_the_past"]),
+    ("a held scene takes hearts back",
+     [("    __mistrimulti_story_hearts_back(st, name);\n", "")], ["test_held_scene_does_not_lower_hearts"]),
+    ("a step done as the save opens is paid again",
+     [("        __mistrimulti_story_start_levels(st);\n", "")], ["test_step_done_as_the_save_opens_is_paid_once"]),
+    ("a finished quest comes back",
+     [("        QUEST_LOG.active.remove(names[i]);\n        T2R", "        T2R")], ["test_finished_story_quest_does_not_come_back"]),
+    ("a festival quest cannot be done again",
+     [(" || !__mistrimulti_story_quest_world(st, names[i])) continue;", ") continue;")], ["test_finished_story_quest_does_not_come_back"]),
     ("a new character does not get the tools of the finished quests",
      [("__mistrimulti_story_quest_tools(past[i][0], past[i][1]);", "continue;")], ["test_quest_tools_of_the_past_are_the_new_characters"]),
     ("a game without a ledger that is not a new character gets the tools",

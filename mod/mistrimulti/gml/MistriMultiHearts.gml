@@ -75,11 +75,16 @@ function __mistrimulti_hearts() {
 
 function mistrimulti_hearts_filter(value, npc) {
     var r = __mistrimulti_runtime();
-    if (!r.enabled || r.mode != "join" || (r.mask & 1) == 0 || !is_real(value) || value <= 0) return undefined;
+    if (!r.enabled || r.mode != "join" || !is_real(value) || value <= 0) return undefined;
     try {
         if (!mistrimulti_hearts_shared()) return undefined;
         var amount = min(value, MISTRIMULTI_HEARTS_MAX_ADD);
-        if (mistrimulti_event_request("heart_add", { n: npc.id, a: amount }) == undefined) return undefined;
+        if ((r.mask & 1) == 0 || mistrimulti_event_request("heart_add", { n: npc.id, a: amount }) == undefined) {
+            var h = __mistrimulti_hearts();
+            if (h[$ "key"] != __mistrimulti_hearts_session()) return undefined;
+            if (!is_array(h[$ "owed"])) h.owed = [];
+            array_push(h.owed, { k: h.key, n: npc.id, a: amount });
+        }
         return 0;
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_hearts", "mistrimulti", "Shared hearts failed: " + string(e));
@@ -158,6 +163,11 @@ function __mistrimulti_hearts_session() {
 function __mistrimulti_hearts_send_raises() {
     var h = __mistrimulti_hearts();
     if (h[$ "key"] != __mistrimulti_hearts_session()) return;
+    while (is_array(h[$ "owed"]) && array_length(h.owed) > 0) {
+        var o = h.owed[0];
+        if (o.k == h.key && mistrimulti_event_request("heart_add", { n: o.n, a: o.a }) == undefined) break;
+        array_delete(h.owed, 0, 1);
+    }
     for (var i = 0; i < NpcId.LEN; i++) {
         var points = NPCS[i].heart_points;
         if (points <= h.base[i]) continue;

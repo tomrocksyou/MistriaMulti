@@ -49,6 +49,8 @@ function mistrimulti_player_items_unsettled() {
 
 function mistrimulti_player_capture() {
     var r = __mistrimulti_runtime();
+    // 0.4.9 and older send no "mv" and read the gift history as numbers; 0.4.8 stalls on names.
+    var numbers = r.mode == "join" && !(is_struct(r.peers[0]) && r.peers[0][$ "mv"] != undefined);
     var stats = {};
     var fields = mistrimulti_player_stat_fields();
     for (var i = 0; i < array_length(fields); i++) stats[$ fields[i]] = ARI[$ fields[i]];
@@ -58,7 +60,8 @@ function mistrimulti_player_capture() {
         array_push(relations, { hearts: npc.heart_points,
             status: T2R.read(npc_id_to_string(i) + "_status") ?? "undefined",
             gift: npc.gift_flag, talk: npc.talk_flag, spoken: npc.times_spoken_today,
-            gifts: mistrimulti_player_item_names(npc.gifts_given), preferences: mistrimulti_player_item_names(npc.known_gift_preferences) });
+            gifts: numbers ? npc.gifts_given.keys() : mistrimulti_player_item_names(npc.gifts_given),
+            preferences: numbers ? npc.known_gift_preferences.keys() : mistrimulti_player_item_names(npc.known_gift_preferences) });
     }
     return { v: 1, uid: r.uid, world: r.world_key, day: string(CALENDAR.time),
         character: { v: 1, uid: r.uid, name: string(ARI.name), birthday: ARI.birthday,
@@ -180,6 +183,7 @@ function mistrimulti_player_restore(data) {
     ARI.mana_max = int64(data.stats.mana_max);
     var held = mistrimulti_player_menu_items();
     for (var i = 0; i < array_length(held); i++) held[i].drain();
+    mistrimulti_player_photos_ready(data.inventory);
     ARI.inventory.deserialize(data.inventory);
     ARI.armor.deserialize(data.armor);
     mistrimulti_player_touch_inventory();
@@ -215,6 +219,31 @@ function mistrimulti_player_restore(data) {
     mistrimulti_progress_core_ready();
     r.look_signature = "";
     return true;
+}
+
+// The game reads DATE_PHOTOS[index] of every photo it draws, so a missing entry gets an empty picture.
+function mistrimulti_player_photo_ready(index) {
+    if (!(is_real(index) || is_int64(index)) || index != floor(index) || index < 0) return false;
+    if (index < array_length(DATE_PHOTOS)) return true;
+    if (index >= 1000) return false;
+    var npc = 0;
+    for (var i = 0; i < NpcId.LEN; i++) {
+        if (NPC_PROTOTYPES[i][$ "date_photo_offset"] == undefined) continue;
+        npc = i;
+        break;
+    }
+    while (array_length(DATE_PHOTOS) <= index) {
+        array_push(DATE_PHOTOS, { photo: "", photo_decompressed: spr_nothing, npc: npc, timestamp: CALENDAR.time, date: Date.InnMeal });
+    }
+    return true;
+}
+
+function mistrimulti_player_photos_ready(slots) {
+    for (var i = 0; i < array_length(slots); i++) {
+        var item = slots[i][$ "item"];
+        if (!is_struct(item) || is_nullish(item[$ "date_photo"])) continue;
+        if (!mistrimulti_player_photo_ready(item.date_photo)) item.date_photo = undefined;
+    }
 }
 
 function mistrimulti_player_fresh() {

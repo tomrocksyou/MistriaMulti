@@ -246,7 +246,10 @@ function __mistrimulti_marry_follow(r, m) {
     var status = T2R.read(ask.n + "_status");
     if (status == "fiance" || status == "spouse") {
         m.ask = undefined;
-        if (r.mode == "join") r.player_last_checkpoint = 0;
+        if (r.mode == "join") {
+            r.player_last_checkpoint = 0;
+            r.progress_checkpointed = 0;
+        }
         return;
     }
     if (ask.idle == 0 || __mistrimulti_marry_busy()) ask.idle = r.ticks;

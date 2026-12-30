@@ -259,6 +259,103 @@ def test_backup_prune():
         sb.cleanup()
 
 
+def test_steam_identity_is_remembered():
+    sb = Sandbox()
+    try:
+        noisy = Path(launcher).resolve().parent / "noisyid.exe"
+        if not noisy.exists():
+            print("identity: skipped (build/noisyid.exe is missing)")
+            return
+        probe = sb.bin / "mistrimulti-steam-id.exe"
+        (sb.game / "steam_api64.dll").write_bytes(b"not loaded by the test program")
+        ctl, log = sb.mod / "control.json", sb.mod / "launcher.log"
+
+        def play(program):
+            for _ in range(100):  # the stand-in for the invite listener may still run
+                try:
+                    shutil.copy(program, probe)
+                    break
+                except PermissionError:
+                    time.sleep(0.1)
+            finish(sb.steam(["--quick"]))
+            return json.loads(ctl.read_text())["uid"], log.read_text(errors="replace")
+        steam = "steam:76561190000000009"
+        good, bad = noisy, fake
+        own, known = sb.mod / "local_identity.json", sb.mod / "steam_identity.txt"
+        uid, text = play(good)
+        assert uid == steam and not own.exists() and "Steam did not give" not in text, (uid, text)
+        uid, text = play(bad)
+        assert uid == steam and "the last one it gave is used" in text and "Waiting for Host or Join" in text, (uid, text)
+        known.write_text("steam:76561190000000001")
+        assert play(good)[0] == steam, "a remembered identity beat the answer of Steam"
+        assert known.read_text() == steam
+        known.write_text("steam:7656119000000x001")
+        uid, text = play(bad)
+        assert uid.startswith("local:") and "this computer's own is used" in text and "Waiting for Host or Join" in text, (uid, text)
+        assert play(good)[0] == uid == play(bad)[0], "a new local identity did not stick"
+        print("identity: Steam's, else the last one it gave, else an own one that stays")
+
+        # An upgrade: 0.4.8 on Windows never understood Steam's answer and used the local identity.
+        def before(last, *made):
+            known.unlink(missing_ok=True)
+            own.write_text(json.dumps({"uid": mine}, separators=(",", ":")))
+            ctl.write_text(json.dumps({"enabled": False, "mode": "host", "id": 1, "uid": last, "epoch": "a" * 32, "bridge": ""}, separators=(",", ":")))
+            for path in made:
+                (sb.mod / path).parent.mkdir(parents=True, exist_ok=True)
+                (sb.mod / path).write_text("{}")
+        mine = "local:" + "0123456789abcdef" * 2
+        world, guest = "worlds/{}_77/players/x.json", "characters/{}.json"
+        for made in (world, guest):
+            before(mine, made.format(mine.replace(":", "_")))
+            for program in (good, bad):
+                uid = play(program)[0]
+                assert (sb.mod / made.format(uid.replace(":", "_"))).exists() and uid == mine, (made, uid)
+        before(steam)
+        assert play(good)[0] == mine, "a Steam identity without a world or character was used"
+        # 0.4.8 on Linux used the Steam identity, and one failed start left a local file behind.
+        for made in (world, guest):
+            before(steam, made.format(steam.replace(":", "_")))
+            for program in (bad, good, bad):
+                uid = play(program)[0]
+                assert uid == steam and not own.exists(), (made, uid)
+            assert json.loads((sb.mod / "local_identity.unused.json").read_text())["uid"] == mine
+            for folder in ("worlds", "characters"):
+                shutil.rmtree(sb.mod / folder, ignore_errors=True)
+        print("identity: an upgrade keeps the identity the last session used")
+    finally:
+        sb.cleanup()
+
+
+def test_backups_survive_lost_saves():
+    sb = Sandbox()
+    try:
+        root = sb.mod / "solo_backups"
+        for i in range(10):
+            (root / f"2020010{i}-000000").mkdir(parents=True)
+            (root / f"2020010{i}-000000" / "x.sav").write_bytes(b"old")
+        before = sorted(p.name for p in root.iterdir())
+        (sb.saves / "game-1-autosave.sav").unlink()
+        finish(sb.steam(["--quick"]))
+        assert sorted(p.name for p in root.iterdir()) == before, "an empty backup replaced a good one"
+        (sb.saves / "game-1-autosave.sav").write_bytes(b"a")
+        (sb.saves / "game-2-autosave.sav").write_bytes(b"b")
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.CreateFileW.restype = ctypes.c_void_p
+        held = k.CreateFileW(str(sb.saves / "game-2-autosave.sav"), 0x80000000, 0, None, 3, 0, None)
+        finish(sb.steam(["--quick"]))
+        k.CloseHandle(ctypes.c_void_p(held))
+        assert sorted(p.name for p in root.iterdir()) == before, "a failed backup replaced a good one"
+        assert "could not all be copied" in (sb.mod / "launcher.log").read_text(errors="replace")
+        time.sleep(1.1)
+        finish(sb.steam(["--quick"]))
+        after = sorted(p.name for p in root.iterdir())
+        assert after[:-1] == before[1:] and len(list((root / after[-1]).iterdir())) == 2, after
+        print("backup: an empty or failed copy is dropped and removes no earlier backup")
+    finally:
+        sb.cleanup()
+
+
 def test_configure():
     def run(sb, text, args=("--configure",)):
         p = subprocess.run(sb.cmd(list(args)), input=text.encode(), env=sb.env(), capture_output=True, timeout=60)
@@ -437,6 +534,27 @@ def test_world_server():
             sb.cleanup()
 
 
+def test_world_server_busy():
+    sb = Sandbox()
+    try:
+        proc = start_menu_game(sb, arg="--slower")
+        assert menu_wait(sb, menu_cmd(sb, cmd="host", port="47885"), ("hosting", "error"))["state"] == "hosting"
+        worldserver_cases.check_server_busy(sb.mp, sb.mod / "bridge_0", wait_for, lambda: menu_status(sb)["hb"],
+                                            lambda: menu_wait(sb, menu_cmd(sb, cmd="stop"), ("idle",)))
+        finish(proc)
+    finally:
+        sb.cleanup()
+    sb = Sandbox()
+    try:
+        sb.config("mode=host\r\nport=47886\r\n")
+        proc = sb.steam(["--slower"])
+        assert wait_for(lambda: (sb.mod / "bridge_0" / "status.json").exists(), 30)
+        worldserver_cases.check_server_stalled(sb.mp, sb.mod / "bridge_0", wait_for)
+        finish(proc)
+    finally:
+        sb.cleanup()
+
+
 def test_world_server_discovery_port_taken():
     import socket
     sb = Sandbox()
@@ -473,12 +591,17 @@ def test_guest_refreshes_world():
         data = os.urandom(120_000)
         host = worldserver_cases.JoinedHost(47891, data)
         sb.config("mode=join\r\nhost=127.0.0.1\r\nplayer=2\r\nport=47891\r\n")
+        sb.mp.mkdir(parents=True)
+        (sb.mp / "game-77-autosave.sav").write_bytes(b"this player's own world")
         proc = sb.steam()
-        assert wait_for(lambda: (sb.mp / "game-77-autosave.sav").exists(), 25), "world was not downloaded at game start"
+        assert wait_for(lambda: (sb.mp / "game-77-autosave.sav").read_bytes() != b"this player's own world", 25), "world was not downloaded at game start"
         assert (sb.mp / "game-77-autosave.sav").read_bytes() == data
         assert host.served == 1 and host.refused == 0, (host.served, host.refused)
         assert (sb.mod / "bridge_2" / "world_2.key").read_bytes() == mmauth.world_key(host.sk), "the guest helper publishes the session's world key"
         finish(proc)
+        kept = sb.mp.parent / "kept" / "game-77-autosave.sav.1"
+        assert kept.read_bytes() == b"this player's own world"
+        assert str(kept) in (sb.mod / "launcher.log").read_text(encoding="utf-8"), "the log does not say where the own world is"
         host.close()
         sb2 = Sandbox()
         try:
@@ -807,6 +930,7 @@ def test_menu_scan_and_addresses():
         h = st["hosts"][0]
         assert h["ip"] == "127.0.0.1" and h["port"] == 4242 and h["flags"] == 3 and h["name"] == "Tom _the_ _PC?", h
         stop.set()
+        t.join()
         seq = menu_cmd(sb, cmd="scan")
         st = menu_wait(sb, seq, ("idle", "error"), 60)
         assert st["scan"] == 2 and st["hosts"] == [], st
@@ -936,6 +1060,45 @@ def test_menu_join():
                 host_helper.kill()
         if server:
             server.close()
+        sb.cleanup()
+
+
+def test_menu_join_tries_every_number():
+    import socket
+    import struct
+    import threading
+    sb = Sandbox()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    proc = None
+    asked = []
+    stop = threading.Event()
+    try:
+        sock.bind(("127.0.0.1", 47930))
+        sock.settimeout(0.3)
+
+        def serve():
+            while not stop.is_set():
+                try:
+                    data, addr = sock.recvfrom(256)
+                except OSError:
+                    continue
+                if len(data) == 128 and data[:5] == b"MSAU\x01":
+                    code, slot = struct.unpack_from("<II", data, 8)
+                    asked.append(slot)
+                    sock.sendto(mmauth.reject(mmauth.REJECT_BUSY, code), addr)
+        threading.Thread(target=serve, daemon=True).start()
+        proc = start_menu_game(sb, arg="--slower")
+        for n in range(7):
+            st = menu_wait(sb, menu_cmd(sb, cmd="join", host="127.0.0.1", port="47930"), ("error", "ready"))
+            assert st["state"] == "error" and st["err"] == 23, st
+        assert set(asked) == set(range(1, 8)), ("seven tries must cover all seven numbers", asked)
+        print("menu join: a taken player number is followed by the next one, so seven tries reach every number")
+    finally:
+        stop.set()
+        if proc and proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        sock.close()
         sb.cleanup()
 
 
@@ -1102,6 +1265,8 @@ def test_update_run():
         assert st["state"] == "idle" and st["session"] == "none"
         menu_wait(sb, menu_cmd(sb, cmd="update"), ("idle",))
         assert menu_status(sb)["ur"] == 1
+        told = (sb.bin / "gamedir.txt").read_bytes().decode("utf-16-le")
+        assert told == wpath(sb.game), ("the update program is told where the game is", told)
         finish(proc)
         print("update run (Windows): MistriMulti.exe --update <file> started, state / version / message relayed, final states are final")
     finally:
@@ -1270,9 +1435,9 @@ def test_release_check_with_curl():
     print("release check (Windows): curl.exe from System32 with the quiet, bounded arguments; the answer is published and remembered for a day; the override is honoured")
 
 
-ALL = [test_host, test_loopback_override, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune, test_configure, test_fuzz,
-       test_discovery_responder, test_scan, test_world_server, test_world_server_discovery_port_taken, test_world_info, test_guest_refreshes_world, test_helper_dies_with_launcher, test_password,
-       test_menu_standby, test_menu_host_and_stop, test_menu_scan_and_addresses, test_menu_steam, test_menu_join, test_menu_join_world_info, test_menu_world_note_lifetime, test_menu_command_validation,
+ALL = [test_host, test_loopback_override, test_join_and_identity_reuse, test_fallbacks, test_direct_and_wrong_exe, test_backup_prune, test_backups_survive_lost_saves, test_steam_identity_is_remembered, test_configure, test_fuzz,
+       test_discovery_responder, test_scan, test_world_server, test_world_server_busy, test_world_server_discovery_port_taken, test_world_info, test_guest_refreshes_world, test_helper_dies_with_launcher, test_password,
+       test_menu_standby, test_menu_host_and_stop, test_menu_scan_and_addresses, test_menu_steam, test_menu_join, test_menu_join_tries_every_number, test_menu_join_world_info, test_menu_world_note_lifetime, test_menu_command_validation,
        test_menu_helper_missing, test_menu_overrides_launcher_cfg,
        test_update_run, test_update_failures_and_momi, test_update_cancel_timeout_busy_missing, test_release_check_cache,
        test_release_check_with_curl]

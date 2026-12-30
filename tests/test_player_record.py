@@ -127,7 +127,8 @@ def holding_game():
     it = interp()
     rt = GStruct(mode="join", player_ready=True, character_pending=False, player_revision=0, player_saved_revision=0,
                  player_signature="", uid=UID, world_key=WORLD, epoch="e", player_error="", progress_loaded=True,
-                 progress_revision=0, progress_saved_revision=0, progress_locked=GStruct(), progress_sigs=GStruct())
+                 progress_revision=0, progress_saved_revision=0, progress_locked=GStruct(), progress_sigs=GStruct(),
+                 peers=GArray([GStruct(mv="1.0")] + [None] * 7))
     st.rt = rt
     ari = GStruct(name="A", birthday=1, pronouns=GStruct(), inventory=st.bag.struct, armor=Bag(size=ARMOR).struct, skill_xp=GArray([0] * SKILLS),
                   perks=GArray([False] * PERKS), spells_learned=GArray([False] * SPELLS),
@@ -455,6 +456,53 @@ def test_gift_history_of_older_records_still_loads():
     print("PASS: older records with numeric gift histories still load; numbers past the item table are left out")
 
 
+def test_gift_history_for_an_older_host():
+    it, st = gift_game(["1", "3"], ["3"])
+
+    def sent(host):
+        st.rt["peers"][0] = host
+        out = checkpoints(it, st)
+        return [(json.loads(t)["relations"][0]["gifts"], json.loads(t)["relations"][0]["preferences"])
+                for t in out if "relations" in json.loads(t)]
+
+    numbers, names = (["1", "3"], ["3"]), (["turnip", "pearl"], ["pearl"])
+    assert sent(None) == [numbers], "before the host is heard from, the form every version takes"
+    st.rt["peers"][0] = GStruct(active=True)
+    assert list(it.call("mistrimulti_player_capture")["relations"][0]["gifts"]) == ["1", "3"], "0.4.9 and older read numbers only"
+    assert sent(GStruct(mv="1.0")) == [names], "a host that updated gets names at the next save"
+    assert sent(GStruct(active=True)) == [numbers]
+    st.rt["mode"] = "host"
+    assert list(it.call("mistrimulti_player_capture")["relations"][0]["gifts"]) == ["turnip", "pearl"], "a host's own record keeps names"
+    print("PASS: a guest of an older host sends its gift history as that host reads it")
+
+
+def photo_game(photos):
+    it, st = gift_game([], [])
+    seen = []
+    it.builtins["ARI"]["inventory"]["deserialize"] = lambda slots: seen.append(json.loads(gml.to_json(slots)))
+    it.builtins.update({"DATE_PHOTOS": GArray(photos), "spr_nothing": "nothing", "Date": GStruct(InnMeal=4), "is_int64": lambda v: False,
+                        "NPC_PROTOTYPES": GArray([GStruct(), GStruct(date_photo_offset=GArray([0, 0])), GStruct(date_photo_offset=GArray([0, 0]))][:NPCS])})
+    return it, st, seen
+
+
+def test_photo_the_host_does_not_know():
+    old = GStruct(photo="abc", photo_decompressed=None, npc=0, timestamp=7, date=1)
+    it, st, seen = photo_game([old])
+    rec = json.loads(checkpoints(it, st)[0])
+    rec["inventory"] = [slot("hoe", 1) for _ in range(5)] + [slot() for _ in range(5)]
+    for i, index in enumerate((3, 0, -1, 1.5, 100000)):
+        rec["inventory"][i]["item"]["date_photo"] = index
+    assert valid(it, rec) is True
+    assert it.call("mistrimulti_player_restore", gml.from_json(rec)) is True
+    bag = [s["item"].get("date_photo") for s in seen[-1][:5]]
+    assert bag == [3, 0, None, None, None], bag
+    photos = it.builtins["DATE_PHOTOS"]
+    assert len(photos) == 4 and photos[0] is old, "missing pictures are filled up once, known ones are left alone"
+    assert all((p["photo"], p["photo_decompressed"], p["npc"], p["date"]) == ("", "nothing", 1, 4) for p in photos[1:])
+    assert it.call("mistrimulti_player_restore", gml.from_json(rec)) is True and len(photos) == 4
+    print("PASS: a photo whose picture the host does not know gets an empty picture instead of an index past the list")
+
+
 if __name__ == "__main__":
     test_valid_record()
     test_refused_records()
@@ -470,4 +518,6 @@ if __name__ == "__main__":
     test_restore_on_a_later_day_is_rested()
     test_later_day_rest_is_the_games_night()
     test_gift_history_is_saved_by_item_name()
+    test_gift_history_for_an_older_host()
+    test_photo_the_host_does_not_know()
     test_gift_history_of_older_records_still_loads()

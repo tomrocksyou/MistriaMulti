@@ -70,7 +70,12 @@ MUTATIONS = [
     ("a threatening copy is not left to its own AI", '''    if (mon.aggro || f.ss) return;''', '''    if (f.ss) return;''', ["test_follower_keeps_local_threats"]),
     ("the host is not preferred as authority", '''        if (i == r.id || (r.mask & (1 << i)) == 0 || (best >= 0 && i > best)) continue;''',
      '''        if (i == r.id || (r.mask & (1 << i)) == 0 || (best >= 0 && i < best)) continue;''', ["test_authority_election"]),
-    ("a game that is not live can be elected", '''    var best = d.st == "live" ? r.id : -1;''', '''    var best = r.id;''', ["test_authority_election"]),
+    ("a game that is not live can be elected", '''    var best = d.st == "live" && !game_paused() ? r.id : -1;''', '''    var best = r.id;''', ["test_authority_election"]),
+    ("a paused game leads itself", '''d.st == "live" && !game_paused() ? r.id''', '''d.st == "live" ? r.id''', ["test_a_paused_authority_steps_aside"]),
+    ("a paused game does not say so", '''    if (game_paused()) dm.z = 1;''', '''''', ["test_a_paused_authority_steps_aside"]),
+    ("a paused game is still elected", ''' || dm[$ "z"] == 1) continue;''', ''') continue;''', ["test_a_paused_authority_steps_aside"]),
+    ("walking in is not announced", '''f: 0, sp: true, rj: true });''', '''f: -1 });''', ["test_quick_return_shares_the_run"]),
+    ("a run that ended as a guest walked in is not adopted", '''f: 0, sp: true, rj: true });''', '''f: 0, sp: true });''', ["test_an_entry_the_host_missed_is_adopted"]),
     ("a frozen authority is never replaced", '''        if (r.ticks - seen.at > MISTRIMULTI_DG_SILENT) continue;''', '''        d.errors = d.errors;''', ["test_silent_authority_and_hostile_streams"]),
     ("stream entries are not checked", '''    if (!is_array(e) || array_length(e) != 9) return false;''', '''    if (!is_array(e)) return true;''', ["test_silent_authority_and_hostile_streams"]),
     ("another game's stream is followed", '''    if (!is_struct(dm) || dm[$ "a"] != 1 || dm[$ "k"] != d.key''', '''    if (!is_struct(dm) || dm[$ "k"] != d.key''', ["test_silent_authority_and_hostile_streams"]),
@@ -132,7 +137,7 @@ function mistrimulti_dg_shot_fault''', ["test_projectile_failures_stay_contained
     ("a child may take a dead monster's place", ''' || struct_exists(fl.gone, key) || array_length''', ''' || array_length''', ["test_monsters_born_on_the_floor_are_shared"]),
     ("any species can be born", ''' || !struct_exists(mistrimulti_dg_monster_names(d), data.n)) return res;''', ''') return res;''', ["test_monsters_born_on_the_floor_are_shared"]),
     ("an upload the host forgot waits for ever", '''(d.st == "live" || d.st == "found")''', '''d.st == "live"''', ["test_an_upload_the_host_forgot_starts_over"]),
-    ("the host's new day starts a run under a guest inside", '''    for (var i = 1; i < 8; i++) if (d.at[i] != undefined) return;
+    ("the host's new day starts a run under a guest inside", '''    for (var i = 1; i < 8 && !was; i++) if (d.at[i] != undefined) return;
     mistrimulti_dg_new_run(d);''', '''    mistrimulti_dg_new_run(d);''', ["test_new_day_keeps_the_run_of_a_guest_inside"]),
     ("presence sent during a room change is refused", ''' || data.o == "here"''', '''''', ["test_presence_during_room_changes"]),
     ("side rooms do not keep the run", '''            mistrimulti_dg_special_enter(d, flr);
@@ -157,6 +162,14 @@ function mistrimulti_dg_shot_fault''', ["test_projectile_failures_stay_contained
      '''                if (false) held = true;''', ["test_monsters_and_rocks_before_the_floor_is_live"]),
     ("the hold never ends", '''        && r.ticks - d.held_at < MISTRIMULTI_DG_HOLD;''', ''';''', ["test_a_frozen_host_releases_the_hold"]),
     ("a restarted host is not told about special rooms", '''        mistrimulti_dg_special_send(d, true);''', '''        d.errors = d.errors;''', ["test_special_room_after_host_restart"]),
+    ("a new day keeps the mines switched off", '''    var was = mistrimulti_dg_fresh(d);
+    if (r.mode''', '''    var was = false;
+    if (r.mode''', ["test_errors_are_forgotten_on_a_new_day_and_a_new_run"]),
+    ("who was inside when the mines went off stays inside", '''i < 8 && !was; i++''', '''i < 8; i++''', ["test_errors_are_forgotten_on_a_new_day_and_a_new_run"]),
+    ("a new run keeps the host's errors", '''    mistrimulti_dg_fresh(d);
+    d.run = irandom''', '''    d.run = irandom''', ["test_errors_are_forgotten_on_a_new_day_and_a_new_run"]),
+    ("a new run keeps the guest's errors", '''        if (data.run != d.run) mistrimulti_dg_fresh(d);
+''', '', ["test_errors_are_forgotten_on_a_new_day_and_a_new_run"]),
 ]
 
 original = GML.read_text()

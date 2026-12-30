@@ -1,5 +1,13 @@
 ; worldserve
 
+WS_ENTRY equ 40
+WS_LOGIN_MS equ 5000
+WS_IDLE_MS equ 15000
+WS_TOTAL_MS equ 1200000
+
+section .bss
+ws_out resb WS_ENTRY*8
+
 section .data
 wa_msg_old db 'Update MistriaMulti: the world download now needs a login',0
 wa_msg_old_len equ $ - wa_msg_old
@@ -132,4 +140,92 @@ FN wa_serve_auth
 .drop:
     xor eax, eax
 .d:
+END_FN
+
+; Downloads in progress, one per player: socket, data, size, sent, last progress, start
+FN ws_out_start
+    mov rsi, rcx
+    mov rdi, rdx
+    mov r12d, r8d
+    mov eax, [wa_slot]
+    imul eax, eax, WS_ENTRY
+    lea rbx, [ws_out]
+    add rbx, rax
+    mov rcx, rbx
+    call ws_out_end
+    mov [rbx+8], rdi
+    mov [rbx+16], r12d
+    mov dword [rbx+20], 0
+    call WS_NOW
+    mov [rbx+24], rax
+    mov [rbx+32], rax
+    mov [rbx], rsi
+END_FN
+
+FN ws_out_end
+    mov rbx, rcx
+    mov rcx, [rbx]
+    test rcx, rcx
+    jz .d
+    mov qword [rbx], 0
+    mov rdx, [rbx+8]
+    mov r8d, [rbx+16]
+    call ws_let_go
+.d:
+END_FN
+
+FN ws_out_drop
+    lea rbx, [ws_out]
+    mov esi, 8
+.next:
+    mov rcx, rbx
+    call ws_out_end
+    add rbx, WS_ENTRY
+    dec esi
+    jnz .next
+END_FN
+
+FN ws_out_pump
+    lea rbx, [ws_out]
+    mov esi, 8
+.next:
+    cmp qword [rbx], 0
+    je .skip
+    mov edi, 4
+.send:
+    mov edx, [rbx+20]
+    mov r8d, [rbx+16]
+    sub r8d, edx
+    jz .end
+    cmp r8d, 65536
+    jbe .size
+    mov r8d, 65536
+.size:
+    add rdx, [rbx+8]
+    mov rcx, [rbx]
+    call ws_try_send
+    test eax, eax
+    js .end
+    jz .time
+    add [rbx+20], eax
+    call WS_NOW
+    mov [rbx+24], rax
+    dec edi
+    jnz .send
+.time:
+    call WS_NOW
+    mov rcx, rax
+    sub rax, [rbx+24]
+    cmp rax, WS_IDLE_MS
+    jae .end
+    sub rcx, [rbx+32]
+    cmp rcx, WS_TOTAL_MS
+    jb .skip
+.end:
+    mov rcx, rbx
+    call ws_out_end
+.skip:
+    add rbx, WS_ENTRY
+    dec esi
+    jnz .next
 END_FN

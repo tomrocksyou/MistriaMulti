@@ -98,7 +98,7 @@ SCENES = {
     "alt_scene": dict(target=T_GENERAL, items=[("lantern", 2)]),
     "quest_gate": dict(target=T_GENERAL, quest_to_start=["bridge"]),
     "juniper_two": dict(target=T_MAIN, warning=2, items=[("rose", 1)]),
-    "heart_change": dict(target=T_GENERAL, hearts=1, removals=1),
+    "heart_change": dict(target=T_GENERAL, hearts={2: 1}, removals=1),
     "wedding": dict(target=T_MARRIAGE, quest_to_start=["bridge"]),
     "date_beach": dict(target=T_GENERAL),
     "tutorial_intro": dict(target=T_GENERAL),
@@ -121,11 +121,12 @@ SCENES.update({
     "festival_morning": dict(target=T_GENERAL, trigger=True, repeat=True, quest_to_start=["spring_quest"], items=[("star_brooch", 1)]),
     "festival_date": dict(target=T_GENERAL, trigger="manual", quest_to_progress="spring_quest", items=[("star_cookie", 1)]),
     "festival_date_hayden": dict(target=T_GENERAL, trigger="manual", quest_to_progress="spring_quest"),
-    "break_seal": dict(target=T_DRAGON, trigger="manual", hearts=2, removals=1, spell=11, mana=16),
+    "break_seal": dict(target=T_DRAGON, trigger="manual", hearts={0: 6, 1: 4}, removals=1, spell=11, mana=16),
+    "seal_door": dict(target=T_DRAGON, trigger=True, hearts={0: 4}),
 })
 WORLD_SCENES = {"fire_seal", "upgrade_the_saturday_market_plaza", "narrows_secret", "alt_scene", "quest_gate", "dragon_day2",
                 "bridge_vision", "chapter_intro", "night_scene", "manual_scene", "or_scene", "unknown_stage_scene", "repeat_scene",
-                "story_mode_scene", "gate_trigger", "inverted_scene", "fact_false_scene", "fact_true_scene", "break_seal"}
+                "story_mode_scene", "gate_trigger", "inverted_scene", "fact_false_scene", "fact_true_scene", "break_seal", "seal_door"}
 
 SCHEDULES = {
     "s/home_day": [(0, HOME, ACT_IDLE), (8, TOWN, ACT_SIT), (14, BEACH, ACT_READ), (20, HOME, ACT_IDLE)],
@@ -276,6 +277,10 @@ class Fake:
             handler["request_activity"] = lambda a, h=handler: h.__setitem__("request", int(a))
             npc = Npc(location_position=G(location_id=HOME), activity_handler=handler, swap_schedule_request=None,
                       talk_flag=True, brain_dead=False, animation="idle", prototype=G(dateable=i not in PETS.values()))
+            npc["heart_points"] = save.get("hearts", {}).get(i, 0) * 100
+            npc["heart_level"] = lambda npc=npc: npc["heart_points"] // 100
+            npc["set_heart_level"] = lambda level, npc=npc: npc.__setitem__("heart_points", int(level) * 100)
+            npc["report_hearts"] = lambda i=i, npc=npc: self.facts.__setitem__(NAMES[i] + "_heart_level", npc["heart_points"] // 100)
             npc["is_spouse"] = lambda i=i: self.facts.get(NAMES[i] + "_status") == "spouse"
             npc["is_roommate"] = lambda i=i: self.is_roommate(i)
             self.npcs.append(npc)
@@ -328,8 +333,7 @@ class Fake:
                 name = ITEM_NAMES[int(r["item"])]
                 self.items[name] = self.items.get(name, 0) + r["amount"]
             elif r["type"] == R_QUEST:
-                if r["quest_name"] not in self.active and r["quest_name"] not in self.completed:
-                    self.quest_start(r["quest_name"])
+                self.quest_start(r["quest_name"])
             if r["type"] != R_RENOWN:
                 key = r["tag"] + (r["type"], r.get("quest_name") or r.get("item"))
                 self.granted[key] = self.granted.get(key, 0) + 1
@@ -449,7 +453,7 @@ class Fake:
                 groups.append(sub)
             req[R_OR] = A(groups)
         trig = d.get("trigger")
-        self.cut[name] = G(romantic_choice_warning=d.get("warning"), heart_level_changes=A([1] * d.get("hearts", 0)),
+        self.cut[name] = G(romantic_choice_warning=d.get("warning"), heart_level_changes=A([G(npc_id=i, heart_level=n) for i, n in d.get("hearts", {}).items()]),
                            test_target=d["target"], object_removals=A([1] * d.get("removals", 0)),
                            nuke=A(d["nuke"]) if d.get("nuke") else None,
                            quest_to_start=A(d["quest_to_start"]) if d.get("quest_to_start") else None,
@@ -511,6 +515,8 @@ class Fake:
             for n, q in d.get("items", []):
                 self.items[n] = self.items.get(n, 0) + q
         self.ari["free_baths"] += d.get("baths", 0)
+        for i, level in d.get("hearts", {}).items():
+            self.npcs[i]["set_heart_level"](level)
         if d.get("nuke"):
             for x in range(d["nuke"][0] // 8, d["nuke"][2] // 8):
                 for y in range(d["nuke"][1] // 8, d["nuke"][3] // 8):
@@ -636,6 +642,7 @@ class Fake:
                 "personal": {n: a["current_stage"] for n, a in self.active.items() if QUEST_DEFS[n]["cat"] != STORY},
                 "gold": self.gold, "items": dict(self.items), "renown": list(self.renown), "baths": self.ari["free_baths"],
                 "ledger": {n[len("mm_paid_"):]: v for n, v in self.facts.items() if n.startswith("mm_paid_") and v is not None},
+                "hearts": {i: n["heart_points"] / 100 for i, n in enumerate(self.npcs)},
                 "status": {n[:-len("_status")]: v for n, v in self.facts.items() if n.endswith("_status") and v is not None},
                 "textfacts": {n: v for n, v in self.facts.items() if n.startswith("mm_") and isinstance(v, str)}}
 
@@ -658,7 +665,7 @@ class Fake:
         def t2_write(name, value, expiration=None):
             f.facts[name] = value
 
-        t2r = G(read=lambda n: f.facts.get(n), write=t2_write, schedule_name=lambda i: f.sched[int(i)],
+        t2r = G(write_most_liked_npc=lambda: None, read=lambda n: f.facts.get(n), write=t2_write, schedule_name=lambda i: f.sched[int(i)],
                 schedule_names=lambda: A(list(SCHEDULES.keys())), request_schedule=lambda i: f.village[int(i)])
 
         def req(**kw):

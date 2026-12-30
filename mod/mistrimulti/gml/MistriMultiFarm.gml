@@ -13,6 +13,10 @@
 #macro MISTRIMULTI_FARM_RECONCILE 1200
 #macro MISTRIMULTI_FARM_EDITS 16
 #macro MISTRIMULTI_FARM_ERRORS 40
+#macro MISTRIMULTI_FARM_TRIES 3
+#macro MISTRIMULTI_FARM_KIND_TRIES 10
+#macro MISTRIMULTI_FARM_EASE 3600
+#macro MISTRIMULTI_FARM_PAUSE 18000
 #macro MISTRIMULTI_FARM_PRESS 20
 #macro MISTRIMULTI_FARM_TRAIL 600
 #macro MISTRIMULTI_FARM_TRAIL_STEP 10
@@ -44,7 +48,8 @@ function mistrimulti_farm_state() {
         r.farm = { ids: undefined, locs: {}, errors: 0, bypass: 0, tick: 0, rotate: 0, idle: true,
             swing: {}, swing_at: -100, press: {}, pending: {}, pending_keys: [], full: false, jobs: [], chunks: [],
             hello: false, day_left: 0, day_flag: false, next_digest: 0, here: "", known: "",
-            trail: [[], [], [], [], [], [], [], []] };
+            trail: [[], [], [], [], [], [], [], []],
+            stream: "", off: false, off_at: 0, eased: 0, told: false, bad: {}, bad_n: 0 };
     }
     return r.farm;
 }
@@ -74,12 +79,79 @@ function mistrimulti_farm_refs(f) {
 }
 
 function mistrimulti_farm_ok(f) {
-    return f.errors < MISTRIMULTI_FARM_ERRORS && GRIDS != undefined;
+    return !f.off && GRIDS != undefined;
 }
 
-function mistrimulti_farm_fail(f, e) {
-    f.errors++;
+function mistrimulti_farm_fail(f, e, key = undefined) {
     mmapi_warn_rate_limited("mistrimulti_farm", "mistrimulti", "A farm update failed: " + string(e));
+    if (key != undefined) {
+        f.bad_n++;
+        f.bad[$ key] = (f.bad[$ key] ?? 0) + 1;
+        if (f.bad[$ key] > MISTRIMULTI_FARM_TRIES) return;
+    }
+    f.errors++;
+    if (f.off || f.errors < MISTRIMULTI_FARM_ERRORS) return;
+    f.off = true;
+    f.off_at = __mistrimulti_runtime().ticks;
+    if (f.told) return;
+    f.told = true;
+    try { create_notification(ANCHOR.wrap_for_local("Sharing crops, trees and rocks has a problem and is paused. It starts again in about 5 minutes.")); }
+    catch (e2) {}
+}
+
+function mistrimulti_farm_spot(ls, x, y) {
+    return string(ls.ref) + ":" + string(x) + ":" + string(y);
+}
+
+function mistrimulti_farm_gave_up(f, spot, kind) {
+    return f.bad_n > 0 && ((f.bad[$ spot] ?? 0) >= MISTRIMULTI_FARM_TRIES || (f.bad[$ "kind:" + kind] ?? 0) >= MISTRIMULTI_FARM_KIND_TRIES);
+}
+
+function mistrimulti_farm_skipped(ls, ni) {
+    for (var i = 0; i < array_length(ls.skip); i++) if (ls.skip[i] == ni) return true;
+    return false;
+}
+
+function mistrimulti_farm_wake(r, f) {
+    var was = f.off;
+    f.errors = 0;
+    f.off = false;
+    f.eased = r.ticks;
+    if (!was || r.mode == "host") return;
+    var names = struct_get_names(f.locs);
+    for (var i = 0; i < array_length(names); i++) {
+        var ls = f.locs[$ names[i]];
+        ls.cursor = 0;
+        ls.fast = true;
+        ls.silent = true;
+        ls.seeded = false;
+        ls.edits = [];
+    }
+    mistrimulti_farm_forget_requests(f);
+}
+
+function mistrimulti_farm_fresh(r, f) {
+    f.bad = {};
+    f.bad_n = 0;
+    f.told = false;
+    var names = struct_get_names(f.locs);
+    for (var i = 0; i < array_length(names); i++) {
+        f.locs[$ names[i]].skip = [];
+        f.locs[$ names[i]].tries = {};
+    }
+    mistrimulti_farm_wake(r, f);
+}
+
+function mistrimulti_farm_ease(r, f) {
+    if (f.stream != r.ev.stream) {
+        f.stream = r.ev.stream;
+        mistrimulti_farm_fresh(r, f);
+    } else if (f.off) {
+        if (r.ticks - f.off_at >= MISTRIMULTI_FARM_PAUSE) mistrimulti_farm_wake(r, f);
+    } else if (r.ticks - f.eased >= MISTRIMULTI_FARM_EASE) {
+        f.eased = r.ticks;
+        f.errors = max(f.errors - 1, 0);
+    }
 }
 
 function mistrimulti_farm_int(v) {
@@ -112,7 +184,7 @@ function mistrimulti_farm_loc(id) {
         grid.mm_farm = token;
         ls = { id: grid.location_id, ref: id, token: token, grid: grid, w: w, h: h, cw: cw, ch: ch, sig: array_create(w * h, 0),
             kind: array_create(w * h, 0), cs: array_create(cw * ch, 0), cursor: 0, seeded: false, silent: true,
-            fast: true, day: false, edits: [], want: [], asked: {}, digests: [], seen: {}, dyn: grid.dyn_index != undefined };
+            fast: true, day: false, edits: [], want: [], asked: {}, digests: [], seen: {}, skip: [], tries: {}, dyn: grid.dyn_index != undefined };
         f.locs[$ string(id)] = ls;
     }
     return ls;
@@ -345,6 +417,7 @@ function mistrimulti_farm_note_local(ls, ni) {
 }
 
 function mistrimulti_farm_erase(ls, ni) {
+    if (mistrimulti_farm_skipped(ls, ni)) return false;
     mistrimulti_farm_note_local(ls, ni);
     var node = mistrimulti_farm_node_at(ls.grid, ni);
     if (node == undefined) return false;
@@ -395,9 +468,12 @@ function mistrimulti_farm_clear(ls, id, x, y) {
 
 function mistrimulti_farm_apply(ls, rec, fresh, shake=false) {
     var f = mistrimulti_farm_state();
+    var spot = undefined;
     try {
         var id = mistrimulti_farm_check(ls, rec);
         if (id == undefined) return undefined;
+        spot = rec[0] + ":" + mistrimulti_farm_spot(ls, rec[1], rec[2]);
+        if (mistrimulti_farm_gave_up(f, spot, rec[0])) return undefined;
         var cat = object_id_to_object_category(id);
         var ni = mistrimulti_farm_slot(ls, id, rec[1], rec[2]);
         var v = [];
@@ -426,7 +502,8 @@ function mistrimulti_farm_apply(ls, rec, fresh, shake=false) {
         mistrimulti_farm_refresh(ls, ni);
         return node;
     } catch (e) {
-        mistrimulti_farm_fail(f, e);
+        if (spot != undefined) f.bad[$ "kind:" + rec[0]] = (f.bad[$ "kind:" + rec[0]] ?? 0) + 1;
+        mistrimulti_farm_fail(f, e, spot);
         return undefined;
     }
 }
@@ -470,20 +547,28 @@ function mistrimulti_farm_scan(r, f, ls, budget) {
     var host = r.mode == "host";
     var done = 0;
     budget = min(budget, total);
-    while (done < budget && !(host && f.full)) {
+    while (done < budget && !f.off && !(host && f.full)) {
         var from = ls.cursor;
         var to = min(from + min(budget - done, 256), total);
-        for (var ni = from; ni < to; ni++) {
-            if (ls.sig[ni] == 0 && grid.node_object_id[ni] == undefined) continue;
-            var node = mistrimulti_farm_node_at(grid, ni);
-            var cur = node == undefined ? 0 : mistrimulti_farm_signature(node);
-            if (cur == ls.sig[ni]) continue;
-            var was = ls.kind[ni];
-            var old = ls.sig[ni];
-            mistrimulti_farm_set(ls, ni, cur, node == undefined ? -1 : object_id_to_object_category(node.object_id));
-            if (ls.silent) continue;
-            if (host) mistrimulti_farm_publish(f, ls, ni, node);
-            else mistrimulti_farm_guest_change(ls, ni, was, node, old);
+        var ni = from;
+        try {
+            for (ni = from; ni < to; ni++) {
+                if (ls.sig[ni] == 0 && grid.node_object_id[ni] == undefined) continue;
+                if (array_length(ls.skip) > 0 && mistrimulti_farm_skipped(ls, ni)) continue;
+                var node = mistrimulti_farm_node_at(grid, ni);
+                var cur = node == undefined ? 0 : mistrimulti_farm_signature(node);
+                if (cur == ls.sig[ni]) continue;
+                var was = ls.kind[ni];
+                var old = ls.sig[ni];
+                mistrimulti_farm_set(ls, ni, cur, node == undefined ? -1 : object_id_to_object_category(node.object_id));
+                if (ls.silent) continue;
+                if (host) mistrimulti_farm_publish(f, ls, ni, node);
+                else mistrimulti_farm_guest_change(ls, ni, was, node, old);
+            }
+        } catch (e) {
+            to = ni + 1;
+            array_push(ls.skip, ni);
+            mistrimulti_farm_fail(f, e);
         }
         done += to - from;
         ls.cursor = to;
@@ -612,6 +697,7 @@ function mistrimulti_farm_send_chunks(r, f) {
         var cells = mistrimulti_farm_chunk_cells(ls, job.c);
         var recs = [];
         for (var i = 0; i < array_length(cells); i++) {
+            if (mistrimulti_farm_skipped(ls, cells[i])) continue;
             var node = mistrimulti_farm_node_at(ls.grid, cells[i]);
             if (node != undefined) array_push(recs, mistrimulti_farm_record(node));
         }
@@ -723,6 +809,9 @@ function mistrimulti_farm_compare(f, ls, data) {
         var key = string(c);
         var asked = ls.asked[$ key];
         if (asked != undefined && f.tick - asked < MISTRIMULTI_FARM_RECONCILE) continue;
+        var tried = ls.tries[$ key];
+        if (tried == undefined || tried.mine != ls.cs[c] || tried.host != data.d[i]) ls.tries[$ key] = { mine: ls.cs[c], host: data.d[i], n: 0 };
+        else if (tried.n >= MISTRIMULTI_FARM_TRIES) continue;
         ls.asked[$ key] = f.tick;
         array_push(ls.want, c);
     }
@@ -750,6 +839,7 @@ function mistrimulti_farm_chunk_event(player, data, ctx) {
         }
         struct_remove(ls.seen, key);
         struct_remove(ls.asked, key);
+        if (ls.tries[$ key] != undefined) ls.tries[$ key].n++;
     }
     return true;
 }
@@ -877,6 +967,7 @@ function mistrimulti_farm_forget_requests(f) {
         ls.asked = {};
         ls.want = [];
         ls.seen = {};
+        ls.tries = {};
     }
     f.hello = true;
 }
@@ -886,7 +977,9 @@ function mistrimulti_farm_forget_requests(f) {
 function mistrimulti_farm_tick() {
     var r = __mistrimulti_runtime();
     var f = mistrimulti_farm_state();
-    if (!r.enabled || !mistrimulti_farm_ok(f)) return;
+    if (!r.enabled) return;
+    mistrimulti_farm_ease(r, f);
+    if (!mistrimulti_farm_ok(f)) return;
     try {
         if (r.mode == "host") mistrimulti_farm_host_tick(r, f);
         else mistrimulti_farm_guest_tick(r, f);
@@ -898,7 +991,9 @@ function mistrimulti_farm_tick() {
 function mistrimulti_farm_new_day(ctx) {
     var r = __mistrimulti_runtime();
     var f = mistrimulti_farm_state();
-    if (!r.enabled || !mistrimulti_farm_ok(f)) return;
+    if (!r.enabled) return;
+    mistrimulti_farm_fresh(r, f);
+    if (!mistrimulti_farm_ok(f)) return;
     var ids = mistrimulti_farm_refs(f);
     f.day_left = 0;
     for (var i = 0; i < array_length(ids); i++) {
@@ -1010,7 +1105,7 @@ function mistrimulti_farm_interact(node) {
         }
         return true;
     } catch (e) {
-        mistrimulti_farm_fail(f, e);
+        mistrimulti_farm_fail(f, e, "use:" + string(CURRENT_LOCATION_ID) + ":" + string(node[$ "top_left_x"]) + ":" + string(node[$ "top_left_y"]));
         return undefined;
     }
 }
@@ -1079,7 +1174,7 @@ function mistrimulti_farm_request(player, data, ctx) {
             else if (data.a == "chop" || data.a == "pick" || data.a == "dig") mistrimulti_farm_op_tool(f, ls, peer, data, res);
         }
     } catch (e) {
-        mistrimulti_farm_fail(f, e);
+        mistrimulti_farm_fail(f, e, data.a + ":" + mistrimulti_farm_spot(ls, data[$ "x"], data[$ "y"]));
         res.ok = false;
     }
     return res;
@@ -1410,7 +1505,7 @@ function mistrimulti_farm_perform(f, ls, res) {
         mistrimulti_farm_run(ls, res, here);
         mistrimulti_farm_adopt(ls, res);
     } catch (e) {
-        mistrimulti_farm_fail(f, e);
+        mistrimulti_farm_fail(f, e, "do:" + mistrimulti_farm_spot(ls, res.x, res.y));
     }
     f.bypass--;
 }

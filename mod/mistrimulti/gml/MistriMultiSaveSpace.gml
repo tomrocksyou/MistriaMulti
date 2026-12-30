@@ -62,12 +62,24 @@ function mistrimulti_savespace_set(multiplayer) {
     var s = __mistrimulti_savespace();
     if (s.solo_dir == undefined) s.solo_dir = CONFIG_DIRECTORY;
     vault_close_all_vaults();
+    if (s.active) mistrimulti_savespace_settings_home();
+    else if (multiplayer && file_exists(s.solo_dir + "/multiplayer/settings.json")) {
+        file_rename(s.solo_dir + "/multiplayer/settings.json", s.solo_dir + "/multiplayer/settings.old.json");
+    }
     CONFIG_DIRECTORY = multiplayer ? s.solo_dir + "/multiplayer" : s.solo_dir;
     Setup.save_manager = new SaveManager();
     s.active = multiplayer;
     mistrimulti_savespace_rebuild_menu();
     mmapi_log_info("mistrimulti", (multiplayer ? "Multiplayer" : "Singleplayer") + " save space: " + CONFIG_DIRECTORY);
     mmapi_log_flush("mistrimulti");
+}
+
+// The game reads its settings only from the solo folder
+function mistrimulti_savespace_settings_home() {
+    var s = __mistrimulti_savespace();
+    if (!s.active || s.solo_dir == undefined) return;
+    var path = s.solo_dir + "/multiplayer/settings.json";
+    if (file_exists(path)) file_rename(path, s.solo_dir + "/settings.json");
 }
 
 function mistrimulti_savespace_try_set(multiplayer) {
@@ -184,7 +196,7 @@ function mistrimulti_savespace_newest_world() {
     return Setup.save_manager.manifest.get(paths[0]);
 }
 
-function mistrimulti_savespace_host_world() {
+function mistrimulti_savespace_host_world(besides = "") {
     var joined = {};
     try {
         var path = mistrimulti_data_dir() + "/characters/worlds.json";
@@ -196,6 +208,7 @@ function mistrimulti_savespace_host_world() {
     for (var i = 0; i < array_length(paths); i++) {
         var bundle = Setup.save_manager.manifest.get(paths[i]);
         var ident = string(bundle[$ "game_ident"]);
+        if (ident == besides) continue;
         var key = joined[$ ident];
         if (is_string(key) && key != "" && (hosted == "" || !file_exists(hosted + ident + "/world.json"))) continue;
         return bundle;
@@ -276,6 +289,7 @@ function mistrimulti_savespace_enter_multiplayer(new_state) {
     if (world == undefined) { mistrimulti_world_options_ask(new_state); return; }
     var mcp = new MultipleChoicePopup("mistrimulti/host_world");
     mcp.option("mistrimulti/continue_world", mistrimulti_savespace_host_choice, [true, new_state]);
+    if (mistrimulti_savespace_host_world(string(world[$ "game_ident"])) != undefined) mcp.option("mistrimulti/another_world", mistrimulti_savespace_another_world, []);
     mcp.option("mistrimulti/new_world", mistrimulti_savespace_host_choice, [false, new_state]);
     mistrimulti_widen_choices(mcp);
 }
@@ -285,6 +299,15 @@ function mistrimulti_savespace_host_choice(continue_world, new_state) {
     var world = mistrimulti_savespace_host_world();
     if (continue_world && world != undefined) s.orig_enter_game(LoadState.Load(world));
     else mistrimulti_savespace_later(mistrimulti_world_options_ask, new_state);
+}
+
+function mistrimulti_savespace_another_world() {
+    mistrimulti_savespace_later(mistrimulti_savespace_world_list, undefined);
+}
+
+function mistrimulti_savespace_world_list(unused) {
+    try { __mistrimulti_savespace().orig_transition_to(Menu.Load); }
+    catch (e) { mmapi_log_error("mistrimulti", "The list of worlds could not open: " + string(e)); }
 }
 
 // New world options
@@ -342,15 +365,35 @@ function mistrimulti_savespace_later(fn, arg) {
 function mistrimulti_savespace_tick() {
     var s = __mistrimulti_savespace();
     if (s.choosing) mistrimulti_savespace_choosing_live();
+    s.settings_wait = (s[$ "settings_wait"] ?? 0) + 1;
+    if (s.settings_wait >= 60) {
+        s.settings_wait = 0;
+        try { mistrimulti_savespace_settings_home(); }
+        catch (e) { mmapi_warn_rate_limited("mistrimulti_settings_home", "mistrimulti", "The settings could not be kept: " + string(e)); }
+    }
     try { mistrimulti_title_mp_button_tick(); }
     catch (e) { mmapi_warn_rate_limited("mistrimulti_title_mp", "mistrimulti", "Title Multiplayer button failed: " + string(e)); }
     var l = s[$ "later"];
-    if (!is_struct(l)) return;
+    if (!is_struct(l)) {
+        try { mistrimulti_savespace_back_to_title(s); }
+        catch (e) { mmapi_warn_rate_limited("mistrimulti_back_to_title", "mistrimulti", "Leaving multiplayer on the title screen failed: " + string(e)); }
+        return;
+    }
     l.frames--;
     if (l.frames > 0) return;
     s.later = undefined;
     try { l.fn(l.arg); }
     catch (e) { mmapi_log_error("mistrimulti", "New world popup failed: " + string(e)); s.orig_enter_game(l.arg); }
+}
+
+// Backed out to the bare title screen: Continue must open a solo save again
+function mistrimulti_savespace_back_to_title(s) {
+    var menu = s.title_menu;
+    if (!s.active || s.choosing || !is_struct(menu) || menu.close_requested || menu.menu_target != Menu.Title || menu.top_menu != undefined) return;
+    if (ANCHOR.popup_is_open() || LOAD_SEQUENCE.is_active()) return;
+    mmapi_log_info("mistrimulti", "Back on the title screen: multiplayer ended");
+    mistrimulti_menu_leave_multiplayer();
+    mistrimulti_savespace_try_set(false);
 }
 
 // The title screen's own Multiplayer button
@@ -443,6 +486,11 @@ function mistrimulti_title_mp_button_tick() {
     for (var i = 0; i < array_length(list); i++) list[i].set_y(i * (h + MISTRIMULTI_TITLE_GAP));
     root.set_height(array_length(list) * (h + MISTRIMULTI_TITLE_GAP) - MISTRIMULTI_TITLE_GAP);
     menu.mm_mp_button = b;
+    var rows = menu.pilot.map;
+    var row = rows[array_length(rows) - 1];
+    array_delete(rows, array_length(rows) - 1, 1);
+    array_insert(rows, at, row);
+    if (menu.pilot.position.y >= at) menu.pilot.position.y++;
     mmapi_log_info("mistrimulti", "Title: Multiplayer button added");
 }
 
@@ -487,6 +535,18 @@ function mistrimulti_menu_opened(ctx) {
     mmapi_log_flush("mistrimulti");
 }
 
+// Nothing of a session may reach a solo save loaded next
+function mistrimulti_session_over() {
+    var rt = __mistrimulti_runtime();
+    rt.enabled = false;
+    rt.initialized = false;
+    rt.mode = "off";
+    try { mistrimulti_wallet_letter_purses(); }
+    catch (e) { mmapi_log_error("mistrimulti", "Letter gold could not be put back: " + string(e)); }
+    try { if (is_struct(rt[$ "story"]) && is_struct(rt.story[$ "view"])) __mistrimulti_story_view_disarm(rt.story); }
+    catch (e) { mmapi_log_error("mistrimulti", "Story scenes could not be put back: " + string(e)); }
+}
+
 function mistrimulti_title_entered(ctx) {
     var s = __mistrimulti_savespace();
     s.choosing = false;
@@ -495,9 +555,7 @@ function mistrimulti_title_entered(ctx) {
     s.joined_world = 0;
     s.mode = "";
     s.entry = "";
-    var rt = __mistrimulti_runtime();
-    rt.enabled = false;
-    rt.initialized = false;
+    mistrimulti_session_over();
     try { mistrimulti_menu_title_entered(); }
     catch (e) { mmapi_log_error("mistrimulti", "Menu reset failed: " + string(e)); }
     if (s.active) { mistrimulti_savespace_try_set(false); return; }
@@ -512,6 +570,7 @@ function mistrimulti_local_missing(value, ctx) {
         case "mistrimulti/multiplayer": return "Multiplayer";
         case "mistrimulti/host_world": return "Multiplayer world";
         case "mistrimulti/continue_world": return "Continue world";
+        case "mistrimulti/another_world": return "Another world";
         case "mistrimulti/new_world": return "New world";
         case "mistrimulti/opt_hearts_title": return "Hearts with villagers";
         case "mistrimulti/opt_hearts_own": return "Own (Recommended)";

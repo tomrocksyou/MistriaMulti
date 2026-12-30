@@ -1,7 +1,10 @@
 import json
 import sys
 
+import gml_subset as gml
 import test_ranch as tr
+from event_sim import World
+from test_containers import Inv, NAMES, live_from_json, make_item
 from test_ranch import Driver, assert_clean, fakes, hold, make_world, settle, use_item
 from gml_subset import Int64
 from ranch_fake import (G, make_list, FARM, HOME, ITEM_CHAIR, ITEM_LAMP, ITEM_RUG, ITEM_DESK, ITEM_VASE, ITEM_BP, ITEM_FLOOR_A,
@@ -1095,6 +1098,342 @@ def test_single_player_untouched():
         node.rt["enabled"] = False
         assert node.hook("mistrimulti_ranch_tool_targets", make_list([G(x=1, y=1)]), PICKAXE) is None
     print("PASS: single player: the pickaxe hook does nothing with multiplayer off")
+
+
+class ChestNode(tr.RanchNode):
+    extra_files = tr.RanchNode.extra_files + ("MistriMultiContainers.gml",)
+
+    def setup(self):
+        super().setup()
+        fake = self.fake
+        self.storage, self.given = [], []
+        self.rt["player_sessions"] = gml.GArray([None] * 8)
+        fake.ari["end_of_day_status"] = None
+        fake.protos[ITEM_TREAT].update(use=1, object=O_CHEST)
+        write, blueprint, erase, give = fake.write_node, fake.write_blueprint, fake.erase, fake.ari["give_item"]
+
+        def fill(node):
+            node.inv = Inv(4)
+            for slot in node.inv.slots:
+                slot["drain"] = lambda slot=slot: slot["remove"](slot["count"])
+            node.inventory = node.inv.struct
+            self.storage.append(node)
+
+        def write_node(grid, x, y, o, r, stack=0):
+            node = write(grid, x, y, o, r, stack)
+            if node is not None and o == O_CHEST:
+                fill(node)
+            return node
+
+        def write_blueprint(grid, x, y, bp, item):
+            done = blueprint(grid, x, y, bp, item)
+            if done:
+                fill(grid.node_parent[grid.try_node_index_for_cell(x, y)])
+            return done
+
+        def erase_node(grid, i):
+            node = grid.node_parent[i]
+            self.storage[:] = [n for n in self.storage if n is not node]
+            return erase(grid, i)
+
+        def give_item(item, n=1, *rest):
+            if isinstance(item, dict) and "name" in item:
+                self.given.append((item["name"], n))
+            else:
+                give(item, n)
+
+        fake.write_node, fake.write_blueprint, fake.erase, fake.ari["give_item"] = write_node, write_blueprint, erase_node, give_item
+        b = self.interp.builtins
+        b.update({"erase_object_node": erase_node, "write_blueprint_to_location": write_blueprint, "LOST_AND_FOUND": None,
+                  "STORAGE_NODES": G(count=lambda: len(self.storage), get=lambda i: self.storage[int(i)]),
+                  "deserialize_live_item": live_from_json, "is_nullish": lambda v: v is None,
+                  "try_string_to_item_id": lambda s: NAMES.index(s) if s in NAMES else None})
+        b["Menu"] = G(dict(b["Menu"], Storage=101, Crafting=102))
+        b["ANCHOR"]["get_menu"] = lambda t: None
+        self.interp.functions["mistrimulti_player_record_edited"] = lambda *a: None
+
+
+class ChestDriver(Driver):
+
+    def __init__(self, game):
+        super().__init__(game)
+        self.node.interp.call("mistrimulti_containers_register_events")
+
+    def tick(self, now):
+        self.node.interp.call("mistrimulti_containers_tick")
+        super().tick(now)
+
+
+def chest_world(seed, location=HOME):
+    world = World(seed, {i: (lambda s, e, c, l: ChestNode(s, e, c, l, tr.PLAN)) for i in range(3)})
+    for game in world.games.values():
+        game.feature = ChestDriver(game)
+    tr.wait_synced(world)
+    stand(world, location)
+    settle(world, 3000)
+    return world
+
+
+def chest_at(fake, x, y, location=HOME):
+    grid = fake.grids[location]
+    return grid.node_parent[grid.try_node_index_for_cell(x, y)]
+
+
+def refused_sale(world):
+    for slot in (0, 1):
+        animal = world.games[slot].node.fake.find_animal(2001)
+        animal.stable.deregister(animal)
+
+
+def guest_resync(world):
+    world.games[1].node.hook("mistrimulti_ranch_new_day", None)
+
+
+def guest_reset(world):
+    world.games[1].node.call("mistrimulti_events_reset")
+
+
+BREAD = {0: ("bread", None, 50)}
+
+
+def test_chest_put_back_keeps_its_items():
+    for seed, moved, again in ((1, True, refused_sale), (2, True, guest_resync), (3, True, guest_reset), (4, False, refused_sale)):
+        world = chest_world(seed)
+        all_fakes = fakes(world)
+        host_place(world, ITEM_TREAT, 6, 2)
+        settle(world, 2000)
+        if moved:
+            swing(world.games[0].node, 6, 2)
+            settle(world, 3000)
+            assert [obj(f, 6, 2) for f in all_fakes] == [None] * 3
+            host_place(world, ITEM_TREAT, 6, 2)
+            settle(world, 2000)
+        chest_at(all_fakes[0], 6, 2).inv.slots[0]["add"](make_item("bread"), 50)
+        settle(world, 3000)
+        assert [chest_at(f, 6, 2).inv.contents() for f in all_fakes] == [BREAD] * 3
+        again(world)
+        settle(world, 6000)
+        assert chest_at(all_fakes[0], 6, 2).inv.contents() == BREAD, (seed, "the shared chest was emptied")
+        if again is guest_reset:
+            world.games[1].node.interp.call("mistrimulti_containers_interact", chest_at(all_fakes[1], 6, 2))
+            settle(world, 1000)
+        assert [chest_at(f, 6, 2).inv.contents() for f in all_fakes] == [BREAD] * 3, seed
+        assert [world.games[i].node.given for i in range(3)] == [[], [], []]
+        assert_clean(world)
+    print("PASS: a chest picked up and put back on the same spot keeps its items when the placements are sent again")
+
+
+def test_building_site_put_back_keeps_its_materials():
+    world = chest_world(5, FARM)
+    all_fakes = host, g1, g2 = fakes(world)
+    g1.cell = G(x=41, y=21)
+    for turn in range(2):
+        hold(g1, ITEM_BP, 1)
+        assert use_item(world.games[1].node, ITEM_BP) is False
+        settle(world, 3000)
+        assert all(chest_at(f, 40, 20, FARM) is not None for f in all_fakes), turn
+        if turn == 0:
+            host.remove_blueprint(host.grids[FARM], 40, 20, 0)
+            settle(world, 3000)
+            assert [obj(f, 40, 20, FARM) for f in all_fakes] == [None] * 3
+    chest_at(host, 40, 20, FARM).inv.slots[0]["add"](make_item("bread"), 50)
+    settle(world, 3000)
+    assert [chest_at(f, 40, 20, FARM).inv.contents() for f in all_fakes] == [BREAD] * 3
+    guest_resync(world)
+    settle(world, 6000)
+    assert [chest_at(f, 40, 20, FARM).inv.contents() for f in all_fakes] == [BREAD] * 3
+    assert_clean(world)
+    print("PASS: a building site taken down and set up again on the same spot keeps its materials")
+
+
+def test_replaced_chest_does_not_empty_the_shared_one():
+    world = chest_world(6)
+    all_fakes = host, g1, g2 = fakes(world)
+    host_place(world, ITEM_TREAT, 6, 2)
+    settle(world, 2000)
+    swing(world.games[0].node, 6, 2)
+    settle(world, 3000)
+    host_place(world, ITEM_TREAT, 6, 2)
+    settle(world, 2000)
+    chest_at(host, 6, 2).inv.slots[0]["add"](make_item("bread"), 50)
+    settle(world, 3000)
+    chest_at(g1, 6, 2).cardinal_index = 1
+    old = chest_at(g1, 6, 2)
+    guest_resync(world)
+    settle(world, 6000)
+    assert chest_at(g1, 6, 2) is not old and chest_at(g1, 6, 2).cardinal_index == 0, "a piece turned another way is not put right"
+    assert chest_at(host, 6, 2).inv.contents() == BREAD, "the guest's replaced chest emptied the shared one"
+    world.games[1].node.interp.call("mistrimulti_containers_interact", chest_at(g1, 6, 2))
+    settle(world, 2000)
+    assert [chest_at(f, 6, 2).inv.contents() for f in all_fakes] == [BREAD] * 3
+    assert_clean(world)
+    print("PASS: a chest replaced on a guest does not count as emptied, and is filled again when opened")
+
+
+def test_piece_put_back_at_once_stays():
+    for seed in range(196, 200):
+        world = make_world(seed)
+        all_fakes = fakes(world)
+        stand(world, HOME)
+        settle(world, 3000 + 70 * (seed - 196))
+        host_place(world, ITEM_CHAIR, 6, 2)
+        settle(world, 2000)
+        swing(world.games[0].node, 6, 2)
+        settle(world, 200)
+        host_place(world, ITEM_CHAIR, 6, 2)
+        settle(world, 4000)
+        assert [obj(f, 6, 2) for f in all_fakes] == [O_CHAIR] * 3, (seed, "the piece is missing on a guest")
+        assert_clean(world)
+    print("PASS: a piece picked up and put back on the same spot at once stays on every guest")
+
+
+def quit_before_answer(world, slot, done):
+    world.net.blocked.add((0, slot))
+    run_until(world, done)
+    world.net.partition(0, slot)
+    settle(world, 2000)
+
+
+def record(world, slot=1):
+    return {key: n for key, n in world.games[0].node.fake.records.get(slot, {}).items() if n}
+
+
+def expire(world, slot, kind):
+    node = world.games[slot].node
+    pending = node.interp.call("__mistrimulti_ranch")["pending"]
+    rids = [k for k in pending.keys() if pending[k]["a"] == kind]
+    assert len(rids) == 1, dict(pending)
+    node.interp.call("mistrimulti_ranch_reply", 0, None, G(id=rids[0], kind="ranch_act", lost=False, expired=True, mine=True))
+
+
+def test_picked_up_piece_is_in_the_record_of_a_guest_who_left():
+    world = make_world(220)
+    host, g1, g2 = fakes(world)
+    stand(world, HOME)
+    for f in (host, g1, g2):
+        f.grids[HOME].write_node(6, 6, O_CHAIR, 0).infusion = "swift"
+    settle(world, 3000)
+    swing(world.games[1].node, 6, 6)
+    quit_before_answer(world, 1, lambda: obj(host, 6, 6) is None)
+    assert g1.items.get(ITEM_CHAIR, 0) == 0, "the answer came: nothing is tested"
+    assert record(world) == {(ITEM_CHAIR, "inf:swift"): 1}, record(world)
+    print("PASS: a piece picked up by a guest who leaves before the answer is in that guest's saved record")
+
+
+def test_hand_overs_and_the_record():
+    world = make_world(221)
+    host, g1, g2 = fakes(world)
+    stand(world, HOME)
+    for f in (host, g1, g2):
+        f.grids[HOME].write_node(6, 6, O_CHAIR, 0)
+    settle(world, 3000)
+    n1 = world.games[1].node
+    swing(n1, 6, 6)
+    settle(world, 3000)
+    assert g1.items[ITEM_CHAIR] == 1 and record(world) == {(ITEM_CHAIR, None): 1} and g1.edited == 1, (g1.items, record(world), g1.edited)
+    g1.held = ITEM_CHAIR
+    assert use_item(n1, ITEM_CHAIR, 10, 10, location=HOME) is False
+    quit_before_answer(world, 1, lambda: obj(host, 10, 10) == O_CHAIR)
+    assert g1.items[ITEM_CHAIR] == 1, "the answer came: nothing is tested"
+    assert record(world) == {}, "the chair is in the house and in the record"
+    world.net.partition(0, 1, False)
+    settle(world, 6000)
+    assert g1.items[ITEM_CHAIR] == 0 and record(world) == {}
+    assert g2.edited == 0 and host.records.get(2) is None
+    hold(g1, ITEM_CHAIR, 1)
+    host.records[1] = {(ITEM_CHAIR, None): 1}
+    assert use_item(n1, ITEM_CHAIR, 14, 10, location=HOME) is False
+    g1.items[ITEM_CHAIR] = 0
+    settle(world, 6000)
+    assert obj(host, 14, 10) is None and g1.items[ITEM_CHAIR] == 0 and record(world) == {}, "a piece taken back is not given to anybody"
+    written = host.records_written
+    swing(world.games[0].node, 10, 10)
+    settle(world, 3000)
+    assert host.records_written == written, "the host's own pick-up is nobody's record"
+    assert_clean(world)
+    print("PASS: the saved record follows what a guest places and picks up; a piece taken back gives nothing")
+
+
+def test_photo_on_its_way_is_not_in_the_record():
+    world = hung_photo(222)
+    host, g1, g2 = fakes(world)
+    world.net.blocked.add((0, 1))
+    swing(world.games[1].node, 10, 4)
+    run_until(world, lambda: obj(host, 10, 4) is None)
+    settle(world, 1000)
+    assert (record(world), len(world.games[0].node.interp.call("__mistrimulti_ranch")["parcels"])) == ({}, 0), "the host hangs a lost photo up again"
+    world.net.blocked.discard((0, 1))
+    settle(world, 8000)
+    assert len(g1.photos_given) + (obj(host, 10, 4) == O_PHOTO) == 1
+    print("PASS: date photos: a photo on its way is not written to the record too")
+
+
+def test_expired_pick_up_is_claimed_once():
+    world = make_world(223)
+    host, g1, g2 = fakes(world)
+    stand(world, HOME)
+    for f in (host, g1, g2):
+        f.grids[HOME].write_node(6, 6, O_CHAIR, 0)
+    settle(world, 3000)
+    world.net.blocked.add((0, 1))
+    swing(world.games[1].node, 6, 6)
+    run_until(world, lambda: obj(host, 6, 6) is None)
+    expire(world, 1, "pick")
+    world.net.blocked.discard((0, 1))
+    settle(world, 10000)
+    assert g1.items.get(ITEM_CHAIR, 0) == 1, g1.items
+    assert record(world) == {(ITEM_CHAIR, None): 1}
+    assert obj(g1, 6, 6) is None
+    node = world.games[0].node
+    parcel = node.interp.call("__mistrimulti_ranch")["parcels"][0]["w"]
+    other = node.interp.call("mistrimulti_ranch_request", 2, G(a="claim", w=parcel), G(id="x:1"))
+    assert other["ok"] is False, "another player took the parcel"
+    assert_clean(world)
+    print("PASS: a pick-up whose answer expired is asked for again and given once, only to the player it belongs to")
+
+
+def test_removed_piece_is_not_placed_later():
+    world = make_world(195)
+    host, g1, g2 = fakes(world)
+    stand(world, HOME)
+    settle(world, 3000)
+    for by_guest, x in ((False, 10), (True, 14)):
+        grid = g1.grids[HOME]
+        block = G(object_id=O_FIXED, top_left_x=x, top_left_y=10, prototype=g1.node_protos()[O_FIXED], child_grid=None)
+        g1.occupy(grid, block, [(x, 10)])
+        host_place(world, ITEM_CHAIR, x, 10)
+        settle(world, 1500)
+        swing(world.games[2 if by_guest else 0].node, x, 10)
+        settle(world, 3000)
+        assert obj(host, x, 10) is None and obj(g2, x, 10) is None
+        i = grid.try_node_index_for_cell(x, 10)
+        grid.node_object_id[i] = grid.node_parent[i] = None
+        settle(world, 5000)
+        assert obj(g1, x, 10) is None, "a piece taken away came back on one guest"
+    assert_clean(world)
+    print("PASS: a piece taken away while its place was still blocked on a guest is not placed there later")
+
+
+def test_piece_taken_while_its_owner_was_away():
+    for removed in (True, False):
+        world = make_world(5, guests=2)
+        stand(world, HOME)
+        settle(world, 3000)
+        f = fakes(world)
+        f[1].items[ITEM_CHAIR] = 1
+        f[1].held = ITEM_CHAIR
+        use_item(world.games[1].node, ITEM_CHAIR, 8, 8, location=HOME)
+        settle(world, 60)
+        world.net.partition(0, 1)
+        settle(world, 500)
+        if removed:
+            swing(world.games[0].node, 8, 8)
+        settle(world, 14000)
+        world.net.partition(0, 1, False)
+        settle(world, 20000)
+        there = [obj(x, 8, 8) is not None for x in f]
+        assert there == [not removed] * 3, f"removed={removed}: {there}"
+    print("PASS: a piece taken while the guest who placed it was away does not come back for them")
 
 
 if __name__ == "__main__":

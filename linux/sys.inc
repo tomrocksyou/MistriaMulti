@@ -87,7 +87,9 @@ SYSCALL4 sys_getrandom, 318
 %define POLLHUP 0x10
 %define POLLNVAL 0x20
 %define MSG_NOSIGNAL 0x4000
+%define MSG_DONTWAIT 0x40
 %define EINTR -4
+%define EAGAIN -11
 %define EINPROGRESS -115
 
 section .bss

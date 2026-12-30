@@ -5,8 +5,20 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PROGRESS = ROOT / "mod/mistrimulti/gml/MistriMultiProgress.gml"
 STORY = ROOT / "mod/mistrimulti/gml/MistriMultiStory.gml"
+MARRIAGE = ROOT / "mod/mistrimulti/gml/MistriMultiMarriage.gml"
 
 MUTATIONS = [
+    (MARRIAGE, "an engagement is stored without its day", "            r.progress_checkpointed = 0;\n", "",
+     ["test_marriage.py", "test_an_engagement_and_its_day_are_stored_together"]),
+    (PROGRESS, "an engagement without a day stays without one", "    if (!none && ARI.wedding_date > CALENDAR.time) return;",
+     "    if (none || ARI.wedding_date > CALENDAR.time) return;", ["test_progress.py"]),
+    (PROGRESS, "a wedding day without a fiance is kept", "&& ARI.spouse() == undefined) ARI.wedding_date = undefined;",
+     "&& ARI.spouse() == undefined) none = false;", ["test_progress.py"]),
+    (PROGRESS, "a long list of dates is refused", "#macro MISTRIMULTI_PROGRESS_DATES 512", "#macro MISTRIMULTI_PROGRESS_DATES 256",
+     ["test_progress.py"]),
+    (PROGRESS, "the only date of its kind is left out", " != i) extra--;", " != undefined) extra--;", ["test_progress.py"]),
+    (PROGRESS, "a married player loses the wedding day", " && ARI.spouse() == undefined) ARI.wedding_date", ") ARI.wedding_date",
+     ["test_progress.py"]),
     (PROGRESS, "first claim wins again (one partner per villager)",
      "        if (mistrimulti_romance_set(r.romance, name, uid, mistrimulti_romance_romantic(status))) r.romance_dirty = true;",
      "        var held = r.romance[$ name]; if (is_array(held) && array_length(held) > 0 && held[0] != uid) continue;\n"
@@ -128,7 +140,7 @@ MUTATIONS = [
 ]
 
 bad = 0
-originals = {f: f.read_text() for f in (PROGRESS, STORY)}
+originals = {f: f.read_text() for f in (PROGRESS, STORY, MARRIAGE)}
 try:
     for gml_file, name, old, new, tests in MUTATIONS:
         original = originals[gml_file]
@@ -137,7 +149,8 @@ try:
             bad += 1
             continue
         gml_file.write_text(original.replace(old, new, 1))
-        out = subprocess.run([sys.executable, "test_romance.py"] + tests, cwd=ROOT / "tests", capture_output=True, text=True, timeout=1800)
+        command = tests if tests[0].endswith(".py") else ["test_romance.py"] + tests
+        out = subprocess.run([sys.executable] + command, cwd=ROOT / "tests", capture_output=True, text=True, timeout=1800)
         gml_file.write_text(original)
         caught = out.returncode != 0
         print(("caught " if caught else "NOT CAUGHT ") + name)

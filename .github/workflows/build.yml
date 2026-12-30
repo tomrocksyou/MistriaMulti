@@ -37,6 +37,8 @@ jobs:
       - run: python3 tests/test_containers.py
       - run: python3 tests/test_ranch.py
       - run: python3 tests/test_progress.py
+      - run: python3 tests/test_compiler_traps.py
+      - run: python3 tests/test_solo_after_guest.py
       - run: python3 tests/test_farm_sync.py
       - run: python3 tests/test_guestsave.py
       - run: python3 tests/test_wallet.py

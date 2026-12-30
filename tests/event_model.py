@@ -203,7 +203,7 @@ class EventLayer:
         r = self.r
         ev = r.ev
         e = frame.get("ev") if isinstance(frame, dict) else None
-        if slot == r.id or not self._ev_valid(e):
+        if slot == r.id or not self._ev_valid(e) or not e["s"].startswith(f"{slot}-"):
             return
         rx = ev.rx[slot]
         if rx.s != e["s"]:

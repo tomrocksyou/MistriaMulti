@@ -42,7 +42,7 @@ MUTATIONS = [
      ["test_view_player_ahead_of_the_scene"]),
     ("the game may offer the scene again after it was watched",
      [("    __mistrimulti_story_view_arm(name, false);\n    struct_remove(st.view, name);", "    struct_remove(st.view, name);"),
-      ("    st.watching[$ active.id] = true;\n    __mistrimulti_story_view_arm(active.id, false);\n", "    st.watching[$ active.id] = true;\n")],
+      ("    st.watching[$ active.id] = true;\n    __mistrimulti_story_hearts_keep(st, active.id);\n    __mistrimulti_story_view_arm(active.id, false);\n", "    st.watching[$ active.id] = true;\n")],
      BASIC),
     ("a hand-made trigger counts as one the game arms",
      [("(trigger != undefined && trigger[$ \"manually_activated\"] != true)", "(trigger != undefined)")],

@@ -55,8 +55,8 @@ def test_ranch_furniture_and_animals():
     host_pick(world, 48, 10)
     world.run(1000)
     tr.hold(host, tr.ITEM_CHAIR, 1)
-    assert tr.use_item(world.games[0].node, tr.ITEM_CHAIR, 48, 10) is None
-    host.grids[FARM].write_node(48, 10, O_CHAIR, 0)
+    assert tr.use_item(world.games[0].node, tr.ITEM_CHAIR, 48, 10, rot=1) is None
+    host.grids[FARM].write_node(48, 10, O_CHAIR, 1)
     host.find_animal(1001).heart_points = 250
     host.find_animal(1001).name = "Moo"
     host.find_animal(2001).has_eaten = True
@@ -67,6 +67,8 @@ def test_ranch_furniture_and_animals():
     assert tr.object_at(g1, 30, 30) == O_LAMP, "a placement since the save"
     assert tr.object_at(g1, 40, 10) is None, "a chair from the save the host picked up"
     assert tr.object_at(g1, 48, 10) == O_CHAIR, "picked up and put back on the same tile"
+    grid = g1.grids[FARM]
+    assert grid.node_parent[grid.try_node_index_for_cell(48, 10)].cardinal_index == 1, "put back turned another way"
     assert tr.object_at(g1, 44, 10) == O_LAMP
     assert g1.find_animal(1001).name == "Moo" and g1.find_animal(1001).heart_points == 250 and g1.find_animal(2001).has_eaten
     host_pick(world, 44, 10)

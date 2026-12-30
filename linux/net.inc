@@ -18,8 +18,15 @@ wf_host_flags resd 1
 wf_host_id resd 1
 wf_got_id resd 1
 wf_tick resq 1
+wf_limit resq 1
 wf_path1 resb 1100
 wf_path2 resb 1100
+wf_path3 resb 1100
+wf_path4 resb 1100
+wf_root resb 1100
+wf_mark resb 40
+wf_note resd 1
+wf_log resq 1
 ifc_req resb 16
 ifc_buf resb 1280
 ifr_tmp resb 40
@@ -54,6 +61,9 @@ s_ts_status db 'status',0
 s_ts_json db '--json',0
 s_scan_extra db 'MISTRIMULTI_SCAN_EXTRA',0
 s_part db '.part',0
+s_kept db '/kept/',0
+s_kepttmp db '.tmp',0
+s_got db '.got',0
 s_wkey1 db '/world_',0
 s_wkey2 db '.key',0
 s_slash db '/',0
@@ -140,6 +150,12 @@ FN wf_recv_exact
     jz .wait
     call rax
 .wait:
+    cmp qword [wf_limit], 0
+    je .in_time
+    call ticks_ms
+    cmp rax, [wf_limit]
+    jae .fail
+.in_time:
     mov ebx, r15d
     cmp ebx, 1000
     jbe .slice
@@ -255,6 +271,177 @@ FN world_use_session
     je .d
     lea rax, [wf_keybuf]
     mov [wf_keypath], rax
+.d:
+END_FN
+
+FN wf_kept_path
+    mov r12, rdx
+    mov r13d, r8d
+    mov edx, 1100
+    call pb_start
+    lea rcx, [wf_root]
+    call pb_str
+    lea rcx, [s_kept]
+    call pb_str
+    lea rcx, [wf_hdr+48]
+    call pb_str
+    test r12, r12
+    jz .number
+    mov rcx, r12
+    call pb_str
+    jmp .end
+.number:
+    mov ecx, '.'
+    call pb_chr
+    mov ecx, r13d
+    call pb_int
+.end:
+    call pb_end
+END_FN
+
+; The file a download replaces is kept unless it is itself an untouched download
+FN world_keep_own
+    mov r13, rcx
+    mov dword [wf_note], 0
+    xor r15d, r15d
+    xor ebx, ebx
+    call str_len
+    cmp rax, 1000
+    ja .out
+    lea rcx, [wf_root]
+    mov rdx, r13
+    call str_copy
+    lea rax, [wf_root]
+    xor edx, edx
+.cut:
+    movzx ecx, byte [rax]
+    test ecx, ecx
+    jz .cut_end
+    cmp ecx, '/'
+    cmove rdx, rax
+    inc rax
+    jmp .cut
+.cut_end:
+    test rdx, rdx
+    jz .out
+    mov byte [rdx], 0
+    lea rcx, [wf_path1]
+    call path_kind
+    test eax, eax
+    jz .mark
+    xor ecx, ecx
+    mov edx, WF_MAX_FILE + 1
+    mov r8d, 3
+    mov r9d, 0x22
+    mov qword [rsp+32], -1
+    mov qword [rsp+40], 0
+    call sys_mmap
+    cmp rax, -4096
+    ja .out
+    mov rbx, rax
+    lea rcx, [wf_path1]
+    mov rdx, rbx
+    mov r8d, WF_MAX_FILE + 1
+    call read_file
+    mov r14, rax
+    test r14, r14
+    jz .mark
+    js .out
+    cmp r14, WF_MAX_FILE
+    ja .out
+    mov rcx, rbx
+    mov rdx, r14
+    lea r8, [wf_digest]
+    call sha256_raw
+    lea rcx, [wf_path3]
+    lea rdx, [s_got]
+    call wf_kept_path
+    lea rcx, [wf_path3]
+    lea rdx, [wf_mark]
+    mov r8d, 33
+    call read_file
+    cmp rax, 32
+    jne .own
+    lea rsi, [wf_mark]
+    lea rdi, [wf_digest]
+    mov ecx, 32
+    repe cmpsb
+    je .mark
+.own:
+    lea rsi, [wf_hdr+12]
+    lea rdi, [wf_digest]
+    mov ecx, 32
+    repe cmpsb
+    je .ok
+    lea rcx, [wf_path3]
+    lea rdx, [s_kepttmp]
+    call wf_kept_path
+    lea rcx, [wf_path3]
+    call ensure_dirs
+    lea rcx, [wf_path3]
+    mov rdx, rbx
+    mov r8, r14
+    call write_plain
+    test eax, eax
+    jnz .written
+    lea rcx, [wf_path3]
+    call sys_unlink
+    jmp .out
+.written:
+    mov r12d, 4
+.shift:
+    lea rcx, [wf_path3]
+    xor edx, edx
+    mov r8d, r12d
+    call wf_kept_path
+    lea rcx, [wf_path4]
+    xor edx, edx
+    lea r8d, [r12+1]
+    call wf_kept_path
+    lea rcx, [wf_path3]
+    lea rdx, [wf_path4]
+    call sys_rename
+    dec r12d
+    jnz .shift
+    lea rcx, [wf_path4]
+    lea rdx, [s_kepttmp]
+    call wf_kept_path
+    lea rcx, [wf_path4]
+    lea rdx, [wf_path3]
+    call sys_rename
+    test rax, rax
+    jnz .out
+    mov rax, [wf_log]
+    test rax, rax
+    jz .mark
+    lea rcx, [wf_path3]
+    call rax
+.mark:
+    mov dword [wf_note], 1
+.ok:
+    mov r15d, 1
+.out:
+    test rbx, rbx
+    jz .d
+    mov rcx, rbx
+    mov edx, WF_MAX_FILE + 1
+    call sys_munmap
+.d:
+    mov eax, r15d
+END_FN
+
+FN world_note_download
+    cmp dword [wf_note], 0
+    je .d
+    lea rcx, [wf_path3]
+    lea rdx, [s_got]
+    call wf_kept_path
+    lea rcx, [wf_path3]
+    call ensure_dirs
+    lea rcx, [wf_path3]
+    lea rdx, [wf_hdr+12]
+    mov r8d, 32
+    call write_plain
 .d:
 END_FN
 
@@ -416,11 +603,16 @@ FN world_fetch
     call write_plain
     test eax, eax
     jz .nowrite
+    mov rcx, r13
+    call world_keep_own
+    test eax, eax
+    jz .nowrite
     lea rcx, [wf_path2]
     lea rdx, [wf_path1]
     call sys_rename
     test rax, rax
     jnz .nowrite
+    call world_note_download
     lea rcx, [wf_hdr+48]
     call wf_name_id
     mov [wf_got_id], eax
