@@ -633,7 +633,8 @@ def test_scan_tailscale():
 
 
 def test_world_server():
-    for case in (worldserver_cases.check_server, worldserver_cases.check_server_slow, worldserver_cases.check_server_junk):
+    for case in (worldserver_cases.check_server, worldserver_cases.check_server_slow, worldserver_cases.check_server_cut_short,
+                 worldserver_cases.check_server_hiccup, worldserver_cases.check_server_junk):
         sb = Sandbox()
         try:
             sb.config("mode=host\r\nport=47881\r\n")

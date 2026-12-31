@@ -916,7 +916,7 @@ def shown(env):
     return (nodes[0]["text"], nodes[0]["color"]) if nodes else None
 
 
-GREEN, AMBER, RED = 40 + 200 * 256 + 70 * 65536, 20 + 170 * 256 + 230 * 65536, 50 + 60 * 256 + 220 * 65536
+GREEN, AMBER, RED = 40 + 200 * 256 + 70 * 65536, 230 + 170 * 256 + 20 * 65536, 220 + 60 * 256 + 50 * 65536
 
 
 def test_badge():
@@ -929,17 +929,17 @@ def test_badge():
     assert "helper not running" not in t
     env.files.pop(f"{MOD}/menu/status.json")
     b = badge(env)
-    assert b["text"].startswith("Multiplayer: Offline - launcher not running") and b["level"] == "offline", b
+    assert b["text"].startswith("Multiplayer off: start from Steam") and b["level"] == "offline", b
     env.interp.call("mistrimulti_badge_tick")
     t, c = shown(env)
-    assert t.startswith("Multiplayer: Offline - launcher not running") and c == RED, (t, c)
-    assert any("Badge: Multiplayer: Offline - launcher not running" in t and "does not exist" in t for k, t in env.logs), env.logs
+    assert t.startswith("Multiplayer off: start from Steam") and c == RED, (t, c)
+    assert any("Badge: Multiplayer off: start from Steam" in t and "does not exist" in t for k, t in env.logs), env.logs
     assert any("on screen for the first time" in t for k, t in env.logs)
     env.launcher.publish()
     assert badge(env)["level"] == "idle"
     env.launcher.helper = 0
     env.launcher.publish()
-    assert badge(env)["text"] == "Multiplayer: Offline - helper program missing"
+    assert badge(env)["text"] == "Multiplayer off: helper is missing"
     env.launcher.helper = 1
     env.launcher.publish()
     env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host", "id": 0, "bridge": MOD + "/bridge_0"})
@@ -973,7 +973,7 @@ def test_badge():
     env.launcher.publish()
     assert badge(env)["text"] == "Multiplayer: Offline - launcher stopped"
     env.interp.builtins["GAME_VERSION"] = "9.9.9"
-    assert "game updated" in badge(env)["text"]
+    assert "mod needs an update" in badge(env)["text"]
     print("PASS: menu: the badge says Offline (with the reason), Idle or Online in red / amber / green, and logs every change of its text with the reason")
 
 
@@ -1662,6 +1662,7 @@ class SaveWorld:
         if self.save_fails:
             raise gml.GmlError("save failed")
         self.saves.append(path)
+        self.env.files[path] = "saved"
 
 
 def test_new_world_is_saved_early():
@@ -1688,7 +1689,7 @@ def test_new_world_is_saved_early():
     assert len(w.sequences) == 1, "one attempt only"
     env.interp.call_value(w.sequences[0][1], [], 0)
     assert w.saves == ["saves/game-4242-autosave.sav"], w.saves
-    assert w.states == ["Dummy", "Default"] and env.notes[-1] == "MistriaMulti: your new world is saved. Friends can join now."
+    assert w.states == ["Dummy", "Default"] and env.notes[-1] == "MistriaMulti: your world is saved. Friends can join now."
     assert env.interp.builtins["ARI"]["save_position"] is not None
     env.frames(400)
     assert len(w.sequences) == 1 and len(w.saves) == 1, "the player is in control again: still only one save"
@@ -1700,6 +1701,14 @@ def test_new_world_is_saved_early():
     env2.frames(80)
     result = env2.interp.call_value(w2.sequences[0][1], [], 0)
     assert result is True and w2.states[-1] == "Default" and "could not be saved" in env2.notes[-1], (result, env2.notes)
+    quiet = make()
+    wq = SaveWorld(quiet)
+    quiet.interp.builtins["save_game"] = lambda path: None
+    quiet.interp.call("__mistrimulti_savespace")["new_world"] = True
+    host_game(quiet, 56)
+    quiet.frames(80)
+    quiet.interp.call_value(wq.sequences[0][1], [], 0)
+    assert "could not be saved" in quiet.notes[-1], ("a failed save the game only shows in its own popup", quiet.notes)
     env3 = make()
     w3 = SaveWorld(env3)
     env3.interp.call("__mistrimulti_savespace")["new_world"] = True
@@ -2455,6 +2464,15 @@ def test_invite_button():
     env.frames(5)
     assert env.entered == [("new", "state")] or env.entered, env.entered
     env = make()
+    steam = invite_list(env, [friend(0, 1), friend(1, 1)])
+    env.tap_row(0)
+    env.tap_row(1)  # before the Steam program read the first one
+    env.frames(5)
+    assert steam.asked == ["0", str(STEAM_ID)] and [s for _, s in rows(env)] == ["invited", "online"], (steam.asked, rows(env))
+    env.tap_row(1)
+    env.frames(5)
+    assert steam.asked[-1] == str(STEAM_ID + 1) and [s for _, s in rows(env)] == ["invited", "invited"], (steam.asked, rows(env))
+    env = make()
     invite_list(env, [friend(0, 0), friend(1, 0)])
     assert rows(env) == [("Friend 0", ""), ("Friend 1", "")], "a player who is offline on Steam sees everyone as offline"
     for names, answers, wanted in (([], True, "No Steam friends found"), ([], False, "Steam did not answer")):
@@ -2586,7 +2604,29 @@ def test_accepted_invite():
     print("PASS: menu: an accepted Steam invite joins that friend from every title screen, waits while the player hosts or is in a world, and expires")
 
 
-ALL = [test_invite_button, test_invite_list_scrolls, test_accepted_invite, test_text_box_back_and_escape, test_host_password_can_be_removed, test_long_text_fits_the_box_in_every_language,
+def test_an_older_save_is_saved_again_first():
+    for pick, older in (("game-111-autosave.sav", False), ("game-111-5.sav", True)):
+        env = make()
+        world = SaveWorld(env)
+        real_space(env, [])
+        order = ["game-111-autosave.sav", "game-111-5.sav"]
+        bundles = {p: GStruct(game_ident=111, loader=GStruct(save_path=p, load_file=lambda n: GStruct()), info=GStruct()) for p in order}
+        env.interp.builtins["Setup"] = GStruct(save_manager=GStruct(get_saves_ordered=lambda: GArray(order), manifest=GStruct(get=lambda p: bundles[p])))
+        env.interp.builtins.update(exact_save_path=lambda i, manual, other=None: f"game-{i}-{'new' if manual else 'autosave'}.sav",
+                                   irandom=lambda n: 7, I32_MAX=2 ** 31 - 1)
+        env.files[f"{MOD}/control.json"] = json.dumps({"enabled": True, "mode": "host"})
+        env.interp.call("mistrimulti_savespace_enter", "load", None)
+        env.interp.call("mistrimulti_title_enter_game", GStruct(type=2, game_ident=111, loader=bundles[pick]["loader"]))
+        host_game(env, 111)
+        env.frames(300)
+        for s in world.sequences:
+            env.interp.call_value(s[1], [], 0)
+        assert world.saves == (["game-111-new.sav"] if older else []), (pick, world.saves)
+        assert not env.errors_logged(), env.errors_logged()
+    print("PASS: an older save the host opens is saved under a new name, so friends get that world and nothing is overwritten")
+
+
+ALL = [test_an_older_save_is_saved_again_first, test_invite_button, test_invite_list_scrolls, test_accepted_invite, test_text_box_back_and_escape, test_host_password_can_be_removed, test_long_text_fits_the_box_in_every_language,
        test_unanswered_typed_address_is_kept, test_host_rows_widen_the_list, test_back_on_the_title_ends_multiplayer,
        test_unavailable_launcher, test_host_flow, test_host_password_and_cancel, test_join_flow, test_hosting_waits_for_steam, test_join_through_steam, test_a_second_join_reads_the_new_slot, test_join_password_and_room,
        test_typed_address_and_errors, test_typed_address_with_leading_zeros,

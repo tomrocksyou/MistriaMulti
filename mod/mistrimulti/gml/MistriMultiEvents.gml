@@ -149,6 +149,15 @@ function mistrimulti_event_requests_pending() {
 
 // Bridge tick
 
+// Back from an outage, or just through a door, a player's frame is not active and names no place,
+// while what it did before arrives now: that counts from where it was last seen
+function mistrimulti_peer_seen(player) {
+    var r = __mistrimulti_runtime();
+    var peer = r.peers[player];
+    if (!is_struct(peer) || peer[$ "active"] == true) return peer;
+    return r.ev.rx[player][$ "at"] ?? peer;
+}
+
 function mistrimulti_events_receive(slot, frame) {
     var r = __mistrimulti_runtime();
     var ev = r.ev;
@@ -160,6 +169,7 @@ function mistrimulti_events_receive(slot, frame) {
     if (rx.s != e.s) {
         if (gate != undefined && !gate(slot, undefined)) return;
         rx.s = e.s;
+        rx.at = undefined;
         rx.x = e.b;
         rx.blob = undefined;
         ev.ack_hot = r.ticks + MISTRIMULTI_EV_ACK_HOT_TICKS;
@@ -175,6 +185,7 @@ function mistrimulti_events_receive(slot, frame) {
         }
         __mistrimulti_ev_notify("on_gap", slot, e.b, expected);
     }
+    if (is_string(frame[$ "room"]) && is_real(frame[$ "x"]) && is_real(frame[$ "y"])) rx.at = { active: true, room: frame.room, x: frame.x, y: frame.y };
     var q = e.q;
     for (var i = 0; i < array_length(q); i++) {
         var item = q[i];

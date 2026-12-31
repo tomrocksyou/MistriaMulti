@@ -764,7 +764,7 @@ function mistrimulti_menu_leave_multiplayer() {
     } catch (e) { mmapi_log_error("mistrimulti", "Menu: stop failed: " + string(e)); }
 }
 
-function mistrimulti_menu_title_entered() {
+function mistrimulti_menu_title_entered(from_game = true) {
     var m = __mistrimulti_menu();
     m.published = "";
     m.save_tried = false;
@@ -772,7 +772,7 @@ function mistrimulti_menu_title_entered() {
     m.save_told = false;
     if (m.flow != undefined) mistrimulti_menu_reset(false);
     mistrimulti_menu_poll();
-    if (m.status != undefined && m.status.state != "stopped" && m.status.session != "none") {
+    if (from_game && m.status != undefined && m.status.state != "stopped" && m.status.session != "none") {
         try { mistrimulti_menu_send("stop", undefined); } catch (e) { mmapi_log_error("mistrimulti", "Menu: stop failed: " + string(e)); }
     }
 }
@@ -824,7 +824,7 @@ function mistrimulti_menu_guest_world_check(r) {
 }
 
 function mistrimulti_menu_early_save(r, m) {
-    if (__mistrimulti_savespace()[$ "new_world"] != true || m.save_tried) return;
+    if ((__mistrimulti_savespace()[$ "new_world"] != true && __mistrimulti_savespace()[$ "old_save"] != true) || m.save_tried) return;
     var now = get_timer();
     if (m.save_since == 0) m.save_since = now;
     if (now < m.save_next) return;
@@ -833,7 +833,7 @@ function mistrimulti_menu_early_save(r, m) {
         || obj_ari.fsm.current_state_id() != PlayerState.Default || !is_home_location(CURRENT_LOCATION_ID)) {
         if (!m.save_told && now - m.save_since > 120000000) {
             m.save_told = true;
-            create_notification(ANCHOR.wrap_for_local("MistriaMulti: your new world is not saved yet, so friends cannot join it. Sleep or save at the journal once."));
+            create_notification(ANCHOR.wrap_for_local("MistriaMulti: your world is not saved yet, so friends cannot join it. Sleep or save at the journal once."));
         }
         return;
     }
@@ -848,16 +848,17 @@ function mistrimulti_menu_early_save_run() {
     var done = false;
     try {
         ARI.save_position = new LocationPosition(CURRENT_LOCATION_ID, Vec2(obj_ari.x, obj_ari.y));
-        save_game(exact_save_path(Game.unique_identifier, false));
-        done = true;
+        var path = __mistrimulti_savespace()[$ "old_save"] == true ? exact_save_path(Game.unique_identifier, true, irandom(I32_MAX)) : exact_save_path(Game.unique_identifier, false);
+        save_game(path);
+        done = file_exists(path); // a failed save shows the game's own popup and throws nothing
     } catch (e) {
         mmapi_log_error("mistrimulti", "Saving the new world failed: " + string(e));
     }
     try { obj_ari.fsm.change_state(PlayerState.Default); } catch (e) {}
     try {
         create_notification(ANCHOR.wrap_for_local(done
-            ? "MistriaMulti: your new world is saved. Friends can join now."
-            : "MistriaMulti: your new world could not be saved. Sleep or save at the journal once so friends can join."));
+            ? "MistriaMulti: your world is saved. Friends can join now."
+            : "MistriaMulti: your world could not be saved. Sleep or save at the journal once so friends can join."));
     } catch (e) {}
     return true;
 }

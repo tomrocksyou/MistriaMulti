@@ -88,19 +88,20 @@ def main(start_file):
             assert code != 0 and "Not installed" in out and "CategoryInfo" not in out, out
         find.write_bytes(kept)
         print("PASS: a game that is not found is asked for, and a wrong answer gets a plain message")
+        missing = next(c for c in "QRSTUVWXYZ" if not Path(c + ":\\").exists())
         library = Path(tmp) / "\u0418\u0433\u0440\u044b f\u00fcr"
         there = library / "steamapps" / "common" / "Fields of Mistria"
         there.mkdir(parents=True)
         (there / "Maybe.toml").touch()
         root = Path(tmp) / "root"
         (root / "steamapps").mkdir(parents=True)
-        (root / "steamapps" / "libraryfolders.vdf").write_text('"path"\t\t"' + str(library).replace("\\", "\\\\") + '"\n', encoding="utf-8")
+        (root / "steamapps" / "libraryfolders.vdf").write_text('"path"\t\t"' + missing + ':\\\\Games"\n"path"\t\t"' + str(library).replace("\\", "\\\\") + '"\n', encoding="utf-8")
         r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                             "function Get-ItemProperty { @{ SteamPath = $env:MM_ROOT } }; . $env:MM_FIND; ${env:ProgramFiles(x86)} = $env:MM_ROOT; (Find-MistriMultiGame '') -eq $env:MM_THERE"],
                            capture_output=True, text=True, errors="replace",
                            env=dict(__import__("os").environ, MM_ROOT=str(root), MM_FIND=str(ROOT / "scripts" / "Find-Game.ps1"), MM_THERE=str(there)))
         assert r.stdout.strip() == "True", r.stdout + r.stderr
-        print("PASS: a Steam library in a folder with special letters is found")
+        print("PASS: a Steam library in a folder with special letters is found, also after a library on a missing drive")
         folder = game()
         (folder / "mods").write_text("a file in the way")
         code, out = install(folder)
@@ -123,6 +124,17 @@ def main(start_file):
         good(folder, install(folder))
         assert manifest.read_text(encoding="utf-8") == old and not gone.exists()
         print("PASS: a newer mod stays, an older one is replaced without leftovers")
+        folder = game()
+        (folder / "mods" / "mistrimulti" / "gml").mkdir(parents=True)
+        good(folder, install(folder))
+        print("PASS: an install that was cut off halfway can be repeated")
+        (package / "mistrimulti-helper.exe").unlink()
+        folder = game()
+        out = install(folder)
+        good(folder, out)
+        assert "mistrimulti-helper.exe is missing" in out[1] and "antivirus" in out[1] and "Launcher.exe is missing" not in out[1], out
+        (package / "mistrimulti-helper.exe").write_bytes(b"new mistrimulti-helper.exe")
+        print("PASS: a program the antivirus took away is named")
         folder = game(b"MZ someone else's file")
         code, out = install(folder)
         assert code == 0 and "Another mod uses version.dll" in out and NEXT in out and (folder / "version.dll").read_bytes() == b"MZ someone else's file"

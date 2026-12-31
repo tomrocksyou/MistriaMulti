@@ -43,6 +43,31 @@ def make_list(items=()):
     return lst
 
 
+class Chest:
+    def __init__(self, size):
+        self.slots = []
+        self.struct = gml.GStruct(size=lambda: len(self.slots), slot=lambda i: self.slots[int(i)], resize=self.resize)
+        self.resize(size)
+
+    def resize(self, size):
+        del self.slots[int(size):]
+        while len(self.slots) < size:
+            slot = gml.GStruct(item=None, count=0)
+            slot["room_for_item"] = lambda item, s=slot: 999 - s["count"] if s["count"] == 0 or s["item"] == item else 0
+            slot["add"] = lambda item, n=1, s=slot: s.update(item=item, count=s["count"] + n)
+            slot["remove"] = lambda n, s=slot: s.update(count=s["count"] - n, item=s["item"] if s["count"] > n else None)
+            self.slots.append(slot)
+
+    def add(self, item):
+        for slot in sorted((s for s in self.slots if s["room_for_item"](item)), key=lambda s: s["count"] == 0)[:1]:
+            slot["add"](item)
+            return True
+        return False
+
+    def held(self):
+        return sorted(s["item"] for s in self.slots for _ in range(int(s["count"])))
+
+
 class RenownNode(FeatureNode):
     extra_files = FeatureNode.extra_files + ("MistriMultiRenown.gml",)
 
@@ -50,6 +75,9 @@ class RenownNode(FeatureNode):
         out = super().builtins()
         self.rewards = []
         self.rank_ups = []
+        self.chest = Chest(8)
+        self.town_lost = []
+        self.menus = {}
         self.requested = []
         self.counted = 0
         self.calendar = gml.GStruct(time=100)
@@ -66,8 +94,11 @@ class RenownNode(FeatureNode):
                 return
             if new // RANK != old // RANK:
                 self.rank_ups.append(new // RANK)
+            self.interp.call("mistrimulti_renown_level_gained", gml.GStruct(old_level=old, new_level=new))
             for level in range(old + 1, new + 1):
                 self.rewards.append(level)
+                if not self.chest.add(level):
+                    self.town_lost.append(level)
 
         def modify_renown(d):
             r = self.interp.call("mistrimulti_renown_delta", d, gml.GStruct(player=ari))
@@ -96,7 +127,8 @@ class RenownNode(FeatureNode):
                               MuseumDonation=lambda i: gml.GStruct(type=MUSEUM, item_id=i),
                               Quest=lambda q: gml.GStruct(type=QUEST, quest_key=q))
         out.update({
-            "ARI": ari, "CALENDAR": self.calendar, "file_exists": lambda p: p in DISK, "try_read_json_file": read,
+            "RENOWN_REWARD_INVENTORY": self.chest.struct, "ANCHOR": gml.GStruct(get_menu=lambda m: self.menus.get(m)),
+            "Menu": gml.GStruct(RenownChest=1), "ARI": ari, "CALENDAR": self.calendar, "file_exists": lambda p: p in DISK, "try_read_json_file": read,
             "save_text_file": lambda p, t: DISK.__setitem__(p, t), "file_rename": rename,
             "string": lambda v: str(v) if isinstance(v, (int, str)) else gml.gml_string(v),
             "RenownEntry": factory, "RenownEntryType": gml.GStruct(Gold=GOLD, MuseumDonation=MUSEUM, Quest=QUEST),
@@ -870,7 +902,64 @@ def test_early_payment_edge_cases():
     print("PASS: early payments: a different sale, a night without pay and a bad date leave nobody behind or paid twice")
 
 
-TESTS = [test_shipping_rank_up_reaches_every_player, test_guest_gain_reaches_host_and_other_guest, test_everyone_gains_at_once,
+def test_a_full_reward_chest_keeps_a_guests_rewards():
+    world = start_world(90, guests=1)
+    host, g1 = world.games[0], world.games[1]
+    for _ in range(3):
+        sale(host, 500)
+        roll(host)
+        settle(world)
+        roll(g1)
+        settle(world)
+        roll(host)
+        settle(world)
+    chest = g1.node.chest
+    assert level_of(ari(g1)["renown"]) == 15 and ari(host)["renown"] == ari(g1)["renown"], renowns(world)
+    assert g1.node.town_lost == [], f"rewards in the guest's own lost items: {g1.node.town_lost}"
+    assert chest.held() == list(range(1, 16)) and len(chest.slots) == 16, (chest.held(), len(chest.slots))
+    assert len(host.node.chest.slots) == 8 and len(host.node.town_lost) == 7, "the host's chest is the game's own"
+    g1.node.menus[1] = gml.GStruct()
+    for slot in chest.slots[:9]:
+        slot["remove"](slot["count"])
+    settle(world, 500)
+    assert len(chest.slots) == 16, "the chest shrank under its open menu"
+    g1.node.menus.clear()
+    settle(world, 500)
+    assert chest.held() == list(range(10, 16)) and len(chest.slots) == 8, (chest.held(), len(chest.slots))
+    clean(world, "reward chest")
+    print("PASS: a guest's rank rewards stay in its reward chest when that is full, and it is its usual size again once emptied")
+
+
+def test_left_on_the_first_day_and_back_later():
+    got = {}
+    for returned in (True, False):
+        world = start_world(40, jitter=20)
+        host, guest = world.games[0], world.games[1]
+        assert ari(guest)["renown"] == 0
+        world.net.partition(0, 1)
+        world.run(13000)
+        sale(host, 500 - pool(world))
+        for _ in range(2):
+            roll(host)
+            settle(world)
+        node = guest.node
+        node.call("mistrimulti_events_reset")
+        node.rt["renown"] = None
+        node.rt["character_returned"] = returned
+        node.pending["items"].clear()
+        node.rewards.clear()
+        world.net.partition(0, 1, False)
+        settle(world, 15000)
+        for _ in range(2):
+            roll(guest)
+            settle(world)
+        assert ari(guest)["renown"] == ari(host)["renown"], (ari(guest)["renown"], ari(host)["renown"])
+        got[returned] = list(node.rewards)
+    assert got[True] == [1, 2, 3, 4, 5] and got[False] == [], got
+    print("PASS: a guest that left before the first renown gets the rewards of the levels it missed; a new character starts at the town's rank")
+
+
+TESTS = [test_left_on_the_first_day_and_back_later, test_a_full_reward_chest_keeps_a_guests_rewards, test_shipping_rank_up_reaches_every_player, test_guest_gain_reaches_host_and_other_guest, test_everyone_gains_at_once,
          test_rank_reached_by_one_player, test_each_kind_is_counted_once, test_exactly_once_under_faults,
          test_guest_away_and_back, test_guest_gains_while_host_lost, test_answer_lost_in_an_outage, test_joining_and_rejoining,
          test_host_restart, test_a_lost_request_is_dropped, test_carrier_does_not_wait_for_the_answer, test_hostile_requests_and_state,

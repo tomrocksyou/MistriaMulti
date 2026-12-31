@@ -8,7 +8,7 @@ extern GetEnvironmentVariableA, GetStdHandle, WriteFile
 section .data
 v_events db 'FAKE_STEAM',0
 friend_name db 'Anna',0
-name_12 db 'Bo"b ',0xC3,0xA9,0
+name_12 db 'Bo"b ',0xC3,0xA9,0xE6,0x97,0xA5,0
 name_13 db 'Cleo',0
 v_who db 'FAKE_WHO',0
 v_password db 'FAKE_PASSWORD',0

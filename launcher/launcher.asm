@@ -218,6 +218,7 @@ global start
 %include "world.inc"
 %define WS_NOW GetTickCount64
 %include "worldserve.inc"
+%include "letters.inc"
 %include "menu.inc"
 
 FN wsubstr
@@ -1053,8 +1054,19 @@ FN prepare_bridge
     lea rdx, [f_slash]
     lea r8, [bridge_dir]
     call wsprintfW
+    mov r13d, 10
+.delete:
     lea rcx, [p1]
     call DeleteFileW
+    lea rcx, [p1]
+    call file_exists
+    test eax, eax
+    jz .deleted
+    mov ecx, 100
+    call Sleep
+    dec r13d
+    jnz .delete
+.deleted:
     inc r12d
     jmp .names
 .rx:
@@ -1798,6 +1810,30 @@ FN world_serve
 .d:
 END_FN
 
+; Ends the downloads whose friend hung up: such a line would wake the loop all the time
+FN ws_out_gone
+    cmp qword [tcp_sock], 0
+    je .d
+    lea rsi, [ws_out]
+    lea rdi, [disc_pfds+32]
+    mov r12d, 8
+.next:
+    mov rax, [rsi]
+    test rax, rax
+    jz .skip
+    test word [rdi+10], 0x0007
+    jz .fine
+    mov rcx, rsi
+    call ws_out_end
+.fine:
+    add rdi, 16
+.skip:
+    add rsi, WS_ENTRY
+    dec r12d
+    jnz .next
+.d:
+END_FN
+
 FN disc_serve
     mov r12, rcx
 .loop:
@@ -1847,6 +1883,7 @@ FN disc_serve
     call WSAPoll
     test eax, eax
     jle .check
+    call ws_out_gone
     test word [disc_pfds+26], 0x0100
     jz .udp
     call world_serve

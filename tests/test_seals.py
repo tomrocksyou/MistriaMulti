@@ -100,7 +100,7 @@ class Inv:
 
 
 class SealNode(GmlNode):
-    extra_files = ("MistriMultiIdentity.gml", "MistriMultiContainers.gml", "MistriMultiSeals.gml")
+    extra_files = ("MistriMultiIdentity.gml", "MistriMultiContainers.gml", "MistriMultiSeals.gml", "MistriMultiUpdateUI.gml")
 
     def builtins(self):
         self.player = Inv(12)
@@ -173,13 +173,13 @@ class SealNode(GmlNode):
             "QUEST_LOG": gml.GStruct(active=gml.GStruct(get=lambda name: self.quests.get(name)),
                                      completed=gml.GStruct(contains=lambda name: name in self.done)),
             "__mistrimulti_story": lambda: self.story,
-            "MIST": self.mist, "obj_ari": self.ari_obj, "obj_seal_tablet": TABLET, "drop_item": drop,
+            "MIST": self.mist, "obj_ari": self.ari_obj, "obj_seal_tablet": TABLET, "obj_void_ari": "obj_void_ari", "drop_item": drop,
             "ARI": gml.GStruct(inventory=self.player.struct, name="test"),
             "ANCHOR": gml.GStruct(wrap_for_local=lambda t: t), "create_notification": lambda t: self.notes.append(t),
             "CALENDAR": gml.GStruct(time=100), "file_exists": lambda p: p in DISK, "try_read_json_file": read,
             "save_text_file": lambda p, t: DISK.__setitem__(p, t), "file_rename": rename,
             "mistrimulti_commit_key": lambda p: str(p).replace("\\", "/").split("/")[-1],
-            "mistrimulti_commit_write": commit_write,
+            "mistrimulti_commit_write": commit_write, "mistrimulti_mod_version": lambda: "0.5.3",
             "mistrimulti_player_load": player_load, "mistrimulti_player_store": player_store,
         }
 
@@ -223,7 +223,7 @@ class Driver:
 
     def frame(self):
         rt = self.node.rt
-        return {"epoch": rt["epoch"], "uid": rt["uid"], "world": rt["world_key"], "room": "seal", "x": 10, "y": 20}
+        return {"epoch": rt["epoch"], "uid": rt["uid"], "world": rt["world_key"], "room": "seal", "x": 10, "y": 20, "mv": getattr(self, "mv", "0.5.2")}
 
     def tick(self, now):
         self.node.interp.call("mistrimulti_seals_tick")
@@ -368,8 +368,9 @@ def test_more_than_needed_and_refusals():
     assert g2.node.player.quantity(RUBY) == 2 and host_seal(world, PRIESTESS) == {}
     assert any("not taking" in n for n in g2.node.notes), g2.node.notes
     assert offer(g2, RUINS, {STONE: 1})
-    run_until(world, lambda: settled(world), 5000, "ruins refusal")
-    assert g2.node.player.quantity(STONE) == 2 and host_seal(world, RUINS) == {}
+    run_until(world, lambda: settled(world), 5000, "ruins offer")
+    assert g2.node.player.quantity(STONE) == 1 and host_seal(world, RUINS) == {STONE: 1}
+    world.run(500)
     check_mirrors(world)
     assert {i: total(world, i) for i in range(KEY)} == before
     print("PASS: only what the tablet still needs is taken; refused offerings (full, wrong stage, ruins) cost nothing")
@@ -448,6 +449,27 @@ def test_completion_once_and_handover():
     print("PASS: a full tablet is finished by one player; the host and others stay out; a player who leaves hands it over")
 
 
+def test_full_tablet_without_its_finisher():
+    for who in (0, 2):
+        world = start(17)
+        g1, me = world.games[1], world.games[who]
+        offer(g1, WATER, {CORAL: 2, PEARL: 1})
+        run_until(world, lambda: fires(world, WATER)[1] == 1, 5000, "finish")
+        me.node.player.load({})
+        world.run(500)
+        assert press(me, WATER) is False and fires(world, WATER)[who] == 0
+        world.run(2000)
+        assert fires(world, WATER)[who] == 0, "the player who finishes it is still here"
+        world.net.partition(0, 1)
+        world.run(12000)
+        assert press(me, WATER) is False, "nothing is left to offer: no menu"
+        run_until(world, lambda: fires(world, WATER)[who] == 1, 5000, "the full tablet stays as it is")
+        world.run(3000)
+        assert fires(world, WATER)[who] == 1 and me.node.player.counts() == {} and me.node.ground == []
+        assert host_seal(world, WATER) == {CORAL: 2, PEARL: 1} and press(me, RUINS) is None
+    print("PASS: a full tablet whose finisher left before the scene ended is finished by opening it, for nothing")
+
+
 def test_host_that_has_not_seen_the_scene_yet():
     world = start(16)
     host, g1 = world.games[0], world.games[1]
@@ -470,6 +492,24 @@ def test_host_that_has_not_seen_the_scene_yet():
     run_until(world, lambda: settled(world), 5000, "finished")
     assert fires(world, WATER)[2] == 0
     print("PASS: a guest can use a tablet the host's own story has not reached yet")
+
+
+def test_host_behind_the_worlds_step():
+    world = start(16)
+    host = world.games[0]
+    stage = host.node.quests["water_quest"]["current_stage"]
+    host.node.seals[WATER].add(PEARL, 1)
+    host.node.seals[WATER].add(CORAL, 1)
+    host.node.story["q"]["water_quest"] = stage + 1
+    before = host.node.player.quantity(CORAL)
+    offer(host, WATER, {CORAL: 1})
+    world.run(1000)
+    assert fires(world, WATER)[0] == 0 and host.node.player.quantity(CORAL) == before, (fires(world, WATER), host.node.notes)
+    host.node.story["q"]["water_quest"] = stage
+    offer(host, WATER, {CORAL: 1})
+    world.run(1000)
+    assert fires(world, WATER)[0] == 1, fires(world, WATER)
+    print("PASS: a host whose own story is behind does not finish a tablet a second time")
 
 
 def test_guest_away_mid_request():
@@ -704,8 +744,77 @@ def test_offer_key_is_not_taken_under_another_identity():
     print("PASS: an offer key is taken only for its offerer's verified install, not for a guest naming another player's identity")
 
 
-TESTS = [test_offer_needs_the_bound_install, test_guest_offer_applied_once, test_more_than_needed_and_refusals, test_lossy_network, test_race_for_the_last_slot,
-         test_completion_once_and_handover, test_host_that_has_not_seen_the_scene_yet, test_guest_away_mid_request, test_guest_game_dies_mid_request,
+def test_ruins_seal_offered_through_the_void_double():
+    kept = SEALS[RUINS]["recipe"]
+    SEALS[RUINS]["recipe"] = {STONE: 1, CORAL: 1, PEARL: 1, RUBY: 1}
+    try:
+        world = start(9, guests=1, give={CORAL: 1, PEARL: 1, RUBY: 1, STONE: 1})
+        guest = world.games[1].node
+        before = [total(world, i) for i in (STONE, CORAL, PEARL, RUBY)]
+        tablet = guest.tablets[RUINS]
+        guest.interp.builtins["instance_exists"] = lambda o: True
+        guest.interp.builtins["instance_find"] = lambda o, n: tablet
+        for part in ({CORAL: 1, STONE: 1}, {PEARL: 1, RUBY: 1}):
+            assert [total(world, i) for i in (STONE, CORAL, PEARL, RUBY)] == before, "a half offering is eaten"
+            double = gml.GInstance(object_index="obj_void_ari")
+            assert guest.interp.call("mistrimulti_seals_press", gml.GStruct(local_key="misc_local/interact", subject=double, input_id=6)) is not False
+            for i, n in part.items():
+                guest.player.remove(i, n)
+                tablet["staging"].add(i, n)
+            tablet["complete_donation"](gml.GStruct(close=lambda: None))
+            world.run(5000)
+        assert sum(len(g.node.scenes) for g in world.games.values()) == 1, [g.node.scenes for g in world.games.values()]
+    finally:
+        SEALS[RUINS]["recipe"] = kept
+    print("PASS: a guest can offer the ruins seal's items bit by bit")
+
+
+def test_old_answer_after_an_outage():
+    for outage in (15000, 30000):
+        world = start(5, jitter=20)
+        g1, g2 = world.games[1], world.games[2]
+        for g in world.games.values():
+            g.node.interp.functions["mistrimulti_mod_version"] = lambda: "0.5.3"
+        world.games[0].feature.mv = "0.5.2"     # its answers come late, like those of a newer host
+        world.net.block(0, 1)
+        offer(g1, 0, {CORAL: 1})
+        world.run(1000)
+        world.net.partition(0, 1)
+        offer(g2, 0, {PEARL: 1})
+        world.run(outage)
+        world.net.partition(0, 1, False)
+        world.net.block(0, 1, False)
+        world.run(30000)
+        shown = [dict(world.games[i].node.seals[0].counts()) for i in range(3)]
+        assert shown[0] == shown[1] == shown[2] and shown[0][CORAL] == shown[0][PEARL] == 1, (outage, shown)
+    print("PASS: a late answer does not bring an old seal tablet back")
+
+
+def test_host_on_the_version_before():
+    """A host on 0.5.1 tells what lies on the tablets in its answers only."""
+    world = start(57, guests=2)
+    host, g1, g2 = (world.games[i] for i in range(3))
+    host.feature.mv = "0.5.1"
+    host.node.interp.load("""function old_seals_request(from, data, ctx) {
+        var out = mistrimulti_seals_request(from, data, ctx);
+        __mistrimulti_seals().sent = json_stringify(__mistrimulti_seals_state());
+        return out;
+    }""", "old host")
+    f = host.node.interp.functions
+    host.node.interp.call("mistrimulti_event_register", "seal_offer", gml.GStruct(on_request=f["old_seals_request"],
+                          on_result=f["mistrimulti_seals_result"], on_reply=f["mistrimulti_seals_reply"]))
+    offer(g1, WATER, {CORAL: 1})
+    world.run(5000)
+    check_mirrors(world)
+    offer(g2, WATER, {PEARL: 1})
+    world.run(5000)
+    check_mirrors(world)
+    assert host_seal(world, WATER) == {CORAL: 1, PEARL: 1}
+    print("PASS: with a host on 0.5.1 everyone still sees what lies on the seal tablets")
+
+
+TESTS = [test_host_on_the_version_before, test_full_tablet_without_its_finisher, test_old_answer_after_an_outage, test_ruins_seal_offered_through_the_void_double, test_offer_needs_the_bound_install, test_guest_offer_applied_once, test_more_than_needed_and_refusals, test_lossy_network, test_race_for_the_last_slot,
+         test_completion_once_and_handover, test_host_that_has_not_seen_the_scene_yet, test_host_behind_the_worlds_step, test_guest_away_mid_request, test_guest_game_dies_mid_request,
          test_host_restart_lost_request, test_host_restart_rolls_back, test_host_restart_from_saved_ledger,
          test_join_sees_host_tablets_and_host_vanilla, test_single_player_untouched, test_guest_held_until_synced,
          test_hostile_requests, test_offer_waits_for_the_last_record, test_offer_key_is_not_taken_under_another_identity]

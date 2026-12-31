@@ -52,7 +52,7 @@ def wait_file(path, seconds=5):
     end = time.time() + seconds
     while time.time() < end:
         if path.exists():
-            text = path.read_text(encoding="ascii")
+            text = path.read_text(encoding="utf-8")
             path.unlink()
             return json.loads(text)
         time.sleep(.02)
@@ -83,7 +83,7 @@ def host_invites(program, library, folder):
             return "skipped"
         ask("0")
         friends = wait_file(menu / "friends.json")
-        assert friends == {"v": 1, "friends": [{"id": str(FRIENDS + 2), "s": 2, "name": "Cleo"}, {"id": str(FRIENDS + 1), "s": 1, "name": "Bo_b _"},
+        assert friends == {"v": 1, "friends": [{"id": str(FRIENDS + 2), "s": 2, "name": "Cleo"}, {"id": str(FRIENDS + 1), "s": 1, "name": "Bo_b é_"},
                                                {"id": str(FRIENDS), "s": 0, "name": "Anna"}]}, friends
         ask(str(FRIENDS + 1))
         ask("rubbish")
@@ -92,7 +92,7 @@ def host_invites(program, library, folder):
         run.kill()
         out = run.communicate()[0]
     assert out.count(b"invite\n") == 1, "an old request was used, or an invite was lost"
-    assert "Invited Bo_b _." in (folder / "steam.log").read_text(encoding="utf-8")
+    assert "Invited Bo_b é_." in (folder / "steam.log").read_text(encoding="utf-8")
 
 
 def friend_accepts(program, library, folder):

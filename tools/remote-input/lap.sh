@@ -1,5 +1,5 @@
 #!/bin/sh
-HOST=${LAPTOP:-192.168.68.118}
+HOST=${LAPTOP:?set LAPTOP to the address of the other computer}
 KEY=${LAPTOP_KEY:-$HOME/.ssh/asmen_laptop}
 SSH="ssh -i $KEY -o BatchMode=yes -o LogLevel=ERROR $HOST"
 SCP="scp -q -i $KEY -o BatchMode=yes -o LogLevel=ERROR"

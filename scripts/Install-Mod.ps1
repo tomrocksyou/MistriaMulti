@@ -56,7 +56,7 @@ function Get-MistriMultiVersion([string]$Folder) {
     if ((Get-Content -LiteralPath $taskManifest -Raw) -match '(?m)^version = "(\d+)\.(\d+)\.(\d+)') { return [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" }
     return [version]'0.0.0.0'
 }
-if (Test-Path -LiteralPath $taskDestination) {
+if (Test-Path -LiteralPath (Join-Path $taskDestination 'manifest.toml')) {
     $taskExisting = Get-Content -LiteralPath (Join-Path $taskDestination 'manifest.toml') -Raw
     if ($taskExisting -notmatch 'name = "Mistria?Multi"' -or $taskExisting -notmatch 'requires_hooks = .*game.save_guard') { throw 'Another mod already occupies the destination.' }
 }
@@ -93,6 +93,11 @@ try {
 } catch {
     Write-Host "Could not set up the automatic start: $($_.Exception.Message)"
     Write-Host 'Try again, or use the Steam setup in HOW-TO-PLAY.txt.'
+}
+foreach ($taskProgram in @('MistriMultiLauncher.exe','mistrimulti-helper.exe','mistrimulti-steam-id.exe')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $taskProjectRoot $taskProgram))) {
+        Write-Host "IMPORTANT: $taskProgram is missing, so multiplayer will not work. Did your antivirus remove it? Allow it there, then unzip the download again."
+    }
 }
 try {
     if (-not $SteamDirectory) { $SteamDirectory = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath }

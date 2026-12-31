@@ -73,7 +73,7 @@ function mistrimulti_clock_wake_ok(day) {
 
 function mistrimulti_clock_free() {
     return !game_paused() && !MIST.is_running() && !CLOCK.time_stopped && instance_exists(obj_ari)
-        && !mistrimulti_clock_ari_busy() && ARI.end_of_day_sequence != true && ANCHOR.get_menu(Menu.Eod) == undefined;
+        && !mistrimulti_clock_ari_busy() && ARI.end_of_day_sequence != true && ARI.end_of_day_status == undefined && ANCHOR.get_menu(Menu.Eod) == undefined;
 }
 
 function mistrimulti_clock_ari_busy() {
@@ -179,7 +179,9 @@ function mistrimulti_clock_release() {
     var fn = c.hold;
     c.hold = undefined;
     c.holding = false;
-    if (fn != undefined) fn();
+    if (fn == undefined) return;
+    mistrimulti_story_day_ends();
+    fn();
 }
 
 function mistrimulti_clock_bed_interact(node) {
@@ -290,7 +292,7 @@ function mistrimulti_clock_sleep_tick(day) {
     }
     var abandoned = c.alone_at != 0 && get_timer() - c.alone_at >= MISTRIMULTI_CLOCK_FORCE / 2;
     if (c.holding && (mistrimulti_clock_wake_ok(day) || abandoned)) mistrimulti_clock_release();
-    if (done && c.eod_day != day && c.bed_day != day && c.forced_day != day && day >= c.vote.d - 1
+    if (done && c.eod_day != day && c.bed_day != day && c.forced_day != day && day >= c.vote.d - 1 && __mistrimulti_runtime()[$ "player_ready"] != false
         && mistrimulti_clock_free()) {
         c.forced_day = day;
         c.eod_day = day;
@@ -403,13 +405,15 @@ function mistrimulti_clock_host_tick(day) {
 
 function mistrimulti_clock_evaluate(day) {
     var c = __mistrimulti_runtime().clock;
+    // a decided night stays decided: a late joiner must not make it look like a timeout
+    if (c.adv >= day && is_struct(c.vote) && c.vote.d == day) return;
     var need = 1;
     var ready = mistrimulti_clock_state() == "awake" ? 0 : 1;
     for (var i = 1; i < 8; i++) {
         if (!mistrimulti_clock_member(i)) continue;
         need++;
         var v = c.votes[i];
-        if (is_struct(v) && v.d == day && v.s != "awake" && v.st == mistrimulti_clock_stream(i)) ready++;
+        if (is_struct(v) && v.st == mistrimulti_clock_stream(i) && (v.d > day || (v.d == day && v.s != "awake"))) ready++;
     }
     if (c.w < MISTRIMULTI_CLOCK_LAST || ready == 0) c.cap_at = 0;
     else if (c.cap_at == 0) c.cap_at = get_timer();
@@ -469,7 +473,8 @@ function mistrimulti_clock_guest_tick(day) {
     var c = __mistrimulti_runtime().clock;
     var state = mistrimulti_clock_state();
     var sig = string(day) + ":" + state;
-    if (sig != c.state_sent && mistrimulti_event_request("sleep", { d: day, s: state }) != undefined) c.state_sent = sig;
+    // Before the host hears that this player's day is over it hears of the last story step, while it can still save it
+    if (sig != c.state_sent && (state == "awake" || mistrimulti_story_last_word()) && mistrimulti_event_request("sleep", { d: day, s: state }) != undefined) c.state_sent = sig;
     var now = get_timer();
     var target = mistrimulti_clock_target();
     var ahead = target != undefined && CLOCK.time > target + MISTRIMULTI_CLOCK_SMOOTH;

@@ -102,6 +102,7 @@ class ContainerNode(FeatureNode):
 
     def builtins(self):
         out = super().builtins()
+        out["ItemId"] = gml.GStruct(RecipeScroll=900, CraftingScroll=901, LEN=len(NAMES))
         self.chests = {}
         self.chest_list = []
         self.player = Inv(8)
@@ -165,6 +166,7 @@ class ContainerNode(FeatureNode):
             "irandom_range": lambda a, b: self.rng.randint(int(a), int(b)),
             "random_set_seed": lambda s: self.seeds.append(("seed", s)), "randomize": lambda: self.seeds.append(("random",)),
             "create_notification": lambda text: self.notes.append(text), "mistrimulti_room_key": lambda: ROOM,
+            "ChestIcon": gml.GStruct(LEN=3), "chest_icon_to_string": lambda i: ("carrot", "fish", "gem")[int(i)],
             "LOST_AND_FOUND": self.lf.struct, "LocationId": gml.GStruct(Farm=0, Town=1, Dungeon=2, LEN=3),
         })
         return out
@@ -191,6 +193,8 @@ class ContainerNode(FeatureNode):
                  else gml.GStruct(interaction_chest=gml.GStruct(shipping_bin=bin)))
         node = gml.GStruct(prototype=proto, inventory=inv.struct, top_left_x=key_xy[0], top_left_y=key_xy[1], parent_grid=grid)
         node["inv"] = inv
+        if not machine:
+            node.update(chest_icon=None, use_in_crafting=not bin)
         self.chests[key_xy] = node
         self.chest_list.append(node)
         return inv
@@ -286,7 +290,8 @@ class Driver:
         node = self.node
         node.ari["x"], node.ari["y"] = self.x, self.y
         node.interp.call("mistrimulti_drops_frame")
-        node.interp.call("mistrimulti_containers_tick")
+        if not getattr(self, "waiting", False):
+            node.interp.call("mistrimulti_containers_tick")
         node.interp.call("mistrimulti_drops_tick")
         node.game_step()
 
@@ -525,6 +530,45 @@ def test_chest_inside_a_building():
     assert g2.inv(IN).contents()[0] == ("apple", None, 6), g2.inv(IN).contents()
     print("PASS: a chest inside a building has the same key in games that number it differently; only a player in that "
           "building may use it")
+
+
+def test_chest_picture_and_crafting_switch():
+    world = make_world(43, chests={A: {0: ("apple", 5)}, B: {}}, loss=0.05, jitter=30)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+
+    def looks(xy=A):
+        return [(n.chests[xy]["chest_icon"], n.chests[xy]["use_in_crafting"]) for n in (host, g1, g2)]
+    host.chests[A].update(chest_icon=2)
+    settle(world)
+    assert looks() == [(2, True)] * 3, looks()
+    g1.chests[A].update(chest_icon=1, use_in_crafting=False)
+    settle(world)
+    assert looks() == [(1, False)] * 3 and looks(B) == [(None, True)] * 3, (looks(), looks(B))
+    g2.chests[A].update(chest_icon=None)
+    settle(world)
+    assert looks() == [(None, False)] * 3, looks()
+    # both at once: one of them wins everywhere
+    g1.chests[A].update(chest_icon=1)
+    g2.chests[A].update(chest_icon=2)
+    settle(world)
+    assert len(set(looks())) == 1 and looks()[0][0] in (1, 2), looks()
+    # a guest that starts over gets it from the host; one in another room cannot change it
+    g2.chests[A].update(chest_icon=None, use_in_crafting=True)
+    g2.rt["ct"]["chests"]["0:10,10"].update(icon=None, craft=True)
+    g2.call("mistrimulti_events_reset")
+    settle(world, 6000)
+    assert len(set(looks())) == 1, looks()
+    was = looks()[0]
+    world.games[1].feature.room = "town:elsewhere"
+    settle(world, 1500)
+    g1.chests[A].update(chest_icon=0)
+    settle(world)
+    assert looks() == [was] * 3, looks()
+    for bad in ({}, {"i": 5, "u": 1}, {"i": "nothing", "u": 1}, {"i": "gem", "u": "yes"}, {"i": "gem"}):
+        host.call("mistrimulti_chest_look_request", 1, gml.GStruct(k="0:10,10", **bad), None)
+    assert looks()[0] == was
+    clean(world, "looks")
+    print("PASS: the picture on a chest and its crafting switch are the same for everybody, also after joining again")
 
 
 def test_unsynced_replica_is_corrected():
@@ -835,6 +879,52 @@ def test_snapshot_on_join_and_open():
     converged(world, "new session")
     clean(world, "snapshot")
     print("PASS: snapshot on join, after a gap, on open and after a guest re-enters the world")
+
+
+def test_chests_arrive_when_the_guest_answers_late():
+    # while the "keep your character?" question is open, a guest's world is loaded but its chests are not looked at yet
+    world = make_world(85, guests=1, chests={A: {0: ("apple", 10)}, B: {1: ("bread", 3)}}, jitter=20)
+    host, guest = (world.games[i].node for i in range(2))
+    world.games[1].feature.waiting = True
+    host.inv(A).slots[0]["remove"](4)
+    host.chests[B].update(chest_icon=1, use_in_crafting=False)
+    settle(world, 6000)
+    world.games[1].feature.waiting = False
+    settle(world, 6000)
+    converged(world, "answered late")
+    assert guest.chests[B]["chest_icon"] == 1 and guest.chests[B]["use_in_crafting"] is False
+    clean(world, "answered late")
+    print("PASS: a guest that takes its time at the character question still gets every chest")
+
+
+def test_chests_after_a_game_stood_still():
+    world = make_world(86, guests=2, chests={A: {0: ("apple", 10)}, B: {1: ("bread", 3)}}, jitter=20)
+    settle(world, 5000)
+    host = world.games[0].node
+    world.games[1].frozen = True
+    for second in range(40):
+        if second == 20:
+            host.inv(A).slots[0]["remove"](4)
+        host.call("mistrimulti_event_emit", "something", {"x": "y" * 1200})
+        world.run(1000)
+    world.games[1].frozen = False
+    settle(world, 20000)
+    assert world.games[1].node.inv(A).total("apple") == 6, world.games[1].node.inv(A).contents()
+    print("PASS: a guest whose game stood still for a while gets the chests again")
+
+
+def test_drop_just_before_leaving_the_room():
+    for wait in (100, 500, 1500, 1900, 2500):
+        world = make_world(7, jitter=20)
+        settle(world, 4000)
+        node = world.games[1].node
+        node.drop("apple", 3, 100, 100)
+        world.run(wait)
+        node.leave_room()
+        world.run(20000)
+        assert table_units(world, "apple") == 3, (wait, table_units(world, "apple"))
+        assert sum(e["items"]["count"]() for e in node.lost) == 0, wait
+    print("PASS: what a guest drops on its way out of a room is there for everyone")
 
 
 def test_item_drop_and_claim():
@@ -1214,6 +1304,31 @@ def test_two_players_hopping_through_doors_lose_nothing():
     print("PASS: 4 random runs, two players in and out of doors, throwing and picking up, 12% loss: nothing doubled or lost")
 
 
+def test_a_drop_in_a_visit_the_host_never_saw():
+    # cut off, a guest walks onto the farm, throws something down and goes back in: the host refuses it
+    world = make_world(306, guests=1, jitter=20)
+    g1 = world.games[1].node
+    world.games[1].feature.room = "town:undefined"
+    g1.leave_room()
+    settle(world, 14000)
+    before = g1.player.total("apple")
+    world.net.partition(0, 1)
+    world.run(500)
+    world.games[1].feature.room = ROOM
+    g1.enter_room()
+    world.run(500)
+    g1.drop("apple", 3, 100, 100)
+    world.run(1000)
+    world.games[1].feature.room = "town:undefined"
+    g1.leave_room()
+    world.run(1000)
+    world.net.partition(0, 1, False)
+    settle(world, 15000)
+    assert lost_units(world, "apple") == 0, "it waits in the guest's own pile, which is gone when the guest quits"
+    assert table_units(world, "apple") + g1.player.total("apple") - before == 3
+    print("PASS: a drop on a visit the host never saw is back in the bag")
+
+
 def test_a_refused_drop_comes_back_after_leaving_the_room():
     for back_first in (False, True):
         world = make_world(305, guests=1, jitter=20)
@@ -1236,9 +1351,9 @@ def test_a_refused_drop_comes_back_after_leaving_the_room():
             world.run(300)
         world.net.block(1, 0, False)
         world.run(2000)
-        assert table_units(world, "apple") == 0
+        assert table_units(world, "apple") == 3
         if not back_first:
-            assert lost_units(world, "apple") == 3, "the refused items are gone"
+            assert lost_units(world, "apple") == 0
             g1.enter_room()
         world.games[1].feature.room = ROOM
         settled()
@@ -1543,6 +1658,38 @@ def test_gift_needs_the_bound_install():
     print("PASS: a guest that claims another player's uid cannot take a gift meant for that player")
 
 
+def test_moves_while_a_record_waits_for_a_full_disk():
+    for kind in ("put", "take"):
+        world = make_world(9, guests=1, chests={A: {0: ("apple", 20)}}, jitter=20)
+        g, host, checkpoint = world.games[1], world.games[0].node, checkpointing(world, 1)
+        settle(world, 3000)
+        g.node.player.slots[0]["add"](make_item("bread"), 10)
+        checkpoint()
+        settle(world, 1500)
+        assert record_totals(world) == {"bread": 10}
+        store = host.interp.builtins["mistrimulti_player_store"]
+        host.interp.builtins["mistrimulti_player_store"] = lambda *a: False
+        g.node.player.slots[1]["add"](make_item("coin"), 1)
+        checkpoint()
+        settle(world, 1000)
+        assert host.rt["player_sessions"][1].get("unsaved") is not None
+        host.interp.builtins["mistrimulti_player_store"] = store
+        if kind == "put":
+            ui_put(g, A, 1, "bread", 5)
+        else:
+            ui_take(g, A, 0, 5)
+        world.run(400)
+        world.net.partition(0, 1)       # the guest's game dies right after the move
+        for _ in range(12):
+            host.interp.call("mistrimulti_player_unsaved_tick")
+            world.run(500)
+        want = {"bread": 5, "coin": 1} if kind == "put" else {"bread": 10, "coin": 1, "apple": 5}
+        assert record_totals(world) == want, (kind, record_totals(world))
+        assert host_chest_total(world, "apple") == (20 if kind == "put" else 15)
+        clean(world, "a full disk")
+    print("PASS: chest moves made while a record waits for a full disk are in that record too")
+
+
 def test_record_edits_need_the_bound_install():
     world = make_world(112, chests={A: {0: ("apple", 2)}}, jitter=20)
     host = world.games[0].node
@@ -1803,14 +1950,79 @@ def test_loot_seed_names_the_floor():
     print("PASS: loot seed: the same cell on another mine floor rolls other loot")
 
 
+class ScrollNode(ContainerNode):
+    def builtins(self):
+        out = super().builtins()
+        created = gml.GArray([False] * len(NAMES))
+        self.ari_struct["recipes_created"] = created
+        out["ItemId"] = gml.GStruct(RecipeScroll=0, CraftingScroll=901, LEN=len(NAMES))
+        give, create = self.ari_struct["give_item"], out["instance_create_layer"]
+
+        def note(item):
+            if item["item_id"] == 0:
+                created[item["inner_item"]] = True
+
+        def give_item(item, count=1, *flags):
+            note(item)
+            give(item, count, *flags)
+
+        def create_item(x, y, layer, obj):
+            inst = create(x, y, layer, obj)
+            setup = inst["setup"]
+
+            def set_up(items):
+                note(items["first"]())
+                setup(items)
+            inst["setup"] = set_up
+            return inst
+        self.ari_struct["give_item"] = give_item
+        out["instance_create_layer"] = create_item
+        return out
+
+
+def test_a_recipe_scroll_on_the_ground_is_not_owned():
+    global item_json, make_item
+    kept = item_json, make_item, NAMES[0], dict(CAP), dict(TAGS)
+    CAP["recipe_scroll"], TAGS["recipe_scroll"], NAMES[0] = 1, (), "recipe_scroll"
+
+    def scroll_json(name, infusion=None):
+        out = kept[0](name, infusion)
+        if name == "recipe_scroll":
+            out["inner_item"] = NAMES[3]
+        return out
+
+    def scroll_item(name, infusion=None):
+        item = kept[1](name, infusion)
+        item["inner_item"] = 3 if name == "recipe_scroll" else None
+        return item
+    item_json, make_item = scroll_json, scroll_item
+    try:
+        world = make_world(5, guests=2, node=ScrollNode, jitter=20)
+        settle(world, 4000)
+        g1 = world.games[1].node
+        g1.drop("recipe_scroll", 1, 100, 80)
+        settle(world, 4000)
+        assert all(len(g.node.instances) == 1 for g in world.games.values())
+        g1.chase(next(iter(g1.instances.values())))
+        settle(world, 4000)
+        owned = {s: bool(g.node.ari_struct["recipes_created"][3]) for s, g in world.games.items()}
+        assert owned == {0: False, 1: True, 2: False}, owned
+    finally:
+        item_json, make_item, NAMES[0] = kept[:3]
+        CAP.clear(), CAP.update(kept[3]), TAGS.clear(), TAGS.update(kept[4])
+    print("PASS: a recipe scroll on the ground counts as owned only for the player who takes it")
+
+
 def main():
     if len(sys.argv) > 1:
         for name in sys.argv[1:]:
             globals()[name]()
         return
+    test_a_recipe_scroll_on_the_ground_is_not_owned()
     test_basic()
     test_chest_inside_a_building()
     test_simultaneous_takes()
+    test_chest_picture_and_crafting_switch()
     test_unsynced_replica_is_corrected()
     test_edit_undone_before_it_could_be_sent()
     test_hostile_requests()
@@ -1820,6 +2032,9 @@ def main():
     test_the_lost_and_found_is_one_box()
     test_host_restart()
     test_snapshot_on_join_and_open()
+    test_chests_arrive_when_the_guest_answers_late()
+    test_chests_after_a_game_stood_still()
+    test_drop_just_before_leaving_the_room()
     test_item_drop_and_claim()
     test_items_a_scene_drops_stay_with_each_viewer()
     test_claim_races_under_faults()
@@ -1831,6 +2046,7 @@ def main():
     test_leaving_and_entering_a_room_keeps_one_copy()
     test_a_quick_step_through_a_door_keeps_one_copy()
     test_two_players_hopping_through_doors_lose_nothing()
+    test_a_drop_in_a_visit_the_host_never_saw()
     test_a_refused_drop_comes_back_after_leaving_the_room()
     test_items_on_the_ground_after_a_scene_in_the_same_room()
     test_a_drop_before_the_first_item_list_is_not_doubled()
@@ -1843,6 +2059,7 @@ def main():
     test_a_save_in_the_middle_of_the_day_keeps_the_shared_items()
     test_gift()
     test_gift_needs_the_bound_install()
+    test_moves_while_a_record_waits_for_a_full_disk()
     test_record_edits_need_the_bound_install()
     test_gift_is_not_claimed_under_another_identity()
     test_shipping_bins_are_shared()

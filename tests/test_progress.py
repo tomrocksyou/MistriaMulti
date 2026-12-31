@@ -1,5 +1,6 @@
 import json
 import sys
+import types
 
 from event_sim import GmlNode, World
 import gml_subset as gml
@@ -191,7 +192,7 @@ class Engine:
                                             deserialize=lambda a: None),
              "default_cosmetic_unlocks": lambda: make_set(["hat_default"]),
              "ari_has_recipe_anywhere": lambda i: bool(e.ari["recipe_unlocks"][i] or e.ari["recipes_created"][i]),
-             "report_children_facts": lambda: e.calls.append("children_facts"),
+             "find_cradle": lambda: {}, "report_children_facts": lambda: e.calls.append("children_facts"),
              "serialize_renown_entry": lambda x: clone(x),
              "deserialize_renown_entry": self.renown_entry,
              "create_default_mount": lambda kind: GStruct(kind=0, variant="a", sex=0, name="Mist", cosmetic=None,
@@ -1547,6 +1548,49 @@ def test_restore_failure_is_contained():
     print("PASS: a section that fails to restore is kept out of uploads; the host's copy of it survives")
 
 
+def test_mail_of_the_morning_a_guest_was_away():
+    names = lambda n: [m["name"] for m in n.engine.inbox["contents"]["items"]]
+
+    def letters(n):
+        e = n.engine
+
+        def deliver():
+            day = int(e.calendar["time"])
+            for name, due in (("welcome", True), ("wedding", day == 101), ("bills", day >= 101)):      # one for that day only, one that waits
+                if due and name not in names(n):
+                    e.inbox["push_mail"](name)
+        e.inbox["on_new_day"] = deliver
+    world = make_world(5, guests=2, loss=0.02)
+    host, leaver, stays = nodes(world)
+    world.run(4000)
+    for n in (leaver, stays):
+        wait_ready(world, n)
+        letters(n)
+    world.run(8000)
+    before = names(leaver)
+    drop_guest(world, 1)
+    for n in (host, stays):
+        n.engine.calendar["time"] = 101
+    stays.engine.inbox["on_new_day"]()
+    world.run(8000)
+    make = Engine.__init__
+
+    def init(self, *a, **k):
+        make(self, *a, **k)
+        self.calendar["time"] = 101
+        letters(types.SimpleNamespace(engine=self))
+    Engine.__init__ = init
+    try:
+        for again in range(3):      # the same day again: no second copy
+            back, _ = rejoin(world, 1)
+            assert names(back)[:len(before)] == before and names(back).count("wedding") == 1 and names(back).count("bills") == 1, names(back)
+            world.run(8000 if again else 1500)
+            drop_guest(world, 1)
+    finally:
+        Engine.__init__ = make
+    print("PASS: a guest that skipped a night gets that morning's letters when it returns, once")
+
+
 def test_missed_wedding_is_held_the_next_day():
     FILESYSTEMS.clear(); ENGINES.clear()
     world = make_world(1, guests=1)
@@ -1564,6 +1608,8 @@ def test_missed_wedding_is_held_the_next_day():
         other.engine.banned_days = set(banned)
         other.interp.call("mistrimulti_progress_restore", other.data(record))
         assert other.warnings == [], other.warnings[:3]
+        moved = other.engine.ari["wedding_date"] != wedding
+        assert ("romance" not in other.rt["progress_sigs"]) == moved, "the host is told the moved day, or it comes back wrong later"
         return other.engine
 
     e = restore(110, 130)
@@ -1671,13 +1717,29 @@ def test_guest_load_skips_the_hosts_wedding_photo():
     print("PASS: a guest loading the save of the morning after the host's wedding is not given the host's wedding photo")
 
 
+def test_rejoining_after_the_wedding_brings_no_photo_of_someone_else():
+    FILESYSTEMS.clear(); ENGINES.clear()
+    node = make_world(1, guests=1).games[1].node
+    node.engine.play()
+    node.engine.ari["quest_artifacts"] = make_map({"wedding_photo_index": 0, "festival": GStruct(last_tier=2, last_score=40)})
+    misc = node.call("mistrimulti_progress_capture_misc")
+    node.engine.ari["quest_artifacts"] = make_map()
+    node.call("mistrimulti_progress_restore_misc", gml.from_json(json.loads(json.dumps(misc))))
+    node.engine.calls.clear(); node.engine.ari["wedding_date"] = None
+    kept = node.engine.ari["quest_artifacts"]["inner"]
+    assert kept["festival"]["last_tier"] == 2, "the other artifacts come back"
+    node.engine.wake_up()
+    assert "wedding_photo" not in node.engine.calls, "the photo number belongs to the list of the old session"
+    print("PASS: a guest who rejoins the morning after the wedding is not given a photo from the host's list")
+
+
 def test_guest_load_skips_the_hosts_knock_out():
     FILESYSTEMS.clear(); ENGINES.clear()
     for mode, status in (("join", None), ("host", "died")):
         node = ProgressNode(5, "epoch0005", World(1, {}).clock, lambda *a: None)
         node.rt["mode"] = mode
         path = "C:/saves/game-777-autosave.sav"
-        player = {"name": "Host", "stats": {"end_of_day_status": "died", "health_current": 0}, "gold": 9}
+        player = {"name": "Host", "stats": {"end_of_day_status": "died", "health_current": 0, "status_effects": [None, {"type": "fairy"}]}, "gold": 9}
         loader = GStruct(save_path=path, vault_id=3, cannot_be_ran=False)
         loader["load_file"] = lambda name: gml.from_json(json.loads(json.dumps(player)))
         node.interp.builtins["Game"] = GStruct(unique_identifier=777, load_state=GStruct(loader=loader))
@@ -1685,8 +1747,9 @@ def test_guest_load_skips_the_hosts_knock_out():
         got = loader["load_file"]("player")
         got_status = got["stats"].get("end_of_day_status")
         assert (got_status == "died") is (status == "died"), (mode, got_status)
+        assert len(got["stats"]["status_effects"]) == (0 if mode == "join" else 2), "the host's food and potions"
         assert got["name"] == "Host" and got["gold"] == 9 and node.warnings == [], node.warnings[:3]
-    print("PASS: a guest loading the save after the host was knocked out does not wake up as the one who overslept")
+    print("PASS: a guest loading the save after the host was knocked out does not wake up as the one who overslept, nor with the host's food effects")
 
 
 def test_guest_load_skips_the_hosts_wedding_photo_at_the_next_wake_up():
@@ -1777,6 +1840,7 @@ def main():
     test_big_record()
     test_many_dates_do_not_stop_the_romance_record()
     test_restore_failure_is_contained()
+    test_mail_of_the_morning_a_guest_was_away()
     test_missed_wedding_is_held_the_next_day()
     test_half_stored_engagement_is_repaired()
     test_guest_load_skips_the_hosts_wedding()

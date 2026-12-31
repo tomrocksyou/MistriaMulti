@@ -2,11 +2,12 @@ import copy
 import json
 import sys
 
-from event_sim import GmlNode, World
+from event_sim import GmlNode, ROOT, World
 import gml_subset as gml
 import story_fake as sf
 from story_fake import (A, G, Npc, Fake, PRELUDE, default_save, WORLD_SCENES, FARM, HOME, TOWN, BEACH, NPC_COUNT,
-                        ACT_READ, ACT_EAT, ROOMMATE)
+                        ACT_READ, ACT_EAT, ROOMMATE,
+                        NARROWS_SECRET)
 
 FIXED_FACTS = ["caldarus_seridia_town", "seridia_is_human", "caldarus_is_human", "caldarus_home"]
 WORLD_FACTS = FIXED_FACTS + ["bridge_fixed", "market_open"]
@@ -29,6 +30,7 @@ class StoryNode(GmlNode):
 
     def setup(self):
         self.rt.update(enabled=True, uid="local:%032x" % self.slot, romance_spouse=gml.GStruct(), romance_spouse_view=gml.GStruct())
+        self.interp.functions["__mistrimulti_furn_close_menu"] = lambda *a: None
         g = self.interp.globals
         g["story_enabled"] = True
         g["cancel_festivals"] = False
@@ -176,6 +178,33 @@ def test_host_progress():
     assert stage_of(g1, "spring_quest") is None and stage_of(g2, "spring_quest") is None
     assert_clean(world)
     print("PASS: host progress: story steps are mirrored without rewards; personal and festival quests are not")
+
+
+def test_open_turn_in_box_closes_when_another_player_hands_in():
+    world = make_world(3)
+    wait_ready(world)
+    host, g1, g2 = nodes(world)
+    host.fake.hand_in("arrival")
+    host.fake.hand_in("arrival")
+    host.fake.quest_start("bridge")
+    settle(world, 4000)
+    assert (5, 5) in g1.fake.boxes and (5, 5) in g2.fake.boxes
+    ranch = ROOT / "mod/mistrimulti/gml/MistriMultiRanch.gml"
+    menus = []
+    for n, inventory in ((g1, g1.interp.builtins["GRIDS"][sf.TOWN]["node_parent"][505]["inventory"]), (g2, "a chest elsewhere")):
+        n.interp.load(ranch.read_text(encoding="utf-8"), ranch.name)
+        menu = G(left=inventory, close_requested=False)
+        menu["close"] = lambda menu=menu: menu.__setattr__("close_requested", True)
+        n.interp.builtins["Menu"] = G(Storage=101, Textbox=98)
+        n.interp.builtins["ANCHOR"]["get_menu"] = lambda t, menu=menu: menu if t != 98 else None
+        menus.append(menu)
+    host.fake.hand_in("bridge")
+    settle(world, 5000)
+    assert (5, 5) not in g1.fake.boxes and (5, 5) not in g2.fake.boxes
+    assert menus[0].close_requested, "the turn-in box is gone but its menu is still open: things put in are lost"
+    assert not menus[1].close_requested, "a menu on another chest was closed"
+    assert g1.fake.spilled == [] and g2.fake.spilled == [], "the used-up materials come back when the box goes"
+    print("PASS: a turn-in box another player's hand-in removes closes its open menu")
 
 
 def test_reward_gold_enters_the_shared_pool_once():
@@ -334,7 +363,7 @@ class SharedHeartsNode(StoryNode):
         out.setdefault("refresh_achievements", lambda which: None)
         out.setdefault("Requirement", G(ReachedHeartLevel=5))
         out.setdefault("Menu", G(Dingaling=1))
-        out["ANCHOR"] = G(get_menu=lambda which: G(create_heart_dingaling=lambda i, old: None))
+        out["ANCHOR"] = G(popup_is_open=lambda: False, get_menu=lambda which: G(create_heart_dingaling=lambda i, old: None) if which != 98 else None)
         return out
 
 
@@ -457,6 +486,34 @@ def test_facts_and_counters():
     assert world.games[0].node.counters() == [0, 0, 1], world.games[0].node.counters()
     assert_clean(world)
     print("PASS: world facts and secret counters: only what a world gate reads is shared, and only upwards")
+
+
+def stock_secret_chest(node, items=("statue", "scroll", "stone")):
+    # what the chest does when its room starts: the items already taken are left out
+    chest = gml.GStruct(items=A(list(items)[node.counters()[0]:]))
+    node.set_room(NARROWS_SECRET)
+    node.interp.builtins.update({
+        "obj_narrows_cave_chest": "cave_chest",
+        "instance_number": lambda o: 1,
+        "instance_find": lambda o, i: G(x=40, y=40),
+        "GRID": G(node_parent=A([chest]), node_index_for_cell=lambda x, y: 0),
+    })
+    return chest
+
+
+def test_secret_chest_pays_once():
+    world = make_world(6)
+    wait_ready(world)
+    host, g1, g2 = nodes(world)
+    chests = {n.slot: stock_secret_chest(n) for n in (host, g1)}
+    for _ in range(3):
+        g1.set_counter(0, g1.counters()[0] + 1)
+    settle(world, 5000)
+    assert host.counters()[0] == 3 and g2.counters()[0] == 3
+    assert list(chests[host.slot]["items"]) == [], list(chests[host.slot]["items"])
+    assert len(chests[g1.slot]["items"]) == 3, "the opener's own chest is not touched"
+    assert_clean(world)
+    print("PASS: the secret chest: what one player took is gone from the chest another one is standing at")
 
 
 def test_late_join():
@@ -1826,6 +1883,20 @@ def test_dragonsworn_tablet_recipes_for_everybody():
 
 # Letters that start or advance a story quest
 
+def test_dragon_forge_recipes_of_a_new_character():
+    done = {**default_save(), "quests": {"breaking_the_final_seal": 0}, "done": ["the_dragonsworn_tablet"]}
+    saves = {0: done, 1: {**done, "textfacts": {"mm_kit": "[]"}}, 2: done}
+    world = make_world(62, saves=saves, loss=0.05, jitter=30)
+    wait_ready(world)
+    settle(world, 6000)
+    host, new, old = nodes(world)
+    assert new.fake.known_recipes() == ["fang", "horn", "core", "powder"], new.fake.known_recipes()
+    assert sorted(new.fake.recipe_popups) == [0, 1, 2, 3], new.fake.recipe_popups
+    assert not host.fake.recipe_popups and not old.fake.recipe_popups, "only a new character"
+    assert_clean(world)
+    print("PASS: a character made after the Dragonsworn Tablet was read knows its Dragon Forge recipes")
+
+
 def test_story_letter_read_late_does_not_start_the_quest_again():
     world = make_world(140, loss=0.05, dup=0.05, jitter=30)
     wait_ready(world)
@@ -1885,6 +1956,30 @@ def test_story_letter_advances_the_quest_once():
     assert all(n.fake.rewards.get("scroll") == 1 for n in (host, g1, g2)), [n.fake.rewards for n in (host, g1, g2)]
     assert_clean(world)
     print("PASS: letters: a letter that advances a story quest advances it once for the world")
+
+
+def test_villagers_while_the_hosts_day_is_over():       # a wedding or a knock-out ends it early, the guests play on
+    world = make_world(75, jitter=40)
+    wait_ready(world)
+    host, g1, g2 = nodes(world)
+    new_day(world, ((["s/home_day", "s/town_day"] * sf.NPC_COUNT)[:sf.NPC_COUNT],) * 3)
+    g1.fake.swaps_done.clear()
+    g1.fake.room = g1.interp.builtins["CURRENT_LOCATION_ID"] = sf.FARM
+    while g1.fake.hour < 16:
+        over = host.fake.hour >= 9
+        if over:
+            host.fake.ari["end_of_day_status"] = 1
+        for f in fakes(world)[1 if over else 0:]:
+            f.advance(1)
+        for _ in range(8):
+            settle(world, 3000)
+            for i, npc in enumerate(g1.fake.npcs):
+                ask = npc.swap_schedule_request
+                if ask is not None and npc.location_position.location_id != g1.fake.room:
+                    g1.fake.swap_now(i, ask["schedule_name"], False, 0)
+                    npc.swap_schedule_request = None
+    assert len(g1.fake.swaps_done) == 0, f"put back {len(g1.fake.swaps_done)} times to where the host's villagers stopped"
+    print("PASS: villagers go on with their day for the guests after the host's day ended early")
 
 
 if __name__ == "__main__":

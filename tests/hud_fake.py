@@ -1,6 +1,6 @@
 from gml_subset import GStruct, GmlError
 
-ALIGN = GStruct(LeftIn=0, RightIn=1, Center=2, TopIn=3, BottomIn=4, Middle=5, RightOut=6, LeftOut=7)
+ALIGN = GStruct(LeftIn=0, RightIn=1, Center=2, TopIn=3, BottomIn=4, Middle=5, RightOut=6, LeftOut=7, TopOut=8)
 LAYERS = GStruct(WorldSpace=0, Hud=1, Standard=2, ScreenFader=3, AboveFader=4, Popup=5)
 
 

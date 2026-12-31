@@ -4,6 +4,7 @@ import sys
 
 from event_sim import GmlNode, World
 import gml_subset as gml
+from gml_subset import GStruct
 
 W = 12
 MONSTER_POINTS, OBJECT_POINTS = 2, 1
@@ -49,7 +50,7 @@ NODE_PROTOS = gml.GArray()
 for _i, (_name, _cat, _f) in enumerate(OBJECTS):
     NODE_PROTOS.append(S(object_id=_i, category_id=CAT[_cat], minimum_quality=_f.get("minimum_quality", 0), hp=_f.get("hp", 0),
                          chest=S(open_sprite="open", opening_sprite="opening", closed_sprite="closed") if _f.get("chest") else None, size=vec(2, 2)))
-MONSTERS = [("mite", 3), ("bat", 4), ("clod", 6), ("sap", 5), ("sapling", 2)]
+MONSTERS = [("mite", 3), ("bat", 4), ("clod", 6), ("sap", 5), ("sapling", 2), ("mimic", 9)]
 MON_ID = {name: i for i, (name, _hp) in enumerate(MONSTERS)}
 ITEMS = ["pickaxe", "pickaxe_gold", "shovel", "sword"]
 ITEM_ID = {name: i for i, name in enumerate(ITEMS)}
@@ -166,7 +167,7 @@ class Mine:
                 elif roll < t + 0.27 + chest:
                     self.write(x, y, OBJ_ID["dig_site"])
                 elif roll < t + 0.43 + chest:
-                    self.spawn_monster((x + 1) * 8, (y + 1) * 8, rng.randrange(3))
+                    self.spawn_monster((x + 1) * 8, (y + 1) * 8, self.kind(rng.randrange(3)))
 
     def spawn_monster(self, x, y, monster_id):
         self.uid += 1
@@ -174,7 +175,8 @@ class Mine:
         catalogue = gml.GArray(gml.GArray("spr_%s_%d_%d" % (name, st, c) for c in range(4)) for st in range(4))
         mon = I(uid=self.uid, monster_id=monster_id, hit_points=MONSTERS[monster_id][1], original_spawn_pos=vec(x, y), x=x, y=y,
                 depth=0, skip_destroy_logic=False, alive=True, dir=0, z=0, aggro=False, image_index=0, image_xscale=1,
-                draw_y_offset=0, state=0, config=S(sprite_catalogue=catalogue), sprite_index="spr_%s_0_0" % name)
+                draw_y_offset=0, state=0, config=S(sprite_catalogue=catalogue), sprite_index="spr_%s_0_0" % name,
+                object_index="obj_monster_" + name)
         mon["fsm"] = S(current_state_id=lambda: gml.Int64(mon.state))
         mon["get_cardinal"] = lambda: int(mon.dir // 90) % 4
         mon["calculate_flipper"] = lambda: -1 if 90 <= mon.dir < 270 else 1
@@ -182,7 +184,14 @@ class Mine:
         self.monsters.append(mon)
         return mon
 
+    mimic = False
+
+    def kind(self, picked):
+        return MON_ID["mimic"] if self.mimic and not self.monsters else picked
+
     def ai(self, mon):
+        if mon.monster_id == MON_ID["mimic"]:
+            return
         if mon.state == 3:
             return
         dx, dy = self.player.x - mon.x, self.player.y - mon.y
@@ -480,7 +489,8 @@ class Mine:
             "DUNGEON_RUNNER": None, "ARI": self.ari, "DungeonImpl": S(Standard=0, Enemy=1, Treasure=2),
             "ObjectCategory": S(CAT), "ObjectId": S(DigSite=OBJ_ID["dig_site"], DigSiteDestroyed=OBJ_ID["dig_site_destroyed"]),
             "NODE_PROTOTYPES": NODE_PROTOS, "ITEM_PROTOTYPES": ITEM_PROTOS, "ToolType": S(TOOL), "QualityId": S(LEN=6),
-            "MonsterId": S(LEN=len(MONSTERS)), "CropFlag": S(FORAGEABLE=2, SPAWN_GROWN=8),
+            "MonsterId": S(LEN=len(MONSTERS), RockStack=MON_ID.get("rock_stack", -1)), "obj_monster_mimic": "obj_monster_mimic",
+             "obj_monster_clod": "obj_monster_clod", "obj_monster_rock_stack": "obj_monster_rock_stack", "RockclodState": S(Flying=3), "RockStackState": S(Launching=3), "MimicState": S(Idle=0, Attack=1, Gobble=3), "CropFlag": S(FORAGEABLE=2, SPAWN_GROWN=8),
             "PickResult": S(Nothing=0, Rock=1, DigSite=2, Furniture=3), "ShovelResult": S(GIVE_ESSENCE=2, GAIN_DIG_SITE_EXPERIENCE=4),
             "Skill": S(Archaeology=3), "XpValue": S(break_dig_spot=5), "InputId": S(UseToolCharged=7),
             "INPUT": S(check=lambda i: e.charging), "RangePattern": S(One=0, OneByThree=1),
@@ -2527,7 +2537,187 @@ def test_a_floor_taken_up_again_is_held():
     print("PASS: a floor taken up again after an outage is held until its record is back")
 
 
-TESTS = [test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit,
+def test_a_mimic_is_fed_once():
+    world = make_world(18, guests=2, jitter=30)
+    host, g1, g2 = nodes(world)
+    for n in (host, g1, g2):
+        n.mine.mimic = True
+    go(world, 0, 3, ms=300)
+    go(world, 1, 3, ms=300)
+    wait_live(world, (0, 1))
+    fed = [m for m in g1.mine.monsters if m.monster_id == MON_ID["mimic"]][0]
+    k = key_of(fed)
+    assert copy_of(world.games[0], k) is not None
+    score = host.mine.runner["ladder_score"]
+    fed["state"] = 3
+    world.run(2000)
+    assert copy_of(world.games[1], k) is fed, "the player feeding it loses the food and the loot"
+    assert copy_of(world.games[0], k) is None, "the others can feed theirs too"
+    assert host.mine.runner["ladder_score"] == score, "a mimic does not count towards the ladder"
+    fed["skip_destroy_logic"] = True
+    g1.mine.destroy(fed)
+    go(world, 2, 3, ms=300)
+    wait_live(world, (2,))
+    world.run(1000)
+    assert copy_of(world.games[2], k) is None, "a late player gets a fresh mimic"
+    clean(world, "mimic")
+    print("PASS: a mimic one player feeds is gone for everyone, and the feeder keeps the loot")
+
+
+def test_one_swing_hits_every_monster_in_full():
+    for guests, slot in ((0, 0), (1, 1)):
+        world = make_world(13, guests=guests, jitter=20)
+        for s in range(guests + 1):
+            go(world, s, 3, ms=300)
+        wait_live(world, range(guests + 1))
+        game = world.games[slot]
+        keys = [key_of(m) for m in pick_monsters(world.games[0].node.mine, 3)][:3]
+        blow = S(damage=60, alive=True)
+        for key in keys:
+            mon = copy_of(game, key)
+            game.node.call("mistrimulti_dg_damage", blow, S(parent_id=mon))
+            mon["hit_points"] -= blow["damage"]
+        world.run(1000)
+        assert all(copy_of(g, k) is None for g in world.games.values() for k in keys), "a swing gets weaker with every monster it touches"
+        clean(world, "sweep")
+    print("PASS: one swing hits every monster it touches with its full damage")
+
+
+def test_a_monster_that_dies_by_itself():
+    world = make_world(18, guests=2, jitter=30)
+    host, g1, g2 = nodes(world)
+    go(world, 0, 3, ms=300)
+    go(world, 1, 3, ms=300)
+    wait_live(world, (0, 1))
+    before = [len(n.mine.monsters) for n in (host, g1)]
+    k = key_of(pick_monsters(host.mine)[0])
+    g1.mine.die(copy_of(world.games[1], k))
+    world.run(3000)
+    assert copy_of(world.games[0], k) is None, "a clod knocked into a wall by one player still lives for the other"
+    assert [len(n.mine.drops) for n in (host, g1)] == [0, 1]
+    assert [len(n.mine.monsters) for n in (host, g1)] == [b - 1 for b in before], "only that monster is gone"
+    g1.mine.leave_mines()
+    world.run(1000)
+    go(world, 1, 3, ms=300)
+    go(world, 2, 3, ms=300)
+    wait_live(world, (1, 2))
+    world.run(1000)
+    assert copy_of(world.games[1], k) is None and copy_of(world.games[2], k) is None, "it comes back and pays again"
+    assert len(host.mine.monsters) == before[0] - 1, "leaving the floor must not remove monsters for those who stay"
+    clean(world, "own death")
+    print("PASS: a monster that dies by the game's own rules is gone for everyone and pays once")
+
+
+def test_a_monster_in_flight_is_not_pulled_back():
+    for flying in (False, True):
+        world = make_world(13, guests=1, jitter=20)
+        host, g1 = nodes(world)
+        go(world, 0, 3, ms=300)
+        go(world, 1, 3, ms=300)
+        wait_live(world, (0, 1))
+        world.run(1000)
+        k = key_of(pick_monsters(g1.mine)[0])
+        mon = copy_of(world.games[1], k)
+        mon["object_index"] = "obj_monster_clod"
+        mon["fsm"]["current_state_id"] = lambda: gml.Int64(3 if flying else 0)
+        g1.mine.ai = lambda m: None
+        mon["aggro"] = True
+        start = mon.x
+        mon["x"] = start + 40
+        world.run(200)
+        assert (abs(mon.x - start) > 30) == flying, (flying, start, mon.x)
+        clean(world, "flight")
+    print("PASS: a clod that flies at a guest is not pulled back to the host's copy")
+
+
+def test_only_the_guests_packets_get_lost():
+    for ms in (12000, 17000):
+        world = make_world(24, guests=1)
+        host, g1 = nodes(world)
+        go(world, 1, 3, ms=300)
+        wait_live(world, (1,))
+        world.games[1].feature.tick = paused_while_lost(world.games[1])
+        world.net.block(1, 0); world.run(ms); world.net.block(1, 0, False); world.run(6000)
+        k = key_of(pick_monsters(g1.mine)[0])
+        g1.mine.strike(copy_of(world.games[1], k), 99); world.run(4000)
+        g1.mine.enter_floor(4); world.run(5000)
+        host.mine.enter_mines(); host.mine.enter_floor(4); world.run(5000)
+        assert dg(g1)["my_run"] == dg(host)["my_run"] and host.mine.layout() == g1.mine.layout(), ("each in a mine of their own", ms)
+        assert dg(g1)["st"] == "live", dg(g1)["st"]
+    print("PASS: a guest alone in the mines whose packets got lost for a while meets the host there again")
+
+
+def test_a_rolling_statue_breaks_rocks_in_one_game():
+    world = make_world(18, guests=1)
+    go(world, 0, 3, ms=300); go(world, 1, 3, ms=300)
+    wait_live(world, (0, 1)); world.run(2000)
+    broke = []
+    for n in nodes(world):
+        statue = GStruct(kind="obj_monster_statue")
+        n.interp.builtins["obj_monster_statue"] = "obj_monster_statue"
+        old = n.interp.builtins.get("instance_exists")
+        n.interp.builtins["instance_exists"] = lambda i, s=statue, o=old: True if i is s else o(i)
+        n.interp.functions.pop("mistrimulti_is_instance_of", None)
+        n.interp.builtins["mistrimulti_is_instance_of"] = lambda i, a: i.get("kind") == a
+        ball = GStruct(parent_id=statue, can_pick_grid_objects=True, can_destroy_grid_objects=True)
+        n.call("mistrimulti_dg_tarball", ball)
+        bomb = GStruct(parent_id=None, can_pick_grid_objects=True, can_destroy_grid_objects=True)
+        n.call("mistrimulti_dg_tarball", bomb)
+        assert bomb["can_pick_grid_objects"] and bomb["can_destroy_grid_objects"], "a player's own bomb still works"
+        broke.append(ball["can_pick_grid_objects"])
+    assert sorted(broke) == [False, True], broke
+    print("PASS: a rolling statue breaks rocks in the game that leads the floor only")
+
+
+def test_a_rock_stack_killed_while_it_flies():
+    launching, dying = 3, 8
+
+    def stack(node, key):
+        """That copy is a rock stack: its flying state looks at the next one when it ends, as the game's does"""
+        top, b = copy_of(node_game[node.slot], key), node.interp.builtins
+        b["RockStackState"] = S(Launching=launching, Dying=dying)
+        top["object_index"], top["state"] = "obj_monster_rock_stack", launching
+        top["next_state"], top["partner_told"] = None, False
+        top["fsm"]["change_state"] = lambda state: top.__setitem__("next_state", S(state_id=state))
+        plain = b["instance_destroy"]
+
+        def destroy(inst):
+            if inst is top:
+                if top.next_state is None:
+                    raise gml.GmlError(".state_id on undefined")
+                top["partner_told"] = top.next_state.state_id == dying
+            plain(inst)
+        b["instance_destroy"] = destroy
+        return top
+
+    for killer in (1, 0):
+        for guard_only in (False, True):
+            if guard_only and killer == 0:
+                continue
+            world = make_world(13, guests=1, jitter=20)
+            node_game = world.games
+            for s in (0, 1):
+                go(world, s, 3, ms=300)
+            wait_live(world, (0, 1))
+            other = world.games[1 - killer].node
+            key = key_of(pick_monsters(world.games[0].node.mine)[0])
+            top = stack(other, key)
+            if guard_only:
+                top["fsm"]["change_state"] = lambda state: None
+            mine = world.games[killer].node.mine
+            mine.strike(copy_of(world.games[killer], key), 200)
+            world.run(3000)
+            assert copy_of(world.games[killer], key) is None and len(mine.drops) == 1 and other.mine.drops == [], \
+                ("the one who killed it gets the drops", killer, guard_only, mine.drops, other.mine.drops)
+            if guard_only:
+                assert dg(other)["errors"] == 1, "an error in the host's room is counted, and only there"
+            else:
+                assert not top.alive and top.partner_told, ("the copy goes and its other half gets up", killer)
+                clean(world, "rock stack")
+    print("PASS: a rock stack killed by a friend while it flies here goes without an error, and an error in the host's room refuses no kill")
+
+
+TESTS = [test_a_rock_stack_killed_while_it_flies, test_only_the_guests_packets_get_lost, test_a_rolling_statue_breaks_rocks_in_one_game, test_one_swing_hits_every_monster_in_full, test_a_monster_that_dies_by_itself, test_a_monster_in_flight_is_not_pulled_back, test_a_mimic_is_fed_once, test_same_floor, test_results_during_a_join, test_seed_matters, test_two_players_one_enemy, test_poison_and_late_hit,
          test_last_health_point, test_species_own_damage, test_nodes, test_chest_opened_by_one_player_pays_out, test_slashed_chest_is_claimed, test_chest_opened_before_the_floor_is_live, test_monsters_and_rocks_before_the_floor_is_live, test_a_frozen_host_releases_the_hold, test_projectiles_swatted_while_held, test_arena_reward_chest_is_left_alone, test_ladder,
          test_big_floor_and_simultaneous_entry, test_join_during_changes, test_ladder_position_and_hostile_hits,
          test_floors_apart, test_leave_and_rejoin, test_quick_return_shares_the_run, test_slow_entry_keeps_the_run,

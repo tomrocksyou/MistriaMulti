@@ -95,10 +95,25 @@ function mistrimulti_player_data_tick() {
     }
     mistrimulti_progress_tick();
     if (r.ticks mod 3 != 0) return;
+    if (r.mode == "host") mistrimulti_player_unsaved_tick();
     if (!r.player_ready || r.character_pending || MIST.is_running()) return;
-    if (get_timer() - r.player_last_checkpoint >= 5000000 && mistrimulti_event_blobs_pending() == 0) {
+    if (get_timer() - r.player_last_checkpoint >= 5000000 && mistrimulti_event_blobs_pending() == 0
+        && (r.mode == "host" || r.player_revision == r.player_saved_revision)) {
         r.player_last_checkpoint = get_timer();
         mistrimulti_player_checkpoint();
+    }
+}
+
+// The disk was full: the record is written later, the friend's other events go on
+function mistrimulti_player_unsaved_tick() {
+    var r = __mistrimulti_runtime();
+    for (var i = 1; i < 8; i++) {
+        var session = r.player_sessions[i];
+        if (!is_struct(session) || !is_struct(r.peers[i])) continue;
+        var kept = session[$ "unsaved"];
+        if (is_struct(kept) && get_timer() >= kept.at) mistrimulti_player_upload(i, kept.text, kept.meta);
+        kept = is_struct(r.progress_sessions[i]) ? r.progress_sessions[i][$ "unsaved"] : undefined;
+        if (is_struct(kept) && get_timer() >= kept.at) mistrimulti_progress_upload(i, kept.text, kept.meta);
     }
 }
 
@@ -371,7 +386,11 @@ function mistrimulti_player_receive_record(player, upload, text, meta) {
         }
         if (upload) {
             var taken = mistrimulti_romance_arbitrate(uid, profile);
-            if (!mistrimulti_player_store(uid, revision, profile)) return false;
+            if (!mistrimulti_player_store(uid, revision, profile)) {
+                session.unsaved = { text: text, meta: meta, at: get_timer() + 5000000 };
+                return true;
+            }
+            session.unsaved = undefined;
             session.revision = revision;
             if (array_length(taken) > 0) mistrimulti_event_emit("romance_revoke", { peer_epoch: epoch, npcs: taken }, player);
             return mistrimulti_event_emit("profile_saved", { peer_epoch: epoch, world: r.world_key, revision: session.revision }, player);

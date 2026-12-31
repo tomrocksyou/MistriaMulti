@@ -428,6 +428,28 @@ def test_host_comes_back_under_the_message():
     print("PASS: the host comes back while the guest reads the message: it goes away and both play on; not after leaving or a restart")
 
 
+def test_closing_the_message_also_leaves():
+    for gone in ("crash", "quit", "restart", "line"):
+        world, host, alice, record = host_gone_fixture(24)
+        if gone == "crash":
+            crash_game(world, 0)
+        elif gone == "quit":
+            quit_game(world, 0)
+        elif gone == "restart":
+            restart(world, 0)
+        else:
+            world.net.partition(0, 1)
+        run_until(world, lambda: alice.popups, 45000, "the message")
+        popup_of(alice).struct["close_requested"] = True  # Escape or B, not the button
+        world.run(1000)
+        assert len(alice.fades) == 1 and alice.exits == [], (gone, alice.fades, alice.exits)
+        world.run(3000)
+        assert len(alice.fades) == 1, "leaves once"
+        alice.interp.call_value(alice.fades[0], [], 0)
+        assert alice.exits == [1], (gone, alice.exits)
+    print("PASS: closing the disconnect message with Escape or B also returns to the title")
+
+
 def test_own_stall_is_not_the_hosts_silence():
     world, host, alice, _ = host_gone_fixture(24)
     world.net.partition(0, 1)
@@ -626,7 +648,7 @@ def test_refused_guest_is_told():
 TESTS = [test_guest_save_is_vetoed, test_save_attempt_sends_character, test_save_attempt_with_an_item_on_the_cursor, test_final_flush_on_quit_and_return, test_goodbye_frame,
          test_host_forgets_a_departed_guest, test_returning_through_another_slot_retries,
          test_host_crash_returns_guest_to_title, test_host_closes_or_restarts_the_world, test_wrong_world_is_left, test_wrong_world_gets_no_character, test_short_outage_and_waiting_guest_stay,
-         test_host_comes_back_under_the_message, test_own_stall_is_not_the_hosts_silence, test_leave_is_safe, test_export_and_import, test_import_restores_the_whole_character, test_wiring,
+         test_host_comes_back_under_the_message, test_closing_the_message_also_leaves, test_own_stall_is_not_the_hosts_silence, test_leave_is_safe, test_export_and_import, test_import_restores_the_whole_character, test_wiring,
          test_refused_guest_is_told]
 
 

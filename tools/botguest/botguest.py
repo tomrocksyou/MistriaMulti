@@ -1,6 +1,6 @@
 """Headless bot guests for load-testing a hosted MistriaMulti world (TESTING ONLY).
 
-    python tools/botguest/botguest.py --host 192.168.68.114 --count 3 --seconds 120
+    python tools/botguest/botguest.py --host 192.168.1.20 --count 3 --seconds 120
     python tools/botguest/botguest.py --host 127.0.0.1 --count 1 --seconds 60 --name Bot
 """
 import argparse
@@ -588,7 +588,7 @@ class Bot(threading.Thread):
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--host", default="127.0.0.1", help="host IPv4 address (e.g. 192.168.68.114 or 127.0.0.1)")
+    p.add_argument("--host", default="127.0.0.1", help="host IPv4 address (e.g. 192.168.1.20 or 127.0.0.1)")
     p.add_argument("--port", type=int, default=7777, help="host game port (UDP), default 7777")
     p.add_argument("--room", default=DEFAULT_ROOM, help="room code, 8 hex digits (default 4d495354)")
     p.add_argument("--password", default="", help="room password, if the host set one")

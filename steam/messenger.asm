@@ -9,6 +9,7 @@ extern ioctlsocket, closesocket, WSAPoll, timeBeginPeriod, ReadFile, DeleteFileW
 
 %include "layout.inc"
 %include "log.inc"
+%include "letters.inc"
 %include "api.inc"
 %include "local.inc"
 %include "peers.inc"

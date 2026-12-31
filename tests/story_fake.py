@@ -23,7 +23,7 @@ R_PARTNER, R_BESTF, R_DATING, R_DATING_SOMEONE, R_SPOUSE, R_HAS_SPOUSE, R_HAS_FI
 R_LEN = 24
 QT_CUTSCENE, QT_MANUAL = 1, 2
 CHEST = 0
-FARM, HOME, TOWN, BEACH = 0, 1, 2, 3
+FARM, HOME, TOWN, BEACH, NARROWS_SECRET, BEACH_SECRET = 0, 1, 2, 3, 4, 5
 NPC_COUNT = 6
 T_GENERAL, T_MAIN, T_DRAGON, T_MARRIAGE = 1, 2, 3, 4
 TURN_IN_BOX = 77
@@ -49,7 +49,7 @@ ENUMS = {
     "QuestQueryType": G(Cutscene=QT_CUTSCENE, Manual=QT_MANUAL, Other=0),
     "SupplyType": G(Chest=CHEST, Seal=1),
     "ObjectId": G(TurnInBox=TURN_IN_BOX),
-    "LocationId": G(Farm=FARM, PlayerHome=HOME, Town=TOWN, Beach=BEACH),
+    "LocationId": G(Farm=FARM, PlayerHome=HOME, Town=TOWN, Beach=BEACH, NarrowsSecret=NARROWS_SECRET, BeachSecret=BEACH_SECRET),
     "NpcId": G(LEN=NPC_COUNT),
     "Day": G(Friday=FRIDAY),
     "QuestRewardType": G(Item=R_ITEM, Gold=R_GOLD, Quest=R_QUEST, Renown=R_RENOWN),
@@ -194,6 +194,23 @@ class Npc(G):
         super().__setitem__(key, value)
 
 
+class BoxInventory(G):
+
+    def __init__(self):
+        items = ["wood"]
+        super().__init__(items=items, size=lambda: 1, slot=lambda i: G(drain=items.clear))
+
+
+class BoxNodes(gml.GArray):
+
+    def __init__(self):
+        super().__init__([None] * 10000)
+        self.nodes = {}
+
+    def __getitem__(self, i):
+        return self.nodes.setdefault(int(i), G(inventory=BoxInventory()))
+
+
 class Cells(gml.GArray):
 
     def __init__(self, fake):
@@ -249,6 +266,7 @@ class Fake:
         self.removals = 0
         self.plaza = 0
         self.boxes = set()
+        self.spilled = []
         self.active = {}
         self.inbox = []
         self.mail_quests = []
@@ -660,6 +678,8 @@ class Fake:
         blackboard = G(set=lambda k, v: f.blackboard.__setitem__(k, v))
         mist = G(is_running=lambda: f.scene_running, scene_history=history, scenes_played_today=played, blackboard=blackboard)
         mist["active_cutscene"] = None
+        mist["last_cutscene"] = None
+        f.talking = False
         f.mist = mist
 
         def t2_write(name, value, expiration=None):
@@ -681,16 +701,18 @@ class Fake:
                   G(requirements=req(fact=A([A(["bridge_fixed", True])]), or_=A([req(seen=A(["alt_scene"]))]))),
                   G(requirements=req(fire=True)),
                   G(requirements=req(seen=A(["dragon_day2", "gate_trigger"])))])
-        town = G(node_index_for_cell=lambda x, y: int(y) * 100 + int(x), node_object_id=Cells(f))
+        town = G(node_index_for_cell=lambda x, y: int(y) * 100 + int(x), node_object_id=Cells(f), node_parent=BoxNodes())
         grids = A([None] * 6)
         grids[TOWN] = town
 
         def erase(grid, ni):
             f.nuked.add((int(ni) % 100, int(ni) // 100))
+            f.spilled += grid["node_parent"][ni]["inventory"]["items"]
             f.boxes.discard((int(ni) % 100, int(ni) // 100))
 
         return {
             **ENUMS,
+            "Menu": G(Textbox=98, Dingaling=1),
             "ARI": f.ari, "MIST": mist, "QUEST_LOG": quest_log, "CUTSCENES": G(contains_key=lambda n: n in SCENES, get=f.scene_struct),
             "QUESTS": G(get=lambda n: f.quest_struct(n) if n in QUEST_DEFS and n not in f.hidden else None,
                         keys=lambda: A([n for n in QUEST_DEFS if n not in f.hidden])), "T2R": t2r,
@@ -708,11 +730,12 @@ class Fake:
             "roommate_home_position": lambda npc=None: G(location_id=HOME, spot="floor"),
             "perform_schedule_swap": f.swap_now, "todays_festival": lambda: "festival" if f.festival else None,
             "player_wake_position": lambda: G(location_id=HOME, spot="bed"),
+            "mistrimulti_drops_share_new": lambda before: None,
             "mist_give_items_after_scene": lambda items, pos: [f.items.__setitem__(ITEM_NAMES[int(i["item_id"])], f.items.get(ITEM_NAMES[int(i["item_id"])], 0)
                                                                                    + i["quantity"]) for i in items],
             "ITEM_PROTOTYPES": ItemPrototypes(),
             "grant_quest_rewards": f.grant, "List": lambda: RewardList(), "RenownEntry": G(Quest=lambda n: n),
-            "create_notification": lambda text: f.notes.append(text), "ANCHOR": G(wrap_for_local=lambda t: t),
+            "create_notification": lambda text: f.notes.append(text), "ANCHOR": G(popup_is_open=lambda: f.talking, get_menu=lambda m: None, wrap_for_local=lambda t: t),
             "ACTIVITIES": G(get=lambda i: G(id=int(i)) if 0 <= int(i) < ACT_LEN else None),
             "LETTERS": G(get=lambda n: f.letter_struct(n) if n in LETTER_DEFS else None, contains_key=lambda n: n in LETTER_DEFS,
                          keys=lambda: A(list(LETTER_DEFS))),

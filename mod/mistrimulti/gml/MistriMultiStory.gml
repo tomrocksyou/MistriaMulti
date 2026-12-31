@@ -34,6 +34,7 @@ function __mistrimulti_story() {
 function __mistrimulti_story_reset(st) {
     if (is_struct(st[$ "view"])) __mistrimulti_story_view_disarm(st);
     st.ticks = 0;
+    st.busy_at = -100;
     st.ready = false;
     st.q = {};
     st.sc = {};
@@ -376,7 +377,14 @@ function __mistrimulti_story_clear_boxes(quest, upto) {
             var point = trellis_point_location_position(req[j].point);
             var grid = GRIDS[point.location_id];
             var ni = grid.node_index_for_cell(point.pos.x div 8, point.pos.y div 8);
-            if (grid.node_object_id[ni] == ObjectId.TurnInBox) erase_object_node(grid, ni);
+            if (grid.node_object_id[ni] != ObjectId.TurnInBox) continue;
+            var box = grid.node_parent[ni];
+            try {
+                __mistrimulti_furn_close_menu(box);
+                // used up by the hand-in: erasing a full box would drop it all again
+                for (var s = 0; s < box.inventory.size(); s++) box.inventory.slot(s).drain();
+            } catch (e) { __mistrimulti_story_warn("A turn-in box could not be emptied: " + string(e)); }
+            erase_object_node(grid, ni);
         }
     }
 }
@@ -478,11 +486,40 @@ function __mistrimulti_story_scene_spell(c) {
 
 function __mistrimulti_story_scene_gifts(name, c, items, baths) {
     try {
-        if (items && array_length(c.given_items) > 0) mist_give_items_after_scene(c.given_items, player_wake_position());
+        if (items && array_length(c.given_items) > 0) __mistrimulti_story_give(c.given_items);
         if (baths && c.baths > 0) ARI.free_baths += c.baths;
+        // What the scene leaves on the floor for the player who is in it: the heart crystals of the seals
+        var left = items && baths ? c[$ "drop_items"] : undefined;
+        if (is_array(left) && array_length(left) > 0) {
+            var extra = [];
+            for (var i = 0; i < array_length(left); i++) array_push(extra, { item_id: left[i].item_id, quantity: 1, infusion: undefined, requirements: __mistrimulti_story_no_req() });
+            __mistrimulti_story_give(extra);
+        }
     } catch (e) {
         __mistrimulti_story_warn("The items of scene " + name + " could not be given: " + string(e));
     }
+}
+
+function __mistrimulti_story_give(items) {
+    var before = [];
+    try { before = __mistrimulti_dr_instances(); } catch (e) {}
+    mist_give_items_after_scene(items, __mistrimulti_story_gift_spot());
+    try { mistrimulti_drops_share_new(before); } catch (e) { __mistrimulti_story_warn("A gift on the floor could not be shared: " + string(e)); }
+}
+
+// What does not fit in the bag lies at home, but a guest's own world is gone when it leaves: there it lies at the
+// guest's feet, as an item everybody sees and the host saves
+function __mistrimulti_story_gift_spot() {
+    try {
+        if (__mistrimulti_runtime().mode == "join" && !MIST.is_running() && __mistrimulti_dr_shared(__mistrimulti_dr_room())) {
+            return new LocationPosition(CURRENT_LOCATION_ID, Vec2(obj_ari.x, obj_ari.y));
+        }
+    } catch (e) {}
+    return player_wake_position();
+}
+
+function __mistrimulti_story_no_req() {
+    return array_create(Requirement.LEN, undefined);
 }
 
 function mistrimulti_story_apply_scene(name) {
@@ -511,7 +548,7 @@ function __mistrimulti_story_scene_tools(name, c) {
         for (var i = 0; i < array_length(c.given_items); i++) {
             if (__mistrimulti_story_is_tool(c.given_items[i].item_id)) array_push(tools, c.given_items[i]);
         }
-        if (array_length(tools) > 0) mist_give_items_after_scene(tools, player_wake_position());
+        if (array_length(tools) > 0) __mistrimulti_story_give(tools);
     } catch (e) {
         __mistrimulti_story_warn("The tools of scene " + name + " could not be given: " + string(e));
     }
@@ -525,6 +562,8 @@ function __mistrimulti_story_quest_tools(name, level) {
         for (var t = 0; t < min(level, quest.tasks.count()); t++) __mistrimulti_story_pick_tools(quest.tasks.get(t).reward_list, tools);
         if (level >= MISTRIMULTI_STORY_DONE) __mistrimulti_story_pick_tools(quest.reward_list, tools);
         if (tools.count() > 0) grant_quest_rewards(tools);
+        // Nothing else in the game teaches them
+        if (name == "the_dragonsworn_tablet" && level >= MISTRIMULTI_STORY_DONE) __mistrimulti_story_tablet_recipes();
     } catch (e) {
         __mistrimulti_story_warn("The tools of story quest " + name + " could not be given: " + string(e));
     }
@@ -870,16 +909,64 @@ function __mistrimulti_story_set_counter(key, value) {
     else SECRET_TOWER = value;
 }
 
+// A secret chest was filled when its room started: drop what someone else has taken since
+function __mistrimulti_story_trim_chest(key, taken) {
+    var here = CURRENT_LOCATION_ID == LocationId.BeachSecret ? "b" : (CURRENT_LOCATION_ID == LocationId.NarrowsSecret ? "n" : "t");
+    if (here != key || instance_number(obj_narrows_cave_chest) == 0) return;
+    var inst = instance_find(obj_narrows_cave_chest, 0);
+    var node = GRID.node_parent[GRID.node_index_for_cell(inst.x div 8, inst.y div 8)];
+    if (node != undefined && is_array(node[$ "items"])) array_delete(node.items, 0, taken);
+}
+
+// A way another player opened while this one stands in the same room: what the scene does to the room at its end
+function __mistrimulti_story_room_refresh() {
+    try {
+        if (CURRENT_LOCATION_ID == LocationId.Dungeon || !instance_exists(obj_ari)) return;
+        var here = false;
+        for (var i = 0; i < WorldMod.LEN; i++) if (WORLD_MODS[i].location_id == CURRENT_LOCATION_ID) here = true;
+        if (!here) return;
+        setup_room();
+        if (instance_exists(obj_eastern_road_thorny_steps) && world_mod_enabled(WorldMod.ThornyStairs)) {
+            obj_eastern_road_thorny_steps.update_collisions(false);
+            __mistrimulti_story_trigger_gone(obj_eastern_road_thorny_steps);
+        }
+        if (instance_exists(obj_narrows_control)) obj_narrows_control.update();
+        if (instance_exists(obj_pq_door) && world_mod_enabled(WorldMod.PriestessQuartersMainDoor)) obj_pq_door.sprite_index = spr_priestess_quarters_doorway_main_open;
+        if (instance_exists(obj_narrows_secret_build_mod_obj) && world_mod_enabled(WorldMod.NarrowsSecret)) __mistrimulti_story_trigger_gone(obj_narrows_secret_build_mod_obj);
+        if (instance_exists(obj_beach_secret_build_mod_obj) && world_mod_enabled(WorldMod.BeachSecret)) __mistrimulti_story_trigger_gone(obj_beach_secret_build_mod_obj);
+    } catch (e) {
+        __mistrimulti_story_warn("The room could not be rebuilt after a scene: " + string(e));
+    }
+}
+
+function __mistrimulti_story_trigger_gone(inst) {
+    if (inst[$ "interaction_trigger"] != undefined) {
+        instance_destroy(inst.interaction_trigger);
+        inst.interaction_trigger = undefined;
+    }
+    if (inst[$ "trigger"] != undefined) {
+        if (instance_exists(inst.trigger)) {
+            instance_destroy(inst.trigger.receiver);
+            instance_destroy(inst.trigger);
+        }
+        inst.trigger = undefined;
+    }
+}
+
 function __mistrimulti_story_down(st, local) {
     var left = MISTRIMULTI_STORY_APPLY_MAX;
     var names = struct_get_names(st.sc);
+    var rebuilt = false;
     for (var i = 0; i < array_length(names) && left > 0; i++) {
         var key = "s:" + names[i];
         if (local.sc[$ names[i]] == true || MIST.scene_history.contains(names[i]) || st.bad[$ key] == true) continue;
         left--;
         try {
             var shown = __mistrimulti_story_view_wanted(st, names[i], local) != undefined;
-            if (shown ? mistrimulti_story_apply_scene_view(st, names[i]) : mistrimulti_story_apply_scene(names[i])) st.stats.scenes++;
+            if (shown ? mistrimulti_story_apply_scene_view(st, names[i]) : mistrimulti_story_apply_scene(names[i])) {
+                st.stats.scenes++;
+                if (!shown && CUTSCENES.get(names[i])[$ "refreshes_room_layers"] == true) rebuilt = true;
+            }
             else { st.bad[$ key] = true; st.stats.refused++; }
         } catch (e) {
             st.bad[$ key] = true;
@@ -888,6 +975,7 @@ function __mistrimulti_story_down(st, local) {
             __mistrimulti_story_warn("Story scene " + names[i] + " could not be applied: " + string(e));
         }
     }
+    if (rebuilt) __mistrimulti_story_room_refresh();
     names = struct_get_names(st.q);
     for (var i = 0; i < array_length(names) && left > 0; i++) {
         var key = "q:" + names[i];
@@ -909,7 +997,11 @@ function __mistrimulti_story_down(st, local) {
     names = struct_get_names(st.f);
     for (var i = 0; i < array_length(names); i++) if (local.f[$ names[i]] != true) T2R.write(names[i], true);
     var counters = ["n", "b", "t"];
-    for (var i = 0; i < 3; i++) if (st.k[$ counters[i]] > local.k[$ counters[i]]) __mistrimulti_story_set_counter(counters[i], st.k[$ counters[i]]);
+    for (var i = 0; i < 3; i++) {
+        if (st.k[$ counters[i]] <= local.k[$ counters[i]]) continue;
+        __mistrimulti_story_set_counter(counters[i], st.k[$ counters[i]]);
+        try { __mistrimulti_story_trim_chest(counters[i], st.k[$ counters[i]] - local.k[$ counters[i]]); } catch (e) { st.last_error = "chest: " + string(e); }
+    }
 }
 
 // Events
@@ -923,7 +1015,9 @@ function mistrimulti_story_claim_request(from, data, ctx) {
 
 function mistrimulti_story_claim_result(from, result, ctx) {
     if (!__mistrimulti_story_on("join")) return true;
-    mistrimulti_story_merge(__mistrimulti_story(), result, false, MISTRIMULTI_STORY_CLAIM_MAX);
+    var st = __mistrimulti_story();
+    __mistrimulti_story_follow(st, __mistrimulti_story_host_stream());
+    mistrimulti_story_merge(st, result, false, MISTRIMULTI_STORY_CLAIM_MAX);
     return true;
 }
 
@@ -954,7 +1048,10 @@ function mistrimulti_story_claim_reply(from, result, ctx) {
 
 function mistrimulti_story_delta_event(from, data, ctx) {
     if (!__mistrimulti_story_on("join") || from != 0) return true;
-    mistrimulti_story_merge(__mistrimulti_story(), data, false, MISTRIMULTI_STORY_CLAIM_MAX);
+    var st = __mistrimulti_story();
+    // a change that overtakes the first snapshot must not be thrown away with the old mirror
+    __mistrimulti_story_follow(st, __mistrimulti_story_host_stream());
+    mistrimulti_story_merge(st, data, false, MISTRIMULTI_STORY_CLAIM_MAX);
     return true;
 }
 
@@ -1072,6 +1169,14 @@ function __mistrimulti_story_npc_host(st) {
     if (pos_sig != st.pos_sig && mistrimulti_event_can_emit(2) && mistrimulti_event_emit("npc_pos", pos, -1)) st.pos_sig = pos_sig;
 }
 
+// The host is in a scene or its day is over: its villagers stand still, so the guests go by their own clock
+function __mistrimulti_story_npc_quiet(st) {
+    var none = array_create(NpcId.LEN, -1);
+    var pos = { d: total_days(), l: none, a: none };
+    var pos_sig = json_stringify(pos);
+    if (pos_sig != st.pos_sig && mistrimulti_event_can_emit(2) && mistrimulti_event_emit("npc_pos", pos, -1)) st.pos_sig = pos_sig;
+}
+
 function __mistrimulti_story_known_schedule(st, name) {
     if (st.sched == undefined) {
         st.sched = {};
@@ -1174,6 +1279,13 @@ function __mistrimulti_story_send_snapshots(st) {
     }
 }
 
+// The game advances the quest one frame after its scene or talk ends, on the very step it is at by then
+function __mistrimulti_story_busy() {
+    var clock = __mistrimulti_runtime()[$ "clock"];
+    var in_bed = is_struct(clock) && clock[$ "bed_popup"] != undefined;
+    return MIST.is_running() || MIST.last_cutscene != undefined || (!in_bed && ANCHOR.popup_is_open()) || ANCHOR.get_menu(Menu.Textbox) != undefined;
+}
+
 function mistrimulti_story_tick() {
     var r = __mistrimulti_runtime();
     if (!r.enabled || ARI == undefined) return;
@@ -1182,13 +1294,24 @@ function mistrimulti_story_tick() {
         st.ticks++;
         __mistrimulti_story_start_levels(st);
         if (MIST.is_running()) __mistrimulti_story_views_watch(st);
+        if (__mistrimulti_story_busy()) st.busy_at = st.ticks;
         if (st.ticks mod MISTRIMULTI_STORY_PASS != 0) return;
         if (r.mode == "host" && st.ready) __mistrimulti_story_send_snapshots(st);
-        if (MIST.is_running() || ARI.end_of_day_status != undefined) return;
+        if (ARI.end_of_day_status != undefined || st.ticks - (st[$ "busy_at"] ?? -100) < 3) {
+            if (r.mode == "host" && st.ready && r.mask != 0 && st.ticks mod MISTRIMULTI_STORY_NPC_PASS == 0) __mistrimulti_story_npc_quiet(st);
+            return;
+        }
         if (r.mode == "join") __mistrimulti_story_kit_pump(r);
         if (r.mode == "host") __mistrimulti_story_host_pass(st);
         else __mistrimulti_story_guest_pass(st);
+        // Reading the priestess's tablet moves its quest on at whatever step it is: only the first reader may
+        var key_quest = QUEST_LOG.active.get("find_the_magic_key");
+        if (key_quest != undefined && key_quest.current_stage > 2 && T2R.read("read_pq_tablet") != true) T2R.write("read_pq_tablet", true);
         if (st.ticks mod MISTRIMULTI_STORY_NPC_PASS == 0) __mistrimulti_story_house_pass(st, false);
+        if (st.ticks mod MISTRIMULTI_STORY_NPC_PASS == 0) {
+            try { __mistrimulti_story_magic_key(st); }
+            catch (e) { st.last_error = "key: " + string(e); __mistrimulti_story_warn("The Magic Key could not be given: " + string(e)); }
+        }
         if (st.ticks mod MISTRIMULTI_STORY_NPC_PASS == 0 && st.ready) {
             if (r.mode == "host" && r.mask != 0) __mistrimulti_story_npc_host(st);
             else if (r.mode == "join") __mistrimulti_story_npc_guest(st);
@@ -1196,6 +1319,18 @@ function mistrimulti_story_tick() {
     } catch (e) {
         __mistrimulti_story().last_error = string(e);
         __mistrimulti_story_warn("Story sync failed: " + string(e));
+    }
+}
+
+// The day ends and the host's game saves: steps the others did while this game waited belong in that save
+function mistrimulti_story_day_ends() {
+    var r = __mistrimulti_runtime();
+    if (!r.enabled || r.mode != "host" || ARI == undefined) return;
+    try {
+        var st = __mistrimulti_story();
+        if (st.ready) __mistrimulti_story_host_pass(st);
+    } catch (e) {
+        __mistrimulti_story_warn("Story sync at the end of the day failed: " + string(e));
     }
 }
 
@@ -1282,6 +1417,13 @@ function __mistrimulti_story_guest_pass(st) {
     var local = __mistrimulti_story_local(st);
     __mistrimulti_story_own_steps(st, local);
     __mistrimulti_story_views(st, local);
+    __mistrimulti_story_tell(st, local);
+    __mistrimulti_story_down(st, local);
+    __mistrimulti_story_rewards(st);
+    __mistrimulti_story_letters(st);
+}
+
+function __mistrimulti_story_tell(st, local) {
     var up = __mistrimulti_story_up(st, local);
     var claim = { q: [], sc: [], f: [], k: up.k };
     for (var i = 0; i < array_length(up.q) && array_length(claim.q) < MISTRIMULTI_STORY_CLAIM_MAX; i++) {
@@ -1311,9 +1453,20 @@ function __mistrimulti_story_guest_pass(st) {
             for (var i = 0; i < array_length(counters); i++) st.pend[$ "k:" + counters[i]] = { n: claim.k[$ counters[i]], id: id };
         }
     }
-    __mistrimulti_story_down(st, local);
-    __mistrimulti_story_rewards(st);
-    __mistrimulti_story_letters(st);
+}
+
+// A guest's day ends: tells the host of the last step. False while a scene that just ended has yet to move its quest on
+function mistrimulti_story_last_word() {
+    var r = __mistrimulti_runtime();
+    if (!r.enabled || r.mode != "join" || ARI == undefined || MIST.is_running()) return true;
+    if (MIST.last_cutscene != undefined) return false;
+    try {
+        var st = __mistrimulti_story();
+        if (st.ready && (r.mask & 1) != 0 && st.host_stream == __mistrimulti_story_host_stream()) __mistrimulti_story_tell(st, __mistrimulti_story_local(st));
+    } catch (e) {
+        __mistrimulti_story_warn("Story sync before the night failed: " + string(e));
+    }
+    return true;
 }
 
 // Rewards of story steps the player did not do
@@ -1361,7 +1514,12 @@ function __mistrimulti_story_grant(rewards) {
         else if (reward.type == QuestRewardType.Gold) out.push(__mistrimulti_story_no_gold(reward));
         else out.push(reward);
     }
+    // What does not fit in the bag is for everybody to see, also right after a scene of this player
+    var before = undefined;
+    try { before = __mistrimulti_dr_instances(); } catch (e) {}
     grant_quest_rewards(out);
+    if (before == undefined) return;
+    try { mistrimulti_drops_share_new(before); } catch (e) { __mistrimulti_story_warn("A quest reward on the floor could not be shared: " + string(e)); }
 }
 
 function __mistrimulti_story_pay(name, from, to) {
@@ -1428,6 +1586,22 @@ function __mistrimulti_story_rewards(st) {
         try { create_notification(ANCHOR.wrap_for_local("Story reward: you received the rewards of a story step another player completed.")); }
         catch (e) {}
     }
+}
+
+// The world has one Magic Key, and only who carries it can open the priestess's door: a friend who left with it would stop
+// the story for everybody. Once it is grown, whoever comes to that door has one, and it is gone when the door is open
+function __mistrimulti_story_magic_key(st) {
+    var r = __mistrimulti_runtime();
+    if (!st.ready || r[$ "player_ready"] != true || r[$ "character_pending"] == true || mistrimulti_player_items_unsettled()) return;
+    var held = ARI.inventory.item_id_quantity(ItemId.MagicKey);
+    if (QUEST_LOG.completed.contains("find_the_magic_key")) {
+        if (held > 0) ARI.inventory.remove(ItemId.MagicKey, held);
+        return;
+    }
+    var quest = QUEST_LOG.active.get("find_the_magic_key");
+    if (held > 0 || quest == undefined || quest.current_stage != 5 || !instance_exists(obj_pq_door) || MIST.is_running()
+        || !ARI.inventory.can_add(ItemId.MagicKey, 1)) return;
+    ARI.give_item(new LiveItem(ItemId.MagicKey), 1, false, false, false);
 }
 
 // Spouses of other players live at the farm
@@ -1589,4 +1763,23 @@ function mistrimulti_story_new_day(ctx) {
     if (!r.enabled || ARI == undefined) return;
     try { __mistrimulti_story_house_pass(__mistrimulti_story(), true); }
     catch (e) { __mistrimulti_story_warn("Housing the villagers failed: " + string(e)); }
+}
+
+// The journal's list is as old as its page: a quest another player has finished since then leaves it on a click
+function mistrimulti_story_menu_opened(ctx) {
+    if (ctx.kind != Menu.QuestLog) return;
+    try {
+        var menu = ctx.menu;
+        menu.mm_right_page = menu.setup_right_page;
+        menu.setup_right_page = method(menu, mistrimulti_story_right_page);
+    } catch (e) { __mistrimulti_story_warn("The quest page could not be watched: " + string(e)); }
+}
+
+function mistrimulti_story_right_page(key) {
+    if (self.context != QuestLogContext.Journal || QUEST_LOG.active.contains_key(key)) {
+        self.mm_right_page(key);
+        return;
+    }
+    self.reset_right_page();
+    self.setup_left_page(self.left_scroller.get_current_y());
 }

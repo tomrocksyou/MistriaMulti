@@ -63,6 +63,7 @@ function mistrimulti_character_step(r) {
         r.character_pending = true;
         r.character_ready_ticks = 0;
         r.character_loaded = false;
+        r.character_returned = false;
         if (r.character_menu != undefined && ANCHOR.get_menu(Menu.Customization) != r.character_menu) r.character_menu = undefined;
     }
     if (!r.character_pending) return;

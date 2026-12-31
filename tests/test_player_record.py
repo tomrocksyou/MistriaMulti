@@ -313,6 +313,7 @@ def test_restored_gold_is_on_screen():
     it.builtins["ARI"]["gold"] = st.hud_gold = 10337
     assert it.call("mistrimulti_player_restore", gml.from_json(record)) is True
     assert it.builtins["ARI"]["gold"] == 13137 and st.hud_gold == 13137, st.hud_gold
+    assert it.call("__mistrimulti_runtime")["character_returned"] is True, "a player with a record is no new character"
     st.hud_gold = None
     assert it.call("mistrimulti_player_restore", gml.from_json(record)) is True
     print("PASS: a restored character's gold is also what the screen shows")

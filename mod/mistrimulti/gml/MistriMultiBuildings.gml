@@ -1,6 +1,6 @@
 // Building interiors
 
-#macro MISTRIMULTI_BLD_MAX 24
+#macro MISTRIMULTI_BLD_MAX 48
 
 function mistrimulti_building_ref(building) {
     return "b" + string(building.top_left_x) + "_" + string(building.top_left_y);

@@ -39,9 +39,11 @@ CHICKEN, COW = 0, 1
 
 ENUMS = {
     "LocationId": G(Farm=FARM, PlayerHome=HOME, Town=TOWN, Barn=BARN, LEN=4),
-    "ObjectId": G(LEN=16, StableCraftingTable=O_TABLE, Apiary=O_APIARY, TesseraeTree=O_TESSERAE, BabyCradle=O_CRADLE),
-    "ObjectCategory": G(Furniture=0, Building=1),
-    "ItemId": G(LEN=ITEM_COUNT, Honeycomb=ITEM_HONEY, AnimalCurrency=ITEM_BEAD),
+    "ObjectId": G(LEN=16, StableCraftingTable=O_TABLE, Apiary=O_APIARY, TesseraeTree=O_TESSERAE, BabyCradle=O_CRADLE,
+                  BigBell=101, CaldarusDragonswornStatue=102),
+    "ObjectCategory": G(Furniture=0, Building=1, Grass=2, Crop=3),
+    "AnimalState": G(Idle=0, Wander=1, Eat=2),
+    "ItemId": G(LEN=ITEM_COUNT, GrassSeed=ITEM_HAY, Honeycomb=ITEM_HONEY, AnimalCurrency=ITEM_BEAD),
     "Perk": G(CurrencyOfCare=PERK_CURRENCY_OF_CARE, CurrencyOfCareThree=PERK_CURRENCY_OF_CARE_THREE,
               WelcomeHome=PERK_WELCOME_HOME, WelcomeHomeTwo=PERK_WELCOME_HOME_TWO, LEN=4),
     "ItemUse": G(PlaceObject=USE_PLACE, Blueprint=USE_BLUEPRINT, Flooring=USE_FLOORING, Wallpaper=USE_WALLPAPER),
@@ -51,7 +53,7 @@ ENUMS = {
     "HomeUpgrade": G(Small=0, Large=1, LargeWest=2, LargeWestEast=3, LEN=4),
     "HomeVariant": G(LEN=13),
     "FactoryTier": G(LEN=5),
-    "Menu": G(Adoption=7, Title=0, Daycare=8),
+    "Menu": G(Adoption=7, Title=0, Daycare=8, SellAnimals=21, Animal=22, Eod=24),
     "Skill": G(Ranching=3),
     "NpcId": G(Caldarus=9),
     "GpTriggeredConversation": G(AnimalTreatInitial=0, AnimalTreatSecond=1, AnimalTreatAlreadyIncubating=2, AnimalTreatAlreadyTaken=3,
@@ -113,7 +115,7 @@ def animal_proto(kind):
     variants = {name: G(key=name, tier=tier, acquirable=name != "gold", default_cosmetic="bow" if kind == CHICKEN else None)
                 for name, tier in VARIANTS[kind].items()}
     return G(core=G(size=SMALL if kind == CHICKEN else LARGE, male_other="misc_local/female_" + str(kind),
-                    female_other="misc_local/male_" + str(kind)), breeding=G(treat=ITEM_TREAT, uses_egg=kind == CHICKEN),
+                    female_other="misc_local/male_" + str(kind)), breeding=G(treat=ITEM_TREAT, uses_egg=kind == CHICKEN, incubation_days=2),
              variants=make_map(variants), cosmetics=make_map({c: True for c in COSMETICS[kind]}),
              pricing=G(buy_price=200, tier_sell_price_multipliers=A([1, 2, 3, 4])))
 
@@ -330,6 +332,7 @@ class Fake:
         a.prototype = self.animal_protos[kind]
         a.is_baby = lambda: a.days_old < 3
         a.can_pet = lambda: not a.has_been_pat
+        a.is_home = lambda: False
         a.is_present = lambda: False
         a.sell_value = lambda: 100 + int(a.heart_points) // 10
         return a
@@ -438,6 +441,7 @@ class Fake:
         a.prototype = self.animal_protos[kind]
         a.is_baby = lambda: a.days_old < 3
         a.can_pet = lambda: not a.has_been_pat
+        a.is_home = lambda: False
         a.is_present = lambda: False
         a.sell_value = lambda: 100 + int(a.heart_points) // 10
         return a
@@ -559,7 +563,7 @@ class Fake:
         def get_buildings():
             return make_list(self.buildings)
 
-        pet_fiddle = {"ranching/misc/heart_points/pet": 4, "ranching/misc/min_heart_level_for_breeding": 2,
+        pet_fiddle = {"ranching/misc/heart_points/pet": 4, "ranching/misc/heart_points/go_outside": 5, "ranching/misc/min_heart_level_for_breeding": 2,
                       "misc/home_variant_cost": 300, "misc/date_photo_size": A([226, 166]),
                       "perks/welcome_home/value": PERK_VALUES[PERK_WELCOME_HOME], "perks/welcome_home_two/value": PERK_VALUES[PERK_WELCOME_HOME_TWO]}
         interp_real = interp.builtins["real"]
@@ -567,20 +571,20 @@ class Fake:
             "get_buildings": get_buildings, "DYNAMIC_GRIDS": G(get=lambda i: self.dynamic.get(int(i)),
                                                               count=lambda: max(self.dynamic, default=-1) + 1), "find_animal": self.find_animal, "DAYCARE": self.daycare_list, "ANIMAL_PROTOTYPES": A(self.animal_protos),
             "ITEM_PROTOTYPES": A(self.protos), "NODE_PROTOTYPES": A(self.node_protos()),
-            "BLUEPRINT_PROTOTYPES": A([G(size=G(x=4, y=4)), G(size=G(x=4, y=4))]), "GRIDS": self.grids, "GRID": G(dyn_index=None),
+            "BLUEPRINT_PROTOTYPES": A([G(size=G(x=4, y=4)), G(size=G(x=4, y=4))]), "GRIDS": self.grids, "GRID": G(dyn_index=None), "TAXI": G(itinerary=None), "STORAGE_NODES": make_list(),
             "DECOR": self.decor, "ARI": self.ari, "PET": self.pet_state, "PET_ID": -1, "FACTORIES": self.factories,
             "FARM_EXPANDED": False, "CURRENT_LOCATION_ID": FARM, "GAME_STATS": self.stats,
             "CAMERA": G(room_view_bound_width=1504), "room_width": lambda: 2400,
             "ANIMAL_HEART_POINTS": G(base_value=2, feed=A([1, 2, 3, 4])), "ANIMAL_XP": G(feed=5),
             "EXPANSION_COST": G(gold=700, items=make_list([G(item_id=ITEM_HAY, count=3)])),
-            "fiddle_get": lambda path: pet_fiddle[path],
+            "fiddle_get": lambda path: pet_fiddle[path], "WEATHER": G(is_inclement=lambda: False),
             "animal_heart_level_to_points": lambda lvl: 100 * lvl, "points_to_animal_heart_level": lambda p: int(p // 100),
             "item_heart_value_for_animal": lambda proto: 6, "spawn_animal": lambda a: None,
             "item_prototype_to_beads": lambda proto: proto.stars * 2 if proto.stars is not None else
                 proto.animal_feed.tier + 1 if proto.animal_feed is not None else 1,
             "instance_destroy": lambda i: None, "instance_exists": lambda i: False, "instance_find": lambda o, n: G(cell_select=self.cell),
-            "obj_ari": "obj_ari", "create_notification": lambda t: fake.notes.append(t),
-            "ANCHOR": G(wrap_for_local=lambda t: t, open_menus=self.menus), "clamp": lambda v, lo, hi: max(lo, min(hi, v)),
+            "obj_ari": "obj_ari", "obj_farm_bell": "obj_farm_bell", "obj_player_animal": "obj_player_animal", "instance_number": lambda o: 0, "create_notification": lambda t: fake.notes.append(t),
+            "ANCHOR": G(wrap_for_local=lambda t: t, open_menus=self.menus, get_menu=lambda kind: next((m for m in self.menus.data if m.type == kind), None)), "clamp": lambda v, lo, hi: max(lo, min(hi, v)),
             "real": lambda s: interp_real(s) if not isinstance(s, str) else float(s) if "." in s else int(s), "array_contains": lambda arr, v: v in arr,
             "irandom": lambda n: 0, "chance_percent": lambda p: False, "seasons": lambda s: 1000 * s, "days": lambda d: d,
             "CALENDAR": G(season=lambda: 1, day=lambda: 3), "total_days": lambda: self.day,
@@ -589,7 +593,7 @@ class Fake:
             "object_id_to_string": lambda o: str(int(o)), "item_id_to_string": lambda i: "item" + str(int(i)),
             "try_infusion_to_string": lambda inf: None if inf is None else str(inf)[4:] if str(inf).startswith("inf:") else str(inf), "erase_object_node": self.erase,
             "mistrimulti_ct_record_apply": self.record_apply, "__mistrimulti_ct_norm": lambda it: it,
-            "mistrimulti_player_record_edited": self.record_edited,
+            "mistrimulti_player_record_edited": self.record_edited, "mistrimulti_drops_building_gone": lambda ref, x, y: None,
             "write_blueprint_to_location": self.write_blueprint, "remove_blueprint_from_location": self.remove_blueprint,
             "expand_farm": self.expand_farm, "save_text_file": lambda p, t: self.files.__setitem__(p, t),
             "file_exists": lambda p: p in self.files,
@@ -598,7 +602,7 @@ class Fake:
             "erase_rug_node": self.erase_rug, "erase_object_node_by_parent": self.erase_by_parent, "find_item_prototype": self.find_item_prototype, "can_pick_node": self.can_pick_node,
             "animals_using_toy": lambda node: 0, "try_string_to_infusion": lambda s: "inf:" + s,
             "List": make_list, "quality_to_range_pattern": lambda q: 0, "RangePattern": G(One=0, OneByThree=1),
-            "DATE_PHOTOS": self.date_photos, "DATES": A([G(photo_item=ITEM_PHOTO), G(photo_item=ITEM_PHOTO), G(photo_item=None)]),
+            "MIST": G(previously_held_animal=None), "DATE_PHOTOS": self.date_photos, "DATES": A([G(photo_item=ITEM_PHOTO), G(photo_item=ITEM_PHOTO), G(photo_item=None)]),
             "NPC_PROTOTYPES": A([G(date_photo_offset=A([0, 0])), G(date_photo_offset=A([2, -4])), G(date_photo_offset=None)]),
             "animation_decompress": self.decompress, "animation_remove": lambda spr: self.sprites.remove(spr),
             "INPUT": G(check=lambda key: False), "InputId": G(UseToolCharged=5), "ToolType": G(Axe=0, PickAxe=1, Shovel=2),

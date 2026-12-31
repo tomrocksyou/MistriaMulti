@@ -409,6 +409,7 @@ def test_list_changed_under_an_open_menu():
         assert_same(world, "a put-in from a list that changed meanwhile")
         for f in fakes(world):
             f.find_animal(1002).is_incubating = True
+        home = places(host)[1002]
         menu = open_menu(g1)
         ferdinand = g1.find_animal(1002)
         menu_put_in(g1, ferdinand)
@@ -418,7 +419,7 @@ def test_list_changed_under_an_open_menu():
         settle(world, 5000)
         close_menu(g1, menu)
         settle(world, 10000)
-        assert places(host)[1002] == B13, places(host)
+        assert places(host)[1002] == home, places(host)            # expecting: it stays in its barn, as in the game
         assert_same(world, "a refusal while the menu is open")
         for f in fakes(world):
             f.find_animal(1002).is_incubating = False
@@ -430,7 +431,7 @@ def test_list_changed_under_an_open_menu():
         g2.gold += a.sell_value()
         settle(world, 6000)
         assert places(host)[3002] == DC and host.find_animal(1002) is not None, places(host)
-        assert any("using the daycare" in n for n in g1.notes), g1.notes
+        assert any("an animal menu open" in n for n in g1.notes), g1.notes
         close_menu(host, menu)
         settle(world, 8000)
         assert_same(world, "moves refused while the host's menu was open")
@@ -452,7 +453,7 @@ def test_both_menus_open_refused_once():
     before = world.games[1].node.call("mistrimulti_events_debug")["next"]
     settle(world, 10000)
     sent = world.games[1].node.call("mistrimulti_events_debug")["next"] - before
-    assert len([n for n in g1.notes if "using the daycare" in n]) == 1, (len(g1.notes), g1.notes[:3])
+    assert len([n for n in g1.notes if "an animal menu open" in n]) == 1, (len(g1.notes), g1.notes[:3])
     assert sent <= 12, f"{sent} events in 10 s"
     assert places(host)[1001] == B11, places(host)
     close_menu(g1, mine)

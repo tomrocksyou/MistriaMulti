@@ -282,7 +282,7 @@ FN mp_tailscale
     mov r14, rax
     lea rcx, [wurl]
     call DeleteFileW
-    cmp r14, 8
+    cmp r14, 25
     jl .d
     lea rax, [http_buf]
     mov byte [rax+r14], 0

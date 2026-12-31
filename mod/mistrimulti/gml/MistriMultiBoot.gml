@@ -104,7 +104,7 @@ function mistrimulti_initialize() {
         mmapi_debug_register_fn("mistrimulti.trust", mistrimulti_trust_debug, { mod_name: "mistrimulti" });
         mmapi_debug_register_fn("mistrimulti.unlock_mines", mistrimulti_devtools_unlock_mines, { mod_name: "mistrimulti" });
     }
-    mmapi_log_info("mistrimulti", "MistriaMulti 0.5.1 loaded: " + r.mode);
+    mmapi_log_info("mistrimulti", "MistriaMulti 0.5.2 loaded: " + r.mode);
     mmapi_log_flush("mistrimulti");
 }
 
@@ -215,7 +215,8 @@ function mistrimulti_tick() {
         if (r.room_was_settled) mistrimulti_trace("room", "tick " + string(r.ticks) + " settled in [" + room_now + "]", 500);
     }
     r.room_settled = r.ticks - r.room_seen_at >= 60;
-    if (ARI != undefined && GRID != undefined) mistrimulti_read_peers();
+    // ARI and GRID of the last world are still there while the next one loads
+    if (ARI != undefined && GRID != undefined && r.player_owner == ARI) mistrimulti_read_peers();
     mistrimulti_events_tick();
     mistrimulti_marry_tick();
     var active = mistrimulti_local_active();
@@ -509,6 +510,7 @@ function mistrimulti_register() {
     mistrimulti_data_dir();
     mmapi_register(mistrimulti_installer);
     mmapi_filter("tool.targets", mistrimulti_tool_targets);
+    mmapi_guard("items.use_guard", mistrimulti_terrain_use_guard);
     mistrimulti_farm_register_hooks();
     mmapi_guard("game.save_guard", mistrimulti_save_guard);
     mmapi_on("game.new_day", mistrimulti_new_day);
@@ -528,11 +530,13 @@ function mistrimulti_register() {
     mmapi_on("save.game_saving", mistrimulti_renown_game_saving);
     mmapi_on("save.game_loaded", mistrimulti_renown_game_loaded);
     mmapi_filter("player.renown_delta", mistrimulti_renown_delta);
+    mmapi_on("renown.level_gained", mistrimulti_renown_level_gained);
     mmapi_filter("npc.heart_points", mistrimulti_hearts_filter);
     mmapi_guard("dialogue.romance_prompt_guard", mistrimulti_romance_prompt_guard);
     mmapi_on("game.title_entered", mistrimulti_title_entered);
     mmapi_on("ui.menu_opened", mistrimulti_menu_opened);
     mmapi_on("ui.menu_opened", mistrimulti_map_opened);
+    mmapi_on("ui.menu_opened", mistrimulti_story_menu_opened);
     mmapi_on("ui.draw_gui", mistrimulti_draw_gui);
     mmapi_filter("local.missing", mistrimulti_local_missing);
     mistrimulti_clock_register_hooks();
@@ -554,5 +558,5 @@ function mistrimulti_register() {
     mistrimulti_marry_register_hooks();
 }
 
-mmapi_mod_declare("mistrimulti", "0.5.1");
+mmapi_mod_declare("mistrimulti", "0.5.2");
 mistrimulti_register();

@@ -14,8 +14,8 @@ _parts = MODV.split(".")
 NEWER = ".".join(_parts[:-1] + [str(int(_parts[-1]) + 1)])
 
 
-PLAIN, BUSY, GOOD, BAD = (235 + 235 * 256 + 235 * 65536, 20 + 170 * 256 + 230 * 65536, 40 + 200 * 256 + 70 * 65536,
-                          50 + 60 * 256 + 220 * 65536)
+PLAIN, BUSY, GOOD, BAD = (235 + 235 * 256 + 235 * 65536, 230 + 170 * 256 + 20 * 65536, 40 + 200 * 256 + 70 * 65536,
+                          220 + 60 * 256 + 50 * 65536)
 
 
 class UpdLauncher(FakeLauncher):
@@ -156,7 +156,7 @@ def test_label_is_always_there_and_button_follows_the_release():
     env.frames(12)
     label, button, caption = parts(env)
     assert label is not None and label["text"] == "MistriMulti %s" % MODV and label["color"] == PLAIN, label
-    assert label["align"] == (ALIGN["RightOut"], ALIGN["Middle"]) and label["parent"] is env.sha, "next to the game's own version text"
+    assert label["align"] == (ALIGN["LeftIn"], ALIGN["TopOut"]) and label["parent"] is env.sha, "next to the game's own version text"
     assert button["parent"] is label and button["align"] == (ALIGN["RightOut"], ALIGN["Middle"]) and button["size"][1] <= 16
     assert caption["text"] == "Update" and button["sprites"] == "spr_ui_button" and not button["enabled"], button
     assert env.errors_logged() == []

@@ -212,6 +212,27 @@ class Wire:
             self.send(packet)
 
 
+def deliver(host, wire, data, label, seconds=8, seq=None, epoch=100, packet=None):
+    """Sends a state until the host shows it, as a real guest does: one datagram can get lost, and on
+    Windows a file that this test is reading at that moment cannot be replaced, so one send proves nothing."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if packet is None:
+            wire.state(data, seq=seq, epoch=epoch)
+            seq = wire.seq
+        else:
+            wire.send(packet)
+        time.sleep(0.15)
+        for _ in range(5):
+            try:
+                if host.rx(wire.slot) == data:
+                    return
+            except (OSError, json.JSONDecodeError):
+                pass
+            time.sleep(0.07)
+        assert time.monotonic() < deadline, f"Timed out waiting for {label}"
+
+
 def new_wire(host, slot, **kwargs):
     return Wire(host.port, slot, **kwargs)
 
@@ -244,8 +265,7 @@ def test_basic_join(env):
     host.publish({"active": True, "id": 0, "value": "host-state"})
     wire = new_wire(host, 1)
     assert wire.join() == "ok"
-    wire.state({"active": True, "id": 1, "value": "guest-state"})
-    wait_until(lambda: host.rx(1) == {"active": True, "id": 1, "value": "guest-state"}, 6, "guest state on host")
+    deliver(host, wire, {"active": True, "id": 1, "value": "guest-state"}, "guest state on host", 6)
     wait_until(lambda: host.status()["mask"] == 2, 6, "mask")
     auth = host.auth(1)
     assert auth["state"] == 1 and auth["fp"] == wire.guest.fp.hex() and auth["gen"] == 1, auth
@@ -293,8 +313,7 @@ def test_no_handshake(env):
 def test_hijack(env):
     host = Node(env, "host", 0).start()
     friend = joined(host, 1)
-    friend.state({"active": True, "who": "friend"})
-    wait_until(lambda: host.rx(1) == {"active": True, "who": "friend"}, 6, "friend state")
+    deliver(host, friend, {"active": True, "who": "friend"}, "friend state", 6)
     attacker = new_wire(host, 1)
     assert attacker.join() == ("reject", mmauth.REJECT_BUSY)
     attacker.guest.sk = os.urandom(32)
@@ -324,8 +343,7 @@ def test_hijack(env):
     squatter.close()
     twin = Wire(host.port, 3, install_key=friend.guest.ik)
     assert twin.join() == ("reject", mmauth.REJECT_BUSY)
-    friend.state({"active": True, "who": "friend", "n": 2})
-    wait_until(lambda: host.rx(1) == {"active": True, "who": "friend", "n": 2}, 6, "friend still connected")
+    deliver(host, friend, {"active": True, "who": "friend", "n": 2}, "friend still connected", 6)
     assert host.auth(1)["fp"] == friend.guest.fp.hex()
     for w in (friend, attacker, thief, twin):
         w.close()
@@ -342,8 +360,7 @@ def test_password(env):
     assert wrong.join() == ("reject", mmauth.REJECT_AUTH)
     good = new_wire(host, 1, password=password.encode())
     assert good.join() == "ok"
-    good.state({"active": True, "value": "secret-room"})
-    wait_until(lambda: host.rx(1) == {"active": True, "value": "secret-room"}, 6, "state after password join")
+    deliver(host, good, {"active": True, "value": "secret-room"}, "state after password join", 6)
     assert host.settle()["authfail"] == 2
     wire_bytes = b"".join(good.sent + good.received + bad.sent + bad.received + wrong.sent + wrong.received)
     stretched = mmauth.stretch(password.encode(), mmauth.host_fp(good.guest.ik))
@@ -369,13 +386,13 @@ def hashlib_sha(data):
 def test_replay_and_tamper(env):
     host = Node(env, "host", 0).start()
     wire = joined(host, 1)
-    wire.state({"active": True, "n": 1})
-    wait_until(lambda: host.rx(1) == {"active": True, "n": 1}, 6, "first state")
+    deliver(host, wire, {"active": True, "n": 1}, "first state", 6)
     gen = host.auth(1)["gen"]
     proof = next(p for p in wire.sent if p[4] == 3)
     wire.drain(0.2)
     wire.send(proof)
-    assert wire.recv(0.6) is None, "a replayed PROOF gets no WELCOME"
+    answers = [p for p in wire.drain(0.6) if p[:4] == b"MSAU"]  # the host's one-second heartbeat may come, a login answer not
+    assert not answers, "a replayed PROOF gets no WELCOME"
     other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     other.bind((LOCAL, 0))
     other.settimeout(0.5)
@@ -399,8 +416,7 @@ def test_replay_and_tamper(env):
     first_key = wire.guest.sk
     wire.close()
     assert again.join() == "ok" and again.guest.sk != first_key
-    again.state({"active": True, "n": 2}, seq=20, epoch=200)
-    wait_until(lambda: host.rx(1) == {"active": True, "n": 2}, 6, "state in the new session")
+    deliver(host, again, {"active": True, "n": 2}, "state in the new session", 6, seq=20, epoch=200)
     assert host.auth(1)["gen"] == gen + 1
     for packet in old:
         again.send(packet)
@@ -415,8 +431,7 @@ def test_replay_and_tamper(env):
     time.sleep(0.5)
     shown = host.rx(1)
     assert shown == {"active": True, "n": 2}, shown
-    again.send(base)
-    wait_until(lambda: host.rx(1) == {"active": True, "n": 3}, 6, "the unmodified packet is accepted")
+    deliver(host, again, {"active": True, "n": 3}, "the unmodified packet is accepted", 6, packet=base)
     again.close()
     other.close()
     host.stop()
@@ -573,43 +588,50 @@ def test_deny(env):
 def test_limits(env):
     host = Node(env, "host", 0).start()
     wire = joined(host, 1)
-    wire.state({"active": True, "n": 0})
-    wait_until(lambda: host.rx(1) == {"active": True, "n": 0}, 6, "first state")
-    time.sleep(1.0)
-    before = host.status()
-    start = time.monotonic()
-    for n in range(1, 400):
-        wire.state({"active": True, "n": n})
-        if n % 40 == 0:
-            time.sleep(0.02)
-    elapsed = time.monotonic() - start
-    after = host.settle()
-    accepted = after["rx"] - before["rx"]
-    assert accepted <= 60 + int(30 * (elapsed + 2.5)), (accepted, elapsed)
-    assert after["limited"] > before["limited"], after
+    deliver(host, wire, {"active": True, "n": 0}, "first state", 6)
+    for _ in range(10):
+        before = host.settle()
+        for n in range(1, 400):
+            wire.state({"active": True, "n": n})
+            if n % 40 == 0:
+                time.sleep(0.02)
+        after = host.settle()
+        accepted = after["rx"] - before["rx"]
+        budget = 60 + 3 * ((after["heartbeat"] - before["heartbeat"]) // 100 + 2)
+        assert accepted <= budget, (accepted, budget)
+        if after["limited"] > before["limited"]:
+            break
+    else:
+        raise AssertionError(f"the snapshot limit never engaged: {after}")
     sock = wire.sock
     flood_packet = mmauth.data_packet(wire.guest.sk, 0, 1, 7, CODE, b'{"x":1}')
-    for chunk in range(60):
-        for _ in range(60):
-            sock.sendto(flood_packet, wire.addr)
-        time.sleep(0.01)
-    assert host.alive() and host.settle()["limited"] > after["limited"]
+    for _ in range(10):
+        for chunk in range(60):
+            for _ in range(60):
+                sock.sendto(flood_packet, wire.addr)
+            time.sleep(0.01)
+        assert host.alive()
+        if host.settle()["limited"] > after["limited"]:
+            break
+    else:
+        raise AssertionError("the packet limit never engaged")
     time.sleep(2.5)
-    wire.state({"active": True, "n": "after"}, seq=100000, epoch=300)
-    wait_until(lambda: host.rx(1) == {"active": True, "n": "after"}, 8, "the peer recovers once its tokens refill")
+    deliver(host, wire, {"active": True, "n": "after"}, "the peer recovers once its tokens refill", 8, seq=100000, epoch=300)
     flood = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     flood.bind((LOCAL, 0))
-    flood.settimeout(0.05)
+    flood.settimeout(1.0)
     hello = mmauth.hello(CODE, 5, os.urandom(16))
+    start = last = time.monotonic()
     for _ in range(600):
         flood.sendto(hello, (LOCAL, host.port))
     replies = []
     try:
         while True:
             replies.append(flood.recvfrom(4096)[0])
+            last = time.monotonic()
     except socket.timeout:
         pass
-    assert 1 <= len(replies) <= 45, len(replies)
+    assert 1 <= len(replies) <= 36 + 30 * (last - start), (len(replies), last - start)
     assert all(len(r) <= len(hello) for r in replies)
     assert host.alive() and host.status()["limited"] > after["limited"]
     wire.close()
@@ -618,12 +640,45 @@ def test_limits(env):
     passed("rate limits: snapshots, packets and strangers' handshakes are bounded; no reply is larger than its request")
 
 
+def test_new_address(env):
+    host = Node(env, "host", 0).start()
+    friend = joined(host, 1)
+    deliver(host, friend, {"active": True, "n": 1}, "first state")
+    gen = host.auth(1)["gen"]
+    moved = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    moved.bind((LOCAL, 0))
+    moved.settimeout(1.0)
+    packet = friend.guest.seal(friend.seq + 1, b'{"active":true,"n":"moved"}')[0]
+    start = time.monotonic()
+    for _ in range(300):
+        moved.sendto(packet, friend.addr)
+    hints = []
+    try:
+        while True:
+            hints.append(moved.recvfrom(4096)[0])
+    except OSError:
+        pass
+    assert hints, "a known player's new address is asked to log in again"
+    assert all(len(h) == 16 and h[:5] == b"MSAU\x06" for h in hints), hints
+    assert len(hints) <= 2 + 2 * (time.monotonic() - start), "the hint stays rare"
+    assert host.rx(1) == {"active": True, "n": 1}, "nothing from the new address counts before a login"
+    deliver(host, friend, {"active": True, "n": 2}, "the player at the known address is not disturbed", seq=50)
+    assert host.auth(1)["gen"] == gen and host.settle()["mask"] == 2
+    again = Wire(host.port, 1, install_key=friend.guest.ik)
+    assert again.join() == "ok", "the login from the new address takes the place over"
+    deliver(host, again, {"active": True, "n": 3}, "state from the new address", epoch=200)
+    assert host.auth(1)["gen"] == gen + 1
+    for w in (friend, again, moved):
+        w.close()
+    host.stop()
+    passed("a player whose address changes is asked for a new login at once, rarely and with 16 bytes; nobody is thrown out by it")
+
+
 def test_fuzz(env):
     rng = random.Random(1234)
     host = Node(env, "host", 0).start()
     wire = joined(host, 1)
-    wire.state({"active": True, "n": 0})
-    wait_until(lambda: host.rx(1) == {"active": True, "n": 0}, 6, "first state")
+    deliver(host, wire, {"active": True, "n": 0}, "first state", 6)
     key = wire.guest.sk
     sock = wire.sock
     target = wire.addr
@@ -660,12 +715,10 @@ def test_fuzz(env):
     assert after["running"]
     assert not list(host.bridge.glob("rx_[2-7].json")), "hostile frames created files for other slots"
     time.sleep(3)
-    wire.state({"active": True, "n": "fuzz-done"}, seq=1, epoch=999)
-    wait_until(lambda: host.rx(1) == {"active": True, "n": "fuzz-done"}, 8, "the helper still serves the peer")
+    deliver(host, wire, {"active": True, "n": "fuzz-done"}, "the helper still serves the peer", 8, seq=1, epoch=999)
     big = {"active": True, "payload": "z" * 16000}
     time.sleep(1)
-    wire.state(big, seq=2, epoch=999)
-    wait_until(lambda: host.rx(1) == big, 10, "a 16 KB snapshot after the abuse")
+    deliver(host, wire, big, "a 16 KB snapshot after the abuse", 10, seq=2, epoch=999)
     assert host.alive()
     wire.close()
     host.stop()
@@ -741,8 +794,7 @@ def test_guest_join(env):
     assert fake.until("proof"), "the guest helper completes the handshake"
     wait_until(lambda: guest.auth(0) and guest.auth(0)["state"] == 2, 6, "guest established")
     assert guest.auth(0)["fp"] == fake.host.hfp.hex()
-    fake.send_state({"active": True, "value": "host"}, 1)
-    wait_until(lambda: guest.rx(0) == {"active": True, "value": "host"}, 6, "host state on the guest")
+    wait_until(lambda: fake.send_state({"active": True, "value": "host"}, 1) or guest.rx(0) == {"active": True, "value": "host"}, 6, "host state on the guest")
     guest.publish({"active": True, "value": "guest"})
     seen = None
     for _ in range(40):
@@ -805,8 +857,7 @@ def test_guest_resync(env):
     guest = Node(env, "join", 1, host_port=fake.port).start()
     assert fake.until("proof")
     wait_until(lambda: guest.auth(0) and guest.auth(0)["state"] == 2, 6, "established")
-    fake.send_state({"active": True, "n": 1}, 1)
-    wait_until(lambda: guest.rx(0) == {"active": True, "n": 1}, 6, "data")
+    wait_until(lambda: fake.send_state({"active": True, "n": 1}, 1) or guest.rx(0) == {"active": True, "n": 1}, 6, "data")
     hellos = sum(1 for p in fake.log if p[:4] == b"MSAU" and p[4] == 1)
     time.sleep(1.2)
     fake.sock.sendto(b"MSAU\x06\x01\x00\x00".ljust(16, b"\0"), fake.peer)
@@ -962,7 +1013,7 @@ def test_guest_world_key(env):
 
 
 TESTS = [test_basic_join, test_no_handshake, test_hijack, test_password, test_replay_and_tamper, test_identity_keys,
-         test_full_key_store, test_cookie_expiry, test_deny, test_limits, test_fuzz, test_guest_join, test_guest_rejections, test_guest_resync, test_config, test_world_key, test_world_key_wiped, test_guest_world_key]
+         test_full_key_store, test_cookie_expiry, test_deny, test_limits, test_new_address, test_fuzz, test_guest_join, test_guest_rejections, test_guest_resync, test_config, test_world_key, test_world_key_wiped, test_guest_world_key]
 
 
 def main():

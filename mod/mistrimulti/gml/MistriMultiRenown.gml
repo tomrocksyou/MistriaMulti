@@ -4,6 +4,8 @@
 #macro MISTRIMULTI_RENOWN_QUEUE 64
 #macro MISTRIMULTI_RENOWN_SEND 4
 #macro MISTRIMULTI_RENOWN_ASK 16
+#macro MISTRIMULTI_RENOWN_CHEST 8
+#macro MISTRIMULTI_RENOWN_CHEST_MOST 64
 
 function mistrimulti_renown_register_events() {
     mistrimulti_event_register("renown_tx", { on_request: mistrimulti_renown_tx_request, on_result: mistrimulti_renown_tx_result,
@@ -179,6 +181,36 @@ function mistrimulti_renown_delta(value, ctx) {
     return undefined;
 }
 
+// The rank reward chest
+
+// The game puts what a full chest cannot hold among the town's lost items, and those belong to the host:
+// a guest's chest grows instead, and is as small as it can be again when it is emptied
+function mistrimulti_renown_level_gained(ctx) {
+    var r = __mistrimulti_runtime();
+    if (!r.enabled || r.mode != "join" || RENOWN_REWARD_INVENTORY == undefined) return;
+    try { if (RENOWN_REWARD_INVENTORY.size() < MISTRIMULTI_RENOWN_CHEST_MOST) RENOWN_REWARD_INVENTORY.resize(MISTRIMULTI_RENOWN_CHEST_MOST); }
+    catch (e) { mmapi_warn_rate_limited("mistrimulti_renown", "mistrimulti", "The rank reward chest could not grow: " + string(e)); }
+}
+
+function __mistrimulti_renown_chest_fit() {
+    var chest = RENOWN_REWARD_INVENTORY;
+    if (chest == undefined || chest.size() <= MISTRIMULTI_RENOWN_CHEST || ANCHOR.get_menu(Menu.RenownChest) != undefined) return;
+    var used = 0;
+    for (var i = 0; i < chest.size(); i++) {
+        var slot = chest.slot(i);
+        if (slot.count <= 0) continue;
+        for (var j = 0; j < i && slot.count > 0; j++) {
+            var n = min(slot.count, chest.slot(j).room_for_item(slot.item));
+            if (n <= 0) continue;
+            chest.slot(j).add(slot.item, n);
+            slot.remove(n);
+        }
+    }
+    for (var k = 0; k < chest.size(); k++) if (chest.slot(k).count > 0) used = k + 1;
+    var size = max(MISTRIMULTI_RENOWN_CHEST, ((used + 3) div 4) * 4);
+    if (size < chest.size()) chest.resize(size);
+}
+
 // Every game
 
 function __mistrimulti_renown_target(w) {
@@ -201,7 +233,8 @@ function __mistrimulti_renown_sync(w) {
     var carried = __mistrimulti_renown_carried();
     if (r.mode == "join" && !w.based) {
         w.based = true;
-        if (ARI.renown == 0 && carried == 0) {
+        // A new character starts at the town's rank; one that left before the first gain is paid for what it missed
+        if (ARI.renown == 0 && carried == 0 && r[$ "character_returned"] != true) {
             ARI.renown = want;
             return;
         }
@@ -355,6 +388,7 @@ function mistrimulti_renown_tick() {
             }
             if (w.dirty && (r.mask == 0 || mistrimulti_event_emit("renown_state", { p: w.pool, n: today }))) w.dirty = false;
         } else {
+            __mistrimulti_renown_chest_fit();
             __mistrimulti_renown_flush(w);
             __mistrimulti_renown_check(w);
         }

@@ -7,6 +7,7 @@
 #macro MISTRIMULTI_PROGRESS_MIN_GAP 1000000
 #macro MISTRIMULTI_PROGRESS_RETRY 2000000
 #macro MISTRIMULTI_PROGRESS_DATES 512
+#macro MISTRIMULTI_PROGRESS_ALMANAC_LONG 3000
 
 function mistrimulti_progress_sections() {
     return ["recipes", "almanac", "seen", "cosmetics", "romance", "inbox", "quests", "counters", "misc", "daily", "story_rewards", "gifts"];
@@ -54,6 +55,8 @@ function mistrimulti_progress_reset_session() {
 function mistrimulti_progress_core_ready() {
     var r = __mistrimulti_runtime();
     r.progress_core_loaded = true;
+    // From here on the bag is this guest's own: what it throws now stays
+    if (r.mode == "join" && r[$ "dr_forget_lost"] == true) __mistrimulti_dr_forget_lost();
     r.player_ready = r.mode != "join" || r.progress_loaded;
 }
 
@@ -295,21 +298,50 @@ function mistrimulti_progress_defaults_recipes() {
 // Almanac, sales and kills
 
 function mistrimulti_progress_capture_almanac() {
-    return { acquired: serialize_array_bool(ARI.items_acquired, item_id_to_string),
+    var out = { acquired: serialize_array_bool(ARI.items_acquired, item_id_to_string),
         sold: mistrimulti_progress_counted(ARI.items_sold, item_id_to_string),
         killed: mistrimulti_progress_counted(ARI.monsters_killed, monster_id_to_string),
         legendary: serialize_array_bool(ARI.legendary_fish_caught, season_to_string),
         bans: serialize_array_bool(ARI.annual_item_purchase_bans, item_id_to_string) };
+    if (array_length(out.acquired) + array_length(struct_get_names(out.sold)) > MISTRIMULTI_PROGRESS_ALMANAC_LONG) mistrimulti_progress_almanac_shorten(out);
+    return out;
+}
+
+// A nearly complete collection: a sold item counts as found, so its name is written once. "unfound" lists the exceptions.
+function mistrimulti_progress_almanac_shorten(out) {
+    var found = {};
+    var rest = [];
+    for (var i = 0; i < array_length(out.acquired); i++) {
+        found[$ out.acquired[i]] = true;
+        if (out.sold[$ out.acquired[i]] == undefined) array_push(rest, out.acquired[i]);
+    }
+    var unfound = [];
+    var sold = struct_get_names(out.sold);
+    for (var i = 0; i < array_length(sold); i++) if (found[$ sold[i]] == undefined) array_push(unfound, sold[i]);
+    out.acquired = rest;
+    out.unfound = unfound;
+}
+
+function mistrimulti_progress_almanac_found(v) {
+    if (!is_array(v[$ "unfound"])) return v.acquired;
+    var not_found = {};
+    for (var i = 0; i < array_length(v.unfound); i++) not_found[$ v.unfound[i]] = true;
+    var out = [];
+    for (var i = 0; i < array_length(v.acquired); i++) array_push(out, v.acquired[i]);
+    var sold = struct_get_names(v.sold);
+    for (var i = 0; i < array_length(sold); i++) if (not_found[$ sold[i]] == undefined) array_push(out, sold[i]);
+    return out;
 }
 
 function mistrimulti_progress_valid_almanac(v) {
     return mistrimulti_progress_names_valid(v[$ "acquired"], 8192) && mistrimulti_progress_counts_valid(v[$ "sold"], 8192)
         && mistrimulti_progress_counts_valid(v[$ "killed"], 1024) && mistrimulti_progress_names_valid(v[$ "legendary"], 16)
-        && mistrimulti_progress_names_valid(v[$ "bans"], 8192);
+        && mistrimulti_progress_names_valid(v[$ "bans"], 8192)
+        && (v[$ "unfound"] == undefined || mistrimulti_progress_names_valid(v.unfound, 8192));
 }
 
 function mistrimulti_progress_restore_almanac(v) {
-    ARI.items_acquired = mistrimulti_progress_flags(v.acquired, ItemId.LEN, item_id_to_string);
+    ARI.items_acquired = mistrimulti_progress_flags(mistrimulti_progress_almanac_found(v), ItemId.LEN, item_id_to_string);
     ARI.build_almanac_items_remaining();
     ARI.items_sold = mistrimulti_progress_counts(v.sold, ItemId.LEN, item_id_to_string);
     ARI.monsters_killed = mistrimulti_progress_counts(v.killed, MonsterId.LEN, monster_id_to_string);
@@ -355,8 +387,9 @@ function mistrimulti_progress_romance_steps() {
 function mistrimulti_progress_step_watched(step, sections, core) {
     var romance = sections.romance;
     var bags = [core[$ "inventory"], core[$ "armor"]];
+    var found = mistrimulti_progress_almanac_found(sections.almanac);
     for (var i = 0; i < array_length(step.items); i++) {
-        if (mistrimulti_progress_listed(sections.almanac.acquired, step.items[i])) return true;
+        if (mistrimulti_progress_listed(found, step.items[i])) return true;
         for (var b = 0; b < array_length(bags); b++) {
             if (!is_array(bags[b])) continue;
             for (var s = 0; s < array_length(bags[b]); s++) {
@@ -655,7 +688,19 @@ function mistrimulti_progress_restore_romance(v) {
     var facts = is_struct(v[$ "facts"]) ? v.facts : {};
     var known = mistrimulti_progress_romance_facts();
     for (var i = 0; i < array_length(known); i++) T2R.write(known[i][0], facts[$ known[i][0]] ?? known[i][1]);
+    if (array_length(ARI.children) > 0) mistrimulti_progress_cradle_gone();
     report_children_facts();
+}
+
+// The game's map stops when a child lies in a cradle that is not in the house (MapMenu.gml)
+function mistrimulti_progress_cradle_gone() {
+    var spouse = ARI.spouse();
+    if (spouse == undefined || find_cradle() != undefined) return;
+    for (var i = 0; i < array_length(ARI.children); i++) {
+        var child = ARI.children[i];
+        if (child.location != ChildLocation.InCradle) continue;
+        child.set_location(NPCS[spouse].held_child() == undefined ? ChildLocation.WithSpouse : ChildLocation.WithAri);
+    }
 }
 
 function mistrimulti_progress_missed_wedding() {
@@ -679,6 +724,7 @@ function mistrimulti_progress_missed_wedding() {
     }
     ARI.proposal_date = proposed;
     ARI.wedding_date = day;
+    __mistrimulti_runtime().wedding_moved = true;
 }
 
 function mistrimulti_progress_listed(names, name) {
@@ -934,9 +980,24 @@ function mistrimulti_progress_valid_misc(v) {
         && is_string(mount[$ "name"]) && string_length(mount.name) <= 64 && mistrimulti_progress_plain_valid(mount, 2);
 }
 
+// The ceremony reads the names of the animals entered in the Animal Festival from facts that are not in the record
+function mistrimulti_progress_festival_animals() {
+    var sizes = ["small", "large"];
+    for (var i = 0; i < array_length(sizes); i++) {
+        var idx = ARI.quest_artifacts.get("festival_selected_" + sizes[i] + "_animal");
+        var animal = is_nullish(idx) ? undefined : find_animal(idx, true);
+        if (animal == undefined) continue;
+        T2R.write(sizes[i] + "_animal_festival_name", animal.name);
+        T2R.write(sizes[i] + "_animal_festival_type", animal.prototype.core.name);
+    }
+}
+
 function mistrimulti_progress_restore_misc(v) {
     ARI.crown_cooldown = is_nullish(v[$ "crown_cooldown"]) ? undefined : v.crown_cooldown;
-    ARI.quest_artifacts = MapWrap(clone_value(v.artifacts));
+    var artifacts = clone_value(v.artifacts);
+    if (is_struct(artifacts)) struct_remove(artifacts, "wedding_photo_index"); // points into the photo list of a session that is over
+    ARI.quest_artifacts = MapWrap(artifacts);
+    mistrimulti_progress_festival_animals();
     var spell = undefined;
     if (!is_nullish(v[$ "pinned"])) spell = mistrimulti_progress_index_map(Spell.LEN, spell_to_string)[$ v.pinned];
     ARI.set_pinned_spell(spell);
@@ -1185,6 +1246,12 @@ function mistrimulti_progress_migrate(saved) {
 
 function mistrimulti_progress_restore(data) {
     var r = __mistrimulti_runtime();
+    var kept_day = data.sections[$ "daily"];
+    var bought = data.sections[$ "almanac"];
+    if (is_struct(kept_day) && is_struct(bought)) {
+        try { if (get_years(real(kept_day.day)) < get_years(CALENDAR.time)) bought.bans = []; }
+        catch (e) { mmapi_warn_rate_limited("mistrimulti_progress_year", "mistrimulti", "The year of a record could not be read: " + string(e)); }
+    }
     var names = mistrimulti_progress_sections();
     var failed = 0;
     for (var i = 0; i < array_length(names); i++) {
@@ -1210,6 +1277,9 @@ function mistrimulti_progress_baseline() {
         if (r.progress_locked[$ names[i]] == true) continue;
         r.progress_sigs[$ names[i]] = json_stringify(mistrimulti_progress_capture_section(names[i]));
     }
+    // The host's record still has the missed day
+    if (r[$ "wedding_moved"] == true) struct_remove(r.progress_sigs, "romance");
+    r.wedding_moved = false;
 }
 
 function mistrimulti_progress_fresh() {
@@ -1226,6 +1296,16 @@ function mistrimulti_progress_fresh() {
         try { mistrimulti_story_kit_grant(); }
         catch (e) { mmapi_warn_rate_limited("mistrimulti_kit", "mistrimulti", "The starter kit could not be given: " + string(e)); }
     }
+}
+
+// Back on a later day: this morning's letters came while the player was away, and some come on one day only
+function mistrimulti_progress_morning_mail() {
+    var r = __mistrimulti_runtime();
+    if (r.progress_locked[$ "inbox"] == true) return;
+    try { ARI.inbox.on_new_day(); }
+    catch (e) { mmapi_warn_rate_limited("mistrimulti_progress_mail", "mistrimulti", "This morning's letters could not be delivered: " + string(e)); }
+    struct_remove(r.progress_sigs, "inbox");
+    struct_remove(r.progress_sigs, "daily");
 }
 
 // Host storage
@@ -1256,8 +1336,7 @@ function mistrimulti_progress_store(uid, revision, data) {
     try {
         var old = mistrimulti_progress_load(uid);
         if (old != undefined) save_text_file(path + ".bak", json_stringify(old));
-        save_text_file(path + ".tmp", json_stringify({ v: MISTRIMULTI_PROGRESS_VERSION, revision: revision, data: data }));
-        file_rename(path + ".tmp", path);
+        mistrimulti_store_checked(path, json_stringify({ v: MISTRIMULTI_PROGRESS_VERSION, revision: revision, data: data }));
         mistrimulti_progress_member(uid);
         return true;
     } catch (e) {
@@ -1435,8 +1514,10 @@ function mistrimulti_progress_upload(player, text, meta) {
         }
         if (!mistrimulti_progress_store(session.uid, revision, merged)) {
             session.not_before = get_timer() + MISTRIMULTI_PROGRESS_RETRY;
-            return false;
+            session.unsaved = { text: text, meta: meta, at: session.not_before };
+            return true;
         }
+        session.unsaved = undefined;
         session.revision = revision;
         session.not_before = get_timer() + MISTRIMULTI_PROGRESS_MIN_GAP;
         return mistrimulti_event_emit("progress_saved", ack, player);
@@ -1476,7 +1557,10 @@ function mistrimulti_progress_download(player, text, meta) {
             return true;
         }
         if (MIST.is_running() || ARI == undefined) return false;
+        var kept = record.sections[$ "daily"];
+        var away = is_struct(kept) && kept[$ "day"] != string(CALENDAR.time);
         mistrimulti_progress_restore(record);
+        if (away) mistrimulti_progress_morning_mail();
         r.progress_revision = revision;
         r.progress_saved_revision = revision;
         mistrimulti_progress_applied();
@@ -1626,8 +1710,7 @@ function mistrimulti_commit_snapshot(key) {
 function mistrimulti_commit_write(path, commit) {
     var old = file_exists(path) ? try_read_json_file(path) : undefined;
     if (is_struct(old) && is_real(old[$ "v"]) && old.v == 1) save_text_file(path + ".bak", json_stringify(old));
-    save_text_file(path + ".tmp", json_stringify(commit));
-    file_rename(path + ".tmp", path);
+    mistrimulti_store_checked(path, json_stringify(commit));
 }
 
 function mistrimulti_commit_valid(commit) {
@@ -1666,7 +1749,10 @@ function mistrimulti_progress_guest_load(ctx) {
             if (name == "player" && is_struct(data)) {
                 data.wedding_date = undefined;
                 data.pending_child = undefined;
-                if (is_struct(data[$ "stats"])) data.stats.end_of_day_status = undefined;
+                if (is_struct(data[$ "stats"])) {
+                    data.stats.end_of_day_status = undefined;
+                    data.stats.status_effects = []; // what the host ate and drank
+                }
                 var artifacts = data[$ "quest_artifacts"];
                 if (is_struct(artifacts)) struct_remove(artifacts, "wedding_photo_index");
             }

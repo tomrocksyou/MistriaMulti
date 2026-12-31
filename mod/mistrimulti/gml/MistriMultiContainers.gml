@@ -1,6 +1,6 @@
 // Chests and shipping bins
 
-#macro MISTRIMULTI_CT_CHESTS 256
+#macro MISTRIMULTI_CT_CHESTS 4096
 #macro MISTRIMULTI_CT_SLOTS 128
 #macro MISTRIMULTI_CT_OPS 128
 #macro MISTRIMULTI_CT_PARTS 8
@@ -19,9 +19,11 @@ function mistrimulti_containers_register_events() {
     mistrimulti_event_register("chest_tx", { on_request: mistrimulti_chest_tx_request, on_result: mistrimulti_chest_tx_result,
         on_reply: mistrimulti_chest_tx_reply });
     mistrimulti_event_register("chest_open", { on_request: mistrimulti_chest_open_request });
+    mistrimulti_event_register("chest_hello", { on_request: mistrimulti_chest_hello });
     mistrimulti_event_register("chest_state", { on_event: mistrimulti_chest_state_event, on_peer: mistrimulti_chest_peer,
         on_gap: mistrimulti_chest_gap });
     mistrimulti_event_register("chest_snap", { on_event: mistrimulti_chest_snap_event });
+    mistrimulti_event_register("chest_look", { on_request: mistrimulti_chest_look_request, on_event: mistrimulti_chest_look_event });
 }
 
 // Registry
@@ -31,7 +33,7 @@ function __mistrimulti_ct() {
     var ct = r[$ "ct"];
     if (!is_struct(ct) || ct.stream != r.ev.stream) {
         ct = { stream: r.ev.stream, chests: {}, keys: [], nodes: [], count: -1, indexed: -100000, cursor: 0,
-            txs: {}, owed: [], snaps: array_create(8, undefined), crafted: false,
+            txs: {}, nighted: false, owed: [], snaps: array_create(8, undefined), crafted: false, hello: false,
             craft_seen: "", craft_item: -1 };
         r.ct = ct;
     }
@@ -57,11 +59,11 @@ function __mistrimulti_ct_locate(node) {
 }
 
 function __mistrimulti_ct_chest(key, loc, node, size, host) {
-    var c = { k: key, loc: loc, node: node, size: size, rev: host ? 0 : -1, synced: host, hot: 0, open_at: -100000,
+    var c = { k: key, loc: loc, node: node, size: size, rev: host ? 0 : -1, synced: host, hot: 0, open_at: -100000, stale: false,
         eod: (node.prototype[$ "interaction_chest"] != undefined && node.prototype.interaction_chest[$ "shipping_bin"] == true)
             || node[$ "lost_and_found"] == true,
         base: array_create(size, undefined), seen: array_create(size, 0), hold: array_create(size, false), wait: array_create(size, false),
-        want: array_create(size, undefined) };
+        want: array_create(size, undefined), icon: node[$ "chest_icon"], craft: node[$ "use_in_crafting"], looked: host };
     for (var i = 0; i < size; i++) {
         var slot = node.inventory.slot(i);
         c.base[i] = __mistrimulti_ct_state(slot);
@@ -297,7 +299,8 @@ function __mistrimulti_ct_take_back(it, n) {
         for (var i = 0; i < c.size && left > 0; i++) {
             if (c.hold[i]) continue;
             var slot = c.node.inventory.slot(i);
-            var local = __mistrimulti_ct_state(slot);
+            // a night may have emptied the slot while the move still waits
+            var local = ct.nighted && c.eod && c.wait[i] && c.want[i] != undefined ? c.want[i] : __mistrimulti_ct_state(slot);
             var base = c.base[i];
             if (local.n == 0 || !__mistrimulti_ct_item_eq(local.it, it)) continue;
             var added = local.n - (base.n > 0 && __mistrimulti_ct_item_eq(base.it, it) ? base.n : 0);
@@ -305,6 +308,7 @@ function __mistrimulti_ct_take_back(it, n) {
             var cut = min(added, left);
             __mistrimulti_ct_write(c, i, local.n - cut > 0 ? { it: local.it, n: local.n - cut } : { it: undefined, n: 0 });
             c.seen[i] = -1;
+            if (c.wait[i]) c.want[i] = __mistrimulti_ct_state(slot); // a move that still waits must not bring these back
             left -= cut;
         }
     }
@@ -319,6 +323,24 @@ function __mistrimulti_ct_flow(acc, it, n) {
     if (acc != undefined) array_push(acc, { it: it, n: n });
     else if (n > 0) __mistrimulti_ct_player_give(it, n);
     else __mistrimulti_ct_take_back(it, -n);
+}
+
+// The chest goes away: undo what this player did in it and the host was never told
+function mistrimulti_ct_unsent_back(node) {
+    var r = __mistrimulti_runtime();
+    if (r.mode != "join" || !is_struct(r[$ "ct"])) return;
+    var ct = __mistrimulti_ct();
+    for (var k = 0; k < array_length(ct.keys); k++) {
+        var c = ct.chests[$ ct.keys[k]];
+        if (c == undefined || c.node != node) continue;
+        var acc = [];
+        for (var i = 0; i < c.size; i++) {
+            if (c.node.inventory.slot(i).updates != c.seen[i]) __mistrimulti_ct_unflow(__mistrimulti_ct_state(c.node.inventory.slot(i)), c.base[i], acc);
+        }
+        c.gone = true;
+        __mistrimulti_ct_settle(acc);
+        return;
+    }
 }
 
 function __mistrimulti_ct_settle(acc) {
@@ -445,12 +467,23 @@ function __mistrimulti_ct_machine_settle(node) {
     node.production_tier = undefined;
 }
 
+// The host is naming the building these materials are for
+function __mistrimulti_ct_building(node) {
+    var r = __mistrimulti_runtime();
+    if (r[$ "site_box"] != node) return false;
+    try { if (ANCHOR.popup_is_open()) return true; }
+    catch (e) {}
+    r.site_box = undefined;
+    return false;
+}
+
 function __mistrimulti_ct_apply(c, tx, saved) {
     for (var j = 0; j < array_length(tx.ops); j++) {
         var op = tx.ops[j];
         var slot = c.node.inventory.slot(op.i);
         array_push(saved, { slot: slot, item: slot.item, count: slot.count });
         if (op.ri >= 0) {
+            if (__mistrimulti_ct_building(c.node)) return false;
             var take = __mistrimulti_ct_live(tx.items[op.ri]);
             if (take == undefined || slot.item == undefined || slot.count < op.rn || !slot.item.partial_eq(take)) return false;
             slot.remove(op.rn);
@@ -478,7 +511,7 @@ function mistrimulti_chest_tx_request(player, data, ctx) {
     if (r.mode != "host" || player == r.id || !is_struct(data) || !is_array(data[$ "x"])) return { ok: false, why: "bad" };
     var parts = data.x;
     if (array_length(parts) < 1 || array_length(parts) > MISTRIMULTI_CT_PARTS || string_byte_length(json_stringify(data)) > MISTRIMULTI_CT_TX_LIMIT) return { ok: false, why: "bad" };
-    var peer = r.peers[player];
+    var peer = mistrimulti_peer_seen(player);
     if (!is_struct(peer) || peer[$ "active"] != true) return { ok: false, why: "away" };
     var ct = __mistrimulti_ct();
     __mistrimulti_ct_index(ct);
@@ -548,6 +581,16 @@ function mistrimulti_ct_record_apply(player, flows) {
         if (r.mode != "host" || !is_struct(session) || !is_struct(peer) || session.uid != peer[$ "uid"]) return false;
         var bound = r[$ "trust_bound"];
         if (bound != undefined && !bound(player, session.uid)) return false;
+        // a record that waits for a full disk is written after this one and must know the change too
+        var kept = session[$ "unsaved"];
+        if (is_struct(kept)) {
+            var late = json_parse(kept.text);
+            for (var k = 0; k < array_length(flows); k++) {
+                if (flows[k].n > 0) __mistrimulti_ct_json_add(late.inventory, flows[k].it, flows[k].n);
+                else __mistrimulti_ct_json_remove(late.inventory, flows[k].it, -flows[k].n);
+            }
+            kept.text = json_stringify(late);
+        }
         var saved = mistrimulti_player_load(session.uid);
         if (saved == undefined || !is_array(saved.data[$ "inventory"])) return false;
         var changed = false;
@@ -655,6 +698,66 @@ function __mistrimulti_ct_flush(c, pack, pending) {
     return true;
 }
 
+// The picture on a chest and its "use in crafting" switch
+
+function __mistrimulti_ct_has_look(c) {
+    return c.node.prototype[$ "interaction_chest"] != undefined && c.node[$ "use_in_crafting"] != undefined;
+}
+
+function __mistrimulti_ct_look(c) {
+    var icon = c.node[$ "chest_icon"];
+    return { k: c.k, i: icon == undefined ? "" : chest_icon_to_string(icon), u: c.node.use_in_crafting == true ? 1 : 0 };
+}
+
+function __mistrimulti_ct_set_look(c, look) {
+    if (!is_struct(look) || !is_string(look[$ "i"]) || !is_real(look[$ "u"]) || !__mistrimulti_ct_has_look(c)) return false;
+    var icon = undefined;
+    if (look.i != "") {
+        for (var i = 0; i < ChestIcon.LEN && icon == undefined; i++) if (chest_icon_to_string(i) == look.i) icon = i;
+        if (icon == undefined) return false;
+    }
+    c.node.chest_icon = icon;
+    c.node.use_in_crafting = look.u == 1;
+    return true;
+}
+
+function __mistrimulti_ct_scan_looks(ct) {
+    var r = __mistrimulti_runtime();
+    for (var n = 0; n < array_length(ct.keys); n++) {
+        var c = ct.chests[$ ct.keys[n]];
+        if (!c.looked || (c.icon == c.node[$ "chest_icon"] && c.craft == c.node[$ "use_in_crafting"]) || !__mistrimulti_ct_has_look(c)) continue;
+        var sent = r.mode == "host" ? mistrimulti_event_emit("chest_look", __mistrimulti_ct_look(c))
+            : mistrimulti_event_request("chest_look", __mistrimulti_ct_look(c)) != undefined;
+        if (!sent) return;
+        c.icon = c.node[$ "chest_icon"];
+        c.craft = c.node.use_in_crafting;
+    }
+}
+
+function mistrimulti_chest_look_request(player, data, ctx) {
+    var r = __mistrimulti_runtime();
+    var c = __mistrimulti_ct_chest_of(data);
+    if (r.mode != "host" || player == r.id || !is_struct(c)) return { ok: false };
+    var peer = r.peers[player];
+    if (is_struct(peer) && __mistrimulti_ct_here(peer, c) && __mistrimulti_ct_set_look(c, data)) return { ok: true };
+    if (__mistrimulti_ct_has_look(c)) mistrimulti_event_emit("chest_look", __mistrimulti_ct_look(c), player);
+    return { ok: false };
+}
+
+function mistrimulti_chest_look_event(player, data, ctx) {
+    if (__mistrimulti_runtime().mode != "join" || player != 0) return true;
+    var c = __mistrimulti_ct_chest_of(data);
+    if (is_struct(c)) __mistrimulti_ct_take_look(c, data);
+    return true;
+}
+
+function __mistrimulti_ct_take_look(c, look) {
+    if (!__mistrimulti_ct_set_look(c, look)) return;
+    c.looked = true;
+    c.icon = c.node.chest_icon;
+    c.craft = c.node.use_in_crafting;
+}
+
 function __mistrimulti_ct_slice(c, from) {
     var pack = __mistrimulti_ct_pack_new();
     var i = from;
@@ -662,7 +765,9 @@ function __mistrimulti_ct_slice(c, from) {
         __mistrimulti_ct_pack_add(pack, i, __mistrimulti_ct_state(c.node.inventory.slot(i)));
         i++;
     }
-    return { next: i, data: { k: c.k, v: c.rev, n: c.size, t: pack.t, s: pack.s, e: i >= c.size } };
+    var data = { k: c.k, v: c.rev, n: c.size, t: pack.t, s: pack.s, e: i >= c.size };
+    if (data.e && __mistrimulti_ct_has_look(c)) data.lk = __mistrimulti_ct_look(c);
+    return { next: i, data: data };
 }
 
 function mistrimulti_chest_open_request(player, data, ctx) {
@@ -795,6 +900,13 @@ function __mistrimulti_ct_sleeping() {
     return ARI != undefined && (ARI[$ "end_of_day_status"] != undefined || ARI[$ "end_of_day_sequence"] == true);
 }
 
+// This guest's sell screen is coming: its bins must still hold what it will count.
+function __mistrimulti_ct_selling() {
+    if (ARI == undefined || ARI[$ "end_of_day_sequence"] == true) return false;
+    var clock = __mistrimulti_runtime()[$ "clock"];
+    return ARI[$ "end_of_day_status"] != undefined || (is_struct(clock) && clock[$ "eod_day"] == total_days());
+}
+
 function __mistrimulti_ct_collect(ct) {
     var set = __mistrimulti_ct_scan_set(ct);
     var sleeping = __mistrimulti_ct_sleeping();
@@ -808,7 +920,7 @@ function __mistrimulti_ct_collect(ct) {
             var slot = c.node.inventory.slot(i);
             if (slot.updates == c.seen[i]) continue;
             var st = __mistrimulti_ct_state(slot);
-            if (sleeping && c.eod && c.wait[i] && c.want[i] != undefined && !__mistrimulti_ct_same(st, c.want[i])) {
+            if (ct.nighted && c.eod && c.wait[i] && c.want[i] != undefined && !__mistrimulti_ct_same(st, c.want[i])) {
                 __mistrimulti_ct_write(c, i, c.want[i]);
                 st = c.want[i];
             }
@@ -819,7 +931,7 @@ function __mistrimulti_ct_collect(ct) {
                     c.open_at = -100000;
                     __mistrimulti_ct_resync(c);
                 }
-            } else if (sleeping && !c.wait[i]) {
+            } else if (sleeping && !c.wait[i] && ct.nighted) {
                 c.base[i] = st;
                 c.seen[i] = slot.updates;
                 if (c.eod) emptied = true;
@@ -833,9 +945,91 @@ function __mistrimulti_ct_collect(ct) {
     return groups;
 }
 
+function __mistrimulti_ct_part_states(tx) {
+    var out = [];
+    for (var m = 0; m < array_length(tx.parts); m++) {
+        var left = [];
+        for (var s = 0; s < array_length(tx.parts[m].slots); s++) array_push(left, __mistrimulti_ct_state(tx.parts[m].c.node.inventory.slot(tx.parts[m].slots[s])));
+        array_push(out, left);
+    }
+    return out;
+}
+
+// Awake again: this guest's own sale emptied moves the host was never told about
+function __mistrimulti_ct_dawn(ct) {
+    for (var k = 0; k < array_length(ct.keys); k++) {
+        var c = ct.chests[$ ct.keys[k]];
+        if (!c.eod) continue;
+        for (var i = 0; i < c.size; i++) {
+            if (c.hold[i] || !c.wait[i] || c.want[i] == undefined) continue;
+            if (__mistrimulti_ct_same(__mistrimulti_ct_state(c.node.inventory.slot(i)), c.want[i])) continue;
+            __mistrimulti_ct_write(c, i, c.want[i]);
+            c.seen[i] = -1;
+        }
+    }
+}
+
+// This guest's sale ran while an answer was missing: what it emptied is no "take" in the morning
+function __mistrimulti_ct_sold(ct) {
+    for (var k = 0; k < array_length(ct.keys); k++) {
+        var c = ct.chests[$ ct.keys[k]];
+        if (!c.eod) continue;
+        var emptied = false;
+        for (var i = 0; i < c.size; i++) {
+            var slot = c.node.inventory.slot(i);
+            if (c.hold[i] || c.wait[i] || slot.updates == c.seen[i]) continue;
+            c.base[i] = __mistrimulti_ct_state(slot);
+            c.seen[i] = slot.updates;
+            emptied = true;
+        }
+        if (emptied) __mistrimulti_ct_resync(c);
+    }
+}
+
+// In bed, an earlier answer still missing: what this player moved since is not the night's doing
+function __mistrimulti_ct_keep(ct) {
+    var set = __mistrimulti_ct_scan_set(ct);
+    for (var x = 0; x < array_length(set); x++) {
+        var c = set[x];
+        for (var i = 0; i < c.size; i++) {
+            var slot = c.node.inventory.slot(i);
+            if (c.hold[i] || slot.updates == c.seen[i]) continue;
+            var st = __mistrimulti_ct_state(slot);
+            if (!c.wait[i] && __mistrimulti_ct_same(st, c.base[i])) continue;
+            c.wait[i] = true;
+            c.want[i] = st;
+        }
+    }
+}
+
 function __mistrimulti_ct_scan_guest(ct) {
     if (ANCHOR.get_menu(Menu.Crafting) != undefined) ct.crafted = true;
-    if (array_length(struct_get_names(ct.txs)) > 0) return;
+    if (!__mistrimulti_ct_selling()) {
+        for (var i = 0; i < array_length(ct.keys); i++) {
+            var c = ct.chests[$ ct.keys[i]];
+            if (!c.stale) continue;
+            c.stale = false;
+            c.open_at = -100000;
+            __mistrimulti_ct_resync(c);
+        }
+    }
+    var waiting = struct_get_names(ct.txs);
+    // the night empties the shipping bin while an answer is still missing: that is no "take"
+    var asleep = __mistrimulti_ct_sleeping();
+    // from the sale on, what changes in the bins is the night's doing, not this player's
+    if (ct.nighted && !asleep) __mistrimulti_ct_dawn(ct);
+    ct.nighted = asleep && (ct.nighted || ARI[$ "end_of_day_sequence"] == true);
+    for (var w = 0; w < array_length(waiting); w++) {
+        var night = ct.txs[$ waiting[w]];
+        if (ct.nighted) night.slept = true;
+        else if (asleep) night.evening = __mistrimulti_ct_part_states(night);
+        else if (night[$ "slept"] == true && night[$ "morning"] == undefined) night.morning = __mistrimulti_ct_part_states(night);
+    }
+    if (array_length(waiting) > 0) {
+        if (ct.nighted) __mistrimulti_ct_sold(ct);
+        else if (asleep) __mistrimulti_ct_keep(ct);
+        return;
+    }
     var groups = __mistrimulti_ct_collect(ct);
     if (array_length(groups) > 0) __mistrimulti_ct_send(ct, groups);
 }
@@ -843,18 +1037,35 @@ function __mistrimulti_ct_scan_guest(ct) {
 function __mistrimulti_ct_send(ct, groups) {
     var r = __mistrimulti_runtime();
     var parts = [];
-    var big = array_length(groups) > MISTRIMULTI_CT_PARTS;
-    for (var g = 0; g < array_length(groups) && !big; g++) {
+    var fit = [];
+    var rest = [];
+    var bytes = 40;
+    for (var g = 0; g < array_length(groups); g++) {
         var part = __mistrimulti_ct_build_tx(groups[g].c, groups[g].dirty);
-        big = array_length(groups[g].dirty) > MISTRIMULTI_CT_OPS || array_length(part.t) > MISTRIMULTI_CT_TABLE;
-        array_push(parts, part);
+        var size = string_byte_length(json_stringify(part)) + 1;
+        if (array_length(groups[g].dirty) > MISTRIMULTI_CT_OPS || array_length(part.t) > MISTRIMULTI_CT_TABLE
+            || 40 + size > MISTRIMULTI_CT_TX_BYTES) {
+            __mistrimulti_ct_revert([groups[g]]);
+        } else if (array_length(parts) >= MISTRIMULTI_CT_PARTS || bytes + size > MISTRIMULTI_CT_TX_BYTES) {
+            array_push(rest, groups[g]);
+        } else {
+            bytes += size;
+            array_push(parts, part);
+            array_push(fit, groups[g]);
+        }
     }
+    // crafting may draw on more chests than one request holds: the others follow with the next request
+    for (var q = 0; q < array_length(rest); q++) {
+        for (var z = 0; z < array_length(rest[q].dirty); z++) {
+            var later = rest[q].dirty[z];
+            rest[q].c.wait[later.i] = true;
+            rest[q].c.want[later.i] = later.now;
+        }
+    }
+    groups = fit;
+    if (array_length(parts) == 0) return;
     var data = { x: parts };
     if (ct.crafted) data.cr = true;
-    if (big || string_byte_length(json_stringify(data)) > MISTRIMULTI_CT_TX_BYTES) {
-        __mistrimulti_ct_revert(groups);
-        return;
-    }
     var rid = mistrimulti_event_request("chest_tx", data);
     if (rid == undefined) {
         for (var a = 0; a < array_length(groups); a++) {
@@ -866,7 +1077,7 @@ function __mistrimulti_ct_send(ct, groups) {
         }
         return;
     }
-    ct.crafted = ANCHOR.get_menu(Menu.Crafting) != undefined;
+    ct.crafted = ANCHOR.get_menu(Menu.Crafting) != undefined || (ct.crafted && array_length(rest) > 0);
     var rec = { parts: [] };
     for (var b = 0; b < array_length(groups); b++) {
         var c = groups[b].c;
@@ -911,6 +1122,10 @@ function __mistrimulti_ct_resync(c) {
 function __mistrimulti_ct_apply_pack(c, data) {
     var states = __mistrimulti_ct_unpack(data, c.size);
     if (states == undefined) return false;
+    if (c.eod && __mistrimulti_ct_selling()) {
+        c.stale = true;
+        return true;
+    }
     for (var j = 0; j < array_length(states); j++) {
         var s = states[j];
         var ref = c.eod && __mistrimulti_ct_sleeping() ? __mistrimulti_ct_state(c.node.inventory.slot(s.i)) : c.base[s.i];
@@ -970,7 +1185,7 @@ function __mistrimulti_ct_finish(ct, rid, result, how) {
     for (var p = 0; p < array_length(tx.parts); p++) {
         var part = tx.parts[p];
         var c = ct.chests[$ part.k];
-        if (c != part.c) {
+        if (c != part.c || c[$ "gone"] == true) {
             if (how == 1 || how == 2) {
                 for (var g = 0; g < array_length(part.slots); g++) __mistrimulti_ct_unflow(part.exp[g], part.pre[g], acc);
             }
@@ -989,18 +1204,30 @@ function __mistrimulti_ct_finish(ct, rid, result, how) {
         for (var n = 0; n < array_length(part.slots); n++) {
             var i = part.slots[n];
             var st = auth[$ string(i)];
+            var drained = c.eod && (tx[$ "slept"] == true || (ARI != undefined && ARI[$ "end_of_day_sequence"] == true));
+            var had = drained ? (tx[$ "morning"] == undefined ? __mistrimulti_ct_state(c.node.inventory.slot(i)) : tx.morning[p][n]) : part.exp[n];
+            // what the guest did in this slot after asking, before its sale emptied it: never sent, so it is undone
+            var eve = drained && tx[$ "evening"] != undefined ? tx.evening[p][n] : part.exp[n];
+            if (mode == 0 || mode == 3) __mistrimulti_ct_unflow(eve, part.exp[n], acc);
             if (mode == 0) {
-                __mistrimulti_ct_reconcile(c, i, st == undefined ? part.exp[n] : st, part.exp[n]);
+                __mistrimulti_ct_reconcile(c, i, st == undefined ? part.exp[n] : st, had);
             } else if (mode == 3) {
-                __mistrimulti_ct_reconcile(c, i, part.exp[n], part.exp[n]);
+                __mistrimulti_ct_reconcile(c, i, part.exp[n], had);
             } else {
-                var local = __mistrimulti_ct_state(c.node.inventory.slot(i));
+                var local = drained ? eve : __mistrimulti_ct_state(c.node.inventory.slot(i));
                 __mistrimulti_ct_unflow(local, part.pre[n], acc);
+                if (drained && tx[$ "morning"] != undefined) __mistrimulti_ct_unflow(__mistrimulti_ct_state(c.node.inventory.slot(i)), tx.morning[p][n], acc);
                 var target = st == undefined ? part.pre[n] : st;
                 __mistrimulti_ct_write(c, i, target);
                 c.base[i] = target;
                 c.seen[i] = c.node.inventory.slot(i).updates;
                 if (st == undefined) unknown = true;
+            }
+            // in bed: what this player changed here since asking is not the night's doing either
+            if (mode != 1 && mode != 2 && !drained && __mistrimulti_ct_sleeping()) {
+                var now = __mistrimulti_ct_state(c.node.inventory.slot(i));
+                c.wait[i] = !__mistrimulti_ct_same(now, c.base[i]);
+                c.want[i] = now;
             }
         }
         if (unknown) {
@@ -1032,6 +1259,7 @@ function mistrimulti_chest_snap_event(player, data, ctx) {
         if (!is_struct(c) || data[$ "n"] != c.size || !is_real(data[$ "v"])) return true;
         if (!__mistrimulti_ct_apply_pack(c, data)) return true;
         if (data[$ "e"] == true) {
+            __mistrimulti_ct_take_look(c, data[$ "lk"]);
             c.synced = true;
             c.rev = data.v;
         }
@@ -1047,12 +1275,24 @@ function mistrimulti_chest_peer(slot, joined, stream) {
     if (r.mode == "host") {
         ct.snaps[slot] = joined ? { stream: stream, order: undefined, pos: 0, from: 0 } : undefined;
     } else if (slot == 0 && joined) {
+        ct.hello = false;
         __mistrimulti_ct_unsync(ct);
     }
 }
 
+// A guest asks for every chest once it has found its own
+function mistrimulti_chest_hello(player, data, ctx) {
+    var r = __mistrimulti_runtime();
+    if (r.mode != "host" || player == r.id) return { ok: false };
+    __mistrimulti_ct().snaps[player] = { stream: __mistrimulti_ev_stream_of(player), order: undefined, pos: 0, from: 0 };
+    return { ok: true };
+}
+
 function mistrimulti_chest_gap(slot, base, expected) {
-    if (slot == 0 && __mistrimulti_runtime().mode == "join") __mistrimulti_ct_unsync(__mistrimulti_ct());
+    if (slot != 0 || __mistrimulti_runtime().mode != "join") return;
+    var ct = __mistrimulti_ct();
+    ct.hello = false;
+    __mistrimulti_ct_unsync(ct);
 }
 
 function __mistrimulti_ct_unsync(ct) {
@@ -1126,8 +1366,10 @@ function mistrimulti_containers_tick() {
             __mistrimulti_ct_scan_host(ct);
             __mistrimulti_ct_stream(ct);
         } else {
+            if (!ct.hello && r.ev.host_stream != "") ct.hello = mistrimulti_event_request("chest_hello", {}) != undefined;
             __mistrimulti_ct_scan_guest(ct);
         }
+        if (r.ticks mod 10 == 0) __mistrimulti_ct_scan_looks(ct);
         if (r.ticks mod 15 == 0) __mistrimulti_craft_refresh(ct);
     } catch (e) {
         mmapi_warn_rate_limited("mistrimulti_containers", "mistrimulti", "Chest sync failed: " + string(e));

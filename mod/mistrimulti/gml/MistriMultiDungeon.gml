@@ -228,6 +228,7 @@ function mistrimulti_dg_run_event(player, data, ctx) {
         if (data.run != d.run && mistrimulti_dg_fresh(d)) mistrimulti_dg_unsync(d);
         d.run = data.run;
         d.seed = data.seed;
+        if (d.st == "live" && d.my_run != d.run) mistrimulti_dg_rejoin(d, true);
     }
     return true;
 }
@@ -259,7 +260,7 @@ function mistrimulti_dg_peer(slot, joined, stream) {
 }
 
 function mistrimulti_dg_gap(slot, base, expected) {
-    if (slot == 0 && __mistrimulti_runtime().mode == "join") mistrimulti_dg_rejoin(mistrimulti_dg_state(), false);
+    if (slot == 0 && __mistrimulti_runtime().mode == "join") mistrimulti_dg_rejoin(mistrimulti_dg_state(), true);
 }
 
 function mistrimulti_dg_rejoin(d, restart) {
@@ -409,6 +410,7 @@ function mistrimulti_dg_unsync(d) {
     d.gq = [];
     d.lad = undefined;
     d.reconciling = false;
+    d.spawning = false;
     d.mons = {};
     d.ikeys = {};
     d.hp = {};
@@ -650,7 +652,10 @@ function mistrimulti_dg_request(from, data, ctx) {
             else if (o == "gone") res = mistrimulti_dg_op_gone(d, from, fl, data);
             else if (o == "lad") res = mistrimulti_dg_op_lad(d, from, fl, data);
             else if (o == "add") res = mistrimulti_dg_op_add(d, from, fl, data);
-            if (from > 0 && res[$ "ok"] == true && o != "man") mistrimulti_dg_apply(d, res);
+            if (from > 0 && res[$ "ok"] == true && o != "man") {
+                // the record is already changed: an error in this game's room must not refuse the guest
+                try { mistrimulti_dg_apply(d, res); } catch (e) { mistrimulti_dg_fail(d, e); }
+            }
         }
     } catch (e) {
         mistrimulti_dg_fail(d, e);
@@ -916,7 +921,7 @@ function mistrimulti_dg_reply(from, res, ctx) {
                 d.st = "build";
                 d.retry = r.ticks + MISTRIMULTI_DG_RETRY;
             } else if (d.f >= 0 && d.st == "live") {
-                mistrimulti_dg_rejoin(d, false);
+                mistrimulti_dg_rejoin(d, true);
             }
             return;
         }
@@ -937,7 +942,7 @@ function mistrimulti_dg_reply(from, res, ctx) {
             else if (mistrimulti_dg_mutation(o) && res[$ "ok"] == true) mistrimulti_dg_apply(d, res);
         }
         if (res[$ "gone"] == 1 && (d.st == "live" || d.st == "found")) {
-            mistrimulti_dg_rejoin(d, false);
+            mistrimulti_dg_rejoin(d, true);
         }
     } catch (e) {
         mistrimulti_dg_fail(d, e);
@@ -1184,9 +1189,24 @@ function mistrimulti_dg_reconcile(d, nodes, mons, header) {
             array_push(d.gq, { o: "gone", m: mk[b] });
             continue;
         }
+        var lower = mons[$ mistrimulti_dg_cell_key(mr[1], mr[2] + 8)];
+        if (names[$ mr[0]] == MonsterId.RockStack && lower != undefined && lower[0] == mr[0] && !struct_exists(d.mons, mistrimulti_dg_cell_key(mr[1], mr[2] + 8))) {
+            mk[b] = mistrimulti_dg_cell_key(mr[1], mr[2] + 8);
+            mr = lower;
+        }
         var spawned = spawn_monster(mr[1], mr[2], names[$ mr[0]]);
-        if (spawned != undefined) {
+        if (spawned != undefined && instance_exists(spawned)) {
             mistrimulti_dg_track(d, mk[b], spawned, mr[3]);
+            var half = names[$ mr[0]] == MonsterId.RockStack ? spawned[$ "homie"] : undefined;
+            if (half != undefined && instance_exists(half)) {
+                var hk = mistrimulti_dg_monster_key(half);
+                if (mons[$ hk] != undefined && !struct_exists(d.mons, hk)) {
+                    mistrimulti_dg_track(d, hk, half, mons[$ hk][3]);
+                } else {
+                    half.skip_destroy_logic = true;
+                    instance_destroy(half);
+                }
+            }
             if (array_length(mr) > 4 && mr[4] == 1) mistrimulti_dg_child(spawned);
         }
     }
@@ -1220,14 +1240,31 @@ function mistrimulti_dg_open_chest(n) {
     }
 }
 
+// A mimic never loses health: it leaves once it has been fed or has bitten
+function mistrimulti_dg_mimic_used(mon) {
+    return mistrimulti_is_instance_of(mon, obj_monster_mimic) && mon.fsm.current_state_id() != MimicState.Idle;
+}
+
+// A griffin statue rolls in every game: only the one that leads the floor breaks rocks and pots with it
+function mistrimulti_dg_tarball(ball) {
+    var d = mistrimulti_dg_state();
+    if (d.st != "live" || d.au < 0 || d.au == __mistrimulti_runtime().id || ball[$ "parent_id"] == undefined) return;
+    if (!instance_exists(ball.parent_id) || !mistrimulti_is_instance_of(ball.parent_id, obj_monster_statue)) return;
+    ball.can_pick_grid_objects = false;
+    ball.can_destroy_grid_objects = false;
+}
+
 function mistrimulti_dg_silent_kill(d, mon) {
-    var counted = mon.skip_destroy_logic != true;
+    if (mistrimulti_dg_mimic_used(mon)) return;
+    var counted = mon.skip_destroy_logic != true && !mistrimulti_is_instance_of(mon, obj_monster_mimic);
     var cx = mon.x div 8;
     var cy = mon.y div 8;
     var px = mon.x;
     var py = mon.y;
     var dp = mon.depth;
     mon.skip_destroy_logic = true;
+    // The game ends a flying rock stack's state by looking at the next one: without it the destroy fails half way
+    if (mistrimulti_is_instance_of(mon, obj_monster_rock_stack)) mon.fsm.change_state(RockStackState.Dying);
     instance_destroy(mon);
     create_animation_effect(px, py, dp - 1, spr_fx_small_monster_death_poof);
     if (counted) DUNGEON_RUNNER.on_monster_destroy(cx, cy);
@@ -1369,13 +1406,27 @@ function mistrimulti_dg_report(d, key, amount) {
     if (mistrimulti_event_request("dg_act", { o: "hit", run: d.my_run, f: d.f, m: key, d: min(ceil(amount), MISTRIMULTI_DG_DAMAGE) }) == undefined) d.lost++;
 }
 
+// One swing is one tarball for every monster it touches: the cap for one must not weaken the blow for the next
+function mistrimulti_dg_full_blow(tarball) {
+    if (tarball[$ "mmdg_full"] != undefined && tarball.damage == tarball[$ "mmdg_cap"]) tarball.damage = tarball.mmdg_full;
+    tarball.mmdg_full = undefined;
+}
+
+function mistrimulti_dg_capped(tarball, damage) {
+    if (damage == tarball.damage) return;
+    tarball.mmdg_full = tarball.damage;
+    tarball.mmdg_cap = damage;
+    tarball.damage = damage;
+}
+
 function mistrimulti_dg_damage(tarball, receiver) {
     var d = mistrimulti_dg_state();
+    mistrimulti_dg_full_blow(tarball);
     if (mistrimulti_dg_holding(__mistrimulti_runtime(), d)) {
         try {
             var held = receiver.parent_id;
             var hhp = held != undefined && instance_exists(held) ? held[$ "hit_points"] : undefined;
-            if ((is_real(hhp) || is_int64(hhp)) && is_real(tarball.damage)) tarball.damage = max(0, min(tarball.damage, hhp - 1));
+            if ((is_real(hhp) || is_int64(hhp)) && is_real(tarball.damage)) mistrimulti_dg_capped(tarball, max(0, min(tarball.damage, hhp - 1)));
         } catch (e) {
             mistrimulti_dg_fail(d, e);
         }
@@ -1390,7 +1441,7 @@ function mistrimulti_dg_damage(tarball, receiver) {
         var amount = tarball.damage;
         if (!is_real(amount) || amount <= 0) return undefined;
         d.want[$ key] = (d.want[$ key] ?? 0) + amount;
-        tarball.damage = max(0, min(amount, mon.hit_points >= 2 ? mon.hit_points - 1 : mon.hit_points / 4));
+        mistrimulti_dg_capped(tarball, max(0, min(amount, mon.hit_points >= 2 ? mon.hit_points - 1 : mon.hit_points / 4)));
         d.give[$ key] = (d.give[$ key] ?? 0) + tarball.damage;
     } catch (e) {
         mistrimulti_dg_fail(d, e);
@@ -1406,6 +1457,13 @@ function mistrimulti_dg_monster_step(mon) {
         var key = d.ikeys[$ string(mon)];
         if (key == undefined) {
             if (mon.skip_destroy_logic == true && mon[$ "mmdg_b"] == undefined && !d.reconciling) mistrimulti_dg_birth(d, mon);
+            return;
+        }
+        if (mistrimulti_dg_mimic_used(mon)) {
+            if (array_length(d.gq) < 64) {
+                array_push(d.gq, { o: "gone", m: key });
+                mistrimulti_dg_untrack(d, key);
+            }
             return;
         }
         if (d.au >= 0 && d.au != r.id) mistrimulti_dg_follow(r, d, mon, key);
@@ -1565,9 +1623,16 @@ function mistrimulti_dg_follow_set(r, d, e) {
     d.fol[$ key] = f;
 }
 
+function mistrimulti_dg_in_flight(mon) {
+    if (mistrimulti_is_instance_of(mon, obj_monster_clod)) return mon.fsm.current_state_id() == RockclodState.Flying;
+    if (mistrimulti_is_instance_of(mon, obj_monster_rock_stack)) return mon.fsm.current_state_id() == RockStackState.Launching;
+    return false;
+}
+
 function mistrimulti_dg_follow(r, d, mon, key) {
     var f = d.fol[$ key];
     if (f == undefined || r.ticks - f.at > MISTRIMULTI_DG_STALE) return;
+    if (mon.aggro && mistrimulti_dg_in_flight(mon)) return;
     var a = clamp((r.ticks - f.t0) / f.dur, 0, 1);
     mon.x = f.fx + (f.tx - f.fx) * a;
     mon.y = f.fy + (f.ty - f.fy) * a;
@@ -1784,7 +1849,7 @@ function mistrimulti_dg_gate(d) {
 
 function mistrimulti_dg_holding(r, d) {
     return r.enabled && mistrimulti_dg_ok(d) && d.f >= 0 && d.st != "live" && d.st != "off" && d.bypass == 0
-        && r.ticks - d.held_at < MISTRIMULTI_DG_HOLD;
+        && r.ticks - d.held_at < (d.st == "snap" ? 3 : 1) * MISTRIMULTI_DG_HOLD; // the host has answered: its floor is on the way
 }
 
 function mistrimulti_dg_held_cell(tool, x, y) {
@@ -1978,6 +2043,17 @@ function mistrimulti_dg_report_gone(r, d) {
                 struct_remove(d.nodes, keys[i]);
             }
         }
+        var miss = {};
+        var mk = struct_get_names(d.mons);
+        for (var m = 0; m < array_length(mk) && array_length(d.gq) < 64; m++) {
+            if (instance_exists(d.mons[$ mk[m]])) continue;
+            miss[$ mk[m]] = true;
+            if (d[$ "miss"] == undefined || d.miss[$ mk[m]] != true) continue;
+            array_push(d.gq, { o: "gone", m: mk[m] });
+            d.gone[$ mk[m]] = true;
+            mistrimulti_dg_untrack(d, mk[m]);
+        }
+        d.miss = miss;
     }
     while (array_length(d.gq) > 0 && mistrimulti_event_backlog() < MISTRIMULTI_DG_BACKLOG) {
         var c = d.gq[0];

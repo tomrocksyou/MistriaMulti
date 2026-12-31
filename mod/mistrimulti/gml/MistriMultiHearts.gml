@@ -94,7 +94,7 @@ function mistrimulti_hearts_filter(value, npc) {
 
 function mistrimulti_hearts_request(player, data, ctx) {
     var r = __mistrimulti_runtime();
-    var peer = r.peers[player];
+    var peer = mistrimulti_peer_seen(player);
     if (player == r.id || !is_struct(peer) || peer[$ "active"] != true || !mistrimulti_hearts_shared() || !is_struct(data)) return { ok: false };
     var n = data[$ "n"];
     var a = data[$ "a"];

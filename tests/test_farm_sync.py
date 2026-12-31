@@ -161,7 +161,8 @@ class Grid:
         elif cat in (CAT["Bush"], CAT["DigSite"]):
             node.update(day_count=0)
         elif cat == CAT["Furniture"]:
-            node.update(cardinal_index=proto.cardinals[ctx or 0])
+            # the game's write_furniture_to_location starts every node without an infusion
+            node.update(cardinal_index=proto.cardinals[ctx or 0], infusion=None)
             if proto.sprinkler is not None:
                 node["essence_supply"] = 0
         for cx, cy in cells:
@@ -258,7 +259,8 @@ class Engine:
         return S(item_id=ITEM_ID[name], prototype=ITEM_PROTOS[ITEM_ID[name]])
 
     def give(self, item_id, count=1):
-        name = ITEMS[item_id]
+        quality = not isinstance(item_id, (int, float))      # a LiveItem
+        name = ITEMS[item_id["item_id"] if quality else item_id] + ("+" if quality and item_id["infusion"] == "quality" else "")
         self.inventory[name] = self.inventory.get(name, 0) + count
 
     def can_interact(self, node):
@@ -372,7 +374,7 @@ class Engine:
         e = self
         b = {
             "GRIDS": gml.GArray([g.struct for g in self.grids]), "GRID": self.grids[0].struct, "CURRENT_LOCATION_ID": 0,
-            "LocationId": S(Farm=0, Town=1, Dungeon=2, LEN=3, SmallGreenhouse=40, LargeGreenhouse=41),
+            "LocationId": S(Farm=0, Town=1, Dungeon=2, LEN=3, SmallGreenhouse=40, LargeGreenhouse=41, PriestessQuarters=1),
             "LOCATIONS": gml.GArray([S(forageables=0, dig_sites=0, serializable=True), S(forageables=3, dig_sites=1, serializable=True),
                                   S(forageables=2, dig_sites=0, serializable=True)]),
             "location_id_to_string": lambda i: ["farm", "town"][i],
@@ -383,6 +385,7 @@ class Engine:
             "obj_ari": "obj_ari", "instance_find": lambda obj, n: e.ari,
             "NODE_PROTOTYPES": PROTOS, "ITEM_PROTOTYPES": ITEM_PROTOS, "ToolType": S(TOOL), "QualityId": S(LEN=6),
             "TerrainKind": S(Ground=1), "GroundKind": S(GROUND), "TileFlag": S(Placeable=1),
+            "Infusion": S(Quality="quality"), "mistrimulti_ranch_make_item": lambda i: S(item_id=i, infusion=None),
             "CropFlag": S(CROP), "ItemId": S(LEN=len(ITEMS)), "ItemUse": S(PlantSeed=1, PlantSapling=2),
             "PickResult": S(Nothing=0, Rock=1, DigSite=2, Furniture=3), "ShovelResult": S(GIVE_ESSENCE=2, GAIN_DIG_SITE_EXPERIENCE=4),
             "Skill": S(Archaeology=3), "XpValue": S(break_dig_spot=5),
@@ -511,7 +514,7 @@ class Engine:
 
 
 class FarmNode(GmlNode):
-    extra_files = ("MistriMultiBuildings.gml", "MistriMultiFarm.gml")
+    extra_files = ("MistriMultiBuildings.gml", "MistriMultiFarm.gml", "MistriMultiUpdateUI.gml")
 
     def builtins(self):
         self.engine = Engine(self.slot)
@@ -521,17 +524,19 @@ class FarmNode(GmlNode):
         self.engine.node = self
         self.rt["enabled"] = True
         self.interp.functions["mistrimulti_farm_new_doppel"] = self.engine.doppel
+        self.sown = []
+        self.interp.functions["mistrimulti_terrain_sown"] = lambda grid, x, y: self.sown.append((int(x), int(y)))
 
 
 class Driver:
 
     def __init__(self, game):
         self.game, self.node = game, game.node
-        self.room, self.x, self.y = "farm:undefined", 128, 128
+        self.room, self.x, self.y, self.mv = "farm:undefined", 128, 128, None
         self.node.interp.call("mistrimulti_farm_register_events")
 
     def frame(self):
-        return {"room": self.room, "x": self.x, "y": self.y}
+        return {"room": self.room, "x": self.x, "y": self.y, "mv": self.mv}
 
     def tick(self, now):
         self.node.call("mistrimulti_farm_tick")
@@ -707,6 +712,24 @@ def test_glade_one_yield():
     got = [g.node.engine.inventory.get("mushroom", 0) for g in games]
     assert sum(got) == 1, got
     print("PASS: a flower in a room that only respawns nightly is picked once")
+
+
+def test_priestess_quarters_planting():
+    world = setup_world(46)
+    games = [world.games[i] for i in range(3)]
+    for game in games:
+        # the magic key bed: a room that is not farm and has no forageables
+        game.node.interp.builtins["LOCATIONS"][1] = S(forageables=0, dig_sites=0, serializable=True)
+        game.node.engine.ground(1, 2, 2, 5, 5, "Soil")
+        game.node.engine.enter(1)
+        game.feature.room, game.feature.x, game.feature.y = "town:undefined", 20, 20
+    world.run(6000)
+    games[1].node.engine.put(1, "turnip", 2, 2, stage=0)
+    world.run(6000)
+    for game in (games[0], games[2]):
+        assert game.node.engine.at(1, 2, 2) is not None, (game.slot, "the guest's planting stayed in its own game")
+    assert_clean(world)
+    print("PASS: a guest's planting in the priestess quarters reaches every game")
 
 
 def test_join_snapshot():
@@ -979,6 +1002,129 @@ def test_guest_edits():
           "a racing or unsound planting is undone and refunded")
 
 
+def test_wide_sowing():
+    global W
+    small, W = W, 40
+    try:
+        world = setup_world(77)
+        host, g1, g2 = (world.games[i].node for i in range(3))
+        for game in world.games.values():
+            game.node.engine.ground(0, 24, 20, 38, 40, "Soil")
+        world.run(5000)
+        world.games[1].feature.x, world.games[1].feature.y = 30 * 8 + 8, 20 * 8 + 8
+        world.run(2000)
+        cells = [(30 + dx, 22 + dy) for dx in range(-4, 8, 2) for dy in range(0, 18, 2)]
+        for x, y in cells:
+            g1.engine.put(0, "turnip", x, y, stage=0)
+        world.run(20000)
+        for n in (host, g1, g2):
+            assert all(n.engine.at(0, x, y) is not None for x, y in cells), "the far rows of a wide sowing are gone"
+        assert set(cells) <= set(g1.sown), "freshly sown tiles are not watched for Green Thumb"
+        assert not g2.sown, "crops of others are not this player's sowing"
+        assert_clean(world)
+    finally:
+        W = small
+    print("PASS: a guest's widest sowing (6 by 9) keeps every row")
+
+
+def test_nothing_left_for_the_next_world():
+    world = setup_world(7, guests=1)
+    host = world.games[0].node
+    world.run(6000)
+    f = host.call("mistrimulti_farm_state")
+    f["pending"]["0:170"] = gml.GStruct(l=0)
+    f["pending_keys"].append("0:170")
+    f["stream"] = "another world"
+    host.call("mistrimulti_farm_ease", host.rt, f)
+    assert not list(f["pending_keys"]), "changes of the last world are sent to the next world's guests"
+    print("PASS: farm changes still waiting when a world closes are not sent in the next one")
+
+
+def test_fence_infusion():
+    # a friend who joins later gets fences from the farm records alone (the ranch ledger leaves them out)
+    world = setup_world(51, jitter=20)
+    host, g1, g2 = (world.games[i].node for i in range(3))
+    world.run(5000)
+    host.engine.put(0, "fence", 14, 10, cardinal_index=0, infusion="quality")
+    host.engine.put(0, "sprinkler", 12, 8, cardinal_index=0, infusion="quality")
+    world.run(6000)
+    for who, g in (("guest 1", g1), ("guest 2", g2)):
+        for x, y in ((14, 10), (12, 8)):
+            assert g.engine.at(0, x, y)["infusion"] == "quality", (who, x, y, "lost the quality infusion")
+    # a record without one (the ranch already set it) leaves it alone
+    ls = g1.call("mistrimulti_farm_loc", 0)
+    plain = gml.GArray(["fence", 14, 10, 0, 0])
+    g1.call("mistrimulti_farm_apply", ls, plain, False)
+    assert g1.engine.at(0, 14, 10)["infusion"] == "quality"
+    assert_same(world, "infused fences")
+    assert_clean(world)
+    print("PASS: a quality fence or sprinkler keeps its infusion for guests who only get the farm records")
+
+
+def test_weed_grown_by_two_spells():
+    # the game's spell grows the weed it holds once more and removes that weed's picture, not that of the one lying there now
+    world = setup_world(47, guests=1)
+    g1 = world.games[1].node
+    e = g1.engine
+    world.run(3000)
+    old = e.put(0, "grass_small", 13, 15, variant_idx=0.25, offset_x=1, offset_y=0, stunt_growth=False)
+    e.grids[0].draw(old)
+    ls = g1.call("mistrimulti_farm_loc", 0)
+    rec = list(g1.call("mistrimulti_farm_record", old))
+    g1.call("mistrimulti_farm_apply", ls, gml.GArray(["grass_medium"] + rec[1:]), False)
+    new = e.at(0, 13, 15)
+    assert new is not old and new["object_id"] == OBJ_ID["grass_medium"] and new["renderer"] is not None
+    assert old["renderer"] is new["renderer"], "the picture of the weed in between stays behind"
+    print("PASS: a weed grown by two Growth spells leaves no picture behind")
+
+
+def test_two_tiles_swapped():
+    # the plain sum of a block of tiles is the same when two of them swap their kind
+    world = setup_world(5, guests=1, jitter=20)
+    world.run(8000)
+    host, g1 = (world.games[i].node for i in range(2))
+    grids = [n.engine.grids[0] for n in (host, g1)]
+    a, b = [(x, y) for y in range(8, 16, 2) for x in range(8, 16, 2)
+            if all(g.struct["node_object_id"][g.index(x + i, y + j)] is None and g.struct["node_terrain_ground_kind"][g.index(x + i, y + j)] == GROUND["Grass"]
+                   for g in grids for i in (0, 1) for j in (0, 1))][:2]
+
+    def lay(grid, kinds):
+        for spot, kind in zip((a, b), kinds):
+            old = grid.struct["node_parent"][grid.index(*spot)]
+            if old is not None:
+                grid.erase(old)
+            grid.write_raw(*spot, OBJ_ID[kind]).update(variant_idx=0.45, offset_x=0, offset_y=0, day_count=0, stunt_growth=False)
+    for grid in grids:
+        lay(grid, ("grass_small", "grass_medium"))
+    for node in (host, g1):
+        node.call("mistrimulti_farm_new_day", None)
+    world.run(6000)
+    assert_same(world, "before the swap")
+    lay(grids[1], ("grass_medium", "grass_small"))
+    g1.call("mistrimulti_farm_new_day", None)       # reads its farm again and says nothing
+    world.run(70000)
+    assert_same(world, "two tiles swapped")
+    assert_clean(world)
+    print("PASS: two tiles that swapped their kind are found by the host's checks")
+
+
+def test_quality_fence_and_the_hosts_version():
+    # 0.5.1 loses a fence that says it is of quality; every later host takes it as it is
+    for version, kept in (("0.5.1", None), ("0.5.2", "quality"), ("0.6", "quality")):
+        world = setup_world(53, guests=1)
+        world.games[0].feature.mv = version
+        host, g1 = world.games[0].node, world.games[1].node
+        g1.interp.functions["mistrimulti_mod_version"] = lambda: "0.5.3"
+        world.run(3000)
+        place(world.games[1], 13, 10)
+        world.run(1000)
+        g1.engine.put(0, "fence", 14, 10, cardinal_index=0, infusion="quality")
+        world.run(4000)
+        assert host.engine.at(0, 14, 10) is not None and host.engine.at(0, 14, 10).get("infusion") == kept, (version, host.engine.at(0, 14, 10))
+        assert_clean(world)
+    print("PASS: a guest's quality fence stays one with a host of another version, except 0.5.1")
+
+
 def test_fence_on_a_taken_tile():
     world = setup_world(49, jitter=20)
     host, g1, g2 = (world.games[i].node for i in range(3))
@@ -987,7 +1133,7 @@ def test_fence_on_a_taken_tile():
     place(world.games[1], 13, 10)
     world.run(1000)
     host.engine.put(0, "stone", 14, 10, hitpoints=6)
-    g1.engine.put(0, "fence", 14, 10, cardinal_index=0)
+    g1.engine.put(0, "fence", 14, 10, cardinal_index=0, infusion="quality")
     host.engine.put(0, "fence", 12, 10, cardinal_index=0)
     g1.engine.put(0, "fence", 12, 10, cardinal_index=0)
     world.run(6000)
@@ -996,7 +1142,7 @@ def test_fence_on_a_taken_tile():
         assert rock is not None and rock["object_id"] == OBJ_ID["stone"] and rock["hitpoints"] == 6, \
             (who, "the host's rock was replaced by a guest's fence", rock and OBJECTS[rock["object_id"]][0])
         assert g.engine.at(0, 12, 10) is not None and g.engine.at(0, 12, 10)["object_id"] == OBJ_ID["fence"], who
-    assert g1.engine.inventory.get("fence_item", 0) == 2, ("the refused fences were not given back", g1.engine.inventory)
+    assert g1.engine.inventory == {"fence_item+": 1, "fence_item": 1}, ("the refused fences were not given back", g1.engine.inventory)
     assert_same(world, "fences on taken tiles")
     assert_clean(world)
     print("PASS: a guest's fence on a tile the host has already taken is refused and given back; the host's node stays")
@@ -1615,6 +1761,7 @@ if __name__ == "__main__":
     test_shake_keeps_ripening()
     test_reset_locations_are_synced()
     test_glade_one_yield()
+    test_priestess_quarters_planting()
     test_join_snapshot()
     test_host_changes()
     test_guest_harvest()
@@ -1622,6 +1769,10 @@ if __name__ == "__main__":
     test_guest_tools()
     test_hit_shake()
     test_guest_edits()
+    test_fence_infusion()
+    test_weed_grown_by_two_spells()
+    test_two_tiles_swapped()
+    test_quality_fence_and_the_hosts_version()
     test_fence_on_a_taken_tile()
     test_shared_fence_is_not_the_guests_own()
     test_pick_up_and_leave()
@@ -1630,6 +1781,8 @@ if __name__ == "__main__":
     test_hostile_input()
     test_bulk()
     test_sprinkler_charged_twice()
+    test_wide_sowing()
+    test_nothing_left_for_the_next_world()
     test_no_local_yield_while_the_host_is_lost()
     test_guest_growth_spell()
     test_breakables_shared()

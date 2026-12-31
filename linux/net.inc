@@ -512,7 +512,7 @@ FN world_fetch
     jz .refused
     lea rcx, [wf_hdr]
     mov edx, 144
-    mov r8d, 5000
+    mov r8d, 15000
     call wf_recv_exact
     test eax, eax
     jz .refused

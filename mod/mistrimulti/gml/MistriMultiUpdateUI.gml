@@ -1,6 +1,6 @@
 // Update button
 
-function mistrimulti_mod_version() { return "0.5.1"; }
+function mistrimulti_mod_version() { return "0.5.2"; }
 
 function mistrimulti_updateui_fallback_x() { return 112; }
 
@@ -53,6 +53,11 @@ function mistrimulti_version_newer(a, b) {
         if (pa[i] < pb[i]) return false;
     }
     return false;
+}
+
+function mistrimulti_host_older(than) {
+    var host = __mistrimulti_runtime().peers[0];
+    return is_struct(host) && is_string(host[$ "mv"]) && mistrimulti_version_newer(than, host.mv);
 }
 
 // What the launcher says
@@ -116,8 +121,8 @@ function mistrimulti_update_error_text(code, msg) {
 
 function mistrimulti_update_color(kind) {
     if (kind == "good") return 40 + 200 * 256 + 70 * 65536;
-    if (kind == "busy") return 20 + 170 * 256 + 230 * 65536;
-    if (kind == "bad") return 50 + 60 * 256 + 220 * 65536;
+    if (kind == "busy") return 230 + 170 * 256 + 20 * 65536;
+    if (kind == "bad") return 220 + 60 * 256 + 50 * 65536;
     return 235 + 235 * 256 + 235 * 65536;
 }
 
@@ -214,7 +219,7 @@ function mistrimulti_updateui_drop(u) {
 }
 
 function mistrimulti_updateui_build(u, parent) {
-    u.label = ANCHOR.text(parent).set_align(Align.RightOut, Align.Middle).set_x(6);
+    u.label = ANCHOR.text(parent).set_align(Align.LeftIn, Align.TopOut).set_xy(0, -14);
     u.button = ANCHOR.nine_slice(u.label).set_sprites_from_key("spr_ui_button").set_size(46, 16).set_align(Align.RightOut, Align.Middle).set_x(6);
     u.button.set_tap_callback(mistrimulti_updateui_press);
     u.caption = ANCHOR.text(u.button).set_align(Align.Center, Align.Middle);

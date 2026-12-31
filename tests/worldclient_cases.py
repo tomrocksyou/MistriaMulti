@@ -237,6 +237,14 @@ def run(make_command, unsafe_names, check_unwritable):
         assert code == 1, code
         print("fetch: nobody listening -> clean failure")
 
+        def hiccup(conn, h):
+            if h.handshake():
+                time.sleep(7)
+                conn.sendall(mmauth.world_sign(mmauth.world_header(0, data), h.wk, h.slot, h.cnonce, h.hnonce) + data)
+        code, _ = fetch(dest, hiccup)
+        assert code == 0, code
+        print("fetch: a line that hiccups for seven seconds still gets the world")
+
         def stall(conn, h):
             if h.handshake():
                 conn.sendall(mmauth.world_sign(mmauth.world_header(0, data), h.wk, h.slot, h.cnonce, h.hnonce) + data[:100])

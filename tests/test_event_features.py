@@ -1,6 +1,6 @@
 import json
 
-from event_sim import GmlNode, World
+from event_sim import EVENTS_GML, GmlNode, World
 import gml_subset as gml
 from hud_fake import FakeAnchor, ALIGN, LAYERS
 
@@ -17,11 +17,14 @@ class Grid:
             node_terrain_kind=gml.GArray([GROUND] * cells),
             node_terrain_ground_kind=gml.GArray([DIRT] * cells),
             node_terrain_is_watered=gml.GArray([False] * cells),
+            node_terrain_variant=gml.GArray([None] * cells),
             node_object_id=gml.GArray([None] * cells), node_rug_id=gml.GArray([None] * cells),
             node_index_for_cell=lambda x, y: int(y) * SIZE + int(x),
             write_ground=self.write_ground, update_tilemap_for_node=lambda x, y: None)
 
     def write_ground(self, x, y, g):
+        for cell in (0, 1, SIZE, SIZE + 1):  # the game clears the look of the ground as well
+            self.struct["node_terrain_variant"][int(y) * SIZE + int(x) + cell] = None
         self.struct["node_terrain_ground_kind"][int(y) * SIZE + int(x)] = g
 
     def water(self, grid, x, y, wet):
@@ -50,11 +53,11 @@ class FeatureNode(GmlNode):
         self.buildings = []
         self.dyn_grids = {}
         return {
-            "GRIDS": gml.GArray([self.grid.struct]), "LocationId": gml.GStruct(Farm=0, Dungeon=2, LEN=3),
+            "GRIDS": gml.GArray([self.grid.struct, Grid().struct]), "LocationId": gml.GStruct(Farm=0, PriestessQuarters=1, Dungeon=2, LEN=3),
             "DYNAMIC_GRIDS": gml.GStruct(get=lambda i: self.dyn_grids.get(int(i)), count=lambda: max(self.dyn_grids, default=-1) + 1),
             "get_buildings": lambda: gml.GStruct(count=lambda: len(self.buildings), get=lambda i: self.buildings[int(i)]),
             "PlayerBuildingKind": gml.GStruct(Stable=0, Greenhouse=1, MiniMuseum=2),
-            "TerrainKind": gml.GStruct(Ground=GROUND), "GroundKind": gml.GStruct(Dirt=DIRT, Soil=SOIL),
+            "TerrainKind": gml.GStruct(Ground=GROUND), "GroundKind": gml.GStruct(Dirt=DIRT, Soil=SOIL, Grass=3),
             "CURRENT_LOCATION_ID": 0, "water_chunk": self.grid.water,
             "location_id_to_string": lambda i: "farm", "point_distance": lambda a, b, c, d: ((a - c) ** 2 + (b - d) ** 2) ** 0.5,
             "string_replace_all": lambda s, a, b: s.replace(a, b), "file_exists": lambda path: False,
@@ -104,6 +107,10 @@ class FeatureNode(GmlNode):
         self.rt["player_ready"] = True
 
     def setup(self):
+        if "mistrimulti_store_checked" not in self.interp.functions:
+            data = (EVENTS_GML.parent / "MistriMultiPlayerData.gml").read_text(encoding="utf-8")
+            start = data.index("function mistrimulti_store_checked(")
+            self.interp.load(data[start:data.index("\n}", start) + 2], "store_checked")
         self.rt.update(uid=f"local:{self.slot:032x}", dirty_world=False, apply_depth=0, snapshot_pending=False,
                        terrain_cursor=-1, world_key="world_1", player_ready=self.slot == 0, player_revision=0,
                        player_saved_revision=0, player_signature="", player_error="", player_request="",
@@ -414,6 +421,7 @@ class ClockNode(GmlNode):
             "par_NPC": "par_NPC", "instance_number": lambda o: 0, "instance_find": no, "npc_id_to_string": str,
             "MIST": gml.GStruct(is_running=lambda: self.mist, request_scene=self.request_scene,
                                 blackboard=gml.GStruct(insert=no)),
+            "mistrimulti_story_day_ends": no, "mistrimulti_story_last_word": lambda *a: True,
             "ANCHOR": self.hud.struct, "Align": ALIGN, "AnchorLayer": LAYERS,
             "Menu": gml.GStruct(Eod=EOD_MENU), "EndOfDayStatus": gml.GStruct(Normal=0, Fainted=1),
             "popup_creator": lambda title, body: Popup(self, title).struct,
@@ -765,6 +773,44 @@ def test_sleep_disconnect_and_late_join():
     late.new_days = late_days
     print("PASS: sleep vote: a disconnected player stops counting, catches up one day once when back and free, "
           "a late joiner jumps to world time and must sleep too")
+
+
+def test_join_while_the_host_reads_its_summary():
+    world = clock_world(33, guests=1)
+    host, guest = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest):
+        node.configure(time=21 * HOUR)
+    host.next_day_delay = 30000
+    world.run(3000)
+    host.go_to_bed()
+    guest.go_to_bed()
+    run_until(world, lambda: host.eod is not None and guest.eod is not None, 10000, "summary")
+    world.run(3000)
+    late = join(world, 2, day=0, time=DAWN)
+    late.game_warnings = world.games[2].warnings
+    world.run(6000)
+    assert host.new_days == [] and guest.new_days == [] and late.new_days == [], (
+        "someone woke a day ahead of the host", host.new_days, guest.new_days, late.new_days)
+    run_until(world, lambda: all(n.new_days == [2] for n in (host, guest, late)), 60000, "morning")
+    print("PASS: a friend who joins while the host reads the sales screen wakes nobody early")
+
+
+def test_dying_after_the_day_was_closed():
+    world = clock_world(34, guests=2)
+    host, guest, stuck = nodes(world)
+    attach_warnings(world)
+    for node in (host, guest, stuck):
+        node.configure(time=LAST - 600)
+    world.run(2000)
+    stuck.menu_open = True
+    run_until(world, lambda: host.new_days == [2] and guest.new_days == [2], 100000, "timeout")
+    stuck.ari["end_of_day_status"] = 2
+    stuck.player_state = 7
+    stuck.menu_open = False
+    world.run(100)
+    stuck.end_day()
+    print("PASS: a player who is dying when the day is already closed ends it once")
 
 
 def test_sleep_timeout_and_host_restart():
@@ -1199,6 +1245,8 @@ if __name__ == "__main__":
     test_sleep_vote()
     test_sleep_disconnect_and_late_join()
     test_sleep_timeout_and_host_restart()
+    test_join_while_the_host_reads_its_summary()
+    test_dying_after_the_day_was_closed()
     test_host_in_menu_until_2am()
     test_early_day_end_stays_personal()
     test_clock_stall_scenarios()

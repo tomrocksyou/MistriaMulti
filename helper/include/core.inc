@@ -754,7 +754,7 @@ FN receive_fragment
     je .unknown
     mov rax, [source_address]
     cmp rax, [r13+P_ADDR]
-    jne .bad
+    jne .unknown
     mov rcx, rsi
     call bucket_packet
     test eax, eax

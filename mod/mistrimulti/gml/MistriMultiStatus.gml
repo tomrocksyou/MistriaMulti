@@ -61,7 +61,7 @@ function __mistrimulti_world_link() {
 function mistrimulti_status_text() {
     var n = __mistrimulti_netstatus();
     var m = __mistrimulti_menu();
-    if (!mistrimulti_game_supported()) return { online: false, level: "offline", why: "game version not supported", text: "Multiplayer: Offline - game updated, mod needs an update" };
+    if (!mistrimulti_game_supported()) return { online: false, level: "offline", why: "game version not supported", text: "Multiplayer off: mod needs an update" };
     var w = __mistrimulti_world_link();
     var mode = (w != undefined) ? w.mode : n.mode;
     var tag = mode == "host" ? " (hosting)" : (mode == "join" ? " (joined)" : "");
@@ -78,9 +78,9 @@ function mistrimulti_status_text() {
         return { online: true, level: "online", why: "helper heartbeat moving", text: "Multiplayer: Online" + tag };
     }
     var st = m.status;
-    if (st == undefined && !n.armed) return { online: false, level: "offline", why: "launcher status missing", text: "Multiplayer: Offline - launcher not running (start the game from Steam)" };
+    if (st == undefined && !n.armed) return { online: false, level: "offline", why: "launcher status missing", text: "Multiplayer off: start from Steam" };
     if (st != undefined && !m.alive) return { online: false, level: "offline", why: "launcher status stale", text: "Multiplayer: Offline - launcher stopped" };
-    if (st != undefined && !st.helper) return { online: false, level: "offline", why: "launcher reports no helper program", text: "Multiplayer: Offline - helper program missing" };
+    if (st != undefined && !st.helper) return { online: false, level: "offline", why: "launcher reports no helper program", text: "Multiplayer off: helper is missing" };
     if (n.armed && n.hb_at < n.armed_at && get_timer() - n.armed_at < 10000000) return { online: false, level: "idle", why: "session starting", text: "Multiplayer: Starting..." };
     if (n.armed) return { online: false, level: "offline", why: "session enabled, helper heartbeat missing", text: "Multiplayer: Offline - helper stopped" };
     return { online: false, level: "idle", why: "launcher ready, no session", text: "Multiplayer: Idle - ready" };
@@ -88,8 +88,8 @@ function mistrimulti_status_text() {
 
 function mistrimulti_status_color(level) {
     if (level == "online") return 40 + 200 * 256 + 70 * 65536;
-    if (level == "idle") return 20 + 170 * 256 + 230 * 65536;
-    return 50 + 60 * 256 + 220 * 65536;
+    if (level == "idle") return 230 + 170 * 256 + 20 * 65536;
+    return 220 + 60 * 256 + 50 * 65536;
 }
 
 function mistrimulti_badge_watchdog() {

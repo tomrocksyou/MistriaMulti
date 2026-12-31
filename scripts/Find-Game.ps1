@@ -9,6 +9,7 @@ function Find-MistriMultiGame([string]$Directory) {
     $taskSteamRoots += Join-Path ${env:ProgramFiles(x86)} 'Steam'
     $taskLibraries = @($taskSteamRoots)
     foreach ($taskSteamRoot in ($taskSteamRoots | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $taskSteamRoot)) { continue }
         $taskVdf = Join-Path $taskSteamRoot 'steamapps\libraryfolders.vdf'
         if (Test-Path -LiteralPath $taskVdf) {
             $taskText = Get-Content -LiteralPath $taskVdf -Raw -Encoding UTF8
@@ -18,6 +19,7 @@ function Find-MistriMultiGame([string]$Directory) {
         }
     }
     foreach ($taskLibrary in ($taskLibraries | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $taskLibrary)) { continue }
         $taskCandidate = Join-Path $taskLibrary 'steamapps\common\Fields of Mistria'
         if (Test-Path -LiteralPath (Join-Path $taskCandidate 'Maybe.toml')) { return $taskCandidate }
     }

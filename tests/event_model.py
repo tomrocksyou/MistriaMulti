@@ -105,7 +105,7 @@ class EventLayer:
         ev.out = []
         ev.sizes = []
         ev.out_bytes = 0
-        ev.rx = [Struct(s="", x=0, blob=None) for _ in range(MAX_PLAYERS)]
+        ev.rx = [Struct(s="", x=0, blob=None, at=None) for _ in range(MAX_PLAYERS)]
         ev.peer_stream = [""] * MAX_PLAYERS
         ev.host_stream = ""
         ev.blobs = []
@@ -199,6 +199,12 @@ class EventLayer:
 
     # Bridge tick
 
+    def mistrimulti_peer_seen(self, player):
+        peer = self.r.peers[player]
+        if not isinstance(peer, dict) or peer.get("active") is True:
+            return peer
+        return self.r.ev.rx[player].at or peer
+
     def mistrimulti_events_receive(self, slot, frame):
         r = self.r
         ev = r.ev
@@ -208,6 +214,7 @@ class EventLayer:
         rx = ev.rx[slot]
         if rx.s != e["s"]:
             rx.s = e["s"]
+            rx.at = None
             rx.x = e["b"]
             rx.blob = None
             ev.ack_hot = r.ticks + ACK_HOT_TICKS
@@ -221,6 +228,8 @@ class EventLayer:
                 ev.resend = True
                 ev.resend_n = 0
             self._ev_notify("on_gap", slot, e["b"], expected)
+        if isinstance(frame.get("room"), str) and is_real(frame.get("x")) and is_real(frame.get("y")):
+            rx.at = {"active": True, "room": frame["room"], "x": frame["x"], "y": frame["y"]}
         q = e["q"]
         for i in range(len(q)):
             item = q[i]

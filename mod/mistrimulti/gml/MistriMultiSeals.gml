@@ -14,7 +14,7 @@ function __mistrimulti_seals() {
     var sl = r[$ "seals"];
     if (!is_struct(sl) || sl.stream != r.ev.stream) {
         sl = { stream: r.ev.stream, ticks: 0, synced: false, hs: "", known: "", want_at: -100000, offers: [], next: 0,
-            nonce: string(r[$ "epoch"]) + "-" + string(get_timer()), fired: {}, sent: "", snaps: [], led: {}, order: [],
+            nonce: string(r[$ "epoch"]) + "-" + string(get_timer()), fired: {}, due: {}, sent: "", snaps: [], led: {}, order: [],
             grant: {}, opened: false, info: {},
             stats: { offers: 0, replays: 0, refused: 0, done: 0, paid: 0, refunded: 0, short: 0, rejected: 0 } };
         r.seals = sl;
@@ -63,8 +63,11 @@ function __mistrimulti_seals_warn(text) {
     mmapi_warn_rate_limited("mistrimulti_seals", "mistrimulti", text);
 }
 
-function __mistrimulti_seals_is_tablet(subject) {
-    return mistrimulti_is_instance_of(subject, obj_seal_tablet);
+// The ruins seal is offered through the void double, which opens the tablet's own menu
+function __mistrimulti_seals_tablet_of(subject) {
+    if (mistrimulti_is_instance_of(subject, obj_seal_tablet)) return subject;
+    if (mistrimulti_is_instance_of(subject, obj_void_ari) && instance_exists(obj_seal_tablet)) return instance_find(obj_seal_tablet, 0);
+    return undefined;
 }
 
 function __mistrimulti_seals_info(sl, s) {
@@ -153,8 +156,9 @@ function mistrimulti_seals_press(ctx) {
     var r = __mistrimulti_runtime();
     if (!r.enabled || (r.mode != "host" && r.mode != "join")) return undefined;
     try {
-        if (ctx.local_key != "misc_local/interact" || !__mistrimulti_seals_is_tablet(ctx.subject)) return undefined;
-        var tablet = ctx.subject;
+        if (ctx.local_key != "misc_local/interact") return undefined;
+        var tablet = __mistrimulti_seals_tablet_of(ctx.subject);
+        if (tablet == undefined) return undefined;
         var patched = false;
         try { patched = tablet.mm_seal_orig != undefined; } catch (e) { patched = false; }
         if (!patched) {
@@ -165,10 +169,31 @@ function mistrimulti_seals_press(ctx) {
             __mistrimulti_seals_say("Waiting for the host's seal tablets. Try again in a moment.");
             return false;
         }
+        if (__mistrimulti_seals_unfinished(tablet)) return false;
     } catch (e) {
         __mistrimulti_seals_warn("A seal tablet could not be prepared: " + string(e));
     }
     return undefined;
+}
+
+// Full, but the player who filled it left before its scene ended: there is nothing left to offer, so opening it finishes it
+function __mistrimulti_seals_unfinished(tablet) {
+    var sl = __mistrimulti_seals();
+    var s = tablet.seal_id;
+    var info = __mistrimulti_seals_info(sl, s);
+    if (!__mistrimulti_seals_at_stage(info) || !__mistrimulti_seals_complete(s, __mistrimulti_seals_recipe(info))) return false;
+    if (__mistrimulti_runtime().mode == "host") {
+        __mistrimulti_seals_host_offer(tablet, { close: function() {} }, tablet.mm_seal_orig);
+        return true;
+    }
+    if (array_length(sl.offers) > 0) return true;
+    // One of what lies in it already: the host takes nothing and answers whether this player finishes it
+    var it = __mistrimulti_ct_norm(SEAL_INVENTORIES[s].slot(0).item.serialize());
+    var offer = { k: sl.nonce + "-" + string(sl.next), s: s, it: [{ it: it, n: 1 }], paid: [0], id: undefined, ask: true };
+    sl.next++;
+    array_push(sl.offers, offer);
+    __mistrimulti_seals_ask(sl, offer);
+    return true;
 }
 
 function mistrimulti_seals_donation(menu) {
@@ -195,6 +220,15 @@ function __mistrimulti_seals_host_offer(tablet, menu, orig) {
         for (var i = 0; i < items.count(); i++) __mistrimulti_seals_give(items.get(i), 1);
         menu.close();
         __mistrimulti_seals_say("Another player is completing this tablet.");
+        return;
+    }
+    // Someone else finished it while this menu was open: the game would move the quest on once more, or stop
+    var step = __mistrimulti_seals_info(sl, s);
+    if (!__mistrimulti_seals_at_stage(step) || !__mistrimulti_seals_world_at_stage(step)) {
+        var back = tablet.inventory.drain();
+        for (var i = 0; i < back.count(); i++) __mistrimulti_seals_give(back.get(i), 1);
+        menu.close();
+        __mistrimulti_seals_say("The tablet already has everything it needs.");
         return;
     }
     orig(menu);
@@ -304,10 +338,10 @@ function mistrimulti_seals_request(from, data, ctx) {
     if (!__mistrimulti_seals_open(sl)) return false;
     if (!__mistrimulti_seals_offer_valid(data)) {
         sl.stats.rejected++;
-        return { ok: false, why: "bad", st: __mistrimulti_seals_publish_state(sl) };
+        return { ok: false, why: "bad", st: __mistrimulti_seals_state() };
     }
     var uid = mistrimulti_peer_uid(from);
-    if (!is_string(uid) || uid == "") return { ok: false, why: "bad", st: __mistrimulti_seals_publish_state(sl) };
+    if (!is_string(uid) || uid == "") return { ok: false, why: "bad", st: __mistrimulti_seals_state() };
     var s = data.s;
     var info = __mistrimulti_seals_info(sl, s);
     var recipe = __mistrimulti_seals_recipe(info);
@@ -315,13 +349,13 @@ function mistrimulti_seals_request(from, data, ctx) {
     var e = sl.led[$ key];
     if (is_struct(e)) {
         sl.stats.replays++;
-        if (e.s != s || array_length(e.a) != array_length(data.it)) return { ok: false, why: "bad", st: __mistrimulti_seals_publish_state(sl) };
+        if (e.s != s || array_length(e.a) != array_length(data.it)) return { ok: false, why: "bad", st: __mistrimulti_seals_state() };
         return { ok: true, k: data.k, a: e.a, done: __mistrimulti_seals_decide(sl, s, info, recipe, from),
-            st: __mistrimulti_seals_publish_state(sl) };
+            st: __mistrimulti_seals_state() };
     }
-    if (s == Seal.Ruins || !__mistrimulti_seals_world_at_stage(info)) {
+    if (!__mistrimulti_seals_world_at_stage(info)) {
         sl.stats.refused++;
-        return { ok: false, why: "stage", st: __mistrimulti_seals_publish_state(sl) };
+        return { ok: false, why: "stage", st: __mistrimulti_seals_state() };
     }
     var inv = SEAL_INVENTORIES[s];
     var a = [];
@@ -340,13 +374,13 @@ function mistrimulti_seals_request(from, data, ctx) {
     var done = __mistrimulti_seals_decide(sl, s, info, recipe, from);
     if (took == 0 && !done) {
         sl.stats.refused++;
-        return { ok: false, why: "full", st: __mistrimulti_seals_publish_state(sl) };
+        return { ok: false, why: "full", st: __mistrimulti_seals_state() };
     }
     if (took > 0) {
         __mistrimulti_seals_remember(sl, key, s, a);
         mistrimulti_ct_record_apply(from, flows);
     }
-    return { ok: true, k: data.k, a: a, done: done, st: __mistrimulti_seals_publish_state(sl) };
+    return { ok: true, k: data.k, a: a, done: done, st: __mistrimulti_seals_state() };
 }
 
 function __mistrimulti_seals_remember(sl, key, s, a) {
@@ -356,12 +390,6 @@ function __mistrimulti_seals_remember(sl, key, s, a) {
         struct_remove(sl.led, sl.order[0]);
         array_delete(sl.order, 0, 1);
     }
-}
-
-function __mistrimulti_seals_publish_state(sl) {
-    var st = __mistrimulti_seals_state();
-    sl.sent = json_stringify(st);
-    return st;
 }
 
 function mistrimulti_seals_peer(slot, joined, stream) {
@@ -433,7 +461,8 @@ function mistrimulti_seals_result(from, result, ctx) {
     if (!__mistrimulti_seals_on("join") || !is_struct(result) || result[$ "st"] == undefined) return;
     var sl = __mistrimulti_seals();
     __mistrimulti_seals_follow(sl);
-    __mistrimulti_seals_apply(sl, result.st);
+    // a host on 0.5.1 tells what lies on the tablets only in its answers
+    if (mistrimulti_host_older("0.5.2")) __mistrimulti_seals_apply(sl, result.st);
 }
 
 function __mistrimulti_seals_offer_of(sl, id) {
@@ -454,7 +483,7 @@ function mistrimulti_seals_reply(from, result, ctx) {
         return;
     }
     __mistrimulti_seals_follow(sl);
-    if (result[$ "st"] != undefined) __mistrimulti_seals_apply(sl, result.st);
+    if (result[$ "ok"] != true) __mistrimulti_seals_mirror(sl);
     __mistrimulti_seals_settle(sl, offer, result);
     var keep = false;
     for (var i = 0; i < array_length(offer.paid); i++) if (offer.paid[i] > 0) keep = true;
@@ -497,8 +526,16 @@ function __mistrimulti_seals_settle(sl, offer, result) {
     if (result[$ "done"] == true) __mistrimulti_seals_finish(sl, offer.s);
 }
 
+function __mistrimulti_seals_scene() {
+    try { return MIST.is_running() == true || MIST.last_cutscene != undefined; } catch (e) { return false; }
+}
+
 function __mistrimulti_seals_finish(sl, s) {
     var key = string(s);
+    if (__mistrimulti_seals_scene()) { // its quest would move on with the end of the scene that runs now
+        sl.due[$ key] = s;
+        return;
+    }
     var at = sl.fired[$ key];
     if (is_real(at) && sl.ticks - at < MISTRIMULTI_SEALS_REFIRE) return;
     var info = __mistrimulti_seals_info(sl, s);
@@ -563,6 +600,12 @@ function __mistrimulti_seals_guest_tick(sl, r) {
         return;
     }
     if (sl.ticks mod 20 == 0) __mistrimulti_seals_mirror(sl);
+    var due = struct_get_names(sl.due);
+    if (array_length(due) > 0 && !__mistrimulti_seals_scene()) {
+        var next = sl.due[$ due[0]];
+        struct_remove(sl.due, due[0]);
+        __mistrimulti_seals_finish(sl, next);
+    }
     for (var i = 0; i < array_length(sl.offers); i++) {
         var o = sl.offers[i];
         if (o.ask && o.id == undefined && !__mistrimulti_seals_ask(sl, o)) break;

@@ -1,6 +1,6 @@
 """Testing only: a UDP proxy that makes a bad connection between a guest and a host.
 
-    python tools/netmuddle/netmuddle.py --listen 127.0.0.2:7777 --to 192.168.68.114:7777 --loss 0.1 --delay 120 --jitter 60
+    python tools/netmuddle/netmuddle.py --listen 127.0.0.2:7777 --to 192.168.1.20:7777 --loss 0.1 --delay 120 --jitter 60
 """
 import argparse
 import heapq

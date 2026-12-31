@@ -65,9 +65,22 @@ function __mistrimulti_dr_instances() {
 
 function __mistrimulti_dr_track(dr, inst, state) {
     var rec = { inst: inst, state: state, wid: 0, born: __mistrimulti_runtime().ticks, rid: "", claim: "", retry: 0, origin: true,
-        items: inst.items, loc: __mistrimulti_dr_room(), gone: false };
+        items: inst.items, loc: __mistrimulti_dr_room(), gone: false, thrown: inst.thrown_by_ari == true };
     dr.recs[$ string(inst)] = rec;
     return rec;
+}
+
+// A story gift on the floor is for everybody to see and for the host to save, also right after a scene of this player
+function mistrimulti_drops_share_new(before) {
+    if (__mistrimulti_runtime().mode != "join" || __mistrimulti_dr_scene() || !__mistrimulti_dr_shared(__mistrimulti_dr_room())) return;
+    var dr = __mistrimulti_dr();
+    var list = __mistrimulti_dr_instances();
+    for (var i = 0; i < array_length(list); i++) {
+        if (dr.recs[$ string(list[i])] != undefined) continue;
+        var old = false;
+        for (var j = 0; j < array_length(before); j++) if (before[j] == list[i]) old = true;
+        if (!old) __mistrimulti_dr_track(dr, list[i], "new");
+    }
 }
 
 function __mistrimulti_dr_untrack(dr, rec) {
@@ -78,6 +91,26 @@ function __mistrimulti_dr_untrack(dr, rec) {
         rec.gone = true;
         rec.back = __mistrimulti_dr_unlost(rec);
     }
+    else if (rec.state == "new" && __mistrimulti_runtime().mode == "join" && !__mistrimulti_dr_same(__mistrimulti_dr_room(), rec.loc)) {
+        rec.back = __mistrimulti_dr_unlost(rec);
+        if (rec.back != undefined) {
+            rec.gone = true;
+            __mistrimulti_dr_publish_left(dr, rec);
+        }
+    }
+}
+
+function __mistrimulti_dr_publish_left(dr, rec) {
+    var groups = __mistrimulti_dr_groups({ items: rec.items });
+    var rid = groups == undefined ? undefined : mistrimulti_event_request("item_drop", { loc: rec.loc, x: round(rec.back.x), y: round(rec.back.y), g: groups, f: "", inv: rec.thrown });
+    if (rid == undefined) {
+        __mistrimulti_dr_give_back(rec);
+        return;
+    }
+    rec.state = "pub";
+    rec.rid = rid;
+    dr.rids[$ rid] = rec;
+    dr.pending++;
 }
 
 function __mistrimulti_dr_unlost(rec) {
@@ -107,6 +140,13 @@ function __mistrimulti_dr_give_back(rec) {
         inst.final_x = e.x;
         inst.final_y = e.y;
         inst.v_counter = 60;
+        return;
+    }
+    // out of that room: back in the bag, a guest's own pile there is gone when it leaves
+    var groups = __mistrimulti_runtime().mode == "join" ? __mistrimulti_dr_groups({ items: e.items }) : undefined;
+    if (groups != undefined) {
+        for (var i = 0; i < array_length(groups); i++) __mistrimulti_ct_player_give(groups[i][0], groups[i][1]);
+        mistrimulti_player_record_edited();
         return;
     }
     var grid = __mistrimulti_dr_grid(rec.loc);
@@ -200,6 +240,15 @@ function __mistrimulti_dr_remove(dr, id) {
     if (instance_exists(inst)) instance_destroy(inst);
 }
 
+// The game notes a recipe as owned as soon as its scroll lies there; only who takes it may keep that note
+function __mistrimulti_dr_setup(inst, list) {
+    var first = list.first();
+    var recipe = first.item_id == ItemId.RecipeScroll || first.item_id == ItemId.CraftingScroll ? first[$ "inner_item"] : undefined;
+    var had = recipe == undefined ? undefined : ARI.recipes_created[recipe];
+    inst.setup(list);
+    if (recipe != undefined) ARI.recipes_created[recipe] = had;
+}
+
 function __mistrimulti_dr_spawn(dr, e) {
     if (!__mistrimulti_dr_same(__mistrimulti_dr_room(), e.loc)) return;
     var known = dr.bound[$ string(e.id)];
@@ -209,7 +258,7 @@ function __mistrimulti_dr_spawn(dr, e) {
     if (array_length(units) > units[0].prototype.max_stack) return;
     mistrimulti_trace("item", "spawn shared item " + string(e.id) + " at " + string(e.x) + "," + string(e.y) + " loc " + string(e.loc), 200);
     var inst = instance_create_layer(e.x, e.y, "Instances", obj_item);
-    inst.setup(ListFromArray(units));
+    __mistrimulti_dr_setup(inst, ListFromArray(units));
     inst.final_x = e.x;
     inst.final_y = e.y;
     inst.v_counter = 60;
@@ -390,6 +439,20 @@ function __mistrimulti_dr_adopt(dr) {
     }
 }
 
+// The host took a building down: what lay in it goes to the farm, as in the game (obj_farm_plate)
+function mistrimulti_drops_building_gone(ref, x, y) {
+    var dr = __mistrimulti_dr();
+    for (var i = 0; i < array_length(dr.ids); i++) {
+        var e = dr.table[$ dr.ids[i]];
+        if (e == undefined || !__mistrimulti_dr_same(e.loc, ref)) continue;
+        e.loc = LocationId.Farm;
+        e.x = x + (i mod 5) * 4 - 8;
+        e.y = y + (i mod 3) * 4 - 4;
+        __mistrimulti_dr_spawn(dr, e);
+        mistrimulti_event_emit("item_snap", { e: [e] });
+    }
+}
+
 // The save holds the shared items as lost items
 
 function __mistrimulti_dr_store(dr) {
@@ -465,6 +528,29 @@ function __mistrimulti_dr_grant(groups) {
     }
     var r = __mistrimulti_runtime();
     if (r.mode == "join") r.player_last_checkpoint = 0;
+}
+
+function __mistrimulti_dr_watch_rooms(dr, r) {
+    if (dr[$ "seen"] == undefined) dr.seen = {};
+    for (var slot = 1; slot < 8; slot++) {
+        var peer = r.peers[slot];
+        if (!is_struct(peer) || !is_string(peer[$ "room"])) continue;
+        var key = string(slot);
+        var was = dr.seen[$ key];
+        if (was == undefined || was.uid != peer[$ "uid"]) dr.seen[$ key] = { uid: peer[$ "uid"], room: peer.room, before: undefined, at: 0 };
+        else if (was.room != peer.room) {
+            was.before = was.room;
+            was.room = peer.room;
+            was.at = r.ticks;
+        }
+    }
+}
+
+function __mistrimulti_dr_just_left(dr, player, loc) {
+    __mistrimulti_dr_watch_rooms(dr, __mistrimulti_runtime());
+    var was = dr[$ "seen"] == undefined ? undefined : dr.seen[$ string(player)];
+    return was != undefined && was.before != undefined && __mistrimulti_runtime().ticks - was.at < 600
+        && __mistrimulti_dr_location_ok({ room: was.before }, loc);
 }
 
 function __mistrimulti_dr_location_ok(peer, loc) {
@@ -591,7 +677,7 @@ function mistrimulti_drops_drop_request(player, data, ctx) {
     var e = __mistrimulti_dr_entry({ id: dr.next, loc: data[$ "loc"], x: data[$ "x"], y: data[$ "y"], g: data[$ "g"], by: player, f: data[$ "f"] });
     if (e == undefined) return { ok: false, why: "bad" };
     if (array_length(dr.ids) >= MISTRIMULTI_DR_TABLE) return { ok: false, why: "full" };
-    if (player != r.id && !__mistrimulti_dr_location_ok(peer, e.loc)) return { ok: false, why: "away" };
+    if (player != r.id && !__mistrimulti_dr_location_ok(peer, e.loc) && !__mistrimulti_dr_just_left(dr, player, e.loc)) return { ok: false, why: "away" };
     dr.next++;
     __mistrimulti_dr_put(dr, e);
     if (player != r.id) {
@@ -617,9 +703,11 @@ function __mistrimulti_dr_created(dr, result, ctx) {
     if (result[$ "ok"] != true || e == undefined) {
         if (rec != undefined) {
             rec.state = "local";
-            if (result[$ "why"] == "full" && !rec.gone) {
-                if (rec[$ "full"] != true) mistrimulti_player_record_edited();
-                rec.full = true;
+            // "away": the host has not heard yet that this player is back in the room after a hiccup
+            if ((result[$ "why"] == "full" || result[$ "why"] == "away") && !rec.gone) {
+                if (rec[$ "again"] != true) mistrimulti_player_record_edited();
+                rec.again = true;
+                rec.full = result.why == "full";
                 rec.state = "new";
                 rec.rid = "";
                 rec.born = __mistrimulti_runtime().ticks;
@@ -853,6 +941,16 @@ function __mistrimulti_dr_forget_lost() {
         var all = mistrimulti_buildings();
         for (var j = 0; j < array_length(all); j++) array_push(grids, DYNAMIC_GRIDS.get(all[j].dyn_index));
         var n = 0;
+        // the first room was built before this ran: the game has already laid that room's lost items on the floor
+        var dr = __mistrimulti_dr();
+        var list = __mistrimulti_dr_instances();
+        for (var q = 0; q < array_length(list); q++) {
+            var rec = dr.recs[$ string(list[q])];
+            if (rec != undefined && rec.wid != 0) continue;
+            if (rec != undefined) struct_remove(dr.recs, string(list[q]));
+            instance_destroy(list[q]);
+            n++;
+        }
         for (var k = 0; k < array_length(grids); k++) {
             var lost = grids[k][$ "lost_items"];
             if (lost == undefined) continue;
@@ -932,6 +1030,7 @@ function mistrimulti_drops_tick() {
         }
         if (dr.day && mistrimulti_event_emit("item_day", { seed: dr.seed })) dr.day = false;
         if (r.mode == "join") __mistrimulti_dr_forget_lost();
+        if (r.mode == "host") __mistrimulti_dr_watch_rooms(dr, r);
         __mistrimulti_dr_scan(dr);
         __mistrimulti_dr_enter(dr);
         if (r.mode == "host") {

@@ -127,7 +127,7 @@ sv_hcount resd 1
 sv_hip resd 16
 sv_hport resd 16
 sv_hflags resd 16
-sv_hname resb 16*32
+sv_hname resb 16*64
 sv_hsteam resb 16*32
 sv_t_steam resb 32
 h_steam resq 1
@@ -276,7 +276,7 @@ FN sv_status_write
     mov eax, [rax+r13*4]
     mov [rsp+64], rax
     mov eax, r13d
-    shl eax, 5
+    shl eax, 6
     lea r10, [sv_hname]
     add rax, r10
     mov [rsp+72], rax
@@ -1340,8 +1340,9 @@ FN sv_parse_scan
     mov ecx, 18
     rep movsb
     lea rdi, [sv_hname]
+    add rax, rax
     add rdi, rax
-    xor ecx, ecx
+    mov ecx, 31
 .nm:
     cmp r12, r13
     jae .nmend
@@ -1350,25 +1351,17 @@ FN sv_parse_scan
     je .nmend
     cmp al, 10
     je .nmend
-    inc r12
-    cmp ecx, 31
-    jae .nm
-    cmp al, 32
-    jb .bad
-    cmp al, 126
-    ja .bad
-    cmp al, '"'
-    je .bad
-    cmp al, '\'
-    jne .store
-.bad:
-    mov al, '_'
-.store:
-    mov [rdi+rcx], al
-    inc ecx
+    mov rsi, r12
+    call name_letter
+    mov r12, rsi
+    test ecx, ecx
+    jz .nm
+    dec ecx
+    mov [rdi], ax
+    add rdi, rdx
     jmp .nm
 .nmend:
-    mov byte [rdi+rcx], 0
+    mov byte [rdi], 0
     inc dword [sv_hcount]
 .skip:
 .nl:

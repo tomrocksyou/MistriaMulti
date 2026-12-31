@@ -216,6 +216,7 @@ function mistrimulti_player_restore(data) {
     r.character_pending = false;
     r.character_phase = "done";
     r.character_loaded = true;
+    r.character_returned = true;
     mistrimulti_progress_core_ready();
     r.look_signature = "";
     return true;
@@ -319,8 +320,7 @@ function mistrimulti_player_store(uid, revision, data) {
         var first = !file_exists(path) && !file_exists(path + ".bak");
         var old = mistrimulti_player_load(uid);
         if (old != undefined) save_text_file(path + ".bak", json_stringify(old));
-        save_text_file(path + ".tmp", json_stringify({ v: 1, revision: revision, data: data }));
-        file_rename(path + ".tmp", path);
+        mistrimulti_store_checked(path, json_stringify({ v: 1, revision: revision, data: data }));
         if (first && uid != r.uid) mistrimulti_progress_joined(uid, data);
         return true;
     } catch (e) {
@@ -340,4 +340,11 @@ function mistrimulti_player_touch_inventory() {
     for (var k = 0; k < array_length(invs); k++) {
         for (var i = 0; i < invs[k].size(); i++) invs[k].slot(i).updates += 1;
     }
+}
+
+// A full disk may cut a file short without an error: only a readable file replaces the old one
+function mistrimulti_store_checked(path, text) {
+    save_text_file(path + ".tmp", text);
+    if (!is_struct(try_read_json_file(path + ".tmp"))) throw "the disk is full";
+    file_rename(path + ".tmp", path);
 }

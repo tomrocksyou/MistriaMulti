@@ -44,6 +44,7 @@ class BldEngine(tf.Engine):
         for g in self.grids + self.templates:
             n = g.size * g.size
             g.struct.update(node_terrain_is_watered=gml.GArray([False] * n),
+                            node_terrain_variant=gml.GArray([None] * n),
                             node_index_for_cell=g.index, write_ground=self.writer(g),
                             update_tilemap_for_node=lambda x, y: None)
 
@@ -72,7 +73,7 @@ class BldEngine(tf.Engine):
         b["GRIDS"] = gml.GArray([self.grids[0].struct, self.grids[1].struct, self.grids[2].struct,
                                  self.templates[0].struct, self.templates[1].struct])
         b["DYNAMIC_GRIDS"] = S(get=lambda i: self.dynamic[i], count=lambda: len(self.dynamic))
-        b["LocationId"] = S(Farm=0, Town=1, Dungeon=2, Greenhouse=GH, Barn=BARN, LEN=5)
+        b["LocationId"] = S(Farm=0, Town=1, Dungeon=2, PriestessQuarters=1, Greenhouse=GH, Barn=BARN, LEN=5)
         b["LOCATIONS"] = gml.GArray([S(forageables=0, dig_sites=0, serializable=True), S(forageables=3, dig_sites=1, serializable=True),
                                      S(forageables=2, dig_sites=0, serializable=True), S(forageables=0, dig_sites=0, serializable=True),
                                      S(forageables=0, dig_sites=0, serializable=True)])

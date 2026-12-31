@@ -104,7 +104,7 @@ def assert_standby(sb, name):
     assert not list(sb.mod.glob("bridge_*")), f"{name}: bridge created"
     log = (sb.mod / "launcher.log").read_bytes().decode(errors="replace")
     assert "Waiting for Host or Join" in log, (name, log)
-    st = json.loads((sb.mod / "menu" / "status.json").read_text())
+    st = json.loads((sb.mod / "menu" / "status.json").read_text(encoding="utf-8"))
     assert st["state"] in ("idle", "stopped") and st["session"] == "none" and st["helper"] == 1, (name, st)
 
 
@@ -529,7 +529,8 @@ def test_scan():
 
 
 def test_world_server():
-    for case in (worldserver_cases.check_server, worldserver_cases.check_server_slow, worldserver_cases.check_server_junk):
+    for case in (worldserver_cases.check_server, worldserver_cases.check_server_slow, worldserver_cases.check_server_cut_short,
+                 worldserver_cases.check_server_hiccup, worldserver_cases.check_server_junk):
         sb = Sandbox()
         try:
             sb.config("mode=host\r\nport=47881\r\n")
@@ -771,7 +772,7 @@ def menu_cmd(sb, **fields):
 
 
 def menu_status(sb):
-    return json.loads((sb.mod / "menu" / "status.json").read_text())
+    return json.loads((sb.mod / "menu" / "status.json").read_text(encoding="utf-8"))
 
 
 def menu_wait(sb, seq, states=("idle", "hosting", "ready", "error", "stopped"), secs=40):
@@ -973,7 +974,7 @@ def test_menu_steam():
         assert st["steam"] == 1, st
         friends = [h for h in st["hosts"] if h["steam"]]
         assert [(h["steam"], h["name"], h["flags"], h["ip"], h["port"]) for h in friends] == [
-            ("76561190000000001", "Anna _the_ best", 2, "127.77.0.1", 7777), ("76561190000000002", "Bob", 0, "127.77.0.1", 7777)], st["hosts"]
+            ("76561190000000001", "Anna _the_ Иван_", 2, "127.77.0.1", 7777), ("76561190000000002", "Bob", 0, "127.77.0.1", 7777)], st["hosts"]
         assert not (sb.mod / "menu" / "steam.txt").exists(), "the friends list is left on disk"
         st = menu_wait(sb, menu_cmd(sb, cmd="host", password="tops3cret"))
         assert st["state"] == "hosting", st

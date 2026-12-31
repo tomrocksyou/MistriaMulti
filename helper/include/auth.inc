@@ -109,6 +109,7 @@ auth_json resb 160
 auth_path resb 2112
 world_key resb 32
 world_path resb 2112
+auth_late resd 1
 
 section .text
 
@@ -2008,7 +2009,9 @@ END_FN
 
 FN publish_auth
     mov ebx, ecx
+    bts dword [auth_late], ebx
     call publish_world_key
+    mov [rsp+64], eax
     mov ecx, ebx
     lea rcx, [auth_path]
     lea rdx, [auth_json_suffix]
@@ -2078,9 +2081,26 @@ FN publish_auth
     mov r8, rax
     lea rcx, [auth_path]
     call pl_atomic
+    test eax, eax
+    jz .late
+    cmp dword [rsp+64], 0
+    je .late
+    btr dword [auth_late], ebx
+.late:
 END_FN
 
+; Once a second: what another program kept us from writing, then the deny list
 FN auth_second
+    xor ebx, ebx
+.late:
+    bt dword [auth_late], ebx
+    jnc .written
+    mov ecx, ebx
+    call publish_auth
+.written:
+    inc ebx
+    cmp ebx, MAX_PLAYERS
+    jb .late
     cmp dword [mode_host], 0
     je .done
     call deny_load

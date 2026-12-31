@@ -141,6 +141,7 @@ function mistrimulti_invite_pick(index) {
     try {
         var f = __mistrimulti_menu().flow;
         if (f == undefined || f.stage != "invite" || index < 0 || index >= array_length(f.rows)) return;
+        if (file_exists(mistrimulti_menu_dir() + "/invite.txt")) return; // the last pick is not read yet: tap again
         mistrimulti_invite_request(f.friends[index].id);
         f.rows[index].state.set_key(ANCHOR.wrap_for_local("invited"));
         mistrimulti_menu_log("invited a Steam friend");

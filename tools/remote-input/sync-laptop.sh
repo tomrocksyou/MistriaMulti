@@ -1,5 +1,5 @@
 #!/bin/sh
-HOST=${LAPTOP:-192.168.68.118}
+HOST=${LAPTOP:?set LAPTOP to the address of the other computer}
 KEY=${LAPTOP_KEY:-$HOME/.ssh/asmen_laptop}
 GAME=${GAME_DIR:-D:/SteamLibrary/steamapps/common/Fields of Mistria}
 O="-i $KEY -o BatchMode=yes -o LogLevel=ERROR"

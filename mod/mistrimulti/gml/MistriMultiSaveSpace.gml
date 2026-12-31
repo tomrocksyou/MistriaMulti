@@ -136,7 +136,7 @@ function mistrimulti_savespace_choosing_live() {
 
 function mistrimulti_savespace_choose(kind, arg) {
     var s = __mistrimulti_savespace();
-    if (mistrimulti_savespace_choosing_live()) return;
+    if (is_struct(s[$ "later"]) || mistrimulti_savespace_choosing_live()) return;
     s.choosing = true;
     try {
         var mcp = new MultipleChoicePopup("mistrimulti/choose_mode");
@@ -176,6 +176,7 @@ function mistrimulti_savespace_chosen(kind, multiplayer, arg) {
 function mistrimulti_savespace_enter(kind, arg) {
     var s = __mistrimulti_savespace();
     s.new_world = false;
+    s.old_save = false;
     global.__mistrimulti_new_world_options = undefined;
     s.mode = "";
     var mode_before = mistrimulti_savespace_mode();
@@ -423,7 +424,7 @@ function mistrimulti_title_mp_pressed() {
     var s = __mistrimulti_savespace();
     var b = s[$ "title_new_button"];
     if (!is_struct(b)) return;
-    if (mistrimulti_savespace_choosing_live()) return;
+    if (is_struct(s[$ "later"]) || mistrimulti_savespace_choosing_live()) return;
     var cb = b.event_callbacks.tap;
     s.direct_mp = true;
     try { function_execute_alt(cb.func, cb.arg_array); }
@@ -503,9 +504,11 @@ function mistrimulti_title_enter_game(load_state) {
             return;
         }
         if (load_state.type == LoadStateId.New) { mistrimulti_savespace_choose("new", load_state); return; }
+        if (load_state.type == LoadStateId.Load && (is_struct(s[$ "later"]) || mistrimulti_savespace_choosing_live())) return;
         if (load_state.type == LoadStateId.Load && s.active && mistrimulti_savespace_mode() == "join" && !mistrimulti_savespace_hosts_save(load_state)) return;
         if (load_state.type == LoadStateId.Load && s.active && mistrimulti_savespace_mode() == "join"
             && !mistrimulti_savespace_version_ok(load_state.loader.load_file("info"))) return;
+        s.old_save = load_state.type == LoadStateId.Load && s.active && mistrimulti_savespace_mode() == "host" && mistrimulti_savespace_is_older(load_state);
     } catch (e) { mmapi_log_error("mistrimulti", "enter_game wrapper failed: " + string(e)); }
     s.orig_enter_game(load_state);
 }
@@ -513,7 +516,7 @@ function mistrimulti_title_enter_game(load_state) {
 function mistrimulti_title_transition_to(target) {
     var s = __mistrimulti_savespace();
     try {
-        if (target == Menu.Load && !mistrimulti_savespace_choosing_live()) { mistrimulti_savespace_choose("load", undefined); return; }
+        if (target == Menu.Load) { mistrimulti_savespace_choose("load", undefined); return; }
     } catch (e) { mmapi_log_error("mistrimulti", "transition_to wrapper failed: " + string(e)); }
     s.orig_transition_to(target);
 }
@@ -541,6 +544,11 @@ function mistrimulti_session_over() {
     rt.enabled = false;
     rt.initialized = false;
     rt.mode = "off";
+    rt.player_owner = undefined;
+    rt.laid_today = undefined;
+    rt.laid = undefined;
+    rt.chores = false;
+    rt.dg = undefined;
     try { mistrimulti_wallet_letter_purses(); }
     catch (e) { mmapi_log_error("mistrimulti", "Letter gold could not be put back: " + string(e)); }
     try { if (is_struct(rt[$ "story"]) && is_struct(rt.story[$ "view"])) __mistrimulti_story_view_disarm(rt.story); }
@@ -552,11 +560,12 @@ function mistrimulti_title_entered(ctx) {
     s.choosing = false;
     s.choose_popup = undefined;
     s.new_world = false;
+    s.old_save = false;
     s.joined_world = 0;
     s.mode = "";
     s.entry = "";
     mistrimulti_session_over();
-    try { mistrimulti_menu_title_entered(); }
+    try { mistrimulti_menu_title_entered(!is_struct(ctx) || ctx[$ "from_game"] != false); }
     catch (e) { mmapi_log_error("mistrimulti", "Menu reset failed: " + string(e)); }
     if (s.active) { mistrimulti_savespace_try_set(false); return; }
     try { mistrimulti_savespace_rebuild_menu(); }
@@ -591,4 +600,14 @@ function mistrimulti_local_missing(value, ctx) {
     }
     if (is_string(ctx.key) && string_copy(ctx.key, 1, 14) == "mistrimulti/t/") return mistrimulti_menu_text_for_key(ctx.key);
     return undefined;
+}
+
+// Friends download the newest save of the world: an older one the host opened is saved again under a new name first
+function mistrimulti_savespace_is_older(load_state) {
+    var paths = Setup.save_manager.get_saves_ordered();
+    for (var i = 0; i < array_length(paths); i++) {
+        var bundle = Setup.save_manager.manifest.get(paths[i]);
+        if (string(bundle[$ "game_ident"]) == string(load_state[$ "game_ident"])) return bundle.loader[$ "save_path"] != load_state.loader[$ "save_path"];
+    }
+    return false;
 }

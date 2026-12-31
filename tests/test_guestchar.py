@@ -688,13 +688,19 @@ def test_pick_an_earlier_character_swaps():
 
 def test_pick_the_current_character():
     world, host = three_characters(23)
-    before = (host_file(host, ".json"), host_file(host, ".progress.json"), dict(slots(host)))
+
+    def kept():
+        progress = host_file(host, ".progress.json")["data"]
+        daily = progress["sections"].pop("daily")       # the character is from another day: only that note is renewed
+        return (host_file(host, ".json"), progress, dict(slots(host))), daily.pop("day"), daily
+    before = kept()
     alice, q = ask_pick(world)
     q.tap(option(q, "Cy (now)"))
     run_until(world, lambda: alice.rt["player_ready"], 30000, "the current character is restored")
     world.run(2000)
     assert alice.engine.ari["name"] == "Cy" and alice.editors == [] and alice.log("keep the existing")
-    assert (host_file(host, ".json"), host_file(host, ".progress.json"), dict(slots(host))) == before, "nothing is swapped"
+    after = kept()
+    assert after[0] == before[0] and after[2] == before[2] and after[1] == str(host.engine.calendar["time"]), "nothing is swapped"
     no_errors(world)
     print("PASS: choosing the current character in the list continues with it and changes nothing on the host")
 
@@ -1302,7 +1308,25 @@ def test_wiring():
     print("PASS: wiring: events registered, character tick and debug call present, no new hooks")
 
 
-TESTS = [test_history_keeps_five_generations, test_picker_lists_own_characters, test_no_list_for_a_single_character,
+def test_full_disk_keeps_the_character():
+    for seconds in (5, 30):
+        world, host, alice = first_world(5)
+        alice.engine.ari["gold"] = 500
+        world.run(9000)
+        real = host.fs.save
+        host.fs.save = lambda path, text: host.fs.files.__setitem__(path, text[:40])
+        for _ in range(seconds // 5):
+            alice.engine.ari["gold"] += 1
+            world.run(5000)
+        host.fs.save = real
+        host = restart(world, 0, "load")
+        alice = restart(world, 1, "load")
+        world.run(30000)
+        assert alice.rt["player_ready"] and alice.engine.ari["gold"] >= 500 and alice.editor is None, (seconds, alice.rt["player_ready"], alice.engine.ari["gold"])
+    print("PASS: a full disk on the host that cuts files short does not cost a guest the character")
+
+
+TESTS = [test_full_disk_keeps_the_character, test_history_keeps_five_generations, test_picker_lists_own_characters, test_no_list_for_a_single_character,
          test_pick_an_earlier_character_swaps, test_pick_the_current_character, test_pick_keeps_everything_when_writes_fail,
          test_no_new_character_when_the_old_one_cannot_be_kept, test_swap_is_not_repeated_when_the_answer_is_retried, test_forged_generation_choices,
          test_unfinished_new_character_is_not_listed_twice, test_same_name_same_day_is_another_character,

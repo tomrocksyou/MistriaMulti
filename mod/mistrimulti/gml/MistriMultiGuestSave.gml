@@ -193,6 +193,8 @@ function mistrimulti_guestsave_watch_host(g) {
 }
 
 function mistrimulti_guestsave_host_back(g) {
+    // Closed with Escape or B instead of the button
+    if (!g.exiting && g.popup != undefined && g.popup.close_requested) { mistrimulti_guestsave_exit(); return; }
     if (g.reason != "lost" || g.exiting || g.popup == undefined) return;
     if (mistrimulti_guestsave_host_state(g) != "ok") return;
     var popup = g.popup;
@@ -261,6 +263,13 @@ function mistrimulti_guestsave_exit() {
 }
 
 function mistrimulti_guestsave_exit_now() {
+    try {
+        if (MIST.is_running()) { // a scene that is cut off does not put its light back
+            POST_PROCESS_TIME_OVERRIDE = undefined;
+            INTERIOR_WINDOW_TIME_OVERRIDE = undefined;
+            DISPLAY.post_post_processing = PostPostProcessing.None;
+        }
+    } catch (e) { mmapi_log_error("mistrimulti", "The scene's light could not be put back: " + string(e)); }
     try { if (instance_exists(Game)) Game.exit_to_menu(); }
     catch (e) { mmapi_log_error("mistrimulti", "Returning to the title screen failed: " + string(e)); }
 }

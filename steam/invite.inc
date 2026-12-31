@@ -67,37 +67,22 @@ FN put_file
 .done:
 END_FN
 
-; A Steam name for the game's menu, one "_" for each character it may not hold
+; A Steam name for the game's menu, "_" for each letter it cannot show
 FN json_name
     mov rdx, rcx
     mov rcx, [i_friends]
     CALL_API f_name
     lea rdi, [j_name]
     mov ecx, 31
+    mov rsi, rax
     test rax, rax
     jz .end
 .next:
-    mov dl, [rax]
-    inc rax
-    test dl, dl
-    jz .end
-    cmp dl, 0xC0
-    jae .replace
-    cmp dl, 0x80
-    jae .next
-    cmp dl, 32
-    jb .replace
-    cmp dl, 127
-    je .replace
-    cmp dl, '"'
-    je .replace
-    cmp dl, '\'
-    jne .keep
-.replace:
-    mov dl, '_'
-.keep:
-    mov [rdi], dl
-    inc rdi
+    cmp byte [rsi], 0
+    je .end
+    call name_letter
+    mov [rdi], ax
+    add rdi, rdx
     dec ecx
     jnz .next
 .end:

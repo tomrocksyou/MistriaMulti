@@ -949,6 +949,38 @@ def test_host_restart_takes_back_a_new_full_chest_without_spilling():
     print("PASS: a host restart takes back a chest placed in the old session without spilling its contents in guests' games")
 
 
+def test_host_restart_keeps_what_an_earlier_day_saved():
+    world = make_world(209)
+    all_fakes = fakes(world)
+    stand(world, HOME)
+    settle(world, 3000)
+    world.net.partition(0, 2)                                  # g2 is cut off and hears of the chair the next day
+    host_place(world, ITEM_CHAIR, 6, 6)
+    settle(world, 3000)
+    for i, f in enumerate(all_fakes):                          # the night: the host's save holds the chair
+        f.day += 1
+        world.games[i].node.hook("mistrimulti_ranch_new_day", None)
+    world.net.partition(0, 2, False)
+    settle(world, 8000)
+    host_place(world, ITEM_CHAIR, 10, 10)
+    settle(world, 3000)
+    assert [(obj(f, 6, 6), obj(f, 10, 10)) for f in all_fakes] == [(O_CHAIR, O_CHAIR)] * 3
+    world.start(0)
+    world.games[0].feature = Driver(world.games[0])
+    stand(world, HOME, slots=[0])
+    host, g1, g2 = fakes(world)
+    host.day = g1.day
+    host.grids[HOME].write_node(6, 6, O_CHAIR, 0)
+    settle(world, 15000)
+    assert [obj(f, 10, 10) for f in (host, g1, g2)] == [None] * 3, "a chair of today is not in the host's save"
+    assert [obj(f, 6, 6) for f in (host, g1, g2)] == [O_CHAIR] * 3, "yesterday's chair is gone for the guests, the host still has it"
+    swing(world.games[1].node, 6, 6)
+    settle(world, 5000)
+    assert g1.items.get(ITEM_CHAIR, 0) == 1 and [obj(f, 6, 6) for f in (host, g1, g2)] == [None] * 3
+    assert_clean(world)
+    print("PASS: a host restart takes back what was placed that day; what earlier nights saved stays")
+
+
 def test_item_gone_before_the_placement_answer():
     world = make_world(206)
     host, g1, g2 = fakes(world)
@@ -1069,6 +1101,30 @@ def test_expired_placement_answer_still_charges():
     print("PASS: an expired answer to a placement the host applied still charges the item once")
 
 
+def test_refusal_never_heard_then_placed_again():
+    for have in (3, 1):
+        world = make_world(210)
+        host, g1, g2 = fakes(world)
+        stand(world, HOME)
+        settle(world, 3000)
+        cell = host.grids[HOME].try_node_index_for_cell(10, 10)
+        host.grids[HOME].write_node(10, 10, O_LAMP, 0)
+        hold(g1, ITEM_CHAIR, have)
+        world.net.blocked.add((0, 1))
+        use_item(world.games[1].node, ITEM_CHAIR, 10, 10, location=HOME)
+        settle(world, 1000)
+        expire(world, 1, "place")
+        host.erase(host.grids[HOME], cell)
+        world.net.blocked.discard((0, 1))
+        settle(world, 5000)
+        assert g1.items[ITEM_CHAIR] == have
+        use_item(world.games[1].node, ITEM_CHAIR, 10, 10, location=HOME)
+        settle(world, 6000)
+        assert [obj(f, 10, 10) for f in (host, g1, g2)] == [O_CHAIR] * 3 and g1.items[ITEM_CHAIR] == have - 1, (have, g1.items[ITEM_CHAIR], g1.notes)
+        assert_clean(world)
+    print("PASS: a piece whose refusal never arrived is paid once when it is placed again on that spot")
+
+
 def test_no_second_placement_of_the_same_item_while_unanswered():
     world = make_world(204)
     host, g1, g2 = fakes(world)
@@ -1145,7 +1201,7 @@ class ChestNode(tr.RanchNode):
         fake.write_node, fake.write_blueprint, fake.erase, fake.ari["give_item"] = write_node, write_blueprint, erase_node, give_item
         b = self.interp.builtins
         b.update({"erase_object_node": erase_node, "write_blueprint_to_location": write_blueprint, "LOST_AND_FOUND": None,
-                  "STORAGE_NODES": G(count=lambda: len(self.storage), get=lambda i: self.storage[int(i)]),
+                  "STORAGE_NODES": G(count=lambda: len(self.storage), get=lambda i: self.storage[int(i)], remove=lambda i: self.storage.pop(int(i))),
                   "deserialize_live_item": live_from_json, "is_nullish": lambda v: v is None,
                   "try_string_to_item_id": lambda s: NAMES.index(s) if s in NAMES else None})
         b["Menu"] = G(dict(b["Menu"], Storage=101, Crafting=102))
@@ -1177,6 +1233,35 @@ def chest_world(seed, location=HOME):
 def chest_at(fake, x, y, location=HOME):
     grid = fake.grids[location]
     return grid.node_parent[grid.try_node_index_for_cell(x, y)]
+
+
+def open_chest(node, chest):
+    menu = G(left=chest.inventory, close_requested=False)
+    menu["close"] = lambda: menu.__setattr__("close_requested", True)
+    node.interp.builtins["ANCHOR"]["get_menu"] = lambda t: menu if t == 101 and not menu.close_requested else None
+    return menu
+
+
+def test_open_chest_closes_when_another_player_picks_it_up():
+    for seed, picker, viewer in ((7, 0, 1), (8, 1, 0), (9, 2, 1)):
+        world = chest_world(seed)
+        all_fakes = fakes(world)
+        for f in all_fakes:
+            f.write_node(f.grids[HOME], 6, 2, O_CHEST, 0)
+            f.write_node(f.grids[HOME], 10, 2, O_CHEST, 0)
+        settle(world, 3000)
+        node = world.games[viewer].node
+        other = open_chest(node, chest_at(all_fakes[viewer], 10, 2))
+        swing(world.games[picker].node, 6, 2)
+        settle(world, 4000)
+        assert [obj(f, 6, 2) for f in all_fakes] == [None] * 3, seed
+        assert not other.close_requested, (seed, "a menu on another chest was closed")
+        menu = open_chest(node, chest_at(all_fakes[viewer], 10, 2))
+        swing(world.games[picker].node, 10, 2)
+        settle(world, 4000)
+        assert [obj(f, 10, 2) for f in all_fakes] == [None] * 3, seed
+        assert menu.close_requested, (seed, "the chest is gone but its menu is still open: things put in are lost")
+    print("PASS: a chest another player picks up closes its open menu, so nothing can be put into a chest that is gone")
 
 
 def refused_sale(world):

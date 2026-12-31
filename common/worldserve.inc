@@ -1,7 +1,7 @@
 ; worldserve
 
 WS_ENTRY equ 40
-WS_LOGIN_MS equ 5000
+WS_LOGIN_MS equ 7000
 WS_IDLE_MS equ 15000
 WS_TOTAL_MS equ 1200000
 
@@ -95,7 +95,7 @@ FN wa_serve_auth
     jz .drop
     lea rcx, [wf_req]
     mov edx, 48
-    mov r8d, 3000
+    mov r8d, 7000
     call wf_recv_exact
     test eax, eax
     jz .drop

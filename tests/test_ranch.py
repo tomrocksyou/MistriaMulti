@@ -5,7 +5,7 @@ from event_sim import GmlNode, World
 import gml_subset as gml
 from ranch_fake import (A, G, Fake, FARM, HOME, BARN, LOCATION_NAMES, CHICKEN, COW, SMALL, LARGE, ITEM_HAY, ITEM_TREAT, ITEM_APPLE, ITEM_CHAIR,
                         ITEM_LAMP, ITEM_BP, ITEM_FLOOR_A, ITEM_FLOOR_B, ITEM_WALL_A, ITEM_WALL_B, ITEM_PET_TREAT, ITEM_SWORD,
-                        ITEM_EGG, ITEM_MILK, ITEM_HONEY, O_CHAIR, O_LAMP, O_BARN, O_TABLE, O_APIARY, USE_PLACE, ITEM_BEAD, ITEM_DISH,
+                        ITEM_EGG, ITEM_MILK, ITEM_HONEY, O_CHAIR, O_LAMP, O_BARN, O_TABLE, O_APIARY, O_TESSERAE, USE_PLACE, ITEM_BEAD, ITEM_DISH,
                         PERK_CURRENCY_OF_CARE, PERK_CURRENCY_OF_CARE_THREE, PERK_WELCOME_HOME, PERK_WELCOME_HOME_TWO)
 
 PLAN = {
@@ -558,6 +558,31 @@ def test_sale_with_expired_answer():
     print("PASS: a sale whose answer expired from the host's cache is decided by the host's state: kept once, or taken back once")
 
 
+def test_sale_while_cut_off():
+    taken_back = 0
+    for seed in range(20, 26):
+        world = make_world(seed, loss=0.0)
+        host, g1, g2 = fakes(world)
+        settle(world, 4000)
+        gold = g1.gold
+        world.net.partition(0, 1)
+        world.run(10600 + 230 * (seed - 20))                   # long enough for the guest to count as gone: nothing can be asked
+        a = g1.find_animal(1002)
+        value = a.sell_value()
+        a.stable.deregister(a)
+        g1.gold += value
+        world.run(700)
+        world.net.partition(0, 1, False)
+        settle(world, 12000)
+        back = g1.find_animal(1002) is not None
+        assert back == (host.find_animal(1002) is not None)
+        assert g1.gold == gold + (0 if back else value), ("the cow is back and its price too" if back else "the sale stood", seed, g1.gold - gold, value)
+        taken_back += back
+        assert_same_animals(world, "sale while cut off")
+        assert_clean(world)
+    print(f"PASS: an animal sold while cut off is sold once, or comes back and its price goes ({taken_back} of 6)")
+
+
 def test_products_pool():
     world = make_world(7, loss=0.05, jitter=30)
     host, g1, g2 = fakes(world)
@@ -971,6 +996,51 @@ def test_villager_gift_while_unsynced():
     assert press(node, "misc_local/give_item", G(me=G(), npc_id=0)) is None, "a gift to a villager is not the ranch's"
     assert press(node, "misc_local/give_item", G(node=node.fake.factories.data[0])) is False, "a machine still waits for the host"
     print("PASS: a guest's gift to a villager does not wait for the ranch sync")
+
+
+def test_tesserae_tree_pays_once():
+    world = make_world(46)
+    games = fakes(world)
+    trees = [f.write_node(f.grids[FARM], 6, 6, O_TESSERAE, 0) for f in games]
+    for tree in trees:
+        tree.renderer = G(top_sheet_renderer=G(animation=None))
+    for game in world.games.values():
+        game.node.interp.builtins.update({"spr_object_tesserae_tree_main_stage1": 1, "instance_exists": lambda i: True})
+    settle(world, 4000)
+    shaken = [0, 0, 0]
+
+    def shake(slot):
+        # the game's interact(): a ripe tree drops its coins into the player's game
+        node = world.games[slot].node
+
+        def interact(tree):
+            if node.hook("mistrimulti_ranch_object_interact", tree) is None and tree.day_count >= 3:
+                tree.day_count = 0
+                shaken[slot] += 1
+
+        node.interp.builtins.update({"interact": interact, "can_interact": lambda tree: tree.day_count >= 3})
+        interact(trees[slot])
+
+    for tree in trees:
+        tree.day_count = 3
+    shake(1)
+    shake(2)
+    settle(world, 5000)
+    assert sorted(shaken) == [0, 0, 1], f"two guests at once: {shaken}"
+    shake(0)
+    settle(world, 2000)
+    assert shaken[0] == 0, f"the host after a guest: {shaken}"
+    for tree in trees:
+        tree.day_count = 3
+    shaken[:] = [0, 0, 0]
+    shake(0)
+    settle(world, 2000)
+    shake(1)
+    settle(world, 5000)
+    assert shaken == [1, 0, 0], f"a guest after the host: {shaken}"
+    assert [t.day_count for t in trees] == [0, 0, 0], "a tree still looks ripe to somebody"
+    assert_clean(world)
+    print("PASS: the Tesserae tree: its coins go to one player, once")
 
 
 def test_machine_inside_a_building():
@@ -1716,6 +1786,107 @@ def test_longest_names():
         assert any(b.top_left_x == 24 and b.name == "!" * 69 for b in f.buildings), "a building with a long name is missing"
     assert_clean(world)
     print("PASS: the longest names the game's text box takes are shared for animals, the farm pet and buildings")
+
+
+def test_animals_a_guest_lets_out():
+    for seed in range(3):
+        world = make_world(90 + seed, loss=0.1, dup=0.1, jitter=30)
+        host, g1, g2 = fakes(world)
+        settle(world, 4000)
+        a = g1.find_animal(2001)
+        a.has_been_outside = True
+        a.heart_points += 5
+        settle(world)
+        assert a.has_been_outside is True, "the animal counts as never let out again"
+        assert host.find_animal(2001).has_been_outside is True and host.find_animal(2001).heart_points == 5
+        a.has_eaten = True
+        a.heart_points += 6
+        for _ in range(20):
+            world.run(150)
+            assert a.has_eaten is True and a.has_been_outside is True, "a fed animal is hungry again and grazes on"
+        assert host.find_animal(2001).has_eaten is True and host.find_animal(2001).heart_points == 11
+        assert_same_animals(world, "let out")
+        inside = g2.find_animal(1001)
+        inside.has_eaten = True
+        settle(world)
+        assert host.find_animal(1001).has_eaten is False, "an animal that never went out was fed by a guest's own night"
+        assert_clean(world)
+    print("PASS: animals a guest lets out and that graze are fed and get their hearts once, for everyone")
+
+
+def test_an_animal_fed_at_home_did_not_graze():
+    world = make_world(95)
+    host, g1, g2 = fakes(world)
+    host.find_animal(2001).has_been_outside = True
+    settle(world, 4000)
+    a = g1.find_animal(2001)
+    a.is_home = lambda: True
+    a.has_eaten = True
+    a.heart_points += 20
+    settle(world, 4000)
+    h = host.find_animal(2001)
+    assert h.has_eaten is not True and h.heart_points == 0, (h.has_eaten, h.heart_points)
+    node = world.games[1].node
+    node.interp.builtins["total_days"] = lambda real=node.interp.builtins["total_days"]: real() + 1
+    before = node.rt["ev"]["next_request"]
+    for i in (1001, 1002):
+        g1.find_animal(i).has_been_outside = True
+    world.run(30000)
+    assert node.rt["ev"]["next_request"] - before <= 6, "a refused animal is asked for again and again"
+    print("PASS: hay from the manger is not grass, and a refused animal is not asked for again and again")
+
+
+def test_building_renamed_by_the_host():
+    world = make_world(93)
+    host, g1, g2 = fakes(world)
+    host.grids[FARM].write_node(24, 24, O_BARN, 0).name = "Old Barn"
+    settle(world, 5000)
+    at = lambda f: [b.name for b in f.buildings if (b.top_left_x, b.top_left_y) == (24, 24)]
+    assert at(g1) == at(g2) == ["Old Barn"], (at(g1), at(g2))
+    [b for b in host.buildings if b.top_left_x == 24][0].name = "Cow Palace"
+    settle(world, 5000)
+    assert at(g1) == at(g2) == ["Cow Palace"], (at(g1), at(g2))
+    assert len(g1.buildings) == len(host.buildings)
+    assert_clean(world)
+    print("PASS: a building the host renames has the new name in every game")
+
+
+def test_two_players_at_the_carpenter():       # both have the offer open; the button reads the size of the house when it is clicked
+    def buy(f, kind):
+        if kind == "farm":
+            f.expand_farm()
+            f.gold -= 700
+            return
+        size = int(f.decor.size_upgrade) + 1
+        assert size < len(f.decor.sell_data), "there is no such house: the game would stop"
+        f.decor.apply_house_upgrade(None, size)
+        f.gold -= f.decor.sell_data[size].gold_cost
+
+    for kind, start in (("house", 0), ("farm", 0), ("house", 2)):
+        for first, second in ((0, 1), (1, 0), (1, 2)):
+            world = make_world(5, plan=dict(PLAN, gold=9000), jitter=20)
+            go(world, TOWN_LOCATION)
+            settle(world, 4000)
+            players, open_menu, shop = fakes(world), [False] * 3, object()
+            for n, game in enumerate(world.games.values()):
+                b = game.node.interp.builtins
+                b["obj_ryis_store"] = shop
+                b["instance_exists"] = lambda o, old=b["instance_exists"]: True if o is shop else old(o)
+                b["ANCHOR"]["popup_is_open"] = lambda n=n: open_menu[n]
+            for size in range(1, start + 1):
+                players[0].decor.apply_house_upgrade(None, size)
+            settle(world, 4000)
+            before = [f.gold for f in players]
+            open_menu[first] = open_menu[second] = True
+            buy(players[first], kind)
+            open_menu[first] = False
+            world.run(3000)
+            buy(players[second], kind)
+            open_menu[second] = False
+            settle(world, 8000)
+            assert sum(f.gold != g for f, g in zip(players, before)) == 1, (kind, start, first, second, before, [f.gold for f in players])
+            assert len({int(f.decor.size_upgrade) for f in players}) == 1 and int(players[0].decor.size_upgrade) == start + (kind == "house")
+    print("PASS: two players with the carpenter's offer open: one pays, the other's gold comes back")
 
 
 if __name__ == "__main__":

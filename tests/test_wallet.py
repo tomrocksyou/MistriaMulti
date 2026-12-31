@@ -682,6 +682,33 @@ def test_day_end_counts_shipments_for_every_player():
     print("PASS: every player's shipping count (crown requests, recipe letters) holds the farm's sale once, whoever sleeps first")
 
 
+def test_guest_summary_after_the_host_sold():
+    world = start_world(160, jitter=20)
+    fill_bins(world)
+    host, g1, g2 = (world.games[i] for i in range(3))
+    farm = 10 * 20 + 25 * 4 + 100 * 1
+    open_eod(world, host, g1)
+    g2.node.rt["clock"] = gml.GStruct(eod_day=100)
+    g2.node.interp.builtins["total_days"] = lambda: 100
+    world.run(400)
+    end_of_day(host)
+    settle(world, 500)
+    assert (end_of_day(g1), end_of_day(g2)) == (farm, farm), "a guest's sell screen lost what the host had just sold"
+    settle(world, 4000)
+    for g in world.games.values():
+        for xy in (A, B, C):
+            assert g.node.inv(xy).contents() == {}, (g.slot, xy, g.node.inv(xy).contents())
+        wake(g)
+    g2.node.rt["clock"] = None
+    assert pool(world) == START + round(farm * 1.5) and golds(world) == [pool(world)] * 3
+    check_conserved(world, START, "guest summary")
+    host.node.inv(A).slots[0]["add"](make_item("coin"), 7)
+    settle(world, 3000)
+    converged(world, "bins follow the host again the next day")
+    clean(world, "guest summary")
+    print("PASS: a guest's sell screen still counts the bins when the host's sale reaches it first")
+
+
 def test_bin_edit_waiting_for_the_host_survives_the_day_end():
     world = start_world(190, jitter=20)
     host, g1 = world.games[0], world.games[1]
@@ -734,13 +761,62 @@ def test_guest_spends_while_host_lost():
     print("PASS: gold a guest spends or earns while its record session is paused by a lost host reaches the pool on return")
 
 
+def test_bin_filled_again_the_next_morning():
+    for slot in (0, 1):
+        world = start_world(6, jitter=0)
+        host, g1 = world.games[0], world.games[1]
+        g1.node.player.slots[0]["add"](make_item("apple"), 10)
+        world.net.block(0, 1)
+        ui_put(g1, A, 0, "apple", 3)
+        world.run(1000)
+        world.net.partition(0, 1)
+        world.run(35000)
+        end_of_day(g1)
+        world.run(1000)
+        wake(g1)
+        world.run(1000)
+        ui_put(g1, A, slot, "apple", 2)
+        world.run(1000)
+        world.net.partition(0, 1, False)
+        settle(world, 30000)
+        assert host.node.inv(A).total("apple") == 5 and g1.node.player.total("apple") == 5, (slot, host.node.inv(A).contents(), g1.node.player.total("apple"))
+    print("PASS: what a guest ships the next morning survives last night's late answer")
+
+
+def test_bin_answer_lost_over_the_night():
+    for what, left, bag in (("put", 3, 7), ("take", 5, 13)):
+        world = start_world(5, jitter=0)
+        host, g1 = world.games[0], world.games[1]
+        g1.node.player.slots[0]["add"](make_item("apple"), 10)
+        if what == "take":
+            host.node.inv(A).slots[0]["add"](make_item("apple"), 8)
+            settle(world, 2000)
+        world.net.block(0, 1)
+        if what == "put":
+            ui_put(g1, A, 0, "apple", 3)
+        else:
+            ui_take(g1, A, 0, 3)
+        world.run(1000)
+        world.net.partition(0, 1)
+        world.run(35000)
+        end_of_day(g1)
+        world.run(1000)
+        wake(g1)
+        world.run(1000)
+        world.net.partition(0, 1, False)
+        settle(world, 30000)
+        assert host.node.inv(A).total("apple") == left, (what, "the bin was emptied by a night the host never had", host.node.inv(A).contents())
+        assert g1.node.player.total("apple") == bag, (what, g1.node.player.total("apple"))
+    print("PASS: a shipping bin keeps its contents when a guest's night passes before the host's answer arrives")
+
+
 TESTS = [test_mirror_and_basic, test_concurrent_spending, test_purchase_decided_before_the_pool_fell,
          test_guest_income_pays_the_debt_first, test_exactly_once_under_faults, test_overdraw_fuzz,
          test_guest_away_and_back, test_late_joiner_snapshot, test_host_restart, test_hostile_requests, test_filter_gating,
          test_very_large_amounts, test_alone, test_bins_are_shared, test_day_end_host_first, test_day_end_guest_first,
          test_day_end_faults_and_next_day, test_empty_bins_and_payments_around_the_end_of_day, test_story_letter_purse_paid_once,
-         test_day_end_counts_shipments_for_every_player, test_bin_edit_waiting_for_the_host_survives_the_day_end,
-         test_guest_spends_while_host_lost]
+         test_day_end_counts_shipments_for_every_player, test_guest_summary_after_the_host_sold, test_bin_edit_waiting_for_the_host_survives_the_day_end,
+         test_guest_spends_while_host_lost, test_bin_answer_lost_over_the_night, test_bin_filled_again_the_next_morning]
 
 
 def main():

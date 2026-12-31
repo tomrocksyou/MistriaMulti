@@ -5,7 +5,7 @@ default rel
 %include "abi.inc"
 extern GetCommandLineW, CommandLineToArgvW, CreateFileW, WriteFile, CloseHandle, ExitProcess, Sleep, GetFileAttributesW, lstrlenW, CreateEventW, GetCurrentProcessId, wsprintfW
 section .data
-friends_body db '76561190000000001 2 Anna "the" best',13,10
+friends_body db '76561190000000001 2 Anna "the" ',0xD0,0x98,0xD0,0xB2,0xD0,0xB0,0xD0,0xBD,0xE6,0x97,0xA5,13,10
     db '1234 0 Not a Steam ID',13,10
     db '76561190000000002 0 Bob',13,10
 friends_len equ $ - friends_body

@@ -314,10 +314,29 @@ def check_server_slow(mp, bridge, wait_for, linux):
     rest = sock.recv(10)
     assert rest == b"" and time.time() - t0 < 8, (rest, time.time() - t0)
     sock.close()
+    assert served(new, wk2)
+    print("world server: a client that never answers the challenge is dropped without a byte of the world")
+
+
+def check_server_cut_short(mp, bridge, wait_for, linux):
+    new, wk2, wk6 = prepare(mp, bridge, linux)
+    assert wait_for(lambda: served(new, wk2), 10), "the world server never served an authenticated client"
     _, answer, _, _ = talk(2, wk2, mutate=lambda p: p[:47])
     assert answer == b"", answer[:16]
     assert served(new, wk2)
-    print("world server: a client that never answers the challenge, or cuts its proof short, is dropped without a byte of the world")
+    print("world server: a client that cuts its proof short is dropped without a byte of the world")
+
+
+def check_server_hiccup(mp, bridge, wait_for, linux):
+    new, wk2, wk6 = prepare(mp, bridge, linux)
+    assert wait_for(lambda: served(new, wk2), 10), "the world server never served an authenticated client"
+
+    def late_proof(proof):
+        time.sleep(5)
+        return proof
+    challenge, answer, cn, _ = talk(2, wk2, mutate=late_proof)
+    assert is_world(answer, wk2, 2, cn, challenge[16:32], new), ("a friend whose line hiccups for five seconds is turned away", answer[:16])
+    print("world server: a five second hiccup during the login does not cost a friend the world")
 
     silent = socket.socket()
     silent.connect(ADDRESS)

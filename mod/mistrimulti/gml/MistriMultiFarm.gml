@@ -10,6 +10,8 @@
 #macro MISTRIMULTI_FARM_PENDING 6000
 #macro MISTRIMULTI_FARM_BACKLOG 24
 #macro MISTRIMULTI_FARM_REACH 128
+#macro MISTRIMULTI_FARM_SOW 208
+#macro MISTRIMULTI_FARM_PLACE 1024
 #macro MISTRIMULTI_FARM_RECONCILE 1200
 #macro MISTRIMULTI_FARM_EDITS 16
 #macro MISTRIMULTI_FARM_ERRORS 40
@@ -49,7 +51,7 @@ function mistrimulti_farm_state() {
             swing: {}, swing_at: -100, press: {}, pending: {}, pending_keys: [], full: false, jobs: [], chunks: [],
             hello: false, day_left: 0, day_flag: false, next_digest: 0, here: "", known: "",
             trail: [[], [], [], [], [], [], [], []],
-            stream: "", off: false, off_at: 0, eased: 0, told: false, bad: {}, bad_n: 0 };
+            stream: "", off: false, off_at: 0, eased: 0, told: false, bad: {}, bad_n: 0, late: false };
     }
     return r.farm;
 }
@@ -61,8 +63,10 @@ function mistrimulti_farm_location_ids(f) {
         for (var i = 0; i < LocationId.LEN; i++) {
             var loc = LOCATIONS[i];
             if (i == LocationId.Farm || i == LocationId.Dungeon || !is_struct(loc) || loc.serializable != true) continue;
+            // PriestessQuarters: the magic key is planted there
             if ((is_real(loc.forageables) && loc.forageables > 0) || (is_real(loc.dig_sites) && loc.dig_sites > 0)
-                || loc[$ "reset_every_night"] == true) array_push(ids, i);
+                || loc[$ "reset_every_night"] == true
+                || i == LocationId.PriestessQuarters) array_push(ids, i);
         }
     }
     f.ids = ids;
@@ -145,6 +149,12 @@ function mistrimulti_farm_fresh(r, f) {
 function mistrimulti_farm_ease(r, f) {
     if (f.stream != r.ev.stream) {
         f.stream = r.ev.stream;
+        // nothing still waiting from the last world belongs in this one
+        f.pending = {};
+        f.pending_keys = [];
+        f.full = false;
+        f.jobs = [];
+        f.chunks = [];
         mistrimulti_farm_fresh(r, f);
     } else if (f.off) {
         if (r.ticks - f.off_at >= MISTRIMULTI_FARM_PAUSE) mistrimulti_farm_wake(r, f);
@@ -183,7 +193,7 @@ function mistrimulti_farm_loc(id) {
         var token = string(id) + "-" + string(get_timer());
         grid.mm_farm = token;
         ls = { id: grid.location_id, ref: id, token: token, grid: grid, w: w, h: h, cw: cw, ch: ch, sig: array_create(w * h, 0),
-            kind: array_create(w * h, 0), cs: array_create(cw * ch, 0), cursor: 0, seeded: false, silent: true,
+            kind: array_create(w * h, 0), cs: array_create(cw * ch, 0), cm: array_create(cw * ch, 0), cursor: 0, seeded: false, silent: true,
             fast: true, day: false, edits: [], want: [], asked: {}, digests: [], seen: {}, skip: [], tries: {}, dyn: grid.dyn_index != undefined };
         f.locs[$ string(id)] = ls;
     }
@@ -196,6 +206,18 @@ function mistrimulti_farm_viewing(ls) {
 
 function mistrimulti_farm_current(ls) {
     return GRID != undefined && GRID[$ "mm_farm"] == ls.token;
+}
+
+// A scene clears its own stage; nothing is put back or added there until it is over
+function mistrimulti_farm_scene(ls = undefined) {
+    if (ls != undefined && !mistrimulti_farm_current(ls)) return false;
+    try { if (MIST.is_running() != true) return false; } catch (e) { return false; }
+    if (ls != undefined) mistrimulti_farm_state().late = true;
+    return true;
+}
+
+function mistrimulti_farm_acted(ls) {
+    try { return mistrimulti_farm_current(ls) && MIST.is_running() == true && MIST.active_cutscene[$ "id"] != "crafting"; } catch (e) { return false; }
 }
 
 function mistrimulti_farm_loc_here() {
@@ -274,7 +296,10 @@ function mistrimulti_farm_values(cat, node) {
                 mistrimulti_farm_num(node[$ "offset_y"]), node[$ "stunt_growth"] == true ? 1 : 0,
                 mistrimulti_farm_num(node[$ "day_count"])];
         case ObjectCategory.Furniture:
-            return [mistrimulti_farm_num(node[$ "cardinal_index"]), mistrimulti_farm_num(node[$ "essence_supply"])];
+            var out = [mistrimulti_farm_num(node[$ "cardinal_index"]), mistrimulti_farm_num(node[$ "essence_supply"])];
+            // a third value only for a quality fence or sprinkler
+            if (node[$ "infusion"] == "quality") array_push(out, 1);
+            return out;
     }
     return [mistrimulti_farm_num(node[$ "day_count"])];
 }
@@ -373,7 +398,8 @@ function mistrimulti_farm_check(ls, rec) {
     var id = try_string_to_object_id(rec[0]);
     if (id == undefined || !mistrimulti_farm_proto_syncable(id) || mistrimulti_farm_slot(ls, id, rec[1], rec[2]) == undefined) return undefined;
     var cat = object_id_to_object_category(id);
-    if (array_length(rec) != 3 + mistrimulti_farm_value_count(cat)) return undefined;
+    var extra = array_length(rec) - 3 - mistrimulti_farm_value_count(cat);
+    if (extra != 0 && !(extra == 1 && cat == ObjectCategory.Furniture)) return undefined;
     if (mistrimulti_farm_even(cat) && (rec[1] mod 2 != 0 || rec[2] mod 2 != 0)) return undefined;
     for (var i = 3; i < array_length(rec); i++) if (!mistrimulti_farm_int(rec[i])) return undefined;
     return id;
@@ -381,11 +407,17 @@ function mistrimulti_farm_check(ls, rec) {
 
 // The per-location signature arrays
 
+// The plain sum of a block stays the same when two nodes swap their kind or state: a second sum of this finds it.
+function mistrimulti_farm_mix(sig) {
+    return (sig * (sig mod 65521 + 1)) mod MISTRIMULTI_FARM_HASH;
+}
+
 function mistrimulti_farm_set(ls, ni, sig, cat) {
     var old = ls.sig[ni];
     if (old != sig) {
         var c = ((ni div ls.w) div MISTRIMULTI_FARM_CHUNK) * ls.cw + ((ni mod ls.w) div MISTRIMULTI_FARM_CHUNK);
         ls.cs[c] = (ls.cs[c] + MISTRIMULTI_FARM_HASH - old + sig) mod MISTRIMULTI_FARM_HASH;
+        ls.cm[c] = (ls.cm[c] + MISTRIMULTI_FARM_HASH - mistrimulti_farm_mix(old) + mistrimulti_farm_mix(sig)) mod MISTRIMULTI_FARM_HASH;
         ls.sig[ni] = sig;
     }
     ls.kind[ni] = sig == 0 ? 0 : cat + 1;
@@ -480,6 +512,7 @@ function mistrimulti_farm_apply(ls, rec, fresh, shake=false) {
         for (var i = 3; i < array_length(rec); i++) array_push(v, rec[i]);
         mistrimulti_farm_note_local(ls, ni);
         var node = mistrimulti_farm_node_at(ls.grid, ni);
+        var was = node;
         var same = node != undefined && node.object_id == id
             && (cat != ObjectCategory.Furniture || node.cardinal_index == v[0]);
         var before = same ? mistrimulti_farm_signature(node) : 0;
@@ -497,7 +530,11 @@ function mistrimulti_farm_apply(ls, rec, fresh, shake=false) {
             }
         }
         if (!fresh) mistrimulti_farm_set_values(ls.grid, node, cat, v);
+        // writing a node clears its infusion
+        if (cat == ObjectCategory.Furniture && array_length(v) > 2) node.infusion = "quality";
         if (!same || mistrimulti_farm_signature(node) != before) mistrimulti_farm_redraw(ls, node);
+        // a running Growth spell still holds the old weed and will take this picture away with it
+        if (!same && cat == ObjectCategory.Grass && was != undefined && object_id_to_object_category(was.object_id) == cat) was.renderer = node.renderer;
         if (shake && same) mistrimulti_farm_hit_shake(ls, node, cat, hp);
         mistrimulti_farm_refresh(ls, ni);
         return node;
@@ -534,7 +571,7 @@ function mistrimulti_farm_apply_change(data) {
         }
     }
     var n = data[$ "n"];
-    if (is_array(n)) {
+    if (is_array(n) && array_length(n) > 0 && !mistrimulti_farm_scene(ls)) {
         for (var j = 0; j < min(array_length(n), 64); j++) mistrimulti_farm_apply(ls, n[j], false, true);
     }
 }
@@ -562,6 +599,7 @@ function mistrimulti_farm_scan(r, f, ls, budget) {
                 var old = ls.sig[ni];
                 mistrimulti_farm_set(ls, ni, cur, node == undefined ? -1 : object_id_to_object_category(node.object_id));
                 if (ls.silent) continue;
+                if (was == 0 && node != undefined && ls.kind[ni] == ObjectCategory.Crop + 1 && node[$ "ctx"] == 0) mistrimulti_terrain_sown(grid, ni mod ls.w, ni div ls.w);
                 if (host) mistrimulti_farm_publish(f, ls, ni, node);
                 else mistrimulti_farm_guest_change(ls, ni, was, node, old);
             }
@@ -666,8 +704,12 @@ function mistrimulti_farm_send_digests(f) {
         if (!ls.seeded) break;
         var d = [];
         var stop = min(job.o + 128, array_length(ls.cs));
-        for (var c = job.o; c < stop; c++) array_push(d, ls.cs[c]);
-        if (!mistrimulti_event_emit("farm_digest", { l: ls.ref, n: array_length(ls.cs), o: job.o, d: d }, job.slot)) break;
+        var m = [];
+        for (var c = job.o; c < stop; c++) {
+            array_push(d, ls.cs[c]);
+            array_push(m, ls.cm[c]);
+        }
+        if (!mistrimulti_event_emit("farm_digest", { l: ls.ref, n: array_length(ls.cs), o: job.o, d: d, m: m }, job.slot)) break;
         sent++;
         job.o = stop;
         if (job.o >= array_length(ls.cs)) {
@@ -753,7 +795,7 @@ function mistrimulti_farm_peer(slot, joined, stream) {
         return;
     }
     for (var i = array_length(f.jobs) - 1; i >= 0; i--) if (f.jobs[i].slot == slot) array_delete(f.jobs, i, 1);
-    for (var j = array_length(f.chunks) - 1; j >= 0; j--) if (f.chunks[j].slot == slot) array_delete(f.chunks, j, 1);
+    for (var j = array_length(f.chunks) - 1; !joined && j >= 0; j--) if (f.chunks[j].slot == slot) array_delete(f.chunks, j, 1);
     if (joined && slot > 0) mistrimulti_farm_queue_digest(f, slot);
 }
 
@@ -803,9 +845,12 @@ function mistrimulti_farm_digest_event(player, data, ctx) {
 }
 
 function mistrimulti_farm_compare(f, ls, data) {
+    if (mistrimulti_farm_scene(ls)) return;
     for (var i = 0; i < array_length(data.d); i++) {
         var c = data.o + i;
-        if (c >= array_length(ls.cs) || ls.cs[c] == data.d[i]) continue;
+        if (c >= array_length(ls.cs)) continue;
+        // 0.5.1 sends no m
+        if (ls.cs[c] == data.d[i] && (!is_array(data[$ "m"]) || i >= array_length(data.m) || ls.cm[c] == data.m[i])) continue;
         var key = string(c);
         var asked = ls.asked[$ key];
         if (asked != undefined && f.tick - asked < MISTRIMULTI_FARM_RECONCILE) continue;
@@ -825,6 +870,11 @@ function mistrimulti_farm_chunk_event(player, data, ctx) {
     if (ls == undefined || !mistrimulti_farm_int(c) || c < 0 || c >= array_length(ls.cs) || array_length(data.n) > MISTRIMULTI_FARM_BATCH) return true;
     for (var k = 0; k < array_length(data.n); k++) if (mistrimulti_farm_check(ls, data.n[k]) == undefined) return true;
     var key = string(c);
+    if (mistrimulti_farm_scene(ls)) {
+        struct_remove(ls.seen, key);
+        struct_remove(ls.asked, key);
+        return true;
+    }
     if (!is_struct(ls.seen[$ key])) ls.seen[$ key] = {};
     var seen = ls.seen[$ key];
     for (var i = 0; i < array_length(data.n); i++) {
@@ -855,6 +905,10 @@ function mistrimulti_farm_guest_change(ls, ni, was, node, old) {
         var planted = (cat == ObjectCategory.Crop && node[$ "ctx"] == 0) || (cat == ObjectCategory.Tree && node[$ "stage"] == 0)
             || cat == ObjectCategory.Grass || cat == ObjectCategory.Furniture;
         if (planted) entry = ["a", mistrimulti_farm_record(node)];
+        if (planted && cat == ObjectCategory.Furniture && array_length(entry[1]) > 3 + mistrimulti_farm_value_count(cat)) {
+            // 0.5.1 refuses the quality value without giving the item back
+            if (mistrimulti_host_older("0.5.2")) array_pop(entry[1]);
+        }
     } else if (node == undefined && was != 0) {
         var gone = was - 1;
         if (gone == ObjectCategory.Grass || gone == ObjectCategory.Breakable) entry = ["c", x, y];
@@ -904,6 +958,10 @@ function mistrimulti_farm_guest_tick(r, f) {
                 for (var b = 0; b < array_length(batch); b++) array_push(ls.want, batch[b]);
             }
         }
+    }
+    if (f.late && !mistrimulti_farm_scene()) {
+        f.late = false;
+        f.hello = true;
     }
     if (f.hello && mistrimulti_event_emit("farm_hello", {}, 0)) f.hello = false;
     if (f.tick mod 600 == 0) mistrimulti_farm_expire(r, f);
@@ -1112,10 +1170,10 @@ function mistrimulti_farm_interact(node) {
 
 // Host
 
-function mistrimulti_farm_reach(peer, ls, x, y) {
+function mistrimulti_farm_reach(peer, ls, x, y, far = MISTRIMULTI_FARM_REACH) {
     return is_struct(peer) && peer[$ "active"] == true && peer[$ "room"] == mistrimulti_room_of_grid(ls.grid)
         && is_real(peer[$ "x"]) && is_real(peer[$ "y"])
-        && point_distance(peer.x, peer.y, x * 8 + 8, y * 8 + 8) <= MISTRIMULTI_FARM_REACH;
+        && point_distance(peer.x, peer.y, x * 8 + 8, y * 8 + 8) <= far;
 }
 
 function mistrimulti_farm_trail_tick(r, f) {
@@ -1130,14 +1188,14 @@ function mistrimulti_farm_trail_tick(r, f) {
     }
 }
 
-function mistrimulti_farm_reached(f, player, peer, ls, x, y) {
-    if (mistrimulti_farm_reach(peer, ls, x, y)) return true;
+function mistrimulti_farm_reached(f, player, peer, ls, x, y, far = MISTRIMULTI_FARM_REACH) {
+    if (mistrimulti_farm_reach(peer, ls, x, y, far)) return true;
     var room = mistrimulti_room_of_grid(ls.grid);
     var trail = f.trail[player];
     for (var i = array_length(trail) - 1; i >= 0; i--) {
         var spot = trail[i];
         if (f.tick - spot[0] <= MISTRIMULTI_FARM_TRAIL && spot[1] == room
-            && point_distance(spot[2], spot[3], x * 8 + 8, y * 8 + 8) <= MISTRIMULTI_FARM_REACH) return true;
+            && point_distance(spot[2], spot[3], x * 8 + 8, y * 8 + 8) <= far) return true;
     }
     return false;
 }
@@ -1163,7 +1221,8 @@ function mistrimulti_farm_request(player, data, ctx) {
     if (r.mode != "host" || player < 1 || !is_struct(data) || !mistrimulti_farm_ok(f) || !is_string(data[$ "a"])) return refuse;
     var peer = r.peers[player];
     var ls = mistrimulti_farm_loc(data[$ "l"]);
-    if (ls == undefined || !is_struct(peer) || peer[$ "active"] != true) return refuse;
+    // Back from an outage a guest asks again before it counts as active: what it planted is judged by where it was, or given back
+    if (ls == undefined || !is_struct(peer) || (peer[$ "active"] != true && data.a != "edit")) return refuse;
     var res = { ok: false, a: data.a, l: ls.ref, n: [], g: [] };
     try {
         if (data.a == "edit") mistrimulti_farm_op_edit(f, ls, player, peer, data, res);
@@ -1230,7 +1289,7 @@ function mistrimulti_farm_op_tool(f, ls, peer, data, res) {
     var proto = itemid == undefined ? undefined : ITEM_PROTOTYPES[itemid];
     var wanted = data.a == "chop" ? ToolType.Axe : (data.a == "pick" ? ToolType.PickAxe : ToolType.Shovel);
     var cell = mistrimulti_farm_cell(ls, data.x, data.y);
-    if (proto == undefined || proto.tool_type != wanted || !mistrimulti_farm_reach(peer, ls, data.x, data.y)) {
+    if (proto == undefined || proto.tool_type != wanted || !mistrimulti_farm_reach(peer, ls, data.x, data.y, data[$ "c"] == 1 ? MISTRIMULTI_FARM_SOW : MISTRIMULTI_FARM_REACH)) {
         mistrimulti_farm_touch(f, ls, res, cell);
         return;
     }
@@ -1317,6 +1376,7 @@ function mistrimulti_farm_fell(f, ls, res, tree) {
 
 function mistrimulti_farm_op_edit(f, ls, player, peer, data, res) {
     res.rf = [];
+    res.rq = []; // which of them were of quality
     var edits = data[$ "e"];
     if (!is_array(edits)) return;
     res.ok = true;
@@ -1324,7 +1384,7 @@ function mistrimulti_farm_op_edit(f, ls, player, peer, data, res) {
         var e = edits[i];
         if (!is_array(e) || array_length(e) < 2 || !is_string(e[0])) continue;
         if (e[0] == "a") {
-            mistrimulti_farm_edit_add(f, ls, peer, e[1], res);
+            mistrimulti_farm_edit_add(f, ls, player, peer, e[1], res);
             continue;
         }
         if (e[0] == "w") {
@@ -1352,20 +1412,25 @@ function mistrimulti_farm_op_edit(f, ls, player, peer, data, res) {
     }
 }
 
-function mistrimulti_farm_edit_add(f, ls, peer, rec, res) {
+function mistrimulti_farm_edit_add(f, ls, player, peer, rec, res) {
     var id = mistrimulti_farm_check(ls, rec);
     if (id == undefined) return;
     var cat = object_id_to_object_category(id);
     var ni = mistrimulti_farm_slot(ls, id, rec[1], rec[2]);
     var planted = (cat == ObjectCategory.Crop && rec[3] == 0) || (cat == ObjectCategory.Tree && rec[3] == 0)
         || cat == ObjectCategory.Grass || cat == ObjectCategory.Furniture;
+    // Something solid in the way of a scene on the host's farm would stop it; the item goes back
+    if ((cat == ObjectCategory.Furniture || cat == ObjectCategory.Tree) && mistrimulti_farm_acted(ls)) planted = false;
     var node = undefined;
-    if (planted && mistrimulti_farm_reach(peer, ls, rec[1], rec[2]) && mistrimulti_farm_can_add(ls, id, cat, rec[1], rec[2])) {
+    if (planted && mistrimulti_farm_reached(f, player, peer, ls, rec[1], rec[2], cat == ObjectCategory.Crop || cat == ObjectCategory.Grass ? MISTRIMULTI_FARM_SOW : MISTRIMULTI_FARM_PLACE) && mistrimulti_farm_can_add(ls, id, cat, rec[1], rec[2])) {
         node = mistrimulti_farm_apply(ls, rec, true);
     }
     if (node == undefined && cat != ObjectCategory.Grass && array_length(res.rf) < MISTRIMULTI_FARM_EDITS) {
         var item = mistrimulti_farm_item_for(id, cat);
-        if (item != undefined) array_push(res.rf, [item_id_to_string(item), 1]);
+        if (item != undefined) {
+            if (cat == ObjectCategory.Furniture && array_length(rec) > 3 + mistrimulti_farm_value_count(cat)) array_push(res.rq, array_length(res.rf));
+            array_push(res.rf, [item_id_to_string(item), 1]);
+        }
     }
     mistrimulti_farm_touch(f, ls, res, ni);
 }
@@ -1489,7 +1554,12 @@ function mistrimulti_farm_reply(from, res, ctx) {
             for (var i = 0; i < min(array_length(rf), MISTRIMULTI_FARM_EDITS); i++) {
                 var give = rf[i];
                 var item = is_array(give) && array_length(give) == 2 && is_string(give[0]) ? try_string_to_item_id(give[0]) : undefined;
-                if (item != undefined && give[1] == 1) ARI.give_item(item, 1);
+                if (item == undefined || give[1] != 1) continue;
+                if (is_array(res[$ "rq"]) && array_contains(res.rq, i)) {
+                    item = mistrimulti_ranch_make_item(item);
+                    item.infusion = Infusion.Quality;
+                }
+                ARI.give_item(item, 1);
             }
         }
     } catch (e) {

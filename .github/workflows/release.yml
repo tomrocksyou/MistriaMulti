@@ -51,7 +51,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "MistriaMulti ${GITHUB_REF_NAME#v}" \
-            --notes "Players: download MistriaMulti-${GITHUB_REF_NAME#v}-Windows.zip (Windows) or MistriaMulti-${GITHUB_REF_NAME#v}-Linux.tar.gz (Linux / Steam Deck) and follow HOW-TO-PLAY.txt inside." \
+            --notes "Players: download MistriaMulti-${GITHUB_REF_NAME#v}-Windows.zip (Windows) or MistriaMulti-${GITHUB_REF_NAME#v}-Linux.tar.gz (Linux / Steam Deck) and follow HOW-TO-PLAY.txt inside. Everyone who plays together should have the same version." \
             dist/MistriaMulti-*-Windows.zip dist/MistriaMulti-*-Linux.tar.gz \
             dist/latest.txt dist/MistriMulti.exe dist/MistriMultiLauncher.exe dist/mistrimulti-helper.exe dist/mistrimulti-steam-id.exe dist/mistrimulti-start.dll
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false
